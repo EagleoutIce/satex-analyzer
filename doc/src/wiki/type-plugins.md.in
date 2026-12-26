@@ -174,7 +174,7 @@ The dialog draws the page to scale, both pages when the class is two-sided: the 
 
 The options of the class, as its own code [declares them](how-satex-works.md#4-execution): `\DeclareOption`, and the keys of its own keyval, xkeyval or kvoptions family, read from the run. "Class options…" is a lens on `\documentclass`. A style the project ships beside the main file (`acl.sty`, `icml2026.sty`) gets "Style options…" on its `\usepackage`.
 
-- Each declared option is a box to tick, the ones the document passes ticked. The common choices of a provider template come first (`hint` in `src/data/templates.yaml`).
+- Each declared option is a box to tick, the ones the document passes ticked. The common choices of a provider template come first (`hint` in `crates/editor/src/data/templates.yaml`).
 - Options with a value, or ones the class takes without declaring them, go in a key list field: `natbib=false, screen`.
 - The header line is the call as the snapshot printer writes it, updated as boxes change. Copy puts it on the clipboard: what a submission system asks for. Write writes it.
 - The view says the version the class's file gives (`\ProvidesClass{acmart}[2025/08/27 v2.16 …]`) and the file the run read.

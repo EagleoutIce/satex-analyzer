@@ -1,7 +1,7 @@
 # Primitive facts: what the engines register, measured
 
 The tables in `doc/primitive-facts/` say which primitives each engine has, of what kind they are and where they start.
-They were measured on real engines, not read off a manual. `tests/it/primitives.rs` holds satex's own table (`src/engine/builtins.rs`) to them.
+They were measured on real engines, not read off a manual. `tests/it/primitives.rs` holds satex's own table (`crates/tex/src/engine/builtins.rs`) to them.
 
 ## Method
 

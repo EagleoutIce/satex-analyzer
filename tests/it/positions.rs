@@ -38,9 +38,10 @@ fn scope_at_a_position_in_a_subfile() {
         assert!(seen.contains(&"\\a") && seen.contains(&"\\c"), "{at}: {seen:?}");
         assert!(!seen.contains(&"\\late"), "{at}: {seen:?}");
     }
-    // Before `\c` is defined, in the same file.
+    // Before the file defines `\c`, it is the format's accent.
     let rows = run(&dir, &["query", "scope", "--at", "child.tex:1:1"]).unwrap();
-    assert!(!names(&rows).contains(&"\\c"));
+    let cedilla = rows.iter().find(|r| r["name"] == "\\c").expect("the format's");
+    assert_eq!(cedilla["package"], "kernel", "{cedilla}");
     // The main file still sees the child's definitions after the `\input`.
     let rows = run(&dir, &["query", "scope", "--at", "3:1"]).unwrap();
     assert!(names(&rows).contains(&"\\c"));

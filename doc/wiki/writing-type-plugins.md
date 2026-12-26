@@ -2,7 +2,7 @@
 
 # Writing an editor plugin
 
-An [editor plugin](type-plugins.md) is one file in `src/lsp/plugins/`. It names the types of the lattice it triggers on and implements the features it has. Every feature has a default that adds nothing.
+An [editor plugin](type-plugins.md) is one file in `crates/editor/src/lsp/plugins/`. It names the types of the lattice it triggers on and implements the features it has. Every feature has a default that adds nothing.
 
 ```rust
 pub(super) struct Units;
@@ -41,8 +41,8 @@ The registry asks each enabled plugin whose `wants(hit)` is true, in the order o
 
 Steps:
 
-1. Add the file in `src/lsp/plugins/`, a `mod <name>;` line and an entry in `PLUGINS` (both in `src/lsp/plugins/mod.rs`). The entry's place sets which plugin answers first.
-2. Add `pub <name>: Switch` to `TypePlugins` (`src/project/config.rs`), or a struct of its own with `enabled: bool` if the plugin has more settings. The field must be spelled as `name()` returns it.
+1. Add the file in `crates/editor/src/lsp/plugins/`, a `mod <name>;` line and an entry in `PLUGINS` (both in `crates/editor/src/lsp/plugins/mod.rs`). The entry's place sets which plugin answers first.
+2. Add `pub <name>: Switch` to `TypePlugins` (`crates/tex/src/project/config.rs`), or a struct of its own with `enabled: bool` if the plugin has more settings. The field must be spelled as `name()` returns it.
 3. Document each setting under `type_plugins.<name>:` in `satex.yaml`, among the plugins of its category, with `#!` lines and `#! category:` under the plugin's key. The schema and the [configuration page](configuration.md) follow from it. The category is one of those of `CATEGORIES` in `mod.rs`.
 4. Test each feature on a small document through the language server (`tests/it/lsp.rs`, see its `type_plugins.<name>.enabled=false` cases), and that `enabled: false` removes it.
 

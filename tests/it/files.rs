@@ -1,4 +1,4 @@
-//! What a document reads outside its project and writes for another program to run (src/linter/files.rs).
+//! What a document reads outside its project and writes for another program to run (crates/rules/src/linter/files.rs).
 
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load};

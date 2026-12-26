@@ -80,9 +80,9 @@ In the playground, right-click a command and choose **Trace expansion**. The tra
 
 ## How it works inside
 
-Debugging is kept out of the analysis on purpose. The core has one hook. Each time the machine takes a step, it calls `Machine::record_with` in `src/analysis/machine/record.rs`. With `trace: true` this appends one event to the run's trace: the kind of step, the name, the place, the depth, the input ahead and, in dev mode, the state. With `trace: false` the hook returns at once, so a normal run pays one test per step. The range options decide in the same hook which steps to keep.
+Debugging is kept out of the analysis on purpose. The core has one hook. Each time the machine takes a step, it calls `Machine::record_with` in `crates/core/src/analysis/machine/record.rs`. With `trace: true` this appends one event to the run's trace: the kind of step, the name, the place, the depth, the input ahead and, in dev mode, the state. With `trace: false` the hook returns at once, so a normal run pays one test per step. The range options decide in the same hook which steps to keep.
 
-Everything else lives in the debugger plugin, `src/queries/debug.rs`. It turns events into records and offers the walks every front end needs.
+Everything else lives in the debugger plugin, `crates/reports/src/queries/debug.rs`. It turns events into records and offers the walks every front end needs.
 
 - `steps` builds the records of the steps you keep, and `Steps::record` builds one. A record joins its event with what the run found out: the text a call inserts, the text a step set, and the registers a name stands for.
 - `Fields` reads a record's fields the same way everywhere. A missing field reads empty.

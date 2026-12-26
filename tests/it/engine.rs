@@ -1,5 +1,5 @@
 //! Single-rule tests for the TeX and e-TeX semantics the interpreter models
-//! (`src/engine/exec.rs`, `src/analysis/machine.rs`). Each defines a macro on one
+//! (`crates/core/src/engine/exec.rs`, `crates/core/src/analysis/machine.rs`). Each defines a macro on one
 //! branch and another on the other, then reads the body back.
 
 use crate::support::{PRELUDE, analyze_plain as analyze, depth_of};

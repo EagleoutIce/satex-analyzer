@@ -1,0 +1,27 @@
+[package]
+name = "satex-oracle"
+description = "Compares SaTeX with real TeX runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+regex.workspace = true
+satex-core.workspace = true
+satex-reports.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+time.workspace = true
+walkdir.workspace = true

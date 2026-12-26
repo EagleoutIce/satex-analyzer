@@ -30,7 +30,7 @@ for target in "$@"; do
     v=${target//-/_}
     env PATH="$tools:$PATH" RUSTC_WRAPPER= SDKROOT=/nonexistent CARGO_TARGET_DIR="$dir/$target" \
         "CC_$v=$dir/cc/cc" "CXX_$v=$dir/cc/cc" "AR_$v=$dir/cc/ar" "RANLIB_$v=true" \
-        cargo clippy --locked --all-targets --all-features --target "$target" -- -D warnings >"$dir/$target.log" 2>&1 &
+        cargo clippy --locked --workspace --all-targets --all-features --target "$target" -- -D warnings >"$dir/$target.log" 2>&1 &
     jobs+=("$!:$target")
 done
 rc=0

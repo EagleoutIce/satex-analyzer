@@ -25,7 +25,7 @@ open Satex
 /-- The order every domain here can fall back on: inclusion of meanings. -/
 def semLe {C A : Type} (γ : A → C → Prop) (a b : A) : Prop := ∀ c, γ a c → γ b c
 
-/-- The limits that bound sets (`limits.*` in src/project/config.rs). -/
+/-- The limits that bound sets (`limits.*` in crates/tex/src/project/config.rs). -/
 structure Limits where
   meaningSet : Nat := 8       -- limits.meaning_set
   valueSet : Nat := 8         -- limits.value_set
@@ -36,7 +36,7 @@ structure Limits where
   callSummaryAfter : Nat := 2 -- limits.call_summary_after
   deriving Inhabited
 
-/-! ## 1. Intervals: `Num` (src/engine/value.rs)
+/-! ## 1. Intervals: `Num` (crates/tex/src/engine/value.rs)
 
 Intuition. Counts and dimensions are 32-bit words, and documents test them
 against constants (`\ifnum\count0>3`). An interval answers such a test
@@ -167,7 +167,7 @@ theorem le_widen (a b : Itv) (ha : inWord a) (hb : inWord b) :
 
 end Itv
 
-/-! ## 2. Glue hulls: `GlueHull` (src/engine/value.rs) -/
+/-! ## 2. Glue hulls: `GlueHull` (crates/tex/src/engine/value.rs) -/
 
 structure GlueHull where
   width : Itv
@@ -193,7 +193,7 @@ def join (a b : GlueHull) : GlueHull :=
 
 end GlueHull
 
-/-! ## 3. Text classes: `TextClass` (src/engine/tex.rs)
+/-! ## 3. Text classes: `TextClass` (crates/tex/src/engine/tex.rs)
 
 A class is the set of token kinds unknown text may hold. `hex` is a
 restriction: its letters and others are hex digits. Kinds rather than
@@ -289,7 +289,7 @@ def balanced (ts : TokList) : Bool := balancedFrom 0 ts
 An abstract token list is a list of items. A `hole` is unknown text of a
 class (`Machine::unknown_text`), with "non-empty" and an optional length
 bound (`LEN_MARK`). `digits i` is `\the` of a number in `i` (typed digits,
-src/engine/scan.rs). `oneOf` is a one-of token (`split_one_of_groups`). -/
+crates/core/src/engine/scan.rs). `oneOf` is a one-of token (`split_one_of_groups`). -/
 
 structure Hole where
   cls : TClass
@@ -350,7 +350,7 @@ def AText.hull (xs : List AText) : AText :=
     x.foldl (fun (k' : TClass) (it : AItem) => k'.union it.cls) k) ({} : TClass)
   [.hole { cls := cls }]
 
-/-! ## 5. Meaning sets: `Binding.may` (src/engine/env.rs)
+/-! ## 5. Meaning sets: `Binding.may` (crates/tex/src/engine/env.rs)
 
 A member is a known meaning or a parameterless macro whose body is
 abstract text (`macro_hull`, a widened macro). A name defined on two arms
@@ -369,7 +369,7 @@ def AMeaning.γ : AMeaning → Meaning → Prop
     ∃ mc : Macro, m' = .call mc ∧ mc.params = [] ∧ mc.braceDelim = false ∧
       mc.long = lg ∧ mc.outer = ou ∧ mc.prot = pr ∧ AText.γ body mc.body
 
-/-! ## 6. Values: `Value` and `OneOf` (src/engine/value.rs) -/
+/-! ## 6. Values: `Value` and `OneOf` (crates/tex/src/engine/value.rs) -/
 
 inductive AVal where
   /-- `Value::Unknown`, `Meaning::Unknown` without `may`. -/
@@ -449,7 +449,7 @@ def AVal.widen : AVal → AVal → AVal
     .box (v || v') (w.widen (w.join w')) (h.widen (h.join h')) (d.widen (d.join d'))
   | _, _ => .top
 
-/-! ## 7. Argument types: the `Ty` lattice (src/analysis/roles.rs)
+/-! ## 7. Argument types: the `Ty` lattice (crates/core/src/analysis/roles.rs)
 
 A tree by `parent`; the join is the nearest common ancestor. Types are an
 editor aid and add no narrowing to the run, so their `γ` is a parameter:
@@ -658,7 +658,7 @@ def AState.γ (a : AState) (s : State) : Prop :=
   s.mode.kind ∈ a.modes
 
 /-- Paths: the abstract state is a list of path states (`Paths` in
-src/analysis/machine/explore.rs). A concrete state is covered by some path. -/
+crates/core/src/analysis/machine/explore.rs). A concrete state is covered by some path. -/
 abbrev APaths := List AState
 
 def APaths.γ (ps : APaths) (s : State) : Prop := ∃ a, a ∈ ps ∧ a.γ s
@@ -702,7 +702,7 @@ def weakAt (L : Limits) (a : AState) (glob : Bool) (l : Loc) (v : AVal) : AState
   (a.touch l).setAt l (AVal.join L (a.eqtb l) v) (lvJoin (a.level l) (a.newLevel glob))
 
 /-- A write through an index not pinned to one location (`weaken_registers`,
-src/engine/exec.rs): each location it may name may be the one written. -/
+crates/core/src/engine/exec.rs): each location it may name may be the one written. -/
 def weakAssign (L : Limits) (a : AState) (glob : Bool) (ls : List Loc) (v : AVal) : AState :=
   ls.foldl (fun (s : AState) (l : Loc) => s.weakAt L glob l v) a
 
@@ -1046,7 +1046,7 @@ def summaryHavoc (writes : List Loc) (a : AState) : AState :=
            level := fun l => if writes.contains l then none else a.level l,
            save := writes.map ASave.touched ++ a.save }
 
-/-! ## 13. Call summaries (src/analysis/machine/calls.rs)
+/-! ## 13. Call summaries (crates/core/src/analysis/machine/calls.rs)
 
 Intuition. A parser that reads unknown text one token at a time would run its
 body without end. After `call_summary_after` recorded runs the next call with
@@ -1073,7 +1073,7 @@ def callSummaryRust (runs : List (List (Loc × AVal))) (a : AState) : AState :=
     | v :: rest => s.assign false l (foldWiden v rest)
     | [] => s) a
 
-/-! ## 14. Code a join makes unknown: `may_run` (src/analysis/machine.rs)
+/-! ## 14. Code a join makes unknown: `may_run` (crates/core/src/analysis/machine.rs)
 
 Pending code joined into unknown text may run. The sound transfer is
 `summaryHavoc` again, over every location that code may write. The Rust finds

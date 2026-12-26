@@ -1,4 +1,4 @@
-//! `satex new` (src/lsp/templates.rs, src/cli/new.rs): provider templates and imported projects.
+//! `satex new` (crates/editor/src/lsp/templates.rs, crates/cli/src/cli/new.rs): provider templates and imported projects.
 //! Offline: fixtures are zips in tests/fixtures/templates, and a fetched template comes from a seeded cache.
 
 use satex::lsp::templates;

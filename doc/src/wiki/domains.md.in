@@ -17,11 +17,11 @@ Where the operations live:
 
 | Domain | Join and widening |
 | --- | --- |
-| numbers, sets, colors, glue | `Value::join`, `Num::widen` in [`src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/value.rs) |
-| names and their meanings | `join`, `widen_slot` in [`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs). A slot's value goes through `Value` |
-| pending token texts | `join_texts`, `widen_text` in [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs) |
-| written files | `join_written`, `either_text`, `widen_text` in [`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs). This is a second function of the same name, on lines of a file and not on tokens |
-| call effects | `widen_slot` again, from [`src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs) |
+| numbers, sets, colors, glue | `Value::join`, `Num::widen` in [`crates/tex/src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/value.rs) |
+| names and their meanings | `join`, `widen_slot` in [`crates/tex/src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs). A slot's value goes through `Value` |
+| pending token texts | `join_texts`, `widen_text` in [`crates/core/src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs) |
+| written files | `join_written`, `either_text`, `widen_text` in [`crates/core/src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs). This is a second function of the same name, on lines of a file and not on tokens |
+| call effects | `widen_slot` again, from [`crates/core/src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/calls.rs) |
 
 - [`Value`](#values) and [the set lift `OneOf`](#sets-of-values)
 - [Character codes](#character-codes-as-sets), [colors](#colors), [meaning sets](#meaning-sets)
@@ -31,7 +31,7 @@ Where the operations live:
 
 ## Values
 
-[`src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/value.rs): every kind has an exact value, a hull, a bounded set of either, and a top.
+[`crates/tex/src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/value.rs): every kind has an exact value, a hull, a bounded set of either, and a top.
 
 | Kind | Exact | Hull | Top |
 | --- | --- | --- | --- |
@@ -117,7 +117,7 @@ For ASCII, the table a LaTeX format hands to the document is the kernel run's ow
 
 Code table entries (`\lccode`, `\uccode`, `\sfcode`, `\mathcode`, `\delcode`, tex.web § 1232) hold a `Value`, joined like registers.
 
-- A ⟨number⟩ that is one of several characters reads as their hull plus the exact set (`abs_exact`, [`src/engine/scan.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs)).
+- A ⟨number⟩ that is one of several characters reads as their hull plus the exact set (`abs_exact`, [`crates/core/src/engine/scan.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/scan.rs)).
 - A set with an invalid member, or any set for `\mathcode`, becomes `Unknown`.
 - `\lowercase`/`\uppercase` (tex.web § 1288) turn a character with a few possible codes into one token for the shifted characters, categories kept. An unknown code gives unknown text. Of a one-of token each text is shifted. Typed text keeps its length and widens to what its characters may shift to: letters stay letters, a digit or other character may become any of category 12 (a hex class is lost). Digits whose codes shift none of them stay the same text.
 
@@ -130,7 +130,7 @@ An xcolor color is `Color { model, components }`, one `Num` per component in xco
 
 ## Meaning sets
 
-After a join of paths that disagree, a `Binding` ([`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs)) keeps the possible meanings in `may` (at most `limits.meaning_set`). Code that does not look at the set reads the meaning as unknown.
+After a join of paths that disagree, a `Binding` ([`crates/tex/src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs)) keeps the possible meanings in `may` (at most `limits.meaning_set`). Code that does not look at the set reads the meaning as unknown.
 
 | Operation | What it does |
 | --- | --- |
@@ -163,7 +163,7 @@ A widened macro whose members all hold a token holds one too, so `\ifx` can stil
 
 ## Modes and box dimensions
 
-`Modes` ([`src/engine/mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs)) is the set of TeX's six modes the run may be in (tex.web § 211). `\ifvmode`, `\ifhmode`, `\ifmmode` and `\ifinner` are decided when every mode agrees. Paths join by union.
+`Modes` ([`crates/core/src/engine/mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/mode.rs)) is the set of TeX's six modes the run may be in (tex.web § 211). `\ifvmode`, `\ifhmode`, `\ifmmode` and `\ifinner` are decided when every mode agrees. Paths join by union.
 
 `Dim { lo, hi }` is one length: box sizes, added up as `hpack` (tex.web § 649) and `vpack` (tex.web § 668) do. An item `satex` cannot follow widens the size to `Dim::ANY`. It is never left out.
 
@@ -223,7 +223,7 @@ A font keeps what a character reads of it (the name its metrics come from, its s
 
 ### Math parameters
 
-A formula is set with about 50 lengths per style. `math_param` ([`src/engine/umath.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/umath.rs)) answers for each:
+A formula is set with about 50 lengths per style. `math_param` ([`crates/core/src/engine/umath.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/umath.rs)) answers for each:
 
 - **Other engines** read them off the fonts of families 2 and 3 as they set a formula (tex.web §§ 700–701).
 - **LuaTeX** keeps a value per parameter and style (`umath.⟨p⟩.⟨style⟩`). A math font given to a family copies its own in: the `\fontdimen`s of an old font, the `MATH` constants of an OpenType one. `\Umath…` replaces one. Both end with the group.
@@ -234,7 +234,7 @@ A formula is set with about 50 lengths per style. `math_param` ([`src/engine/uma
 ### LuaTeX's own state
 
 - **Attributes** are registers like `\count`, with −2147483647 for unset. What an attribute does to a node is Lua's to say.
-- **Directions** ([`src/engine/direction.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/direction.rs)) are integers 0 to 3. A vertical one turns boxes: no list has a known size from there on.
+- **Directions** ([`crates/core/src/engine/direction.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/direction.rs)) are integers 0 to 3. A vertical one turns boxes: no list has a known size from there on.
 - **Saved boxes and images** share one counter. Each keeps its width, height and depth. A box placed at another size is an interval of one scaled point to each side, as the engine's rounding is not followed.
 - **`\U…` atoms** with a TeX82 counterpart are that atom. The others (`\Uroot`, `\Uskewed`, `\Uhextensible`, delimiters with a given size) are scanned exactly and have an unknown size.
 - **`\hjcode`, `\hyphenationmin`, `\prehyphenchar` and its relatives** read back exactly per language. Where words break is unknown after any of them.
@@ -250,7 +250,7 @@ A paragraph in a vertical box is broken as `line_break` does it (tex.web §§ 81
 | Case | Result |
 | --- | --- |
 | forced breaks (penalty ≤ −10000) | exact (tex.web §§ 851, 879) |
-| all items known, plain parameters | Knuth-Plass in all three passes (tex.web § 863, `src/engine/linebreak.rs`): line count, sizes and `\prevgraf` exact |
+| all items known, plain parameters | Knuth-Plass in all three passes (tex.web § 863, `crates/core/src/engine/linebreak.rs`): line count, sizes and `\prevgraf` exact |
 | fits with infinite stretch, or badness bound low enough | one line (tex.web §§ 817, 851–859) |
 | otherwise | one line up to one per breakpoint, that bound rounded up to a power of two, sizes between zero and the text's. Rounding keeps the bound, and with it the page's length, the same when a word is typed into the line. So the run after the edit meets the last run's state past the paragraph |
 
@@ -259,12 +259,12 @@ A paragraph in a vertical box is broken as `line_break` does it (tex.web §§ 81
 - `\parshape` reads every line its count names (tex.web § 1248) but keeps only the first `limits.parshape_lines`. A later line reads back unknown (`\parshapelength`). A count the budgets stop before its last line leaves the whole shape unknown.
 - At `\par`: final glue dropped, `\parfillskip` added (tex.web § 816). Interline glue from `\baselineskip` or `\lineskip` (tex.web § 679), both joined when either may apply. `\prevdepth` (tex.web § 219), `\parskip` (tex.web § 1091).
 - `\prevgraf` is the vertical list's own (tex.web §§ 216, 1244): a vertical list of its own (`\vbox`, an insertion, an alignment, the output routine) starts at 0 and gives the enclosing list's count back at its end.
-- **Hyphenation** (tex.web §§ 919-965) uses the format's own `\patterns` and `\hyphenation` (`src/engine/hyph.rs`). Each found gap is a may-hyphen (`·` in the typeset view). A one-line paragraph gets none (tex.web § 902). An unknown `\lccode` marks every gap. The language, `\lefthyphenmin` and `\righthyphenmin` are those the paragraph began with (tex.web § 1091), in LuaTeX also `\uchyph`. Where one of them is unknown, or a word stood in another language (§ 1034), every gap is marked and a paragraph that needs the second pass has lines of unknown number. A ligature hyphenates by its letters (tex.web § 898). Inside it the discretionary breaks to its first letters and the hyphen, then the rest (tex.web §§ 913-916).
+- **Hyphenation** (tex.web §§ 919-965) uses the format's own `\patterns` and `\hyphenation` (`crates/core/src/engine/hyph.rs`). Each found gap is a may-hyphen (`·` in the typeset view). A one-line paragraph gets none (tex.web § 902). An unknown `\lccode` marks every gap. The language, `\lefthyphenmin` and `\righthyphenmin` are those the paragraph began with (tex.web § 1091), in LuaTeX also `\uchyph`. Where one of them is unknown, or a word stood in another language (§ 1034), every gap is marked and a paragraph that needs the second pass has lines of unknown number. A ligature hyphenates by its letters (tex.web § 898). Inside it the discretionary breaks to its first letters and the hyphen, then the rest (tex.web §§ 913-916).
 - Line parameters are read at `\par`. If they changed after a line was set, the sizes widen.
 
 ## Unknown text
 
-Unknown text has a class: the set of token kinds it may hold ([`src/engine/tex.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/tex.rs)). Classes are ordered by inclusion.
+Unknown text has a class: the set of token kinds it may hold ([`crates/tex/src/engine/tex.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/tex.rs)). Classes are ordered by inclusion.
 
 | Kind | Letter | Tokens |
 | --- | --- | --- |
@@ -325,14 +325,14 @@ A one-of token stands for one of a few texts (a joined `\@currenvir`, `v` plus `
 
 - More texts than `limits.meaning_set` first join by shape: texts whose unknown runs stand at the same places between the same tokens become one text, each run one typed token of the runs' kinds (`unknown_runs_apart`, folded over the texts). Only if that leaves too many does the token become typed text covering all of them. So decimals split by spaces stay decimals split by spaces, and a scan for the space ends at the same place in every text.
 - An expanding scan that may not part expands each text on its own (`expand_members`). A text may lead back to the token (`\a` is `x` or `y\a`): met again inside its own expansion, the token is unknown text.
-- A read that splits it (`\ifx`, `\csname`, a scan, a keyword) narrows it on each path to the texts that path took (`split_one_of_groups`, [`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)). Every copy on that path, in a macro, an argument or a name being built, then holds those texts.
+- A read that splits it (`\ifx`, `\csname`, a scan, a keyword) narrows it on each path to the texts that path took (`split_one_of_groups`, [`crates/core/src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs)). Every copy on that path, in a macro, an argument or a name being built, then holds those texts.
 - A `\csname` whose paths join inside the name keeps per name what each path took, and narrows again when it parts per name.
 - A token read from a macro a join left one of several texts (`\exp_after:wN` on a joined `\g_x_prop`) remembers that macro while every make of it read it unchanged. When its texts differ in the control sequences they run, not only in data, a split narrows the macro too, and a delimited scan that would cut every text into a part before and after the delimiter parts per text instead, since two separate tokens lose which part goes with which. So a property list tested flat on a path is flat when the put reads it again. Texts that differ only in data (pgfmath's digits) stay joined.
 - A token register a join left several lists is read the same way: `\the\toks` gives one one-of token, on one path, which remembers the register. A copy (`\toks0=\toks2`), an `\edef` or a typeset box takes it whole. Only a read that tells the lists apart (`\ifx`, a delimited scan) parts, a path per answer, and where the lists differ in code it keeps the register at the lists that path took. Once every `\the` parted a path per list, also where nothing was decided.
 - A delimited argument never ends in a known text without the delimiter (tex.web § 392). So a delimited scan over a one-of token with such a text next to others parts by kind: texts with unknown text that may hold the delimiter, known texts without it, known texts with it (`scan_one_of`). The last end the argument at their own delimiter, each with its own rest. Where the scan still ends in the token as unknown text, the argument takes each text up to its first delimiter, never a text with its delimiter (`split_prefix`).
 - A `\csname` that may not part again keeps a one-of token of characters as one of the names it spells. That name holds one of their meanings, an undefined one `\relax`. A definition of it may give each of those names its meaning.
 - At a join, a copy narrowed to one text is that text, so arms that took different texts join as texts.
-- Two paths joined while both read on in one token list get a one-of for the text before that list's common end, and the end stays that list itself (`keep_list`, [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). A later call read from it is then no pass of a loop entered in it.
+- Two paths joined while both read on in one token list get a one-of for the text before that list's common end, and the end stays that list itself (`keep_list`, [`crates/core/src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs)). A later call read from it is then no pass of a loop entered in it.
 - A literal of a library macro's parameter text met at a one-of token where no path may part (`literal_rests`) takes the texts after it as one one-of. Texts that cannot begin with it, and an empty text when the next token is another, would raise "doesn't match its definition" in library code, so they are dropped (`assume_compiles`). Unknown text before such a literal begins with it the same way, without a fork.
 - An argument that is one such token, used more than once in its macro, is one choice: its uses share a mark, and a read that takes a text narrows the marked copies still waiting in that call to that text. A token made from the same texts elsewhere is another choice and stays.
 - Only a token made once is narrowed. Made again, or once passes of a loop were joined since, its copies may stand for different choices.
@@ -353,7 +353,7 @@ A loop pass that has strictly less left to read is not counted against `limits.w
 
 ### Names from unknown text
 
-`Wild` ([`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)) holds the families of names a definition of a partly unknown name may have made (tex.web § 372): the known text around the unknown part, as in `\csname MT@inh@\x\endcsname`.
+`Wild` ([`crates/core/src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs)) holds the families of names a definition of a partly unknown name may have made (tex.web § 372): the known text around the unknown part, as in `\csname MT@inh@\x\endcsname`.
 
 - A name of such a family may be undefined, `\relax` (a `\csname` may have made it), or one of up to `limits.meaning_set` meanings the family's writes gave. A write that leaves two or more parameterless macros keeps their hull, one macro of typed text: a text appended to per record read (a note per line of a file) would grow the set with the input. Families join by union. Past 1024 families (`Wild::MAX`) they widen to what they share.
 - A kernel that is not read (ConTeXt, or a LaTeX kernel that is not cached) is the family of every name with any meaning (`Wild::any`): no name is undefined, a test of one is undecided and a use of one widens the mode.
@@ -367,7 +367,7 @@ A loop pass that has strictly less left to read is not counted against `limits.w
 
 ## Argument types
 
-[`src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/roles.rs) types each argument of a command by what TeX read it as. The record numbers them by their place in the usage line, optional ones counted.
+[`crates/core/src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/roles.rs) types each argument of a command by what TeX read it as. The record numbers them by their place in the usage line, optional ones counted.
 A type stands for the texts an argument may hold, so a type is below another when every text it admits the other admits too.
 The order follows tex.web's scanners: `scan_int` (tex.web § 440), `scan_dimen` (tex.web § 448), `scan_glue` (tex.web § 461), a register an assignment names (tex.web § 1224), a box number (tex.web § 1079), `get_r_token` (tex.web § 1215).
 A register's name is text of its value's kind, because a scanner reads the register's value there (tex.web § 413). A dimension is glue without stretch.
@@ -411,7 +411,7 @@ An answer is kept with the names its trials read and holds while they are bound 
 
 ## Files written in the run
 
-`satex` writes nothing to disk. A run's written files live per path in `Outputs` ([`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)).
+`satex` writes nothing to disk. A run's written files live per path in `Outputs` ([`crates/core/src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs)).
 
 | State | How it arises |
 | --- | --- |
@@ -435,7 +435,7 @@ An answer is kept with the names its trials read and holds while they are bound 
 
 ## Uses
 
-A rule asks what a call did, never how it is spelled. The run records each use as an occurrence where the document's own text made it ([`src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs)), so a command of the document that comes down to `\ref`, a copy made with `\let` and the command itself are one use, and text a conditional skips is none.
+A rule asks what a call did, never how it is spelled. The run records each use as an occurrence where the document's own text made it ([`crates/tex/src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/facts.rs)), so a command of the document that comes down to `\ref`, a copy made with `\let` and the command itself are one use, and text a conditional skips is none.
 
 | Fact | Holds |
 | --- | --- |
@@ -448,7 +448,7 @@ A rule asks what a call did, never how it is spelled. The run records each use a
 
 ## Call summaries
 
-[`src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs) summarizes a call by its effect, so parsers that read unknown text one token at a time (pgfmath, l3fp, calc, listings) converge after two runs.
+[`crates/core/src/analysis/machine/calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/calls.rs) summarizes a call by its effect, so parsers that read unknown text one token at a time (pgfmath, l3fp, calc, listings) converge after two runs.
 
 | Step | Rule |
 | --- | --- |
@@ -560,7 +560,7 @@ One check bounds every run, whatever the precision: `Machine::check_budget` char
 | the line's own text nests past `limits.nesting` | the rest of the line is what the nest would take, so it is skipped, as for a later overrun |
 | no line to skip to, or the `limits.line_overruns`th | the run stops (`budget-exhausted`) |
 
-Four other bounds stop a run or cut a region, all in `Machine::check_budget` ([`src/analysis/machine/stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/stepping.rs)). The total `limits.steps`, the fact count `limits.facts`, the time `limits.seconds` and the memory `limits.memory` end the run with `budget-exhausted`. The sizes `limits.expansion_stack`, `limits.held_tokens` and `limits.save_stack` only cut the region that grew. Memory is counted by [`src/analysis/budget.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/budget.rs). At `limits.memory` a run first drops what is kept only to save time, the kept effects of calls and the states later rounds start from, and ends only where that frees too little (`Machine::let_go`). Seconds and memory never steer a result. A step count past a share of `limits.steps` makes the run coarser first (`degrade`).
+Four other bounds stop a run or cut a region, all in `Machine::check_budget` ([`crates/core/src/analysis/machine/stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/stepping.rs)). The total `limits.steps`, the fact count `limits.facts`, the time `limits.seconds` and the memory `limits.memory` end the run with `budget-exhausted`. The sizes `limits.expansion_stack`, `limits.held_tokens` and `limits.save_stack` only cut the region that grew. Memory is counted by [`crates/core/src/analysis/budget.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/budget.rs). At `limits.memory` a run first drops what is kept only to save time, the kept effects of calls and the states later rounds start from, and ends only where that frees too little (`Machine::let_go`). Seconds and memory never steer a result. A step count past a share of `limits.steps` makes the run coarser first (`degrade`).
 
 A line's budget is `limits.line_steps` in the preamble, where a line loads a package, and at most `limits.text_line_steps` in the body, where it typesets. A file holds finitely many lines, so a run spends at most `limits.line_overruns` budgets per line read. Each cut halves the budget of what is read after it, down to 1/32: the state a cut leaves can make every later line as heavy. Every bound is a fixed count, never a share of the total budget, so cuts land in the same places. A kernel is read exactly or not at all: a line of it past `limits.format_line_steps` ends the kernel there, and so does a missing-file prompt that never ends. The run then stops with a diagnostic. A kernel cut short, or one that lacks a file it reads (`kernel-file-missing`), is not cached.
 
@@ -635,7 +635,7 @@ Every domain joins the same way: **hull plus bounded union**. It keeps the exact
 
 ### Arms kept paired
 
-A join that is not widened keeps its arms paired (`Corr`, [`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs)): per arm, the bindings of the names that differ. pgfmath's operation stack and its top differ together. Joined apart, a later split pairs `neg` with a stack that never held it (a false missing number).
+A join that is not widened keeps its arms paired (`Corr`, [`crates/tex/src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs)): per arm, the bindings of the names that differ. pgfmath's operation stack and its top differ together. Joined apart, a later split pairs `neg` with a stack that never held it (a false missing number).
 
 - Learning one paired name narrows the others to the arms that allow it. An undecided test of a joined switch teaches each arm the switch's value (`\iftrue` where it holds), so the names paired with it follow.
 - An expanding scan (`\edef`, `\expanded`) that expands paired names settles them at its end: when every arm gives the same text, with each name's text in its place, that text is the result (two float lists copied together hold the float once). Each expanded on its own, the copies would pair arms no run has. Arms that differ keep one token per name: a common start and end around one token for either middle would cut a macro's argument apart.
@@ -653,7 +653,7 @@ A group or conditional frame may stand for any number of copies (`many`). A loop
 
 ### Joins at `\fi`
 
-Arms of an undecided conditional that reach its `\fi` go on as one path (`fi_mark`, `partner` in [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). The conditional is identified by its `\if…` and the stack depth below it (tex.web §§ 489, 498).
+Arms of an undecided conditional that reach its `\fi` go on as one path (`fi_mark`, `partner` in [`crates/core/src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs)). The conditional is identified by its `\if…` and the stack depth below it (tex.web §§ 489, 498).
 
 - Data becomes an interval or set, differing macros a meaning set, a one-arm macro "that body or undefined". All definitions stay recorded as facts.
 - Arms that leave another way (`\expandafter\@firstoftwo`) join at the next common place.
@@ -677,14 +677,14 @@ Arms of an undecided conditional that reach its `\fi` go on as one path (`fi_mar
 
 ### Docstrip is run, not modeled
 
-A `.dtx` guard (`%<*package>`) is a conditional docstrip decides when it writes a file, never one TeX meets. SaTeX decides it the way docstrip does: it runs `docstrip.tex` itself. A batch run (`Machine::unpack` in [`src/analysis/machine/start.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/start.rs)) is an ordinary run of the batch program under plain TeX, as `tex my.ins` is. `\openin` and `\read` take the source line by line, `\openout` and `\write` put each product into the run's written files. Nothing of docstrip is known by name, so `\generate`, `\file`, several `\from` of one file, preambles and postambles, `\batchinput` of a generated file, `\endbatchfile` and a redefined `\MetaPrefix` all behave as the real code does.
+A `.dtx` guard (`%<*package>`) is a conditional docstrip decides when it writes a file, never one TeX meets. SaTeX decides it the way docstrip does: it runs `docstrip.tex` itself. A batch run (`Machine::unpack` in [`crates/core/src/analysis/machine/start.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/start.rs)) is an ordinary run of the batch program under plain TeX, as `tex my.ins` is. `\openin` and `\read` take the source line by line, `\openout` and `\write` put each product into the run's written files. Nothing of docstrip is known by name, so `\generate`, `\file`, several `\from` of one file, preambles and postambles, `\batchinput` of a generated file, `\endbatchfile` and a redefined `\MetaPrefix` all behave as the real code does.
 
 Two facts of the engine make the product readable with its positions.
 
 - A token `\read` takes from a file stands at its line and column of that file.
 - An immediate `\write` to an open file records, for each line it writes, where the line begins (`Analysis::origins`): the place of its first token read from a file, moved back by what was written before it, else the line last read from a stream still open (docstrip's `%%` of an empty comment, an empty line), else the place of its first token. Lines part at `\newlinechar`.
 
-A product (`Product` in [`src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/literate.rs)) is the written text with one origin per line. A run that reads it gives the reader this line map (`Mouth::from_origins`), and every token stands where the batch run copied its line from: code at its line of the `.dtx`, a preamble line in the `.ins` that spells it, docstrip's own header in `docstrip.tex`. A line docstrip drops is not in the product at all, so nothing depends on the category `%` has by then. A written file whose lines are not all accounted for (the batch run forked, or a text is unknown) is no product.
+A product (`Product` in [`crates/core/src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/project/literate.rs)) is the written text with one origin per line. A run that reads it gives the reader this line map (`Mouth::from_origins`), and every token stands where the batch run copied its line from: code at its line of the `.dtx`, a preamble line in the `.ins` that spells it, docstrip's own header in `docstrip.tex`. A line docstrip drops is not in the product at all, so nothing depends on the category `%` has by then. A written file whose lines are not all accounted for (the batch run forked, or a text is unknown) is no product.
 
 The batch programs of a `.dtx` are, in this order: the `.ins` files beside it, the project's unpack files (`unpackfiles` of l3build), and the `.dtx` itself, which a self-extracting source unpacks in. Each file they write that holds a line of the `.dtx` is a product, run as that file (`load.product`). The documentation is one more program: the `.dtx` as written, as `latex` reads it. Running every guard's code as one file would be no join. The arms are alternative programs (a package, its drivers, a batch file), and one after another they redefine and break each other. `satex lint` and the editor list the findings of all of them, each once. A product that is no package, class or document is checked where another program reads it (a `.def` the package inputs). One no program reads (a dvips header) is named in one note as unchecked.
 
@@ -751,7 +751,7 @@ Code no path runs keeps what it may do (`may_run`, `may_run.rs`): pending code a
 
 ## Where precision is lost
 
-The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`src/project/config.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/config.rs), details in [Configuration](configuration.md#configurable-limits-for-the-analysis)). Past each, the value moves up the lattice with a diagnostic. Time, memory and thread limits never coarsen a result: they only stop a run.
+The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`crates/tex/src/project/config.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/project/config.rs), details in [Configuration](configuration.md#configurable-limits-for-the-analysis)). Past each, the value moves up the lattice with a diagnostic. Time, memory and thread limits never coarsen a result: they only stop a run.
 
 {{limits}}
 
@@ -768,7 +768,7 @@ The `limits:` settings in `satex.yaml` trade precision for a bounded search ([`s
 
 ### Registers behind an unpinned index
 
-A write through an index not pinned to one number (`\count#1=…`) must hold forevery register it may name (`weaken_registers`, [`src/engine/exec.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec.rs)):
+A write through an index not pinned to one number (`\count#1=…`) must hold forevery register it may name (`weaken_registers`, [`crates/core/src/engine/exec.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec.rs)):
 
 - A narrow interval (at most `limits.value_set` registers): each is joined with the value.
 - Otherwise every register of the kind is weakened, and unseen ones read as their kind's top (`register_top`): a count the whole 32-bit word, a dimen too (`\advance` and box sums check nothing against `\maxdimen`, tex.web §§ 651, 1238). Read as a dimension it is within ±`\maxdimen` (§ 460), read as a number it is not.

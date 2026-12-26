@@ -36,13 +36,13 @@ One contract holds for all of them. A construct is followed exactly, or its resu
 
 **Why it is hard.** No table says what `\section` does. The class defines it, line 2 changes it, and a package may change it again. A changed category code changes how the next line is read at all.
 
-**What SaTeX does.** It is a TeX machine. The primitives of TeX, e-TeX, pdfTeX, XeTeX and LuaTeX are written by hand, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals ([`src/engine/builtins.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs), [primitive coverage](primitive-coverage.md)). All other code is run from the installed files: `latex.ltx`, the class, the packages ([`src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs)). The heading here is set as `1 Intro!`.
+**What SaTeX does.** It is a TeX machine. The primitives of TeX, e-TeX, pdfTeX, XeTeX and LuaTeX are written by hand, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals ([`crates/tex/src/engine/builtins.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs), [primitive coverage](primitive-coverage.md)). All other code is run from the installed files: `latex.ltx`, the class, the packages ([`crates/core/src/analysis/machine.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs)). The heading here is set as `1 Intro!`.
 
 **Alternatives.** A parser needs a fixed syntax, and TeX has none. A table of commands per package covers the packages someone described, in one version, until a document redefines a command. A run of pdfLaTeX answers for one date, one random seed and one set of `.aux` files, and its log gives no reasons.
 
 **Guarantee.** A package needs no support from SaTeX. The run takes what a command does from the code of this installation alone.
 
-**Limits.** Programs outside TeX are not run. SaTeX writes the `.bbl` itself from the `.bib` files and the style ([`src/plugins/bib`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/plugins/bib/mod.rs)), and a `\write18` program may write any file. Lua chunks run in a Lua state without `io` and `os`. A [stub](../../SEMANTICS.md#16-stubs) replaces a macro by a summary where `satex.yaml` asks for one. None is set by default.
+**Limits.** Programs outside TeX are not run. SaTeX writes the `.bbl` itself from the `.bib` files and the style ([`crates/core/src/plugins/bib`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/plugins/bib/mod.rs)), and a `\write18` program may write any file. Lua chunks run in a Lua state without `io` and `os`. A [stub](../../SEMANTICS.md#16-stubs) replaces a macro by a summary where `satex.yaml` asks for one. None is set by default.
 
 ### A state stands for many runs
 
@@ -54,13 +54,13 @@ One contract holds for all of them. A construct is followed exactly, or its resu
 
 **Why it is hard.** A document reads what is not in it: random numbers, the date, the job name, files that may be missing. An analysis answers for every run, so it cannot pick one value.
 
-**What SaTeX does.** A value may be unknown, and it still has a type and a range. `\n` is 0..3 here, so `\n<9` is decided and the run sets `small`. Numbers are intervals or small sets, text is a class of characters, a name holds a set of meanings ([`src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/value.rs), [`src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs)). One state $`D`$ then stands for a set $`\gamma(D)`$ of real TeX states, and each command is run so that its result covers what TeX does in every one of them ([the condition](#the-state-of-a-path)).
+**What SaTeX does.** A value may be unknown, and it still has a type and a range. `\n` is 0..3 here, so `\n<9` is decided and the run sets `small`. Numbers are intervals or small sets, text is a class of characters, a name holds a set of meanings ([`crates/tex/src/engine/value.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/value.rs), [`crates/tex/src/engine/env.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs)). One state $`D`$ then stands for a set $`\gamma(D)`$ of real TeX states, and each command is run so that its result covers what TeX does in every one of them ([the condition](#the-state-of-a-path)).
 
 **Alternatives.** Runs on sample values cover the samples. A single "unknown" without type makes every later test undecided, and the analysis says nothing.
 
 **Guarantee.** Every real run lies in the result. An error SaTeX calls certain happens in every run, and a printed range holds every value a run can give.
 
-**Limits.** The Lean model proves the condition for the commands in [PROOF-STATUS](../../semantics/PROOF-STATUS.md). It is a proof about a model, not about the Rust code. The tests compare end states with pdfTeX runs under several random seeds ([`src/oracle/mod.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/oracle/mod.rs)).
+**Limits.** The Lean model proves the condition for the commands in [PROOF-STATUS](../../semantics/PROOF-STATUS.md). It is a proof about a model, not about the Rust code. The tests compare end states with pdfTeX runs under several random seeds ([`crates/oracle/src/mod.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/oracle/src/mod.rs)).
 
 ### Arms join at `\fi`
 
@@ -72,7 +72,7 @@ Go \way.
 
 **Why it is hard.** A test on an unknown value has two arms, and a real run takes either. Ten such tests in a row have 1024 ways through.
 
-**What SaTeX does.** It runs both arms, and at their common `\fi` the two states join into one path ([`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). A value both arms left alike stays exact. A name they defined differently holds both meanings. A name only one arm defined is that definition or undefined. Line 2 is set as `Go {down|up}.`.
+**What SaTeX does.** It runs both arms, and at their common `\fi` the two states join into one path ([`crates/core/src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs)). A value both arms left alike stays exact. A name they defined differently holds both meanings. A name only one arm defined is that definition or undefined. Line 2 is set as `Go {down|up}.`.
 
 **Alternatives.** Symbolic execution keeps one path per way through the tests, so the paths double at each test. Following one arm misses every run of the other.
 
@@ -92,9 +92,9 @@ Go \way.
 
 **What SaTeX does.** The end of a run does not depend on its precision. Three bounds see to it, each a fixed count:
 
-- **A loop.** A loop head whose state still grows after `limits.widen_after` passes is widened ([`explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)).
-- **A call.** A call site that ran `limits.call_summary_after` times on unknown arguments is summarized. The join of what those runs wrote stands for the next call ([`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs)).
-- **A line.** Every step is charged to the source line being read. Past `limits.line_steps` the expansion is cut, what it wrote becomes unknown of its type, and reading goes on (`Machine::check_budget`, [`stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/stepping.rs)).
+- **A loop.** A loop head whose state still grows after `limits.widen_after` passes is widened ([`explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs)).
+- **A call.** A call site that ran `limits.call_summary_after` times on unknown arguments is summarized. The join of what those runs wrote stands for the next call ([`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/calls.rs)).
+- **A line.** Every step is charged to the source line being read. Past `limits.line_steps` the expansion is cut, what it wrote becomes unknown of its type, and reading goes on (`Machine::check_budget`, [`stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/stepping.rs)).
 
 `\row` is set as `{.…|}`: any number of dots, or none.
 
@@ -114,7 +114,7 @@ Go \way.
 
 **Why it is hard.** TeX code reads what typesetting made: the width of a box, the last item of a list, how full the page is. Tables, floats and many packages decide by it.
 
-**What SaTeX does.** It keeps of the typeset material what code can read back. A box has a width, a height and a depth, each an interval. A list keeps its size and its last items. A paragraph is broken by TeX's own algorithm where all its items are known, and has a range of line counts otherwise. The page builder fires the output routine. No glyph is placed, and no PDF is written ([`src/engine/mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode.rs), [`src/engine/linebreak.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/linebreak.rs)). `Hello` is narrower than 1cm, so the run sets `narrow`.
+**What SaTeX does.** It keeps of the typeset material what code can read back. A box has a width, a height and a depth, each an interval. A list keeps its size and its last items. A paragraph is broken by TeX's own algorithm where all its items are known, and has a range of line counts otherwise. The page builder fires the output routine. No glyph is placed, and no PDF is written ([`crates/core/src/engine/mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/mode.rs), [`crates/core/src/engine/linebreak.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/linebreak.rs)). `Hello` is narrower than 1cm, so the run sets `narrow`.
 
 **Alternatives.** Without sizes every `\ifdim` on a box is undecided and parts the paths. Typesetting in full needs every character known, and gives one PDF of one run.
 
@@ -133,9 +133,9 @@ Go \way.
 
 **What SaTeX does.** An [effect](#a-commands-effect) is stored with every name its code read and the value read. It is replayed only where the state agrees with those reads. The machine notes the reads as the code runs. They are never taken from the text. One rule serves three sizes:
 
-- a call in the body of the document ([kept effects](domains.md#kept-effects), [`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/calls.rs)),
-- a stretch of a package ([package caches](domains.md#package-caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs)),
-- the rest of a run after an edit, which is the last run's rest from the line on where both states are equal ([after an edit](domains.md#after-an-edit), [`checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs)).
+- a call in the body of the document ([kept effects](domains.md#kept-effects), [`calls.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/calls.rs)),
+- a stretch of a package ([package caches](domains.md#package-caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/package_cache.rs)),
+- the rest of a run after an edit, which is the last run's rest from the line on where both states are equal ([after an edit](domains.md#after-an-edit), [`checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/checkpoint.rs)).
 
 **Alternatives.** A cache keyed on the file's text replays the wrong arm of this line. A cache keyed on the whole state never hits. Running everything again is right and too slow for an editor.
 
@@ -153,13 +153,13 @@ Go \way.
 
 **Why it is hard.** Line 3 refers to a label, and no `\ref` stands on it. A tool that reads the text has to be told about `\see`, and so has every other tool.
 
-**What SaTeX does.** A run leaves one record: which use read which definition, and the facts, such as references, labels, typeset text and errors ([`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs), [`src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs)). A fact carries whether it holds on every path. Lint rules and queries read the record, and the language server is a front end to both. The analysis knows none of them ([`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs)). The reference on line 3 is a fact of the run, so the linter reports `undefined-reference` on that line.
+**What SaTeX does.** A run leaves one record: which use read which definition, and the facts, such as references, labels, typeset text and errors ([`crates/tex/src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/graph.rs), [`crates/tex/src/analysis/facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/facts.rs)). A fact carries whether it holds on every path. Lint rules and queries read the record, and the language server is a front end to both. The analysis knows none of them ([`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs)). The reference on line 3 is a fact of the run, so the linter reports `undefined-reference` on that line.
 
 **Alternatives.** A check of the source text per rule sees `\see`, not the reference, and two such checks can disagree.
 
 **Guarantee.** The linter, `satex query` and the editor give the same answer. A finding is an error only where its facts are certain ([when a finding is certain](domains.md#when-a-finding-is-certain)).
 
-**Limits.** Three readers do more than read. Early lints report from a sketch of the text before the run ends, under the assumption `early-standard-names`, and the run confirms or retracts each one ([`src/linter/early.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/linter/early.rs)). A command's signature comes from running it on probe characters in a copy of the machine ([`src/analysis/probe.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/probe.rs)). `satex compile` calls the installed engine.
+**Limits.** Three readers do more than read. Early lints report from a sketch of the text before the run ends, under the assumption `early-standard-names`, and the run confirms or retracts each one ([`crates/reports/src/linter/early.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/reports/src/linter/early.rs)). A command's signature comes from running it on probe characters in a copy of the machine ([`crates/core/src/analysis/probe.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/probe.rs)). `satex compile` calls the installed engine.
 
 ## The whole run
 
@@ -169,11 +169,11 @@ Each step reads the next characters, makes tokens, expands macros, executes comm
 
 | Part | Source | In detail |
 |---|---|---|
-| engine | [`src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/engine) | [what TeX does](../../SEMANTICS.md), [primitive coverage](primitive-coverage.md) |
-| machine | [`src/analysis/machine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/analysis/machine) | [abstract domains](domains.md), [the Lean model](formal-semantics.md) |
-| record | [`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs), [`facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/facts.rs) | [stage 10](#10-definitions-and-uses) |
-| kept effects | [`src/caches`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs) | [stage 12](#12-caches-and-edits) |
-| what reads the record | [`src/linter`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/linter), [`src/queries`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/queries), [`src/lsp`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/lsp) | [lint rules](lints.md), [queries](queries.md), [in your editor](lsp.md), [types](types.md) |
+| engine | [`crates/core/src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/core/src/engine) | [what TeX does](../../SEMANTICS.md), [primitive coverage](primitive-coverage.md) |
+| machine | [`crates/core/src/analysis/machine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/core/src/analysis/machine) | [abstract domains](domains.md), [the Lean model](formal-semantics.md) |
+| record | [`crates/tex/src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/graph.rs), [`facts.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/facts.rs) | [stage 10](#10-definitions-and-uses) |
+| kept effects | [`crates/core/src/caches`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/core/src/caches), [`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/package_cache.rs) | [stage 12](#12-caches-and-edits) |
+| what reads the record | [`crates/reports/src/linter`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/reports/src/linter), [`crates/reports/src/queries`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/reports/src/queries), [`crates/editor/src/lsp`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/editor/src/lsp) | [lint rules](lints.md), [queries](queries.md), [in your editor](lsp.md), [types](types.md) |
 
 The playground is the same program compiled to WebAssembly. Nothing you type there leaves the browser.
 
@@ -182,6 +182,39 @@ The playground is the same program compiled to WebAssembly. Nothing you type the
 ![The layers of the code, each using only itself and those below](img/how-layers.svg)
 
 A module may use modules of its own layer or below, never above. So the analysis never knows a lint rule, and a lint rule never knows the editor. Conventions and assumptions are named in `analysis`, so a rule or an editor feature can say where SaTeX had to choose. The test [`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs) enforces the order.
+
+### The crates
+
+SaTeX is built as several crates, so an edit rebuilds its own crate and those above it, not the rest. The rules know neither the editor nor the commands. The commands use the editor only where the language server is built in. The program puts them together: at its start it gives every other part the list of rules.
+
+```mermaid
+flowchart TB
+  satex-analyzer --> satex-cli
+  satex-analyzer --> satex-rules
+  satex-cli --> satex-editor
+  satex-editor --> satex-reports
+  satex-rules --> satex-reports
+  satex-reports --> satex-core
+  satex-core --> satex-tex
+  satex-tex --> satex-base
+  satex-docs -.-> satex-analyzer
+  satex-oracle -.-> satex-reports
+```
+
+| Crate | What it is | An edit there rebuilds |
+|---|---|---|
+| `satex-analyzer` | Static analyzer for TeX/LaTeX: lints, explains, slices and caches documents by interpreting the real kernel | only itself |
+| `satex-cli` | The commands, their output and the server of `satex gui` | itself, `analyzer` |
+| `satex-editor` | The language server and the editor features | itself, `analyzer`, `cli` |
+| `satex-rules` | The lint rules | itself, `analyzer` |
+| `satex-reports` | What is read from an analysis: queries, and what a lint rule and its fix are | itself, `analyzer`, `cli`, `editor`, `rules` |
+| `satex-core` | The interpreter: it runs a document, joins its paths and keeps the result. It ends in an analysis | itself, `analyzer`, `cli`, `editor`, `rules`, `reports` |
+| `satex-tex` | What TeX works with: tokens, values, the environment, fonts, the record of a run, configuration and installed files | itself, `analyzer`, `cli`, `editor`, `rules`, `reports`, `core` |
+| `satex-base` | Helpers and shared collections that know nothing of TeX | itself, `analyzer`, `cli`, `editor`, `rules`, `reports`, `core`, `tex` |
+| `satex-docs` | Writes the README and the wiki pages from their templates (for developers, not published) | only itself |
+| `satex-oracle` | Compares SaTeX with real TeX runs (for developers, not published) | only itself |
+
+The compiler rejects a use of a crate above. [`tests/it/interfaces.txt`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/interfaces.txt) lists every module a crate uses of those below, and [`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs) which crates it may depend on. The commands also build without the language server: `cargo build --no-default-features`. `scripts/check-install.sh` installs SaTeX from its packages alone, as `cargo install` does on another machine.
 
 ## The state of a path
 
@@ -242,7 +275,7 @@ SaTeX has no list of what LaTeX commands do. It knows TeX's primitives, and lear
 
 | Source | What it tells | Used by |
 |---|---|---|
-| [the primitives](primitive-coverage.md), [`src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/src/engine) | what TeX's own commands do, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals | every stage |
+| [the primitives](primitive-coverage.md), [`crates/core/src/engine`](https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/core/src/engine) | what TeX's own commands do, after [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) and the engines' manuals | every stage |
 | the LaTeX kernel, classes and packages | what all other commands do: their code is run | stages [3](#3-macro-expansion) and [4](#4-execution) |
 | font metrics (`.tfm`, OpenType) and `\patterns` | the size of each character, where a word may break | stage [8](#8-typesetting) |
 | the file database of the TeX installation | where a file is, which package it belongs to | `\input`, links to CTAN |
@@ -258,13 +291,13 @@ A `.dtx` holds the package and its manual in one file. SaTeX reads it twice.
 
 ![A .dtx read as written, and the files docstrip makes of it](img/how-products.svg)
 
-The **documentation run** reads the `.dtx` as `latex` typesets its manual. The **batch run** runs the real `docstrip.tex`, with the `.ins` files as batch programs. Each file it writes is a **product**. Every line of a product keeps the `.dtx` line it came from, so a finding in `my.sty` appears on a line of `my.dtx`. A product that is a package, a class or a document is run and linted apart ([`src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/project/literate.rs), [`lint_products`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/linter/mod.rs), [docstrip in the domains page](domains.md)).
+The **documentation run** reads the `.dtx` as `latex` typesets its manual. The **batch run** runs the real `docstrip.tex`, with the `.ins` files as batch programs. Each file it writes is a **product**. Every line of a product keeps the `.dtx` line it came from, so a finding in `my.sty` appears on a line of `my.dtx`. A product that is a package, a class or a document is run and linted apart ([`crates/core/src/project/literate.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/project/literate.rs), [`lint_products`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/reports/src/linter/mod.rs), [docstrip in the domains page](domains.md)).
 
 ## 1. Characters
 
 **Why it is hard.** TeX has no fixed syntax. Each character has a category code that says what it is: an escape character, a brace, a letter. A document can change the codes while it runs, so the same text reads differently further on ([the syntax is not fixed](challenges.md#1-the-syntax-is-not-fixed)).
 
-**What SaTeX does.** It does not parse the file first. It reads characters with the codes in force at that moment, the way TeX's mouth reads them ([`src/analysis/machine/mouth.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs)). [Step 1](#run-1) shows line 1 as tokens, each with its code under it.
+**What SaTeX does.** It does not parse the file first. It reads characters with the codes in force at that moment, the way TeX's mouth reads them ([`crates/core/src/analysis/machine/mouth.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/mouth.rs)). [Step 1](#run-1) shows line 1 as tokens, each with its code under it.
 
 Reading the character $`c`$ at the front of the input $`I = c \cdot I'`$ gives the token $`(c, \mathrm{code}_S(c))`$ and the state $`D[I := I']`$. After `` \catcode`\$=0 `` the same text reads as other tokens, because $`S`$ differs. In Lean: [`LineTok`](../../semantics/lean/Satex/Concrete.lean#Satex.Concrete.LineTok), [`alineTok_sound`](../../semantics/lean/Satex/Mouth.lean#Satex.Soundness.alineTok_sound).
 
@@ -327,7 +360,7 @@ In Lean: [`AState.assign`](../../semantics/lean/Satex/Abstract.lean#Satex.Abstra
 
 **Why it is hard.** A TeX run takes one **arm** of each test. An analysis must answer for every run, also for tests on values it does not know ([unknown inputs everywhere](challenges.md#6-unknown-inputs-everywhere)).
 
-**What SaTeX does.** Line 6 tests a random number. SaTeX takes both arms, each on a path of its own ([step 7](#run-7) to [step 9](#run-9)). The start of the second path is a **fork** (`limits.site_forks`, [`src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/explore.rs)). At `\fi` the paths **join** into one state ([step 10](#run-10)). `\parity` is then `odd` or `even`.
+**What SaTeX does.** Line 6 tests a random number. SaTeX takes both arms, each on a path of its own ([step 7](#run-7) to [step 9](#run-9)). The start of the second path is a **fork** (`limits.site_forks`, [`crates/core/src/analysis/machine/explore.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/explore.rs)). At `\fi` the paths **join** into one state ([step 10](#run-10)). `\parity` is then `odd` or `even`.
 
 ```text
 $ satex query typeset -f doc/src/wiki/how/example.tex
@@ -478,7 +511,7 @@ The findings, the trace and the queries show the last round. `satex lint -v` pri
 
 ## 10. Definitions and uses
 
-While it runs, SaTeX records which use read which definition and which test a definition stands under ([`src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/graph.rs)). The bottom of the film draws it. In [step 12](#run-12) the use of `\parity` on line 8 reads both definitions of line 6, and the test decides which one runs (dashed). In [step 14](#run-14) the test of the loop reads the count set on line 7, and in [step 16](#run-16) also the one `\advance` left.
+While it runs, SaTeX records which use read which definition and which test a definition stands under ([`crates/tex/src/analysis/graph.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/analysis/graph.rs)). The bottom of the film draws it. In [step 12](#run-12) the use of `\parity` on line 8 reads both definitions of line 6, and the test decides which one runs (dashed). In [step 14](#run-14) the test of the loop reads the count set on line 7, and in [step 16](#run-16) also the one `\advance` left.
 
 Every edge is one the run took, not one the source text suggests. A use $`u`$ of $`x`$ gets an edge to each definition $`S(x)`$ holds at that point:
 
@@ -524,7 +557,7 @@ A cache is a note that says "when you see this, the answer is that". The **key**
 | saved states | the state at a line of the document | the run after an edit is **resumed** from one, if the text before the line, the settings, the setup and the files read all match |
 | document run | the whole analysis | **served** without executing anything |
 
-Where a key does not match, the file is read again and the new result is stored. [Configuration](configuration.md#format-and-package-caches) lists the settings. A package does not always do the same: what it finds loaded changes it. So a segment is cached with everything it read ([`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/package_cache.rs)).
+Where a key does not match, the file is read again and the new result is stored. [Configuration](configuration.md#format-and-package-caches) lists the settings. A package does not always do the same: what it finds loaded changes it. So a segment is cached with everything it read ([`package_cache.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/package_cache.rs)).
 
 ### The run after an edit
 
@@ -554,7 +587,7 @@ So does this one.
 | behind line 6 | the two states are compared | the page was shipped there, and the edited text with it |
 | lines 7 to 12 | not run | the state is the same, and so is the text still to read |
 
-The comparison takes in the store, the groups, the tests, the lists being typeset and what the run remembers of places in the edited lines ([`checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/checkpoint.rs), `Machine::differs_from`). If one name differs, the rest is still reused as long as the last run never used that name after this point.
+The comparison takes in the store, the groups, the tests, the lists being typeset and what the run remembers of places in the edited lines ([`checkpoint.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/checkpoint.rs), `Machine::differs_from`). If one name differs, the rest is still reused as long as the last run never used that name after this point.
 
 **Why this is safe.** The state holds the input still to read, so the rest of a run depends on its state alone. Write $`\mathbb{A}^{*}(D)`$ for the rest of the run from $`D`$:
 
@@ -562,6 +595,6 @@ The comparison takes in the store, the groups, the tests, the lists being typese
 D_{\mathrm{new}} = D_{\mathrm{old}} \implies \mathbb{A}^{*}(D_{\mathrm{new}}) = \mathbb{A}^{*}(D_{\mathrm{old}})
 ```
 
-A changed word changes the state only up to the end of its paragraph or page. A new `\label` changes what later labels are counted from, so the run goes on to the end. An unchanged document is answered from its stored run ([`src/caches/document.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/caches/document.rs)). `satex cache` prints what the caches hold.
+A changed word changes the state only up to the end of its paragraph or page. A new `\label` changes what later labels are counted from, so the run goes on to the end. An unchanged document is answered from its stored run ([`crates/core/src/caches/document.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/caches/document.rs)). `satex cache` prints what the caches hold.
 
 **More:** [after an edit, step by step](domains.md#after-an-edit), [package caches](domains.md#package-caches), [what invalidates a cache](../../SEMANTICS.md#15-caches).

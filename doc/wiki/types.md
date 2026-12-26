@@ -70,7 +70,7 @@ The text in ⟨…⟩ is the argument that has the type. A type *below* another 
 
 ![The types as a tree, the most general one at the left](img/types.svg)
 
-The order is a lattice, `Ty` in [`src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/roles.rs): any two types have a nearest type above both, and an argument whose uses disagree gets that one.
+The order is a lattice, `Ty` in [`crates/core/src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/roles.rs): any two types have a nearest type above both, and an argument whose uses disagree gets that one.
 
 $`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{dimen} \sqcup \texttt{label} = \texttt{any}`$
 

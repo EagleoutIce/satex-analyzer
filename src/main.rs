@@ -176,15 +176,17 @@ static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Co
 const EMPTY_DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n";
 
 fn main() {
+    satex::util::set_program_id(env!("SATEX_SOURCE_ID"));
+    satex::install();
     satex::project::paths::fix_path();
-    // a warm engine's reaper (src/cli/warm.rs): not a command of the user's
+    // a warm engine's reaper (crates/cli/src/cli/warm.rs): not a command of the user's
     #[cfg(target_os = "linux")]
     if let (Some(flag), Some(keep)) = (std::env::args_os().nth(1), std::env::args_os().nth(2))
         && flag == satex::cli::warm::REAP
     {
         return satex::cli::warm::reap(Path::new(&keep));
     }
-    // an engine pass latexmk starts through snapshots (src/cli/snap.rs)
+    // an engine pass latexmk starts through snapshots (crates/cli/src/cli/snap.rs)
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).is_some_and(|f| f == satex::cli::snap::WRAP) {
         let args: Vec<String> = std::env::args_os().skip(2).map(|a| a.to_string_lossy().into_owned()).collect();
@@ -201,11 +203,10 @@ fn main() {
         }
         report(info)
     }));
-    _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
-    // a format dumped aside of a build (src/cli/compile.rs): not a command of the user's
+    // a format dumped aside of a build (crates/cli/src/cli/compile.rs): not a command of the user's
     // seven: the flag, its five values and `shell`
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();
-    // a latexmk pass asking for the format (src/cli/compile.rs): the option on stdout, or nothing
+    // a latexmk pass asking for the format (crates/cli/src/cli/compile.rs): the option on stdout, or nothing
     if let [flag, dir, file, job, root, keep, rest @ ..] = &args[..]
         && flag == satex::cli::compile::FORMAT
     {
@@ -287,7 +288,7 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
             Ty::all()
                 .into_iter()
                 .map(|t| {
-                    let about = satex::lsp::knowledge::topic(&name(t))
+                    let about = satex::queries::knowledge::topic(&name(t))
                         .map(|(_, body)| body.split("\n\n").next().unwrap_or(body));
                     serde_json::json!({ "name": name(t), "parent": name(t.parent()), "family": t.family(), "about": about })
                 })
@@ -578,12 +579,16 @@ fn run() -> Result<(), String> {
     }
     #[cfg(not(target_os = "emscripten"))]
     if cli.read_only && !cli.command.as_ref().is_none_or(Command::reads_only) {
-        return Err(satex::cli::gui::UNTRUSTED.into());
+        return Err(satex::cli::UNTRUSTED.into());
+    }
+    #[cfg(not(feature = "lsp"))]
+    if let Some(lacking) = cli.command.as_ref().and_then(Command::lacking) {
+        return Err(lacking);
     }
     if let Some(Command::Completions { shell, target }) = &cli.command {
         return completions(shell, target.as_deref());
     }
-    #[cfg(not(target_os = "emscripten"))]
+    #[cfg(all(feature = "lsp", not(target_os = "emscripten")))]
     if let Some(Command::Gui { dir, port, site, no_open, dev }) = &cli.command {
         let dir = dir.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         let options = satex::cli::gui::Options {
@@ -596,6 +601,7 @@ fn run() -> Result<(), String> {
         return satex::cli::gui::run(&dir, *port, site.as_deref(), options);
     }
     // `satex new`: the project written first, then the run below reads its main file
+    #[cfg(feature = "lsp")]
     if let Some(Command::New { dir, template, from, options, list: false, force, no_check }) = &cli.command {
         let (cfg, _) = configure(&cli, None)?;
         let o = satex::cli::new::Options {
@@ -874,6 +880,7 @@ fn run_on(
     // Decoding follows the engine. `Machine::analyze` settles it again once the
     // magic comments are read; `tokens` keeps this one.
     satex::engine::source::set_encoding(satex::plugins::Plugins::sniff_engine(&cfg, &source).encoding());
+    #[cfg(feature = "lsp")]
     if let Some(Command::Lsp { port, host, lines, .. }) = &cli.command {
         let again = cli.clone();
         let configure = Box::new(move |at: Option<(&Path, &str)>| match at {
@@ -1199,6 +1206,7 @@ fn run_on(
             }
             satex::cli::compile::explained(built, &analysis, analyzed)
         }
+        #[cfg(feature = "lsp")]
         None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
         // the text form ends with the environment: the JSON object gets it as a key
         None if matches!(cli.command, Some(Command::Summary { .. })) && cli.format == Format::Json => {
@@ -1562,7 +1570,8 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
 /// Every plugin kind this build offers and what it can detect, shared by the
 /// text and json forms of `satex --version`.
 fn plugin_rows() -> Vec<(satex::plugins::Kind, Vec<String>)> {
-    use satex::plugins::{Format as OutputFormat, Kind, Output, Platform, Provider, tool::Tool};
+    use satex::cli::format::Format as OutputFormat;
+    use satex::plugins::{Kind, Output, Platform, Provider, tool::Tool};
     vec![
         (Kind::Provider, Provider::ALL.iter().map(|p| p.as_str().to_string()).collect()),
         (Kind::Platform, Platform::ALL.iter().map(|p| p.as_str().to_string()).collect()),
@@ -2052,7 +2061,8 @@ mod tests {
     #[test]
     fn commands_named_in_messages_exist() {
         use clap::{Parser, error::ErrorKind};
-        let mut files = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        let mut files =
+            ["src", "crates"].map(|dir| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)).to_vec();
         let (mut named, mut faults) = (0, Vec::new());
         while let Some(path) = files.pop() {
             if path.is_dir() {

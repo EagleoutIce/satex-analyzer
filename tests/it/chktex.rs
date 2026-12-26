@@ -858,7 +858,7 @@ math_none! {
 }
 
 // chktex warnings 1, 2, 12, 13, 24, 26, 30, 36, 37, 39 and 42: the spacing
-// rules in `src/linter/spacing.rs`.
+// rules in `crates/rules/src/linter/spacing.rs`.
 
 // chktex warning 1: `Command terminated with space.`
 #[test]

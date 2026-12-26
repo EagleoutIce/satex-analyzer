@@ -1,0 +1,52 @@
+[package]
+name = "satex-core"
+description = "The interpreter: it runs a document, joins its paths and keeps the result. It ends in an analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+alloc-sites = []
+mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
+
+[dependencies]
+archery.workspace = true
+bytesize.workspace = true
+bzip2-rs.workspace = true
+lzma-rs.workspace = true
+md-5.workspace = true
+miniz_oxide.workspace = true
+mlua.workspace = true
+postcard.workspace = true
+regex.workspace = true
+rpds.workspace = true
+satex-base.workspace = true
+satex-tex.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+time.workspace = true
+ttf-parser.workspace = true
+walkdir.workspace = true
+zstd.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+mimalloc = { version = "0.1", default-features = false, optional = true }
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"], optional = true }
+
+[dev-dependencies]
+satex-tex = { workspace = true, features = ["counts"] }

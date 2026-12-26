@@ -537,7 +537,7 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
   file first. An installed font is `[file]` under the trees' `fonts/opentype`
   or `fonts/truetype`, or a family, full name or PostScript name that
   `fc-list` lists, which asks fontconfig as XeTeX does. Of a single `[file]`
-  font satex reads the OpenType tables (`src/engine/otf.rs`): the character map
+  font satex reads the OpenType tables (`crates/tex/src/engine/otf.rs`): the character map
   (`\iffontchar`, `\XeTeXcharglyph`, `\XeTeX{first,last}fontchar`,
   `\XeTeXcountglyphs`), advances (`\fontcharwd`, `.notdef`'s for a missing
   character), `\XeTeXfonttype` 2 unless it has Graphite tables, and the

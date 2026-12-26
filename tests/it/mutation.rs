@@ -54,8 +54,8 @@ fn analyze(source: &str) -> Analysis {
 /// One mutant in this many runs in a normal test run, all with `SATEX_MUTANTS=all`, else `SHARE/SEED`.
 const CI_SHARE: (u64, u64) = (16, 0);
 
-fn corpus() -> satex::oracle::mutate::Corpus {
-    satex::oracle::mutate::Corpus::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
+fn corpus() -> satex_oracle::mutate::Corpus {
+    satex_oracle::mutate::Corpus::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")))
         .expect("the operators and the ledger")
 }
 
@@ -64,7 +64,7 @@ fn corpus() -> satex::oracle::mutate::Corpus {
 /// (a comment, a second space, a name) must change nothing. TeX's word was recorded once (`tests/mutants/truth`).
 /// Pinned: every blind spot, false alarm and misplaced finding such an edit shows, at any place of the documents.
 fn mutants(k: usize) {
-    use satex::oracle::{mutant::pick, mutate, truth};
+    use satex_oracle::{mutant::pick, mutate, truth};
     if !crate::support::installed() {
         return;
     }
@@ -92,7 +92,7 @@ parts!(mutants_say_what_their_operator_says => mutants);
 /// file's lint reading the document as it was, which hid a `%` typed in (`unescaped-percent`).
 #[test]
 fn a_mutant_is_linted_with_its_own_text() {
-    use satex::oracle::mutant::{Doc, Edit, Runner};
+    use satex_oracle::mutant::{Doc, Edit, Runner};
     if !crate::support::installed() {
         return;
     }
@@ -105,7 +105,7 @@ fn a_mutant_is_linted_with_its_own_text() {
         runs: 1,
     };
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("mutants-own-text"));
-    let mut run = satex::oracle::mutate::Fresh::new(&doc, &dir, crate::support::config()).expect("written");
+    let mut run = satex_oracle::mutate::Fresh::new(&doc, &dir, crate::support::config()).expect("written");
     let at = text.find(" percent").unwrap();
     let step = run.edit(&[Edit { file: "doc.tex".into(), at, old: String::new(), new: "%".into() }]);
     assert!(step.found.iter().any(|f| f.code == "unescaped-percent"), "{:?}", step.found);
@@ -143,7 +143,7 @@ fn walkdir(dir: std::path::PathBuf) -> String {
 /// marked fault is found at its line, and no error or warning stands where no mark does.
 /// Pinned: faults of all areas SaTeX missed or saw where there are none.
 fn marked(k: usize) {
-    use satex::oracle::{mutate, truth};
+    use satex_oracle::{mutate, truth};
     if !crate::support::installed() {
         return;
     }
@@ -157,11 +157,8 @@ fn marked(k: usize) {
             let dir =
                 crate::support::scratch_dir(crate::support::tmp_root().join("marked").join(doc.id.replace('/', "-")));
             let run = mutate::Fresh::new(doc, &dir, crate::support::config()).ok()?;
-            let wrong = truth::against_marks(
-                &doc.files[&doc.main],
-                &doc.main,
-                &satex::oracle::mutant::Runner::base(&run).found,
-            );
+            let wrong =
+                truth::against_marks(&doc.files[&doc.main], &doc.main, &satex_oracle::mutant::Runner::base(&run).found);
             (!wrong.is_empty()).then(|| wrong.join("\n  "))
         },
     );

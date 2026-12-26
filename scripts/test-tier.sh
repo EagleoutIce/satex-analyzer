@@ -108,7 +108,7 @@ changed_filters() {
         done <tests/changed-map.txt
         [ "$hit" = 0 ] || continue
         if [[ $f =~ $re ]]; then echo "${BASH_REMATCH[1]}::"
-        elif [[ $f == src/* ]]; then quick=1; echo "no rule for $f: adding the quick tier" >&2; fi
+        elif [[ $f == src/* || $f == crates/* ]]; then quick=1; echo "no rule for $f: adding the quick tier" >&2; fi
     done < <(changed_files | sort -u)
     [ "$all" = 0 ] || echo all
     [ "$quick" = 0 ] || echo quick
@@ -170,7 +170,9 @@ phase() {
     local pids=() watcher
     for list in "$d"/*.list; do shard "$list" & pids+=($!); done
     if [ "$tier" = fast ] && [ -n "$lib" ] && [ "${#filters[@]}" = 0 ] && [ -z "$libstarted" ]; then
-        libstarted=1; in_slot "$lib" --test-threads "$threads" >"$out/lib.out" 2>&1 & pids+=($!)
+        libstarted=1
+        # one binary a crate, one after the other in the one slot
+        in_slot bash -c 'for b in $1; do "$b" --test-threads "$2" || echo "failed: $b"; done' lib "$lib" "$threads" >"$out/lib.out" 2>&1 & pids+=($!)
     fi
     watch_failures "$d" & watcher=$!
     wait "${pids[@]}" || true
@@ -237,7 +239,7 @@ echo "$(grep -c ' ok' "$out/results" || true) passed, $(echo -n "$failed" | grep
 [ -z "$failed" ] || { echo "FAILED:"; echo "$failed" | sed 's/^/  /'; rc=1; }
 [ -z "$unfinished" ] || { echo "UNFINISHED (killed or timed out):"; echo "$unfinished" | sed 's/^/  /'; rc=1; }
 if [ -f "$out/lib.out" ]; then
-    grep -q '^test result: ok' "$out/lib.out" || { grep -E '^test .* FAILED|^test result' "$out/lib.out"; echo "unit tests FAILED"; rc=1; }
+    [ "$(grep -c '^test result: ok' "$out/lib.out")" = "$(wc -l <<<"$lib")" ] || { grep -E '^test .* FAILED|^test result' "$out/lib.out"; echo "unit tests FAILED"; rc=1; }
     grep '^test result' "$out/lib.out" | sed 's/^/unit tests: /'
 fi
 # This run's seconds of the tests that passed replace the checkout's older ones.

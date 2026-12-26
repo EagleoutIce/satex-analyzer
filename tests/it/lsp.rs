@@ -2974,7 +2974,7 @@ fn a_common_command_leads_among_equally_close_names() {
     );
 }
 
-/// A hover shows what the defining package's manual says (src/plugins/docs), mined in the background, so a
+/// A hover shows what the defining package's manual says (crates/core/src/plugins/docs), mined in the background, so a
 /// later hover shows it. Kernel internals link to source2e, expl3 to interface3, a package to its own PDF,
 /// each with the section and source line; environments too.
 #[test]
@@ -3036,7 +3036,7 @@ fn hover_shows_the_mined_manual() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Hover documentation falls back along one chain (src/queries/said.rs): an alias speaks with the manual of
+/// Hover documentation falls back along one chain (crates/reports/src/queries/said.rs): an alias speaks with the manual of
 /// what it copies, a name only another package's `\\let` touches with the manual that documents it (TikZ's
 /// `\\draw`, aliased by tikz-timing), a user macro with its comment, and an undocumented name says which
 /// sources were tried.
@@ -4258,7 +4258,7 @@ fn diagnostics_name_the_version_they_are_of() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// --- type plugins (src/lsp/plugins) ---
+// --- type plugins (crates/editor/src/lsp/plugins) ---
 
 /// [`open_loaded`] with `--set` flags for the server.
 fn open_set(tag: &str, text: &str, sets: &[&str]) -> (Server, String, std::path::PathBuf) {
@@ -6978,7 +6978,7 @@ fn savebox_stores_and_refuses() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-// --- incremental plugins (src/lsp/plugins/incremental.rs) ---
+// --- incremental plugins (crates/editor/src/lsp/plugins/incremental.rs) ---
 
 /// INITEX with braces and parameters, a definition, a used name and an
 /// undefined one: each case edits one place of it.
@@ -10288,7 +10288,7 @@ fn caption_item_carries_its_shape() {
 
 /// The class dialog offers what the class's code declares (`\DeclareOption`), says the version its file gives, and
 /// shows the header line the snapshot printer writes. Written, the class runs with the option. Pins the round trip
-/// options in, header line out, class seeing them (src/lsp/plugins/class.rs).
+/// options in, header line out, class seeing them (crates/editor/src/lsp/plugins/class.rs).
 #[test]
 fn class_options_round_trip() {
     if !crate::support::installed() {

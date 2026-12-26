@@ -372,7 +372,7 @@ fn options_of_one_code_act_alike() {
 /// theirs. Pins rows of `option` and `\ifmy@draft=true` that never said which option.
 #[test]
 fn a_table_shows_its_rows_subject() {
-    use satex::plugins::format::Format;
+    use satex::cli::format::Format;
     use satex::queries::query::Query;
     let rows = model("fmopts");
     let links = satex::cli::render::Links(false);

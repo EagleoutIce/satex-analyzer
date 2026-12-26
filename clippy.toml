@@ -1,5 +1,5 @@
 # Looks at the disk that no log sees. What is kept past a run stands only on the reads that
-# `project/overlay.rs` noted, so a kept answer would miss a change to these. Denied in `src/linter`.
+# `project/overlay.rs` noted, so a kept answer would miss a change to these. Denied in `crates/reports/src/linter`.
 disallowed-methods = [
   { path = "std::fs::read", reason = "ask through `project::overlay`, which notes it" },
   { path = "std::fs::read_to_string", reason = "ask through `project::overlay`, which notes it" },

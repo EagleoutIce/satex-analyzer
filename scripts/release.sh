@@ -86,7 +86,7 @@ swap '^## Unreleased$' "## Unreleased\n\n## v${NEW_VERSION} ($(date +%Y-%m-%d))"
 # The lint numbers given so far are released: a mark with their hash pins them (rule_numbers_are_stable)
 python3 - "v${NEW_VERSION}" <<'PY'
 import sys
-p = 'src/data/lint-numbers.txt'
+p = 'crates/reports/src/data/lint-numbers.txt'
 lines = open(p).read().rstrip('\n').split('\n')
 numbered = [l for l in lines if l and not l.startswith('#')]
 h = 0xcbf29ce484222325
@@ -123,11 +123,12 @@ EOF
 
 # Update Cargo.toml
 swap "^version = \"${CURRENT_VERSION}\"" "version = \"${NEW_VERSION}\"" Cargo.toml editors/intellij/build.gradle.kts
+swap "^\(satex-[a-z]* = .*version = \"=\)${CURRENT_VERSION}\"" "\1${NEW_VERSION}\"" Cargo.toml
 swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
 (cd editors/vscode && npm version --no-git-tag-version --allow-same-version "$NEW_VERSION" > /dev/null)
 
 # Update Cargo.lock
-cargo update --offline -p "$(sed -n 's/^name = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
+cargo update --offline --workspace
 
 # The bump changes no code: the prepared tree keeps the run's stamp, which release-tag.sh asks for
 scripts/e2e-stamp.sh bumped

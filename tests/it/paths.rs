@@ -1,4 +1,4 @@
-//! kpathsea search paths (TEXINPUTS etc.) from the sources `src/project/paths.rs` tries in
+//! kpathsea search paths (TEXINPUTS etc.) from the sources `crates/tex/src/project/paths.rs` tries in
 //! order: environment, `latexmkrc`, Makefile, `satex.yaml` (`--set` included). Also paths a
 //! document writes itself, like `../template/`.
 

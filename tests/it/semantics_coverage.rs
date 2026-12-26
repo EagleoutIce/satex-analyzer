@@ -98,6 +98,13 @@ fn files(dir: &str, ext: &str) -> BTreeMap<String, String> {
     out
 }
 
+/// The Rust sources of every crate.
+fn rust() -> BTreeMap<String, String> {
+    let mut all = files("crates", "rs");
+    all.extend(files("src", "rs"));
+    all
+}
+
 /// The variants of `pub enum <name>` in Rust source.
 fn variants(source: &str, name: &str) -> Option<BTreeSet<String>> {
     let at = source.find(&format!("pub enum {name} {{"))?;
@@ -203,7 +210,7 @@ fn definitions(source: &str) -> BTreeSet<&str> {
 /// describing nothing.
 #[test]
 fn the_rust_names_lean_cites_exist() {
-    let sources = files("src", "rs");
+    let sources = rust();
     let src: BTreeMap<&str, BTreeSet<&str>> = sources.iter().map(|(f, s)| (f.as_str(), definitions(s))).collect();
     let cite =
         regex::Regex::new(r"SaTeX ((?:`[^`]+`(?:, )?)+) https://\S+?/blob/main/([\w/.]+\.rs)").expect("a pattern");
@@ -263,7 +270,7 @@ fn the_lean_names_the_mapping_lists_exist() {
 /// wrong after the next edit. Pins 78 line numbers up to 2000 lines off and 13 names cited in files they had left.
 #[test]
 fn the_rust_names_the_mapping_lists_stand_in_the_files_it_cites() {
-    let (src, mapping) = (files("src", "rs"), repo("semantics/mapping.md"));
+    let (src, mapping) = (rust(), repo("semantics/mapping.md"));
     let words: BTreeMap<&str, BTreeSet<&str>> = src
         .iter()
         .map(|(file, text)| (file.as_str(), text.split(|c: char| !c.is_alphanumeric() && c != '_').collect()))

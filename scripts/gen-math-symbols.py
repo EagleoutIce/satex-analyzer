@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prints the lines of src/project/math_symbols.txt (`python3 scripts/gen-math-symbols.py > …`): the Unicode character of each math font slot.
+"""Prints the lines of crates/tex/src/project/math_symbols.txt (`python3 scripts/gen-math-symbols.py > …`): the Unicode character of each math font slot.
 
 A slot's commands come from the kernel's and the AMS packages' `\\DeclareMathSymbol`s, a command's
 character from unicode-math's table. Slots no command draws (extension pieces, cmsy's capitals) come

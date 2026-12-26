@@ -321,7 +321,7 @@ function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[]
         command('satex.compile', compile),
         command('satex.focus', () => vscode.commands.executeCommand('workbench.actions.view.problems')),
         command('satex.caches', showCaches),
-        // the table and image dialogs (src/lsp/dialogs.rs): `satex/dialog` in a webview
+        // the table and image dialogs (crates/editor/src/lsp/dialogs.rs): `satex/dialog` in a webview
         command('satex.openDialog', (arg) => openDialog(context, client, arg)),
         command('satex.restart', restartServer),
         command('satex.showOutput', () => serverLog.show(true)),

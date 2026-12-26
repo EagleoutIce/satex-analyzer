@@ -1,4 +1,4 @@
-//! `satex query clones` (src/linter/clones/tree.rs): code that stands in more than one package.
+//! `satex query clones` (crates/rules/src/linter/clones/tree.rs): code that stands in more than one package.
 
 use std::path::{Path, PathBuf};
 

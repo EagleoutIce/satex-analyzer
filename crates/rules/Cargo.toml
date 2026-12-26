@@ -1,0 +1,28 @@
+[package]
+name = "satex-rules"
+description = "The lint rules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+satex-core.workspace = true
+satex-reports.workspace = true
+anstyle.workspace = true
+globset.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+walkdir.workspace = true

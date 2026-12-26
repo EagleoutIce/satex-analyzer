@@ -114,7 +114,7 @@ jobs:
           restore-keys: site-work-
 
       - name: Build satex
-        run: cargo build --locked --profile ci --features tools,doc --bin satex --bin satex-doc # the server's features: one library build
+        run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc # the server's features: one library build
 
       # Failing, the checked-in pages are used.
       - name: Generate the documentation
@@ -145,7 +145,7 @@ jobs:
       # The compile server of the browser scenarios. After the site: build.py takes its captures again
       # where it finds this binary beside satex, which a runner is too slow for.
       - name: Build the playground's server
-        run: cargo build --locked --profile ci --features tools,doc --bin satex-playground
+        run: cargo build --locked --profile ci --features tools --bin satex-playground
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: playground-server

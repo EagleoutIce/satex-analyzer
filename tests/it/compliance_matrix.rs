@@ -841,8 +841,8 @@ fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<
             continue;
         }
         let tokens = mac.replacement_text.to_vec();
-        let text = satex::oracle::written(&tokens, analysis);
-        let known = def.certain && tokens.iter().all(|t| satex::oracle::known(t, analysis));
+        let text = satex_oracle::written(&tokens, analysis);
+        let known = def.certain && tokens.iter().all(|t| satex_oracle::known(t, analysis));
         out.entry((line, slot)).or_default().push((text, known, tokens));
     }
     out
@@ -863,7 +863,7 @@ fn compare(case: &Case, slot: &str, engine: &str, satex: Option<&Vec<Given>>, an
     let got = || given.iter().map(|(t, sure, _)| normal(t) + if *sure { "" } else { " (unsure)" }).collect::<Vec<_>>();
     let unsure = given.iter().any(|(_, sure, _)| !sure);
     // Some path's text, read with what its unknown parts stand for, spells the engine's.
-    if !given.iter().any(|(_, _, tokens)| satex::oracle::covers_text(tokens, analysis, engine)) {
+    if !given.iter().any(|(_, _, tokens)| satex_oracle::covers_text(tokens, analysis, engine)) {
         let how = if unsure { "UNCOVERED" } else { "WRONG" };
         return Some(format!("{how}: satex gives {:?}, the engine {:?}", got(), normal(engine)));
     }

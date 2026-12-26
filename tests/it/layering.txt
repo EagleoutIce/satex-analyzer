@@ -1,7 +1,6 @@
 analysis/machine.rs caches
 analysis/machine.rs plugins
 analysis/machine.rs project
-analysis/machine.rs queries
 analysis/machine/checkpoint.rs plugins
 analysis/machine/checkpoint.rs project
 analysis/machine/checkpoint/disk.rs caches
@@ -64,10 +63,5 @@ engine/source.rs project
 engine/tfm.rs project
 engine/ucommands.rs analysis
 engine/umath.rs analysis
-lsp/mod.rs cli
-plugins/format/mod.rs cli
-plugins/format/mod.rs queries
-plugins/mod.rs linter
-queries/query.rs lsp
 text.rs engine
 util/timing.rs engine

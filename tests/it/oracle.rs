@@ -1,11 +1,11 @@
 //! The soundness oracle over every plain-TeX program the suite has: `pdftex -ini
 //! -etex` runs each with several seeds for its unknowns, and SaTeX's end state
-//! must allow what every run ended with ([`satex::oracle`]). A violation names
+//! must allow what every run ended with ([`satex_oracle`]). A violation names
 //! the program, the seed and the fact SaTeX ruled out.
 
 use std::path::PathBuf;
 
-use satex::oracle;
+use satex_oracle as oracle;
 
 /// Seeds per program: each fixes every `\pdfuniformdeviate` of a run.
 const SEEDS: [u32; 6] = [1, 2, 3, 5, 8, 13];

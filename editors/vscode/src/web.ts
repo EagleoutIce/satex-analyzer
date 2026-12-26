@@ -22,7 +22,7 @@ export function page(context: vscode.ExtensionContext, web: vscode.Webview, scri
 /** Edits as a view or dialog sends them: TextEdits on `uri`, or a WorkspaceEdit's `{changes}`. */
 export type Edits = { range: vscode.Range; newText: string }[] | { changes: Record<string, { range: vscode.Range; newText: string }[]> };
 
-/** A package load the root's preamble gets beside an edit of an `\\input` file (src/lsp/snapshot.rs `RootLoad`). */
+/** A package load the root's preamble gets beside an edit of an `\\input` file (crates/editor/src/lsp/snapshot.rs `RootLoad`). */
 export interface RootLoad { file: string; line: number; character: number; text: string }
 
 /** The file the run names `file` for `doc`: a relative name is looked up from its folder up to the workspace's. */

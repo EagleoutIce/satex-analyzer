@@ -23,43 +23,52 @@ This section is the map. [How SaTeX works](wiki/how-satex-works.md) explains wha
 ### The layers
 
 SaTeX runs a document once and keeps the result in one value, an `Analysis`. Everything else only reads it.
-So the code has four layers, from bottom to top:
+So the code is split into crates, and each uses only those below it. [The crates](wiki/how-satex-works.md#the-crates) shows how they build on each other and what an edit in each rebuilds. Their modules:
 
-| layer | directories | job |
+| crate | modules | job |
 | --- | --- | --- |
-| settings and the world | `src/project`, `src/plugins`, `src/caches`, `src/knowledge`, `src/tlver`, `src/util` | `Config` (all of `satex.yaml`), the files on disk, detected defaults (the plugins: provider, platform, engine, output), stored runs, facts about TeX and TeX Live |
-| the run | `src/engine`, `src/analysis` | the interpreter. It ends in an `Analysis`: the graph, the facts, the typeset text |
-| readers of the run | `src/linter`, `src/queries`, `src/lsp` | lint rules, queries, the editor features. They never change the run |
-| frontends | `src/cli`, `src/main.rs`, `src/bin` | commands, output formats, the server for the playground |
+| `crates/base` | `util`, `fixed` | helpers and collections that know nothing of TeX |
+| `crates/tex` | the lower half of the modules below | what TeX works with: tokens, values, the environment, fonts, the graph and facts of a run, `Config`, installed files |
+| `crates/core` | `project`, `plugins`, `caches`, `knowledge`, `tlver` | `Config` (all of `satex.yaml`), the files on disk, detected defaults (the plugins: engine, build tool, kernel, format), caches |
+| | `engine`, `analysis` | the interpreter. It ends in an `Analysis`: the graph, the facts, the typeset text |
+| `crates/reports` | `queries`, `linter` | the queries, and what a lint rule, its fix and its report are. They never change the run |
+| `crates/rules` | `linter` | the lint rules, a file per subject. `linter::install` gives them to the process |
+| `crates/editor` | `lsp` | the language server and the editor features |
+| `crates/cli` | `cli` | the commands and their output. Without the feature `lsp` they build without the editor crate |
+| the program (`src`) | `main.rs`, `bin` | puts the crates together, the server for the playground |
+| `crates/oracle`, `crates/docs` | | for developers: the comparison with real TeX runs, and `satex-doc` |
 
-`src/engine` and `src/analysis` are one layer in two directories. `Machine` is the interpreter, defined in `src/analysis/machine*`.
-`src/engine` holds its `impl Machine` blocks for primitives (`exec.rs`, `commands.rs`, `linebreak.rs`) and the concrete TeX objects (`tex.rs`: tokens, meanings, `Interner`). Expect them to name each other.
-`src/analysis/graph.rs` is the dependency graph, `facts.rs` is what the run saw, `roles.rs` is the type of each command argument, and `budget.rs` bounds every run.
+`tests/it/interfaces.txt` lists every module a crate uses of those below it. A new line there is a decision, so ask first whether the code belongs further down.
+Unit tests of all crates run with `cargo test --workspace --lib`. Without that flag only the program's run.
+
+`crates/core/src/engine` and `crates/core/src/analysis` are one layer in two directories. `Machine` is the interpreter, defined in `crates/core/src/analysis/machine*`.
+`crates/core/src/engine` holds its `impl Machine` blocks for primitives (`exec.rs`, `commands.rs`, `linebreak.rs`) and the concrete TeX objects (`tex.rs`: tokens, meanings, `Interner`). Expect them to name each other.
+`crates/tex/src/analysis/graph.rs` is the dependency graph, `facts.rs` is what the run saw, `roles.rs` is the type of each command argument, and `budget.rs` bounds every run.
 
 Two kinds of "plugin" exist, and they are unrelated.
-`src/plugins` are environment plugins: what surrounds the document. `Plugins::resolve` picks them from `satex.yaml` and the document, and the analysis keeps them in its `plugins` field.
-`src/lsp/plugins` are type plugins: editor features triggered by the type of the lattice at the cursor ([types](wiki/types.md), [writing one](wiki/writing-type-plugins.md)).
+`crates/core/src/plugins` are environment plugins: what surrounds the document. `Plugins::resolve` picks them from `satex.yaml` and the document, and the analysis keeps them in its `plugins` field.
+`crates/editor/src/lsp/plugins` are type plugins: editor features triggered by the type of the lattice at the cursor ([types](wiki/types.md), [writing one](wiki/writing-type-plugins.md)).
 
 The other directories:
 
-- `src/oracle` and `src/bin/satex-oracle.rs` compare SaTeX with real `pdftex` runs.
-- `src/bin/satex-doc` generates the documentation, `satex-playground` serves the site, `satex-vscode` builds the extension. `cargo playground` and `cargo vscode` are aliases for the last two.
-- `tests/it` are the integration tests, `semantics/lean` the Lean model, `editors/` the VS Code and IntelliJ plugins, `doc/site` the website and playground, `vendor/` Lua.
+- `crates/oracle` and `crates/oracle/src/bin/satex-oracle.rs` compare SaTeX with real `pdftex` runs.
+- `crates/docs` generates the documentation, `satex-playground` serves the site, `satex-vscode` builds the extension. `cargo playground` and `cargo vscode` are aliases for the last two.
+- `tests/it` are the integration tests, `semantics/lean` the Lean model, `editors/` the VS Code and IntelliJ plugins, `doc/site` the website and playground, `crates/tex/vendor/` Lua.
 
 ### The data flow of one run
 
 `satex lint -f doc.tex` does this:
 
-1. `src/main.rs` parses the arguments (`src/cli/mod.rs` defines `Command`) and loads `Config` from every `satex.yaml` (`src/project/config.rs`).
-2. `Machine::analyze` (`src/analysis/machine/start.rs`) asks the document cache (`src/caches/document.rs`). On a hit it returns the stored `Analysis` and executes nothing.
+1. `src/main.rs` parses the arguments (`crates/cli/src/cli/mod.rs` defines `Command`) and loads `Config` from every `satex.yaml` (`crates/tex/src/project/config.rs`).
+2. `Machine::analyze` (`crates/core/src/analysis/machine/start.rs`) asks the document cache (`crates/core/src/caches/document.rs`). On a hit it returns the stored `Analysis` and executes nothing.
 3. On a miss `Plugins::resolve` picks the plugins. Then `Machine::build` runs the document, once per round until the `.aux` files settle (`limits.build_runs`).
-4. Each round loads the kernel format from `src/caches/format.rs`, or builds it from `latex.ltx` on the first run. Packages load from their own caches.
-5. The machine reads tokens (`mouth`, `gullet`), expands macros and executes primitives (`src/engine/exec.rs`). Every step adds to the graph and the facts. An undecided test forks the path, and the arms join again at the `\fi`.
-6. The `Analysis` comes back. `linter::lint` (`src/linter/mod.rs`) runs every `Rule` over it and returns `Record`s. A query does the same through `queries::query::run`.
-7. `src/cli/render.rs` prints the records as text, JSON, CSV or for an editor.
+4. Each round loads the kernel format from `crates/core/src/caches/format.rs`, or builds it from `latex.ltx` on the first run. Packages load from their own caches.
+5. The machine reads tokens (`mouth`, `gullet`), expands macros and executes primitives (`crates/core/src/engine/exec.rs`). Every step adds to the graph and the facts. An undecided test forks the path, and the arms join again at the `\fi`.
+6. The `Analysis` comes back. `linter::lint` (`crates/reports/src/linter/mod.rs`) runs every `Rule` over it and returns `Record`s. A query does the same through `queries::query::run`.
+7. `crates/cli/src/cli/render.rs` prints the records as text, JSON, CSV or for an editor.
 
 `satex lsp` is the same path behind a different front. One engine thread owns the `Machine` state, which is not `Send`. Each edit marks the document dirty, and after `lsp.debounce_ms` of quiet the thread analyzes it again and answers hover, completion and code actions from the new `Analysis`.
-`src/lsp` calls `cli::query::answer_request`, so a request the editor sends is the same JSON a `satex query --request` file holds.
+`crates/editor/src/lsp` calls `lsp::request::answer_request`, so a request the editor sends is the same JSON a `satex query --request` file holds.
 
 As a library, `satex::analyze(source, path, &Config)` gives the `Analysis`, `satex::linter::lint(&analysis)` its findings. The example is in `src/lib.rs`.
 
@@ -67,13 +76,13 @@ As a library, `satex::analyze(source, path, &Config)` gives the `Analysis`, `sat
 
 | you want | you add | notes |
 | --- | --- | --- |
-| a lint rule | a `Rule` in a `RULES` list under `src/linter`, and the list in `linter::all()` | the rule carries its code, category, explanation and fix. The lint table in the wiki is generated from it |
-| a query | a variant of `Query` and an arm in `queries::query::run` (`src/queries/query.rs`), and an entry in `Query::ALL` | it returns `Record`s, so every output format works |
-| a primitive | its `Primitive` in `src/engine/builtins.rs`, its effect in `exec.rs` or `commands.rs` | read exactly the operands TeX reads. `doc/primitive-facts.md` lists what the real engines register |
-| an editor feature for a type | a `TypePlugin` in `src/lsp/plugins`, added to `PLUGINS` | one plugin, all editors |
-| an environment default | a module in `src/plugins`, a field in `Plugins` and a setting in `Config` | detection first, `satex.yaml` overrides |
-| a setting | a field in `Config` (`src/project/config.rs`) | its doc comment feeds the configuration page, and `satex-doc` writes `satex.schema.json` |
-| a command | a variant of `Command` in `src/cli/mod.rs` and an arm in `src/main.rs` | keep logic in a reader, not in the command |
+| a lint rule | a `Rule` in a `RULES` list under `crates/rules/src/linter`, and a new list in `linter::RULES` there | the rule carries its code, category, explanation and fix. The lint table in the wiki is generated from it |
+| a query | a variant of `Query` and an arm in `queries::query::run` (`crates/reports/src/queries/query.rs`), and an entry in `Query::ALL` | it returns `Record`s, so every output format works |
+| a primitive | its `Primitive` in `crates/tex/src/engine/builtins.rs`, its effect in `exec.rs` or `commands.rs` | read exactly the operands TeX reads. `doc/primitive-facts.md` lists what the real engines register |
+| an editor feature for a type | a `TypePlugin` in `crates/editor/src/lsp/plugins`, added to `PLUGINS` | one plugin, all editors |
+| an environment default | a module in `crates/core/src/plugins`, a field in `Plugins` and a setting in `Config` | detection first, `satex.yaml` overrides |
+| a setting | a field in `Config` (`crates/tex/src/project/config.rs`) | its doc comment feeds the configuration page, and `satex-doc` writes `satex.schema.json` |
+| a command | a variant of `Command` in `crates/cli/src/cli/mod.rs` and an arm in `src/main.rs` | keep logic in a reader, not in the command |
 
 Every change to an abstract domain or a join also updates `doc/src/wiki/domains.md.in`. A bug gets an MWE test first (see Regression tests).
 
@@ -97,7 +106,7 @@ Give parallel work its own target directory (`--target-dir target/<name>`) so ru
 ## Tests
 
 ```sh
-cargo test --profile fast                            # everything
+cargo test --workspace --profile fast                # everything
 cargo test --profile fast --test it -- semantics::    # one module
 cargo test --profile fast --test it -- latex::cloud   # tests whose name contains "cloud"
 ```
@@ -108,7 +117,7 @@ cargo test --profile fast --test it -- latex::cloud   # tests whose name contain
 
 | tier | runs | use it |
 | --- | --- | --- |
-| `changed` | the tests `tests/changed-map.txt` maps `git diff HEAD` and untracked files to (`tests/it/<m>.rs` to `<m>::`), last failures first, cheap before dear. A `src/` path without a rule adds `quick` | after every edit |
+| `changed` | the tests `tests/changed-map.txt` maps `git diff HEAD` and untracked files to (`tests/it/<m>.rs` to `<m>::`), last failures first, cheap before dear. A source path without a rule adds `quick` | after every edit |
 | `quick` | tests under 1 s, the cheapest test of every module, tests not measured yet | when nothing maps, or a broad check |
 | `fast` | all but `tests/slow.txt` and `tests/known-red.txt`, plus the unit tests | before a commit |
 | `slow` | `tests/slow.txt` | before a push |
@@ -137,7 +146,7 @@ Each failure is named on stderr the moment a shard reports it, with the seconds 
 With `FAIL_FAST=1` the first failure also stops the running batch, and that test is rerun alone so its message is printed.
 Only `fast` builds the unit tests. The other tiers do not run them, and compiling the library a second time as a test crate doubles the rebuild after an edit.
 After an interpreter change the first test that needs the kernel rebuilds it, which takes about a minute. The tests that do not need it run meanwhile.
-Add a rule to `tests/changed-map.txt` when a `src/` directory has a smaller set of modules that covers it.
+Add a rule to `tests/changed-map.txt` when a source directory has a smaller set of modules that covers it.
 `scripts/t.sh` without arguments runs the integration tests of `fast` in one process, `TIER=all` adds the slow tests and `TIER=full` the known reds too (some run for hours).
 
 A test that runs a list of documents one after the other splits into parts with `parts!` (`tests/it/main.rs`): `name::part_0` to `part_7` each take every eighth document and run side by side.
@@ -215,22 +224,22 @@ SaTeX has four plugin mechanisms. None has a shared trait. Each is a list of ent
 
 | Mechanism | What it does | Where | Add one by |
 | --- | --- | --- | --- |
-| Environment | Decides the provider, platform, engine, kernel, output, build system, tools and preloaded format before the document is read | `src/plugins/mod.rs`, `Plugins::resolve` and the `read_*` methods | a module under `src/plugins/`, a `Kind` and a `Plugins` field, a `plugins.<name>` switch in `PluginSwitches` (`src/project/config.rs`) |
-| Package augmentation | Lets one package veto or reword a lint finding | `src/plugins/augment/mod.rs`, `MODULES` | a file with a `Module { package, review }` |
-| Typesetting | Answers one language server request from the run's end state | `src/plugins/typeset/mod.rs`, `PLUGINS` | a `Plugin { name, request, enabled, answer }` and a switch in `TypesetSwitches` |
-| Doc convention | Mines a package's manual for what its commands do | `src/plugins/docs/mod.rs`, trait `DocPlugin`, `PLUGINS` | a type that implements `mine` or `link` |
+| Environment | Decides the provider, platform, engine, kernel, output, build system, tools and preloaded format before the document is read | `crates/core/src/plugins/mod.rs`, `Plugins::resolve` and the `read_*` methods | a module under `crates/core/src/plugins/`, a `Kind` and a `Plugins` field, a `plugins.<name>` switch in `PluginSwitches` (`crates/tex/src/project/config.rs`) |
+| Package augmentation | Lets one package veto or reword a lint finding | `crates/core/src/plugins/augment/mod.rs`, `MODULES` | a file with a `Module { package, review }` |
+| Typesetting | Answers one language server request from the run's end state | `crates/core/src/plugins/typeset/mod.rs`, `PLUGINS` | a `Plugin { name, request, enabled, answer }` and a switch in `TypesetSwitches` |
+| Doc convention | Mines a package's manual for what its commands do | `crates/tex/src/plugins/docs/mod.rs`, trait `DocPlugin`, `PLUGINS` | a type that implements `mine` or `link` |
 
 Editor plugins are a fifth, separate mechanism with a trait of its own: see [writing an editor plugin](wiki/writing-type-plugins.md).
 
-An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `src/analysis/machine/drive.rs`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
+An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `crates/core/src/analysis/machine/drive.rs`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
 
 ## Documentation
 
 Wiki pages in `doc/wiki/` and parts of the README are generated from templates in `doc/src/` and from the code (lint table, `limits` table, primitive coverage).
 
 ```sh
-cargo run --profile fast --features doc --bin satex-doc              # regenerate
-cargo run --profile fast --features doc --bin satex-doc -- --check   # CI: is everything current?
+cargo run --profile fast -p satex-docs              # regenerate
+cargo run --profile fast -p satex-docs -- --check   # CI: is everything current?
 ```
 
 `satex-doc` runs the `satex` binary beside it.
@@ -286,7 +295,7 @@ Write the documentation in American English, in short sentences.
 In the browser, `doc/site/worker.ts` fetches the wasm and the bundle and unpacks it, caches included.
 Every run is a fresh instance over an in-memory file system, as a process would be.
 The language server is one more instance that stays alive. Under Emscripten `satex lsp` has no threads and no stdio.
-It sets up the engine and returns, and `src/lsp/wasm.rs` exports `satex_lsp`, which takes one JSON-RPC message and returns the replies.
+It sets up the engine and returns, and `crates/editor/src/lsp/wasm.rs` exports `satex_lsp`, which takes one JSON-RPC message and returns the replies.
 `doc/site/playground.js` sends the edits, debounced, and asks for completion, hover, code actions and rename. The editor is CodeMirror 6, vendored as `doc/site/codemirror.js`.
 The command line is the one way to act. `lint`, `explain`, `query` and the rest are runs. `rename` and `fix` are language server edits applied in the editor.
 Plain `lint` runs only on Enter: the findings panel already shows the language server's.
@@ -297,8 +306,8 @@ The tree adds, renames and deletes files and makes another file the root. A rena
 Uploaded files join the open project. A folder or a zip is unpacked in the page and goes to `/work/upload`. A permalink is the project's changed files, the root, the open file, the arguments, the kernel and the selection, deflated into the URL's hash.
 `doc/site/playground.yaml` is the satex.yaml of those runs.
 
-`satex gui [DIR]` serves the same page on a project of the user's machine. Its server is `src/cli/gui`, which `cargo playground` shares: the static files, the compile endpoint and the page's manifest.
-The manifest gets `local`, and `worker.ts` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`src/lsp/batch.rs`, the code `satex_lsp` runs too).
+`satex gui [DIR]` serves the same page on a project of the user's machine. Its server is `crates/cli/src/cli/gui`, which `cargo playground` shares: the static files, the compile endpoint and the page's manifest.
+The manifest gets `local`, and `worker.ts` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`crates/editor/src/lsp/batch.rs`, the code `satex_lsp` runs too).
 A newer text stops the run under way through `/__satex/lsp/cancel`, as the shared counter does for the wasm. `satex/analyze` names the file shown (`first`): it runs before the other documents with newer texts. A run's findings stream out when it ends, before the message's other runs. `satex gui --dev` serves `play.html`, the scripts and the styles from `doc/site`, so a page edit needs no site build.
 
 `cargo playground` does all of it and serves the result at `http://127.0.0.1:8000/play/` (`--port`, `--out`). `--build-only` builds everything, then exits with the build's status, and leaves a running server alone. It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. The last build serves at once while a new one builds. The new build replaces it in two steps. First it skips the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results (`build.py --fast`). Then it builds everything. The site's memos are keyed on their inputs: the analysis cache key, the reporting code for query output, and the language server for lint findings. A newer `cargo playground` stops the build under way and takes over the port.
@@ -368,6 +377,6 @@ These notes explain behavior a contributor must keep. The user-facing rules are 
 
 - **Lua runtime.** A `\directlua` chunk runs in one Lua 5.3 state. The engine's Lua libraries are effects on the machine, and the rest of the standard library runs as stock Lua. A value SaTeX does not know is an unknown value. A truth test of it, a comparison, or passing it to the engine stops the run. A run that stopped at such a test runs again once per outcome, at most `lua.outcomes` times. A package cache keeps each run's text and the answers its library calls got. Serving the package runs that Lua again under those answers, and a run that asks another call or gets another outcome refuses the cache. Every library function that reads something outside Lua (a file, the environment, `fmtutil.cnf`) must note it as a read of the load or end the recording (`spoil_recording`). The vendored Lua walks string keys and sorts in one fixed order for this (`vendor/lua/SATEX.patch`).
 - **Keys from written files.** Each line a `\write` hands an opened file runs in a copy of the kernel state at `\begin{document}`. A line that defines `\r@k` or `\b@k` declares the key `k`. A `\citation` or `\bibcite` names a citation, and a `.bib` name is a bibliography. A key declared by a call in the document's own files (for example `\newglossaryentry{k}`) is declared the same way during the run.
-- **Cache key.** Every cache is keyed on `cache_key` in `src/caches/format.rs`, a digest of the interpreter's source with comments and reporting code left out. An edit to what a cache holds changes the key, so no build reuses another build's cache. `satex cache export` and `satex cache import` move caches between machines.
+- **Cache key.** Every cache is keyed on `cache_key` in `crates/core/src/caches/format.rs`, a digest of the interpreter's source with comments and reporting code left out. An edit to what a cache holds changes the key, so no build reuses another build's cache. `satex cache export` and `satex cache import` move caches between machines.
 - **Cache paths.** Stored paths are relative to a root tag (`$TEXMF-DIST`, `$TEXMF-LOCAL`, `$PROJECT`). A copied tree therefore reuses its caches.
 - **TikZ split depth.** The split depth stays shallow on purpose. Deeper splits run pgfmath's parser over more unknown text and report more than a real run would.

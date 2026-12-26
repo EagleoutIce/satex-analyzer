@@ -124,7 +124,7 @@ inductive Item where
   | char | ligature | box | rule | glue (g : Glue) | kern (d : Scaled)
   | penalty (n : Int) | mark | whatsit | math | disc | other
   | vbox                            -- a vlist node; `box` is an hlist node
-  -- source: tex.web § 137 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L2937; SaTeX `append_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/boxes.rs
+  -- source: tex.web § 137 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L2937; SaTeX `append_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/mode/boxes.rs
   deriving DecidableEq, Repr, Inhabited
 
 /-- Modes (§ 211). `inner` is internal vertical, restricted horizontal or
@@ -171,7 +171,7 @@ inductive BoxContext where
 A primitive is identified by the name it was born as and its command class.
 `\let` copies both, so `\ifx` tells copies of two primitives apart (§ 1221,
 § 507, SEM § 5). The classes follow the `Primitive` enum of
-src/engine/builtins.rs; semantics/primitives.tsv maps every name. -/
+crates/tex/src/engine/builtins.rs; semantics/primitives.tsv maps every name. -/
 
 inductive RegKind where
   | count | dimen | skip | muskip | toks | box
@@ -277,7 +277,7 @@ inductive Cmd where
   `\insertpenalties`, the page dimensions, `\interactionmode`: list, page or
   global values set by `alter_aux` and its relatives (§§ 1242–1246), never
   saved by groups. -/
-  -- source: tex.web § 1242 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs
+  -- source: tex.web § 1242 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
   | alter (n : String)
   deriving Inhabited
 
@@ -285,7 +285,7 @@ inductive Cmd where
 
 /-- An item of a macro's parameter text: a delimiter token, or `#n` with
 its parameter character (§ 476 `match_token+cur_chr`). -/
--- source: tex.web § 476 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357; SaTeX `ParameterText` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/tex.rs
+-- source: tex.web § 476 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357; SaTeX `ParameterText` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/tex.rs
 inductive ParamItem where
   | tok (t : Token)
   | arg (c : CharCode)
@@ -299,7 +299,7 @@ structure Macro where
   /-- The parameter text ended in `#{` (§ 476). -/
   braceDelim : Bool := false
   /-- The brace token that ended it (§ 476 `hash_brace`). -/
-  -- source: tex.web § 476 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357; SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
+  -- source: tex.web § 476 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357; SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs
   brace : Token := .char 123 .bgroup
   body : TokList := []          -- `outParam n` marks `#n`
   deriving DecidableEq, Repr, Inhabited
@@ -378,7 +378,7 @@ structure FileLevel where
   pseudo : Bool := false
   text : Bool := false
   /-- `\everyeof` was inserted at the end of this file (etex.ch `eof_seen`). -/
-  -- source: https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933; SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs
+  -- source: https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933; SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/mouth.rs
   eofSeen : Bool := false
   deriving Repr, Inhabited
 
@@ -427,7 +427,7 @@ structure Pending where
   deriving Repr, Inhabited
 
 /-- A loaded font (§ 549): its name, size, design size, parameters. -/
--- source: tex.web § 549 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10711; SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs
+-- source: tex.web § 549 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10711; SaTeX `font_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/io.rs
 structure Font where
   name : String
   size : Scaled := 0
@@ -462,7 +462,7 @@ structure State where
   fatal : Bool := false
   /-- `force_eof` (§ 361): `\endinput` was executed; the next file level
   that wants a line ends instead, and clears it (§ 362). One global flag. -/
-  -- source: tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs
+  -- source: tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/load.rs
   forceEof : Bool := false
 
 namespace State

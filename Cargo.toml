@@ -1,13 +1,71 @@
-[package]
-name = "satex-analyzer"
+[workspace]
+members = ["crates/*"]
+
+[workspace.package]
 version = "0.2.10"
 edition = "2024"
 rust-version = "1.95"
-description = "Static analyzer for TeX/LaTeX: lints, explains, slices and caches documents by interpreting the real kernel"
 license = "MIT"
 authors = ["Florian Sihler <florian.sihler@uni-ulm.de>"]
 repository = "https://github.com/EagleoutIce/satex-analyzer"
 homepage = "https://eagleoutice.github.io/satex-analyzer/"
+
+[workspace.lints.clippy]
+# Denied where what is read must be noted (`clippy.toml`).
+disallowed_methods = "allow"
+
+[workspace.dependencies]
+satex-base = { path = "crates/base", version = "=0.2.10" }
+satex-tex = { path = "crates/tex", version = "=0.2.10" }
+satex-core = { path = "crates/core", version = "=0.2.10", default-features = false }
+satex-reports = { path = "crates/reports", version = "=0.2.10" }
+satex-rules = { path = "crates/rules", version = "=0.2.10" }
+satex-cli = { path = "crates/cli", version = "=0.2.10", default-features = false }
+satex-editor = { path = "crates/editor", version = "=0.2.10" }
+anstream = "1"
+anstyle = "1"
+archery = "1.2"
+bytesize = { version = "2.7.0", features = ["serde"] }
+bzip2-rs = "0.1.2"
+clap = { version = "4", features = ["derive"] }
+crossbeam-channel = "0.5"
+# Not used directly: criterion (dev) turns on use_std, which made `cargo build` and
+# `cargo test` compile the library twice. Same features in both keeps one build.
+globset = "0.4.20"
+ignore = "0.4.33"
+lsp-server = "0.10"
+lsp-types = "0.97"
+lzma-rs = "0.3.0"
+md-5 = "0.11"
+miniz_oxide = "0.9"
+mlua = { version = "0.12.1", features = ["lua53", "module"] }
+percent-encoding = "2"
+postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std"] }
+regex = "1"
+rpds = { version = "1.2", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_bytes = "0.11.19"
+serde_json = "1"
+serde_yaml_ng = "0.10.0"
+sha2 = "0.11"
+smallvec = { version = "1.16", features = ["serde"] }
+terminal_size = "0.4.4"
+time = { version = "0.3.55", features = ["local-offset"] }
+ttf-parser = "0.25.1"
+unicode-width = "0.2.2"
+walkdir = "2.5.0"
+zstd = { version = "0.13", default-features = false }
+
+[package]
+name = "satex-analyzer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Static analyzer for TeX/LaTeX: lints, explains, slices and caches documents by interpreting the real kernel"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
 readme = "README.md"
 keywords = ["latex", "tex", "linter", "static-analysis", "lsp"]
 categories = ["command-line-utilities", "development-tools", "text-processing"]
@@ -19,20 +77,20 @@ exclude = [
   "doc/site/*", "!doc/site/dev.js",
 ]
 
-# Denied where what is read must be noted (`clippy.toml`).
-[lints.clippy]
-disallowed_methods = "allow"
+[lints]
+workspace = true
 
 [features]
-doc = []
-# The developer binaries (playground server, VS Code launcher, oracle): `cargo install` leaves them out.
+# The developer binaries (playground server, VS Code launcher): `cargo install` leaves them out.
 tools = []
 # Samples where allocations come from (SATEX_ALLOC_SITES=<file>): analysis/alloc_sites.rs.
-alloc-sites = []
-default = ["mimalloc"]
+alloc-sites = ["satex-core/alloc-sites"]
+default = ["mimalloc", "lsp"]
+# `satex lsp`, `satex gui` and what edits a project (`new`, templates). Without it the command line builds alone.
+lsp = ["dep:satex-editor", "satex-cli/lsp"]
 # mimalloc under the allocation count instead of the system allocator: fewer cycles per token list
 # (not in the wasm build). `--no-default-features` keeps the system allocator.
-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
+mimalloc = ["satex-core/mimalloc"]
 
 [[bin]]
 name = "satex"
@@ -40,24 +98,14 @@ path = "src/main.rs"
 test = false  # no unit tests of its own; tests/ drives the binary
 
 [[bin]]
-name = "satex-doc"
-path = "src/bin/satex-doc.rs"
-required-features = ["doc"]
-
-[[bin]]
 name = "satex-playground"
 path = "src/bin/satex-playground.rs"
-required-features = ["tools"]
-
-[[bin]]
-name = "satex-oracle"
-path = "src/bin/satex-oracle.rs"
-required-features = ["tools"]
+required-features = ["tools", "lsp"]
 
 [[bin]]
 name = "satex-vscode"
 path = "src/bin/satex-vscode.rs"
-required-features = ["tools"]
+required-features = ["tools", "lsp"]
 
 [lib]
 name = "satex"
@@ -65,45 +113,32 @@ path = "src/lib.rs"
 doctest = false
 
 [dependencies]
-anstream = "1"
-anstyle = "1"
-clap = { version = "4", features = ["derive"] }
-# Not used directly: criterion (dev) turns on use_std, which made `cargo build` and
-# `cargo test` compile the library twice. Same features in both keeps one build.
-either = { version = "1", features = ["use_std"] }
-serde = { version = "1", features = ["derive", "rc"] }
-serde_json = "1"
-regex = "1"
-postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std"] }
-zstd = { version = "0.13", default-features = false }
-rpds = { version = "1.2", features = ["serde"] }
-smallvec = { version = "1.16", features = ["serde"] }
-archery = "1.2"
-serde_yaml_ng = "0.10.0"
-terminal_size = "0.4.4"
-walkdir = "2.5.0"
-globset = "0.4.20"
-unicode-width = "0.2.2"
-time = { version = "0.3.55", features = ["local-offset"] }
-ignore = "0.4.33"
-bytesize = { version = "2.7.0", features = ["serde"] }
-lsp-server = "0.10"
-lsp-types = "0.97"
-crossbeam-channel = "0.5"
-ttf-parser = "0.25.1"
-mlua = { version = "0.12.1", features = ["lua53", "module"] }
-md-5 = "0.11"
-percent-encoding = "2"
-miniz_oxide = "0.9"
-sha2 = "0.11"
-serde_bytes = "0.11.19"
-lzma-rs = "0.3.0"
-bzip2-rs = "0.1.2"
+anstream.workspace = true
+anstyle.workspace = true
+bytesize.workspace = true
+clap.workspace = true
+satex-base.workspace = true
+satex-cli.workspace = true
+satex-core.workspace = true
+satex-editor = { workspace = true, optional = true }
+satex-reports.workspace = true
+satex-rules.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+time.workspace = true
+walkdir.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
+lsp-types.workspace = true
+miniz_oxide.workspace = true
+postcard.workspace = true
+regex.workspace = true
+serde.workspace = true
+sha2.workspace = true
+satex-oracle = { path = "crates/oracle" }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]
@@ -153,18 +188,6 @@ incremental = true
 inherits = "fast"
 lto = "off"
 
-[build-dependencies]
-cc = "1.4.7"
-
 # Shell completion; the wasm build has no shell.
 [target.'cfg(not(target_os = "emscripten"))'.dependencies]
-# A run moves to a stack of `limits.stack` where its thread has less. The playground has one stack.
-stacker = "0.1.25"
-mimalloc = { version = "0.1", default-features = false, optional = true }
-libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"], optional = true }
 clap_complete = { version = "4", features = ["unstable-dynamic"] }
-# The full-screen view of `satex compile` (cli/screen.rs) and what the terminal can show.
-ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-supports-color = "3"
-supports-hyperlinks = "3"
-supports-unicode = "3"

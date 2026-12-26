@@ -110,7 +110,7 @@ test('a hover link edits the hovered document and no other file', async () => {
 /**
  * Intuition: every command a card links must be one the card may run, else the link does nothing.
  * Bug pinned: the managers' and the history's links (`satex.openView`) were not among them. The
- * server builds every link from the commands it sends (src/lsp/registry.rs), so the card trusts
+ * server builds every link from the commands it sends (crates/editor/src/lsp/registry.rs), so the card trusts
  * exactly those, and nothing before a server said which.
  */
 test('a card may run every command the server links in a hover', () => {

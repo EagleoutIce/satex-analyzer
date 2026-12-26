@@ -10,7 +10,7 @@
 //! It replaces the last one twice: first with the slow steps' last results (`build.py --fast`), then whole.
 //!
 //! The Compile button posts to this server, which builds the project with the machine's TeX
-//! (`src/cli/gui/compile.rs`). `satex gui` serves the same pages on a project.
+//! (`crates/cli/src/cli/gui/compile.rs`). `satex gui` serves the same pages on a project.
 //!
 //! Needs what the site's workflow needs: Python 3, pandoc, pdftocairo, git, `rustup`. The Rust target
 //! `wasm32-unknown-emscripten` is added when missing, and the Emscripten SDK the workflow pins goes to
@@ -210,7 +210,21 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
     say("[2/4] satex, native");
     step(
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args(["build", "--profile", profile, "--features", "tools,doc", "--bin", "satex", "--bin", "satex-doc"])
+            .args([
+                "build",
+                "--profile",
+                profile,
+                "--features",
+                "tools",
+                "-p",
+                "satex-analyzer",
+                "-p",
+                "satex-docs",
+                "--bin",
+                "satex",
+                "--bin",
+                "satex-doc",
+            ])
             .current_dir(root),
     )?;
     // The site's runs need only the native build; it reads the wasm last,

@@ -749,7 +749,7 @@ fn the_special_form_is_named_in_its_own_finding() {
 }
 
 /// The interpreter may record one content-stream operator twice under the same graph node (directly, and via an `expanded` site).
-/// [`payloads`] in `src/linter/pdf.rs` keeps the first only. Without that dedup this test sees two findings, not one.
+/// [`payloads`] in `crates/rules/src/linter/pdf.rs` keeps the first only. Without that dedup this test sees two findings, not one.
 #[test]
 fn a_literal_recorded_twice_under_the_same_node_is_reported_once() {
     if !installed() {

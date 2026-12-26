@@ -1,4 +1,4 @@
-//! `satex query updates` (src/cli/updates.rs): installed releases against the newest, and what changed.
+//! `satex query updates` (crates/cli/src/cli/updates.rs): installed releases against the newest, and what changed.
 //! Offline: a folder stands in for CTAN, its JSON records and its archives read over `file://`.
 
 use satex::analysis::machine::Machine;

@@ -18,8 +18,8 @@ Statuses are of 26ef7ce (2026-11-04, branch `getting-sound`). Rows that changed 
 
 | Lean | Rust | Status |
 | --- | --- | --- |
-| `Limits` | `Limits` defaults, src/project/config.rs | same |
-| `Itv`, `Itv.γ`, `Itv.exact` | `Num`, `Num::exact`, src/engine/value.rs | same at 26ef7ce. Later the Rust `Num` carries an `nz` bit (non-zero, value.rs at 5082e4a), finer; the model has none |
+| `Limits` | `Limits` defaults, crates/tex/src/project/config.rs | same |
+| `Itv`, `Itv.γ`, `Itv.exact` | `Num`, `Num::exact`, crates/tex/src/engine/value.rs | same at 26ef7ce. Later the Rust `Num` carries an `nz` bit (non-zero, value.rs at 5082e4a), finer; the model has none |
 | `Itv.join` | `Num::join`, value.rs | same |
 | `Itv.widen`, `wlo`, `whi` | `Num::widen`, value.rs | same. Sound only for values in the 32-bit word (`Itv.le_widen` needs `inWord`) |
 | `Itv.full` | `Num::full`, value.rs | for counts the word in model and Rust (D10: Rust fixed 2026-11-04, model 2026-11-07). **deviates** for dimensions in model and Rust: `±maxdimen`, but `\advance` and box sums reach the word (REVIEW-2 R2-5; also `Dim::ANY`, mode.rs, `register_top`, engine/exec.rs) |
@@ -29,12 +29,12 @@ Statuses are of 26ef7ce (2026-11-04, branch `getting-sound`). Rows that changed 
 | `AVal.ints` | `Value::Int`, `Dimen`, `Num`, `OneOf` of numbers, value.rs | same. Quantity (count vs dimen) is not modelled: Rust joins mixed quantities to `Unknown` (value.rs), coarser |
 | `AVal.glues` | `Value::Glue`, `MuGlue`, `GlueNum` | same |
 | `AVal.toks` | `Value::Toks`, `OneOf` of lists, `typed_toks_join`, engine/env.rs | Rust finer past the bound: common head and tail around one typed token (`typed_join`, engine/env.rs); the model takes one hole |
-| `AVal.box` | box registers' `Dim`s, src/engine/mode.rs | same in shape; box material, recorded lists (`Value::List`) and the forced breaks of `\vadjust` material (`Natural::forced`, kept in order) not modelled |
+| `AVal.box` | box registers' `Dim`s, crates/core/src/engine/mode.rs | same in shape; box material, recorded lists (`Value::List`) and the forced breaks of `\vadjust` material (`Natural::forced`, kept in order) not modelled |
 | `AVal.meanings`, `AMeaning` | `Binding.meaning` + `Binding.may`, env.rs | same. `may = None` with `Meaning::Unknown` is `top`; `(m, {Undefined, m})` (`maybe_undefined`) is `meanings [m, undefined]` |
 | `AMeaning.text` | a macro whose body holds typed tokens, `macro_hull`, engine/env.rs | same |
 | `AVal.join` | `Value::join`, value.rs; `env::join`, env.rs | numbers and glue same. Rust merges touching intervals (`Value::union`, value.rs), finer and sound. Meanings: Rust past the bound takes `typed_join` (finer). A join with the top is the top on either side (fixed 2026-11-04, D1) |
 | `AVal.widen` | `widen_slot`, engine/env.rs | numbers same (`p.widen(p ∪ q)`). Glue and box: the model takes the bounded hull (`AVal.join`), no widening; their chains end only by the round count. Rust finer for texts at `Reach::Joined` (`shaped`, `numbers`, `printed_hull`, engine/env.rs); justified only because a loop head reruns from the join. `Reach::Havoc` keeps unmoved bounds and equal texts: see D4, D5 |
-| `TClass`, `TClass.union`, `.le`, `.effHex`, `.norm` | `TextClass`, `union`, `contains`, `hex`, `new`, src/engine/tex.rs | same |
+| `TClass`, `TClass.union`, `.le`, `.effHex`, `.norm` | `TextClass`, `union`, `contains`, `hex`, `new`, crates/tex/src/engine/tex.rs | same |
 | `kindOf`, `TClass.admits` | `TextClass::of`, `holds`, tex.rs | `kindOf` same. `holds` tests with `meets`, which masks `HEX`, so the Rust ignores the hex restriction `TClass.admits` checks: coarser, sound. Rust's placeholder characters (`UNKNOWN_CHAR`, `UNKNOWN_DIGIT`, ...) are holes in the model |
 | `Hole` | a typed-unknown control sequence (`Machine::unknown_text`, analysis/machine.rs) with `LEN_MARK` bound (env.rs) | same |
 | `AItem.digits`, `printInt` | typed digits, `TYPED_DIGITS`, engine/scan.rs | same. Rust also splits a read of digits by sign and length (domains.md "Joins at `\fi`"), not modelled |
@@ -53,12 +53,12 @@ Statuses are of 26ef7ce (2026-11-04, branch `getting-sound`). Rows that changed 
 | --- | --- | --- |
 | `GState`, `GState.γ` | `Machine` state: `Env`, `prefixes`, `after_assignment`, the mouth's pending end of file, machine.rs | same. `feof` is `Mouth::pending_eof` (tex.rs), set by `\endinput` |
 | `acat`, `aint`, `atoks` | catcode lookup of `CatcodeTable`, `Env` values, tex.rs, env.rs | the model reads a value only when it is one known number or one literal list. The Rust tokenizes by its catcode table, which holds known codes only, finer elsewhere: catcode sets are not modelled |
-| `alineTok`, `ascan` | `Mouth::next_with`, `read_cs_name_inner`, src/engine/tex.rs | same for the cases the model follows. The model does not follow `^^` reductions, the Rust does |
+| `alineTok`, `ascan` | `Mouth::next_with`, `read_cs_name_inner`, crates/tex/src/engine/tex.rs | same for the cases the model follows. The model does not follow `^^` reductions, the Rust does |
 | `amouth`, `GState.next` | `Machine::next_token`, `end_input_frame`, analysis/machine/mouth.rs | same: used-up lists popped, the next line with `\endlinechar`, `\everyeof` at a file end, `\endinput` ends the file at the line end |
 | `GState.rtoken`, `GState.letRhs`, `GState.letOps` | `read_r_token`, analysis/machine/values.rs; `primitive_let`, engine/exec/commands.rs | same where the model follows. A space token before the name or the `=` is not followed by the model |
 | `abody`, `GState.defOps`, `macroOf` | `primitive_def`, `make_macro`, engine/exec/commands.rs | same for macros without parameters. `isize` is the model's fuel for termination, it never binds on a body inside the input |
-| `GState.xnext`, `GState.xnonblank`, `GState.optEquals`, `GState.back` | `next_x_token`, `next_non_blank_x_token`, `scan_optional_equals`, src/engine/scan.rs, commands.rs; `unread`, machine.rs | same where the model follows. The model does not expand: it stops at a token that would |
-| `GState.scanInt`, `adigits`, `GState.optSpace`, `alphaCode` | `scan_int_from`, `scan_digits`, `scan_alphabetic_constant`, `scan_optional_x_space`, src/engine/scan.rs | same for unsigned decimal digits and alphabetic constants up to 255. Signs, octal and hexadecimal constants and internal quantities are not modelled |
+| `GState.xnext`, `GState.xnonblank`, `GState.optEquals`, `GState.back` | `next_x_token`, `next_non_blank_x_token`, `scan_optional_equals`, crates/core/src/engine/scan.rs, commands.rs; `unread`, machine.rs | same where the model follows. The model does not expand: it stops at a token that would |
+| `GState.scanInt`, `adigits`, `GState.optSpace`, `alphaCode` | `scan_int_from`, `scan_digits`, `scan_alphabetic_constant`, `scan_optional_x_space`, crates/core/src/engine/scan.rs | same for unsigned decimal digits and alphabetic constants up to 255. Signs, octal and hexadecimal constants and internal quantities are not modelled |
 | `acodeOk` | `assign_char_code`, engine/exec/codes.rs | same. The model follows `\lccode`/`\uccode` values only where the engines agree |
 | `apass`, `askip`, `askipFi`, `condExact` | `Machine::pass_text`, analysis/machine/values.rs; `conditional`, `conditional_else`, `conditional_fi`, engine/exec/conditionals.rs | same where the model follows: one path, the stack exact. The Rust also joins undecided tests at `\fi` (`branch_sound`, not used here) |
 | `GState.finish`, `GState.define` | `execute` puts the `\afterassignment` token back (§ 1269), `scoped` (`\globaldefs`, § 1214), engine/exec/commands.rs | same. The model needs `\globaldefs` known. The Rust assigns locally, then joins the value into the open groups' saved entries (`Env::maybe_global`), and reports `unknown-globaldefs` |

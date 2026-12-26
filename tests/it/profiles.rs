@@ -1,5 +1,5 @@
 //! `profiles.*` in `satex.yaml`: input-kind defaults (`Profile` in
-//! `src/project/config.rs`) and `--profile` overriding them. `configure` in
+//! `crates/tex/src/project/config.rs`) and `--profile` overriding them. `configure` in
 //! `src/main.rs` calls `Config::apply_profile`, which is tested here directly.
 
 use std::path::Path;

@@ -19,7 +19,7 @@ open Satex Satex.Abstract
 
 /-- The code of the innermost group (§ 1064 `cur_group`) if the abstract
 save stack decides it: a plain frame, or none at all (`bottom`).
-source: tex.web § 1064 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20648; SaTeX `Env::group_kind` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs -/
+source: tex.web § 1064 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20648; SaTeX `Env::group_kind` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs -/
 def atopGroup : List ASave → Option GroupCode
   | [] => some .bottom
   | .group c none :: _ => some c
@@ -64,7 +64,7 @@ theorem unsaveAux_top : ∀ (cs : List SaveEntry) (E : Loc → Entry) (ins : Tok
 
 /-- `popDone` (§ 390) over abstract input, where it is decided.
 -- source: tex.web § 390 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7978
--- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/expand.rs -/
+-- source: SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/expand.rs -/
 def apopDone : List AInput → Option (List AInput)
   | .toks k [] :: rest => if k = .vTemplate then some (.toks k [] :: rest) else apopDone rest
   | .toks k (.tok t :: xs) :: rest => some (.toks k (.tok t :: xs) :: rest)
@@ -131,7 +131,7 @@ def macroOf (p : Nat) (body : TokList) : Macro :=
 /-- The command of a known meaning. `g1` is the state after the token. -/
 def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Option (List GState)
   /- A macro without parameters (§ 389): its body comes next.
-  source: tex.web § 389 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7938; SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/expand.rs -/
+  source: tex.web § 389 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7938; SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/expand.rs -/
   | .call mc =>
     if mc.params = [] ∧ mc.braceDelim = false then
       match apopDone g1.a.input with
@@ -141,22 +141,22 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       | none => none
     else none
   /- "Undefined control sequence" (§ 370): an error, nothing else.
-  source: tex.web § 370 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7723; SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/expand.rs -/
+  source: tex.web § 370 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7723; SaTeX `expand_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/expand.rs -/
   | .undefined => some [g1]
   | .prim n c =>
     if n ∈ byName then none else
     match c with
     /- § 1045: `\relax` does nothing; with prefixes pending it is skipped (§ 1211).
-    source: tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377, § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs -/
+    source: tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377, § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs -/
     | .relax => some [g1]
     /- § 1211: a prefix is kept.
-    source: tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; SaTeX `Machine::prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs; SaTeX `take_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/record.rs -/
+    source: tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; SaTeX `Machine::prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs; SaTeX `take_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/record.rs -/
     | .pfx p => some [{ g1 with pfx := Nat.lor g.pfx p }]
     /- `\begingroup` (§ 1063).
-    source: tex.web § 1063 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20637; SaTeX `Env::push_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs -/
+    source: tex.web § 1063 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20637; SaTeX `Env::push_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs -/
     | .beginGroup => if g.pfx = 0 then some [{ g1 with a := g1.a.beginGroup .semiSimple }] else none
     /- `\endgroup` (§ 1069): closes a semi-simple group; at the bottom an error.
-    source: tex.web § 1069 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20735, § 281 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6035; SaTeX `Env::pop_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs -/
+    source: tex.web § 1069 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20735, § 281 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6035; SaTeX `Env::pop_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs -/
     | .endGroup =>
       if g.pfx = 0 then
         match atopGroup g.a.save with
@@ -165,7 +165,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
         | _ => none
       else none
     /- `\aftergroup` (§ 1271): the token goes on the save stack above level one.
-    source: tex.web § 1271 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23490; SaTeX `defer_after_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/assign.rs -/
+    source: tex.web § 1271 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23490; SaTeX `defer_after_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/assign.rs -/
     | .aftergroup =>
       if g.pfx = 0 ∧ g.a.pinned = true then
         match g1.next with
@@ -176,7 +176,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
         | none => none
       else none
     /- `\afterassignment` (§ 1269): the token is kept.
-    source: tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `Machine::after_assignment` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs -/
+    source: tex.web § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473; SaTeX `Machine::after_assignment` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs -/
     | .afterassignment =>
       if g.pfx = 0 then
         match g1.next with
@@ -185,7 +185,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       else none
     /- `\let` (§ 1221) with a right side the reader follows. Only `\global`
     may be pending: `\long`, `\outer` and `\protected` make it an error (§ 1213).
-    source: tex.web § 1221 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838; SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs -/
+    source: tex.web § 1221 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838; SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs -/
     | .letCmd false =>
       if Nat.land g.pfx 11 = 0 then
         match g1.letOps with
@@ -196,7 +196,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
         | none => none
       else none
     /- `\def`, `\gdef` (§ 1218) without parameters: the prefixes go into the macro.
-    source: tex.web § 1218 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `primitive_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs -/
+    source: tex.web § 1218 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `primitive_def` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs -/
     | .defCmd glob false =>
       match g1.defOps with
       | some (r, body, g4) =>
@@ -206,13 +206,13 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
         | none => none
       | none => none
     /- `\endinput` (§ 378): `force_eof` is set, the file ends at its line end (§ 362).
-    source: tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs -/
+    source: tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/load.rs -/
     | .endinput => some [{ g1 with feof := true }]
     /- "Extra \endcsname" (§ 1135): an error, nothing else.
-    source: tex.web § 1135 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `execute` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs -/
+    source: tex.web § 1135 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `execute` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs -/
     | .endcsname => if g.pfx = 0 then some [g1] else none
     /- An integer parameter (§ 1228) set to explicit decimal digits.
-    source: tex.web § 1228 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs -/
+    source: tex.web § 1228 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/registers.rs -/
     | .intPar ip =>
       if Nat.land g.pfx 11 = 0 then
         match g1.optEquals with
@@ -227,7 +227,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       else none
     /- `\iftrue`, `\iffalse` (§§ 498, 500): a level is pushed; a false test skips
     to its `\else` or `\fi` (Satex.Conds). The stack must be exact.
-    source: tex.web § 498 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `conditional` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/conditionals.rs -/
+    source: tex.web § 498 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `conditional` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/conditionals.rs -/
     | .ifTest op =>
       if condExact g.a.cond = true then
         match op with
@@ -243,7 +243,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       else none
     /- `\fi`, `\else`, `\or` (§ 510) of a known level: `\fi` pops it, `\else`
     and `\or` skip to the `\fi` first.
-    source: tex.web § 510 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `conditional_else`, `conditional_fi` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/conditionals.rs -/
+    source: tex.web § 510 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web; SaTeX `conditional_else`, `conditional_fi` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/conditionals.rs -/
     | .fiOrElse fc =>
       match g.a.cond with
       | k :: ks =>
@@ -257,7 +257,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       | [] => none
     /- `\catcode`, `\lccode`, … (§ 1232) with explicit digits or an alphabetic
     constant. An invalid code is an error and gives 0.
-    source: tex.web § 1232 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040; SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs -/
+    source: tex.web § 1232 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040; SaTeX `assign_char_code` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/codes.rs -/
     | .codeTable tab =>
       if Nat.land g.pfx 11 = 0 then
         match g1.scanInt with
@@ -278,7 +278,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
         | none => none
       else none
     /- `\count n = v` (§ 1224) with explicit decimal digits.
-    source: tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs -/
+    source: tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/registers.rs -/
     | .register .count =>
       if Nat.land g.pfx 11 = 0 then
         match g1.scanInt with
@@ -296,14 +296,14 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
       else none
     | _ => none
   /- `{` (§ 1063) outside math.
-  source: tex.web § 1063 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20637; SaTeX `Env::push_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs -/
+  source: tex.web § 1063 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20637; SaTeX `Env::push_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs -/
   | .char _ .bgroup =>
     if g.pfx = 0 ∧ ModeKind.math ∉ g.a.modes then
       some [{ g1 with a := g1.a.beginGroup .simple }]
     else none
   /- `}` (§§ 1068–1069): a simple group closes; bottom, semi-simple and math
   groups give an error. Box and list groups: not followed.
-  source: tex.web § 1068 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20715, § 1069 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20735; SaTeX `Env::pop_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/env.rs -/
+  source: tex.web § 1068 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20715, § 1069 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20735; SaTeX `Env::pop_group` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/env.rs -/
   | .char _ .egroup =>
     if g.pfx = 0 then
       match atopGroup g.a.save with
@@ -313,7 +313,7 @@ def readCmd (L : Limits) (g : GState) (t : Token) (g1 : GState) : Meaning → Op
     else none
   /- A space (§ 1045): glue in a paragraph, nothing elsewhere. `γ` does not
   see the list, so the state after the token covers every case.
-  source: tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377; SaTeX `space_glue` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/lists.rs -/
+  source: tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377; SaTeX `space_glue` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/mode/lists.rs -/
   | .char _ .space => some [g1]
   | _ => none
 

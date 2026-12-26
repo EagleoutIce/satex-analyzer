@@ -142,16 +142,16 @@ In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fi
 
 ## Adding a rule
 
-A rule lives in the module of its topic under `src/linter/`. Follow these steps.
+A rule lives in the module of its topic under `crates/rules/src/linter/`. Follow these steps.
 
-1. Add a `Rule` to that module's `RULES`. A new module also goes into `all()` in `src/linter/mod.rs`.
+1. Add a `Rule` to that module's `RULES`. A new module also goes into `RULES` in `crates/rules/src/linter/mod.rs`.
 2. Fill the fields. `code` is the kebab-case name. `since` is the release. `category` and `severity` place it. `summary` is one line. `explanation` is what `--explain` and the site print: the intuition first, then what the rule reads, then how to fix it. `references` names the sources it follows, such as a ChkTeX warning or a tex.web section, and these feed the [ChkTeX table](../chktex-coverage.md). `fixes` lists the fix kinds the rule can emit. `engines` names the engines it is about, empty for all.
-3. Append a line with the next number of the category to `src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
+3. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
 4. Write `run`. Read the text view for prose, the index and facts for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper when the repair is mechanical. A fix kind not listed in `fixes` fails in a debug build.
 5. If the rule needs less than the run, add it to the `NEEDS` list in `mod.rs` so it also runs early.
 6. Add a test, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the ChkTeX table from the registry, so no page lists the rule by hand.
 
-Look for a helper before writing a scan. `src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
+Look for a helper before writing a scan. `crates/reports/src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
 
 ## Explanations
 

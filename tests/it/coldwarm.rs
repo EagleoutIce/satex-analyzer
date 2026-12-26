@@ -10,9 +10,9 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
 }
 
-/// Everything a run said, in order: [`reported`], then all it holds ([`rows`](satex::oracle::rows::rows)).
+/// Everything a run said, in order: [`reported`], then all it holds ([`rows`](satex_oracle::rows::rows)).
 pub fn said(analysis: &Analysis) -> Vec<String> {
-    reported(analysis).into_iter().chain(satex::oracle::rows::rows(analysis)).collect()
+    reported(analysis).into_iter().chain(satex_oracle::rows::rows(analysis)).collect()
 }
 
 /// Diagnostics, definitions, uses, occurrences and steps, in order. A document's own file served by the experimental
@@ -1066,7 +1066,7 @@ const DOCUMENTS: &[(&str, &str, &str)] = &[
 ];
 
 /// A run served from the cache holds what the run holds that reads the files, whoever filled the cache: every kind of
-/// fact, every vertex and call, and every binding at the end ([`satex::oracle::rows::rows`]). Each document is run
+/// fact, every vertex and call, and every binding at the end ([`satex_oracle::rows::rows`]). Each document is run
 /// alone, from the cache it filled, and from one the other documents filled first, once as it stands and once with
 /// what its own first run there added.
 #[test]

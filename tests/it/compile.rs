@@ -882,7 +882,7 @@ fn an_engine_fed_through_a_pipe_writes_what_a_fresh_one_writes() {
 }
 
 /// A run by hand in a `satex gui` build directory finds the warm engine's pipe where the main file
-/// was (src/cli/warm.rs): it must not wait on it forever. Pins that the kept text goes back in
+/// was (crates/cli/src/cli/warm.rs): it must not wait on it forever. Pins that the kept text goes back in
 /// place and the run reads it.
 #[cfg(target_os = "linux")]
 #[test]
@@ -1624,7 +1624,7 @@ fn a_change_only_the_writing_pass_reads_needs_no_second_pass() {
 }
 
 /// A book of three `\include`d chapters, its main file's text after the last `\include` as `tail`.
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let main = format!(
@@ -1643,18 +1643,18 @@ fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn the_snapshot_library_is_built_in() {
-    let built = cfg!(satex_snap);
-    assert!(built, "src/cli/snap.c does not compile: see build.rs `snap`");
+    let built = satex::cli::snap::BUILT;
+    assert!(built, "crates/cli/src/cli/snap.c does not compile: see build.rs `snap`");
 }
 
-/// Engine snapshots (`compile.snapshots`, src/cli/snap.rs): a build after an edit resumes the engine
+/// Engine snapshots (`compile.snapshots`, crates/cli/src/cli/snap.rs): a build after an edit resumes the engine
 /// forked as it opened the edited chapter's `.aux` (its `\include`), or the last `.aux` before an edit
 /// of the main file, and restores what the pass had written there. With the clock fixed, its PDF, log
 /// (up to the memory statistics) and SyncTeX data match a fresh build's, byte for byte. Pins: an input
 /// resumed at the wrong length, a snapshot resumed past a changed file, chapters saved again with the
 /// same text taken as changed, and holders keeping a caller's descriptor (a `flock` lock held for hours).
 #[test]
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
     if !crate::support::installed() || ["pdflatex", "gzip"].iter().any(|t| satex::project::paths::which(t).is_err()) {
         return;
@@ -1727,7 +1727,7 @@ fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
 
 /// A `satex` build of `doc.tex` in `dir` with the clock fixed and `sets` set: its stderr (the
 /// `resumed at snapshot K/N` line) and the PDF.
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn snap_build(dir: &std::path::Path, sets: &[&str]) -> (String, Vec<u8>) {
     let mut cmd = crate::support::satex();
     cmd.env("SATEX_CACHE", own_cache(dir)).env("SOURCE_DATE_EPOCH", "1700000000").env("FORCE_SOURCE_DATE", "1");
@@ -1742,7 +1742,7 @@ fn snap_build(dir: &std::path::Path, sets: &[&str]) -> (String, Vec<u8>) {
 
 /// A first build, and one on the format it dumps: the passes on the format are another command,
 /// whose snapshots start anew.
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn snap_start(dir: &std::path::Path, sets: &[&str]) {
     snap_build(dir, sets);
     dumped(dir, "doc");
@@ -1751,7 +1751,7 @@ fn snap_start(dir: &std::path::Path, sets: &[&str]) {
 }
 
 /// The snapshot a build resumed, of how many (`resumed at snapshot K/N`).
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn resumed_at(said: &str) -> Option<(usize, usize)> {
     let at = said.split("resumed at snapshot ").nth(1)?;
     let (k, n) = at.split_whitespace().next()?.split_once('/')?;
@@ -1759,7 +1759,7 @@ fn resumed_at(said: &str) -> Option<(usize, usize)> {
 }
 
 /// The PDF of a build without snapshots, its build files as the snapshot build left them.
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn plain_pdf(dir: &std::path::Path) -> Vec<u8> {
     let _ = std::fs::remove_file(dir.join(".satex-build/doc.done"));
     let (said, pdf) = snap_build(dir, &["compile.snapshots=off"]);
@@ -1774,7 +1774,7 @@ fn plain_pdf(dir: &std::path::Path) -> Vec<u8> {
 /// compared again, a pause at an `\input` resumed past its edit, and the recorder's `.fls` written
 /// under its old name after web2c renamed it (the skip then missed files read after the pause).
 #[test]
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
     if !crate::support::installed()
         || ["pdflatex", "pdftotext"].iter().any(|t| satex::project::paths::which(t).is_err())
@@ -1813,7 +1813,7 @@ fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
 /// end resumes in its second half, with a plain build's PDF. Pins: line pauses resumed with stale
 /// read-ahead of the main file.
 #[test]
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn a_long_main_file_edited_near_its_end_resumes_late() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
         return;
@@ -1841,7 +1841,7 @@ fn a_long_main_file_edited_near_its_end_resumes_late() {
 /// kept past the budget, a dropped holder resumed, one that waited on after its folder was deleted
 /// and made anew (2026-12-24).
 #[test]
-#[cfg(satex_snap)]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn snapshot_holders_stay_within_their_count_and_memory() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
         return;

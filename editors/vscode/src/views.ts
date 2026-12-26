@@ -3,7 +3,7 @@ import { LanguageClient } from 'vscode-languageclient/node';
 import { fetchAllowed } from './netfetch';
 import { apply, Edits, inlineJson, locate, managers, offline, page, panel, RootLoad } from './web';
 
-/** A type plugin's view as `satex/view` returns it (src/lsp/plugins); `media/views.js` renders it. */
+/** A type plugin's view as `satex/view` returns it (crates/editor/src/lsp/plugins); `media/views.js` renders it. */
 export interface View { plugin: string; title: string; sections: unknown[] }
 
 /** The verb before a view's title in its entry, as the playground's (playground.js `VIEW_VERB`); `Edit` without one. */
@@ -119,7 +119,7 @@ satexViews.render(view, box, { apply: (edits) => vscode.postMessage({ edits }), 
     'h3 { margin: 0 0 .8rem; } .tv { max-width: 60rem; }');
     // the root's loads of the last snapshots printed: written with them
     let roots: RootLoad[] = [];
-    // a view's edited snapshots, printed by the server (src/lsp/snapshot.rs)
+    // a view's edited snapshots, printed by the server (crates/editor/src/lsp/snapshot.rs)
     p.webview.onDidReceiveMessage(async (m: { edits?: Edits; insert?: string; open?: { file: string; line: number }; close?: boolean; print?: unknown[]; fetch?: { url: string; accept?: string }; id?: number }) => {
         if (m.fetch) {
             const reply = await fetchAllowed(m.fetch.url, m.fetch.accept).then(result => ({ result }), (e: Error) => ({ error: e.message }));

@@ -2,21 +2,21 @@
 # Read by tests/it/semantics_coverage.rs: a variant without a row fails, so a new one needs a decision here.
 # Tab separated: variant, constructors (comma separated), reason or remark. An `enum` row names the file of the rows below it.
 # Primitives have their own table, semantics/primitives.tsv.
-enum	src/engine/tex.rs	Meaning
+enum	crates/tex/src/engine/tex.rs	Meaning
 Undefined	Meaning.undefined
 Primitive	Meaning.prim,Meaning.font,Meaning.luaCall	font identifiers and Lua functions are primitives in the engine
 Macro	Meaning.call
 Char	Meaning.char
 Register	Meaning.reg,Meaning.chardef,Meaning.mathchardef	constants are registers of the kinds Char and MathChar in the engine
 Unknown	AVal.top
-enum	src/engine/tex.rs	Tok
+enum	crates/tex/src/engine/tex.rs	Tok
 Cs	Token.cs
 Chr	Token.char,CsRef.active	an active character is a control sequence in the model
 Param	Token.outParam
-enum	src/engine/tex.rs	ParamItem
+enum	crates/tex/src/engine/tex.rs	ParamItem
 Lit	ParamItem.tok
 Param	ParamItem.arg
-enum	src/engine/tex.rs	Catcode
+enum	crates/tex/src/engine/tex.rs	Catcode
 Escape	Cat.escape
 Begin	Cat.bgroup
 End	Cat.egroup
@@ -33,7 +33,7 @@ Other	Cat.other
 Active	Cat.active
 Comment	Cat.comment
 Invalid	Cat.invalid
-enum	src/engine/tex.rs	RegKind
+enum	crates/tex/src/engine/tex.rs	RegKind
 Count	RegKind.count,RegK.count
 Dimen	RegKind.dimen,RegK.dimen
 Skip	RegKind.skip,RegK.skip
@@ -46,7 +46,7 @@ Char	Meaning.chardef
 MathChar	Meaning.mathchardef
 UMathChar	-	constants of \Umathchardef: XeTeX and LuaTeX math codes are read, not modelled
 Attribute	-	LuaTeX's \attribute registers: whole numbers with scopes as Count's, which TeX itself never reads
-enum	src/engine/value.rs	Value
+enum	crates/tex/src/engine/value.rs	Value
 Int	AVal.ints
 Dimen	AVal.ints
 Glue	AVal.glues
@@ -61,12 +61,12 @@ List	-	box material: the model keeps a box's size only
 Facts	AVal.box
 Breaks	-	the forced breaks of box material: the model keeps a box's size only
 Chars	-	hyphenation patterns, which no TeX code reads
-enum	src/engine/value.rs	Quantity
+enum	crates/tex/src/engine/value.rs	Quantity
 Int	RegKind.count	a value's kind is its location's in the model
 Dimen	RegKind.dimen
 Glue	RegKind.skip
 MuGlue	RegKind.muskip
-enum	src/engine/builtins.rs	Cond
+enum	crates/tex/src/engine/builtins.rs	Cond
 True	IfOp.iftrue
 False	IfOp.iffalse
 IfX	IfOp.ifx
@@ -91,22 +91,22 @@ FontChar	IfOp.fontchar
 InCsname	IfOp.incsname
 Primitive	IfOp.primitive
 Condition	-	LuaTeX's \ifcondition: the number of the test before it, counted only where arms are skipped
-enum	src/analysis/machine.rs	CondLimit
+enum	crates/core/src/analysis/machine.rs	CondLimit
 Else	IfLimit.elseCode	
 Or	IfLimit.orCode	
 Fi	IfLimit.fiCode	
-enum	src/engine/builtins.rs	CodeTable
+enum	crates/tex/src/engine/builtins.rs	CodeTable
 Lower	CodeTable.lc
 Upper	CodeTable.uc
 Space	CodeTable.sf
 Math	CodeTable.math
 Delimiter	CodeTable.del
-enum	src/engine/env.rs	GroupKind
+enum	crates/tex/src/engine/env.rs	GroupKind
 Simple	GroupCode.simple
 SemiSimple	GroupCode.semiSimple
 Math	GroupCode.mathShift
 MathLeft	GroupCode.mathLeft
-enum	src/analysis/roles.rs	Ty
+enum	crates/tex/src/analysis/roles.rs	Ty
 Bottom	Ty.bottom
 Number	Ty.number
 Dimen	Ty.dimen
@@ -129,7 +129,7 @@ Date	Ty.date
 Body	Ty.body
 Text	Ty.text
 Top	Ty.top
-enum	src/analysis/roles.rs	KeyKind
+enum	crates/tex/src/analysis/roles.rs	KeyKind
 Label	KeyK.label
 Cite	KeyK.cite
 Option	KeyK.option
@@ -140,7 +140,7 @@ Entry	KeyK.entry
 Color	KeyK.color
 Language	-	an editor type added after the model's lattice, no effect on the run
 Any	KeyK.any
-enum	src/analysis/roles.rs	FileKind
+enum	crates/tex/src/analysis/roles.rs	FileKind
 Tex	FileK.tex
 Sty	FileK.sty
 Cls	FileK.cls
@@ -151,7 +151,7 @@ Cbx	FileK.cbx
 Theme	-	an editor type added after the model's lattice, no effect on the run
 Graphic	FileK.graphic
 Any	FileK.any
-enum	src/analysis/roles.rs	VarKind
+enum	crates/tex/src/analysis/roles.rs	VarKind
 Tl	VarK.tl
 Str	VarK.str
 Clist	VarK.clist

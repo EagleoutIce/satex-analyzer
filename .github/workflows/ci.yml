@@ -110,12 +110,12 @@ jobs:
       # workspace path), so the paths compiled into them hold there too.
       - name: Build
         run: |
-          cargo build --locked --profile ci --features doc --bin satex --bin satex-doc
-          cargo test --locked --profile ci --features doc --no-run --test it --lib --message-format=json \
-            | jq -r 'select(.profile.test == true and .executable != null) | "\(.target.kind[0]) \(.executable)"' > bins.txt
+          cargo build --locked --profile ci -p satex-analyzer -p satex-docs --bin satex --bin satex-doc
+          cargo test --locked --profile ci --workspace --no-run --test it --lib --test library --test apart --message-format=json \
+            | jq -r 'select(.profile.test == true and .executable != null) | "\(if .target.name == "it" then "test" else "lib" end) \(.executable)"' > bins.txt
           cat bins.txt
           cp "$(awk '$1 == "test" {print $2}' bins.txt)" target/ci/it-bin
-          cp "$(awk '$1 == "lib" {print $2}' bins.txt)" target/ci/lib-bin
+          mkdir -p target/ci/lib-bins && awk '$1 == "lib" {print $2}' bins.txt | xargs cp -t target/ci/lib-bins
 
       - name: Save the binaries
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -124,7 +124,7 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bin
+            target/ci/lib-bins
           key: tests-${{ github.run_id }}-${{ github.run_attempt }}
 
       # A kernel cache file carries the key of the source it was built by (build.rs's digest of the
@@ -178,7 +178,7 @@ jobs:
     env:
       SATEX_REQUIRE_TEX: '1'
       IT_BIN: ${{ github.workspace }}/target/ci/it-bin
-      LIB_BIN: ${{ github.workspace }}/target/ci/lib-bin
+      LIB_BINS: ${{ github.workspace }}/target/ci/lib-bins
     steps:
       # The differential tests read pdflatex's output with pdftotext.
       - name: Install poppler
@@ -193,7 +193,7 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bin
+            target/ci/lib-bins
           key: tests-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
 
@@ -352,7 +352,7 @@ jobs:
         run: |
           # the integration tests run after failed unit tests too: one round shows every failure
           failed=0
-          cargo test --locked --profile ci --no-fail-fast --lib || failed=1
+          cargo test --locked --profile ci --no-fail-fast --workspace --lib --test library --test apart || failed=1
           bash scripts/ci-test.sh quick \
             distribution_guard:: \
             engine:: \
@@ -506,7 +506,7 @@ jobs:
       # `#[cfg(windows)]` code is only compiled on Windows, so a Linux-only
       # clippy never sees it fail to build.
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   # Published advisories and licences of the dependencies (deny.toml), on every change: a new advisory fails
   # the next run whatever it changed.
@@ -605,7 +605,7 @@ jobs:
   # A `tex.web § N` / `etex.ch \`identifier\`` citation names a module number
   # or an identifier, never a line, so this re-resolves every one against the
   # *current* upstream commit (`satex-doc --check-citations`, in
-  # src/bin/satex-doc.rs) and fails if a citation no longer resolves at all,
+  # crates/docs/src/main.rs) and fails if a citation no longer resolves at all,
   # or now resolves to a different line than what is checked in
   # (doc/src/tex-web-sections.tsv, doc/src/tex-web-sha.txt, SEMANTICS.md).
   citation-drift:
@@ -626,7 +626,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build satex-doc
-        run: cargo build --locked --profile ci --features doc --bin satex-doc
+        run: cargo build --locked --profile ci -p satex-docs
 
       - name: Check citations against the live upstream commit
         env:

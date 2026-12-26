@@ -1,5 +1,5 @@
 # What people do wrong to a document, as edits of a clean one, and what must follow: from SaTeX (`expect`) and from TeX (`tex`).
-# The words are those of `src/oracle/mutate.rs` (`Find`, `Where`, `Put`, `Expect`, `Claim`). After a change to find, where,
+# The words are those of `crates/oracle/src/mutate.rs` (`Find`, `Where`, `Put`, `Expect`, `Claim`). After a change to find, where,
 # allow or put: `satex-oracle --mutants record`.
 
 # ---- braces ----

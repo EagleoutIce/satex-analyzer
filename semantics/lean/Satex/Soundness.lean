@@ -128,7 +128,7 @@ end Sim
 
 /-! ## Shortcuts that claim equal results
 
-Intuition. The fast tier (src/analysis/machine/fast.rs) runs several steps at
+Intuition. The fast tier (crates/core/src/analysis/machine/fast.rs) runs several steps at
 once over known tokens, and a kept effect (calls.rs, `limits.call_memo_steps`)
 replays the writes of an equal run. Neither approximates, so neither has a `γ`: each must
 give what the plain run gives. Proving the fast tier sound as a second

@@ -3,9 +3,9 @@
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
-use satex::oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
-use satex::oracle::mutate::Corpus;
-use satex::oracle::session::{self, Checked, Session, Tally, at, first_difference, said};
+use satex_oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
+use satex_oracle::mutate::Corpus;
+use satex_oracle::session::{self, Checked, Session, Tally, at, first_difference, said};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -4786,7 +4786,7 @@ const FRESH: u64 = 4;
 fn shares() -> ((u64, u64), (u64, u64)) {
     match std::env::var("SATEX_MUTANTS") {
         Ok(s) => {
-            let picked = satex::oracle::truth::parse_share(&s);
+            let picked = satex_oracle::truth::parse_share(&s);
             (picked, (FRESH, picked.1))
         }
         Err(_) => (CI_SHARE, (FRESH, CI_SHARE.1)),
@@ -5039,9 +5039,9 @@ fn a_run_without_an_end_is_named_and_the_next_document_checked() {
 
 /// The mutants of `doc` the operators make, in document order, those of local effect first.
 fn mutants_of(doc: &Doc, base: &Analysis, corpus: &Corpus) -> Vec<Mutant> {
-    let base = satex::oracle::mutate::Base::new(doc, base);
+    let base = satex_oracle::mutate::Base::new(doc, base);
     let mut skips = Default::default();
-    let sites = corpus.ops.iter().flat_map(|op| satex::oracle::mutate::sites(&base, op, &mut skips));
+    let sites = corpus.ops.iter().flat_map(|op| satex_oracle::mutate::sites(&base, op, &mut skips));
     let mut all: Vec<Mutant> = sites.map(|s| s.mutant).collect();
     all.sort_by_key(|m| (m.class == Class::Global, m.edits.first().map(|e| (e.file.clone(), e.at))));
     all
@@ -5283,11 +5283,11 @@ fn a_failing_chain_reduces_to_the_edit_and_the_line_that_matter() {
     let chain = [first, second, third];
     // fails where the chain makes a line `fours` below the line `three`
     let fails = |files: &Files, chain: &[Mutant]| {
-        let made = satex::oracle::shrink::applied(files, chain);
+        let made = satex_oracle::shrink::applied(files, chain);
         !files["main.tex"].contains("fours") && made["main.tex"].contains("three\nfours\n")
     };
     assert!(fails(&doc.files, &chain));
-    let (files, chain) = satex::oracle::shrink::smallest(&doc.files, &chain, &fails);
+    let (files, chain) = satex_oracle::shrink::smallest(&doc.files, &chain, &fails);
     assert_eq!(files["main.tex"], "three\nfour\n");
     let edits: Vec<&Edit> = chain.iter().flat_map(|m| &m.edits).collect();
     assert_eq!(edits, [&Edit { file: "main.tex".into(), at: 10, old: String::new(), new: "s".into() }]);

@@ -6,6 +6,8 @@ A document that runs on this machine's TeX Live may fail on an older or newer on
 SaTeX answers this for many TeX Live releases at once, without a TeX run per release. It asks a database built offline from real TeX Live trees.
 Two lint rules ask it. `texlive-compat` checks what a document or package uses. `texlive-name-clash` names, for a package or class analyzed alone, the other files that define the same names.
 
+The site's [TeX Live page](https://eagleoutice.github.io/satex-analyzer/texlive/) lists every release and every package with its versions and documentation.
+
 ## What it holds
 
 Per release (one TeX Live year), the database knows:

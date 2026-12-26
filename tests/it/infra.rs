@@ -156,7 +156,7 @@ fn privileged_jobs_run_no_foreign_code() {
     assert_eq!(publish.matches("path: ${{ runner.temp }}/bench").count(), 2, "{publish}");
     assert!(!publish.contains("needs.bench.outputs.version }}"), "{publish}");
     let krate = after(".github/workflows/release.yml", "\n  crate:");
-    for part in ["cargo publish --locked --allow-dirty --no-verify", "environment: crates-io"] {
+    for part in ["cargo publish --workspace --locked --allow-dirty --no-verify", "environment: crates-io"] {
         assert!(krate.contains(part), "{krate}");
     }
     assert!(!krate.contains("--dry-run"), "{krate}");

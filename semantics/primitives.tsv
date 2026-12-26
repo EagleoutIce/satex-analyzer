@@ -1,4 +1,4 @@
-# Every primitive name of src/engine/builtins.rs (initial_meanings, all engines) and its rule in
+# Every primitive name of crates/tex/src/engine/builtins.rs (initial_meanings, all engines) and its rule in
 # semantics/lean/Satex/Concrete.lean. kind: exact | over (over-approximates, see the rule) | open (no rule yet).
 # A name of a control symbol is written as it is, with "\ " for the control space.
 name	rule	source	kind

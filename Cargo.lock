@@ -1344,45 +1344,211 @@ version = "0.2.10"
 dependencies = [
  "anstream",
  "anstyle",
- "archery",
  "bytesize",
- "bzip2-rs",
- "cc",
  "clap",
  "clap_complete",
  "criterion",
- "crossbeam-channel",
- "either",
- "globset",
- "ignore",
  "libc",
- "libmimalloc-sys",
- "lsp-server",
  "lsp-types",
- "lzma-rs",
- "md-5",
- "mimalloc",
  "miniz_oxide",
- "mlua",
- "percent-encoding",
  "postcard",
- "ratatui",
  "regex",
- "rpds",
+ "satex-base",
+ "satex-cli",
+ "satex-core",
+ "satex-editor",
+ "satex-oracle",
+ "satex-reports",
+ "satex-rules",
  "serde",
- "serde_bytes",
  "serde_json",
  "serde_yaml_ng",
  "sha2",
- "smallvec",
- "stacker",
+ "time",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-base"
+version = "0.2.10"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "archery",
+ "bytesize",
+ "libc",
+ "percent-encoding",
+ "postcard",
+ "rpds",
+ "serde",
+ "serde_json",
+ "sha2",
+ "supports-unicode",
+ "terminal_size",
+ "time",
+ "unicode-width",
+]
+
+[[package]]
+name = "satex-cli"
+version = "0.2.10"
+dependencies = [
+ "anstream",
+ "anstyle",
+ "bytesize",
+ "cc",
+ "clap",
+ "clap_complete",
+ "globset",
+ "ignore",
+ "libc",
+ "percent-encoding",
+ "postcard",
+ "ratatui",
+ "satex-base",
+ "satex-core",
+ "satex-editor",
+ "satex-reports",
+ "satex-rules",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
  "supports-color",
  "supports-hyperlinks",
  "supports-unicode",
  "terminal_size",
  "time",
- "ttf-parser",
  "unicode-width",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-core"
+version = "0.2.10"
+dependencies = [
+ "archery",
+ "bytesize",
+ "bzip2-rs",
+ "libc",
+ "libmimalloc-sys",
+ "lzma-rs",
+ "md-5",
+ "mimalloc",
+ "miniz_oxide",
+ "mlua",
+ "postcard",
+ "regex",
+ "rpds",
+ "satex-base",
+ "satex-tex",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "smallvec",
+ "time",
+ "ttf-parser",
+ "walkdir",
+ "zstd",
+]
+
+[[package]]
+name = "satex-docs"
+version = "0.2.10"
+dependencies = [
+ "regex",
+ "satex-analyzer",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
+name = "satex-editor"
+version = "0.2.10"
+dependencies = [
+ "crossbeam-channel",
+ "libc",
+ "lsp-server",
+ "lsp-types",
+ "miniz_oxide",
+ "regex",
+ "satex-core",
+ "satex-reports",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "time",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-oracle"
+version = "0.2.10"
+dependencies = [
+ "regex",
+ "satex-core",
+ "satex-reports",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "time",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-reports"
+version = "0.2.10"
+dependencies = [
+ "anstyle",
+ "globset",
+ "percent-encoding",
+ "regex",
+ "satex-core",
+ "serde",
+ "serde_json",
+ "time",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-rules"
+version = "0.2.10"
+dependencies = [
+ "anstyle",
+ "globset",
+ "percent-encoding",
+ "regex",
+ "satex-core",
+ "satex-reports",
+ "serde",
+ "serde_json",
+ "time",
+ "walkdir",
+]
+
+[[package]]
+name = "satex-tex"
+version = "0.2.10"
+dependencies = [
+ "bytesize",
+ "cc",
+ "globset",
+ "ignore",
+ "libc",
+ "mlua",
+ "percent-encoding",
+ "postcard",
+ "regex",
+ "rpds",
+ "satex-base",
+ "serde",
+ "serde_bytes",
+ "serde_json",
+ "serde_yaml_ng",
+ "smallvec",
+ "stacker",
+ "time",
+ "ttf-parser",
  "walkdir",
  "zstd",
 ]

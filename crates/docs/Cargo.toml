@@ -1,0 +1,25 @@
+[package]
+name = "satex-docs"
+description = "Writes the README and the wiki pages from their templates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish = false
+
+[[bin]]
+name = "satex-doc"
+path = "src/main.rs"
+
+[dependencies]
+satex-analyzer = { path = "../..", default-features = false, features = ["lsp"] }
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[lints]
+workspace = true

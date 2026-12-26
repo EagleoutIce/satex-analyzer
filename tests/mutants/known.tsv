@@ -1,2 +1,2 @@
-# Roots known to fail (src/oracle/truth.rs, `Known`), never a list of places. Kinds: soundness, precision, norule. A fault of soundness names its red test.
+# Roots known to fail (crates/oracle/src/truth.rs, `Known`), never a list of places. Kinds: soundness, precision, norule. A fault of soundness names its red test.
 # kind	operator	place	owner	date	root	test

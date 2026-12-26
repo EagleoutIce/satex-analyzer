@@ -4,30 +4,7 @@ use std::fs;
 
 use regex::Regex;
 
-// `satex-doc` is only built with the `doc` feature, the other checks here need no such build.
-#[cfg(feature = "doc")]
-#[test]
-fn generated_docs_are_up_to_date() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_satex-doc"))
-        .arg("--check")
-        // `satex-doc` runs real commands, against the binary of this profile.
-        .env("SATEX_DOC_BIN", env!("CARGO_BIN_EXE_satex"))
-        .env("XDG_CONFIG_HOME", crate::support::user_config())
-        .env("APPDATA", crate::support::user_config())
-        .current_dir(manifest_dir)
-        .output()
-        .expect("failed to run satex-doc");
-
-    assert!(
-        output.status.success(),
-        "README.md and doc/wiki/*.md are stale; regenerate with \
-         `cargo run --release --features doc --bin satex-doc`\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[path = "../../src/bin/satex-doc/pages.rs"]
+#[path = "../../crates/docs/src/pages.rs"]
 mod pages;
 
 /// Every generated Markdown page, from `satex-doc`'s own table: a page added there is covered here.
@@ -124,8 +101,8 @@ fn generated_docs_have_no_bare_citations() {
             let context = text.lines().nth(line - 1).unwrap_or_default().trim();
             panic!(
                 "{page}:{line}: bare citation `{context}` (a `§` outside any markdown link); \
-                 regenerate with `cargo run --release --features doc --bin satex-doc`, and if it \
-                 is still bare after that, `linkify_citations` in src/bin/satex-doc.rs needs to \
+                 regenerate with `cargo run --release -p satex-docs`, and if it \
+                 is still bare after that, `linkify_citations` in crates/docs/src/main.rs needs to \
                  learn this citation's shape"
             );
         }
@@ -135,9 +112,9 @@ fn generated_docs_have_no_bare_citations() {
                 let context = text.lines().nth(line - 1).unwrap_or_default().trim();
                 panic!(
                     "{page}:{line}: bare citation of `{name}` in `{context}` (not a markdown \
-                     link); regenerate with `cargo run --release --features doc --bin \
-                     satex-doc`, and if it is still bare after that, `linkify_citations` in \
-                     src/bin/satex-doc.rs needs to learn this citation's shape"
+                     link); regenerate with `cargo run --release -p \
+                     satex-docs`, and if it is still bare after that, `linkify_citations` in \
+                     crates/docs/src/main.rs needs to learn this citation's shape"
                 );
             }
         }
@@ -145,7 +122,7 @@ fn generated_docs_have_no_bare_citations() {
 }
 
 /// `{{run: ...}}` transcripts are real `satex` output against this checkout, so without
-/// `redact_paths` (in src/bin/satex-doc.rs) they embed absolute paths: the checkout, `$HOME`,
+/// `redact_paths` (in crates/docs/src/main.rs) they embed absolute paths: the checkout, `$HOME`,
 /// a personal texmf tree. The committed page would then be wrong for every other reader, and
 /// `generated_docs_are_up_to_date` fails from any worktree at another path. Guards the whole set.
 #[test]
@@ -176,8 +153,8 @@ fn generated_docs_have_no_machine_specific_paths() {
     assert!(
         violations.is_empty(),
         "generated pages contain machine-specific paths; `redact_paths` in \
-         src/bin/satex-doc.rs needs to cover this shape too, then regenerate with \
-         `cargo run --release --features doc --bin satex-doc`:\n{}",
+         crates/docs/src/main.rs needs to cover this shape too, then regenerate with \
+         `cargo run --release -p satex-docs`:\n{}",
         violations.join("\n")
     );
 }
@@ -202,8 +179,13 @@ fn prose_has_no_semicolons_or_em_dashes() {
     let joined = Regex::new(r"(?m);(\s|$)|—").unwrap();
     let mut pages = all_pages();
     pages.extend(
-        ["src/data/knowledge.md", "editors/vscode/README.md", "editors/vscode/package.json", "satex.schema.json"]
-            .map(String::from),
+        [
+            "crates/reports/src/data/knowledge.md",
+            "editors/vscode/README.md",
+            "editors/vscode/package.json",
+            "satex.schema.json",
+        ]
+        .map(String::from),
     );
     for dir in ["doc/src", "doc/site"] {
         for entry in walkdir::WalkDir::new(dir).into_iter().filter_map(Result::ok) {
@@ -335,10 +317,7 @@ fn code_spans(text: &str) -> Vec<(usize, String, bool)> {
 /// command tree and the configuration keys), so nothing is read from the Rust source.
 #[test]
 fn pages_name_only_commands_flags_and_settings_that_exist() {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_satex"))
-        .args(["completions", "json"])
-        .output()
-        .expect("failed to run satex");
+    let out = crate::support::satex().args(["completions", "json"]).output().expect("failed to run satex");
     let tree: serde_json::Value = serde_json::from_slice(&out.stdout).expect("completions json");
     let longs = |node: &serde_json::Value| -> Vec<String> {
         node["args"].as_array().unwrap().iter().filter_map(|a| a["long"].as_str().map(|l| format!("--{l}"))).collect()

@@ -14,7 +14,7 @@ images() {
 
 case "${1:-}" in
 plan)
-  tag=$(sed -n 's/^pub const EXTRACTOR: &str = "\(.*\)";/\1/p' src/tlver/mod.rs)
+  tag=$(sed -n 's/^pub const EXTRACTOR: &str = "\(.*\)";/\1/p' crates/tex/src/tlver/mod.rs)
   test -n "$tag"
   # only a release that is certainly missing starts from nothing: a failed request must not rebuild everything
   published=false ids=""

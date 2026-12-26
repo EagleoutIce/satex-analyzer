@@ -1,0 +1,59 @@
+[package]
+name = "satex-cli"
+description = "The commands, their output and the server of `satex gui`"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["lsp"]
+# What needs the editor crate: `lsp`, `gui`, `new`, `updates`.
+lsp = ["dep:satex-editor"]
+
+[dependencies]
+satex-base.workspace = true
+satex-core.workspace = true
+satex-editor = { workspace = true, optional = true }
+satex-reports.workspace = true
+anstream.workspace = true
+anstyle.workspace = true
+bytesize.workspace = true
+clap.workspace = true
+globset.workspace = true
+ignore.workspace = true
+percent-encoding.workspace = true
+postcard.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+terminal_size.workspace = true
+time.workspace = true
+unicode-width.workspace = true
+walkdir.workspace = true
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
+# The full-screen view of `satex compile` (src/cli/screen.rs) and what the terminal can show.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+supports-color = "3"
+supports-hyperlinks = "3"
+supports-unicode = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+satex-rules.workspace = true
+
+[build-dependencies]
+cc = "1.4.7"

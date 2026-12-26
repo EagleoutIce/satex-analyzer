@@ -26,15 +26,22 @@ while IFS=$'\t' read -r t why; do [[ -z "$t" ]] || echo "not on TeX Live $tl (te
 skipped=$(cut -f1 <<<"$skipped" | sed '/^$/d')
 
 profile="${CARGO_PROFILE:-ci}"
-# The integration and unit test binaries: prebuilt ones when CI's build job handed them over
-# ($IT_BIN, $LIB_BIN), else built here.
+# The integration test binary and the folder of unit test binaries, one a crate: prebuilt ones when
+# CI's build job handed them over ($IT_BIN, $LIB_BINS), else built here.
 # A prebuilt binary runs without cargo, so without .cargo/config.toml's [env]: take its test-thread stack from
 # there (a kernel build nests deeper than the 2 MiB default holds).
 export RUST_MIN_STACK="${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK = "\(.*\)"/\1/p' .cargo/config.toml)}"
-if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --profile "$profile" --features doc --no-fail-fast --test it --); fi
-if [[ -n "${LIB_BIN-}" ]]; then LIB=("$LIB_BIN"); else LIB=(cargo test --locked --profile "$profile" --features doc --no-fail-fast --lib --); fi
+if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --profile "$profile" --no-fail-fast --test it --); fi
 it() { "${IT[@]}" "$@"; }
-lib() { "${LIB[@]}" "$@"; }
+lib() {
+    if [[ -z "${LIB_BINS-}" ]]; then
+        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --test library --test apart -- "$@"
+        return
+    fi
+    local bin failed=0
+    for bin in "$LIB_BINS"/*; do echo "== ${bin##*/}"; "$bin" "$@" || failed=1; done
+    return "$failed"
+}
 
 # Every known red stands under its kind (the head of tests/known-red.txt explains them).
 awk '
@@ -67,7 +74,10 @@ gated() {
         echo "$0: CRASH: the test binary died (see $log): the test it ran last is a crash, not a red" >&2
         return 2
     fi
-    grep -q '^test result: ' "$log" || { echo "$0: the test binary did not finish" >&2; return 1; }
+    # Every binary that began has its result.
+    local begun done
+    begun=$(grep -cE '^running [0-9]+ tests?$' "$log" || true) done=$(grep -c '^test result: ' "$log" || true)
+    [[ $begun -gt 0 && $begun == "$done" ]] || { echo "$0: the test binary did not finish" >&2; return 1; }
     [[ -z "$new" ]] || { echo "failing, not known red:"; printf '  %s\n' $new; return 1; }
 }
 

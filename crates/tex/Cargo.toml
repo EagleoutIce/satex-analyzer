@@ -1,0 +1,50 @@
+[package]
+name = "satex-tex"
+description = "What TeX works with: tokens, values, the environment, fonts, the record of a run, configuration and installed files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[features]
+# What the tests of the crates above count.
+counts = []
+
+[dependencies]
+satex-base.workspace = true
+bytesize.workspace = true
+globset.workspace = true
+ignore.workspace = true
+mlua.workspace = true
+percent-encoding.workspace = true
+postcard.workspace = true
+regex.workspace = true
+rpds.workspace = true
+serde.workspace = true
+serde_bytes.workspace = true
+serde_json.workspace = true
+serde_yaml_ng.workspace = true
+smallvec.workspace = true
+time.workspace = true
+ttf-parser.workspace = true
+walkdir.workspace = true
+zstd.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+# A run moves to a stack of `limits.stack` where its thread has less. The playground has one stack.
+stacker = "0.1.25"
+
+[build-dependencies]
+cc = "1.4.7"

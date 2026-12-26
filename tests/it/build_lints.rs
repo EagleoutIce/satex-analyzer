@@ -342,8 +342,8 @@ fn each_file_a_build_takes_orders_from_is_judged() {
 /// `lint_off` in the project that left no trace.
 #[test]
 fn a_document_cannot_hide_a_security_finding() {
+    use satex::cli::format::Format;
     use satex::linter::{lint, lint_products};
-    use satex::plugins::format::Format;
     use satex::queries::query::Filter;
     if !installed() {
         return;

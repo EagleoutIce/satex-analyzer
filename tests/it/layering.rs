@@ -13,7 +13,7 @@ const LAYERS: &[&[&str]] = &[
     &["knowledge"],
     &["linter", "queries"],
     &["lsp"],
-    &["cli", "oracle", "bin", "main", "lib"],
+    &["cli", "bin", "main", "lib", "mutant", "mutate", "rows", "session", "shrink", "slice", "truth"],
 ];
 
 /// (file, module it uses upward), as of the introduction of this test.
@@ -65,6 +65,30 @@ fn a_use_group_names_each_module() {
     assert_eq!(used(text), ["fixed", "lsp", "queries", "cli"]);
 }
 
+/// Every folder satex is built from.
+const SOURCES: [&str; 9] = [
+    "src",
+    "crates/base/src",
+    "crates/tex/src",
+    "crates/core/src",
+    "crates/reports/src",
+    "crates/rules/src",
+    "crates/editor/src",
+    "crates/cli/src",
+    "crates/oracle/src",
+];
+
+/// The source files, each with its path inside its crate.
+fn sources() -> Vec<(String, std::path::PathBuf)> {
+    let mut out = Vec::new();
+    for src in SOURCES.map(|src| Path::new(env!("CARGO_MANIFEST_DIR")).join(src)) {
+        let mut paths = Vec::new();
+        files(&src, &mut paths);
+        out.extend(paths.into_iter().map(|p| (p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"), p)));
+    }
+    out
+}
+
 fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
     entries.sort();
@@ -79,12 +103,8 @@ fn files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 #[test]
 fn modules_use_only_their_own_layer_or_below() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut paths = Vec::new();
-    files(&src, &mut paths);
     let (mut found, mut uses) = (BTreeSet::new(), 0);
-    for path in paths {
-        let rel = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+    for (rel, path) in sources() {
         let top = rel.split('/').next().unwrap().trim_end_matches(".rs");
         let Some(own) = layer(top) else { panic!("src/{rel}: top-level module `{top}` has no layer in LAYERS") };
         let text = std::fs::read_to_string(&path).unwrap();
@@ -113,14 +133,126 @@ fn modules_use_only_their_own_layer_or_below() {
     );
 }
 
+/// What each crate uses of the ones below it, by module: a new line there couples two crates more closely.
+const INTERFACES: &str = include_str!("interfaces.txt");
+
+/// The crates, lowest first: name, folder, the top-level modules it holds, the crates it may depend on.
+/// `tex` and `core` hold the same modules, `core` what needs the interpreter.
+/// `rules`, `editor` and `oracle` stand side by side, so that an edit in one rebuilds none of the others.
+const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
+    ("base", "crates/base", &["fixed", "util"], &[]),
+    (
+        "tex",
+        "crates/tex",
+        &["analysis", "caches", "engine", "knowledge", "plugins", "project", "text", "tlver"],
+        &["base"],
+    ),
+    (
+        "core",
+        "crates/core",
+        &["analysis", "caches", "engine", "knowledge", "plugins", "project", "text", "tlver"],
+        &["base", "tex"],
+    ),
+    ("reports", "crates/reports", &["linter", "queries"], &["core"]),
+    ("rules", "crates/rules", &[], &["core", "reports"]),
+    ("editor", "crates/editor", &["lsp"], &["core", "reports"]),
+    ("oracle", "crates/oracle", &[], &["core", "reports"]),
+    ("cli", "crates/cli", &["cli"], &["base", "core", "editor", "reports"]),
+    ("program", "", &["bin", "main"], &["base", "cli", "core", "editor", "reports", "rules"]),
+];
+
+/// A new dependency between crates makes an edit in one rebuild the other: it is a decision, taken here.
+#[test]
+fn the_crates_depend_only_as_listed() {
+    for (name, folder, _, may) in CRATES {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder).join("Cargo.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        let of = text.split("\n[dependencies]\n").nth(1).unwrap_or_default().split("\n[").next().unwrap();
+        let found: BTreeSet<&str> =
+            of.lines().filter_map(|l| l.strip_prefix("satex-")?.split(|c: char| !c.is_alphanumeric()).next()).collect();
+        assert_eq!(found, may.iter().copied().collect(), "{name}");
+    }
+}
+
+/// `module::item` of each `crate::module::item`, or `satex::` as a binary writes it, `*` for a module as a whole.
+fn uses(code: &str) -> BTreeSet<String> {
+    let path = regex::Regex::new(r"\b(?:crate|satex)::([a-z_0-9]+)(?:::([a-zA-Z_0-9]+))?").unwrap();
+    path.captures_iter(code).map(|c| format!("{}::{}", &c[1], c.get(2).map_or("*", |m| m.as_str()))).collect()
+}
+
+#[test]
+fn the_crates_meet_only_in_the_listed_modules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = BTreeSet::new();
+    for (own, (name, folder, _, _)) in CRATES.iter().enumerate() {
+        let mut paths = Vec::new();
+        files(&root.join(folder).join("src"), &mut paths);
+        for path in paths {
+            let text = std::fs::read_to_string(&path).unwrap();
+            // a test may look inside
+            let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
+            let code: String =
+                code.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect();
+            for used in uses(&code) {
+                let module = used.split("::").next().unwrap();
+                if CRATES[own].2.contains(&module) {
+                    continue;
+                }
+                let Some(of) = CRATES.iter().rposition(|(_, _, holds, _)| holds.contains(&module)) else { continue };
+                assert!(of <= own, "{} uses `{used}` of the crate `{}` above it", path.display(), CRATES[of].0);
+                // the rules' own files, merged into `linter`
+                let rule = used
+                    .strip_prefix("linter::")
+                    .map(|m| root.join(folder).join(format!("crates/rules/src/linter/{m}.rs")));
+                if of < own && !(*name == "rules" && rule.is_some_and(|p| p.is_file())) {
+                    found.insert(format!("{name} {used}"));
+                }
+            }
+        }
+    }
+    let listed: BTreeSet<String> = INTERFACES.lines().filter(|l| !l.is_empty()).map(String::from).collect();
+    let missing: Vec<_> = found.difference(&listed).collect();
+    let gone: Vec<_> = listed.difference(&found).collect();
+    assert!(
+        missing.is_empty() && gone.is_empty(),
+        "tests/it/interfaces.txt lists what a crate uses of those below it.\nNot listed: {missing:#?}\nNo longer used: {gone:#?}"
+    );
+}
+
+/// A crate installed from crates.io comes alone: a file it embeds from elsewhere goes through its build script, which finds
+/// the copy packed with it. Pins `satex.yaml`, read by a path, with which `cargo install` failed.
+#[test]
+fn a_crate_embeds_no_file_from_outside_by_path() {
+    let include = regex::Regex::new(r#"include(?:_str|_bytes)?!\(\s*"([^"]+)""#).expect("a pattern");
+    let mut outside = Vec::new();
+    for (_, folder, ..) in CRATES.iter().filter(|c| c.1 != ".") {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(folder).join("src");
+        let mut all = Vec::new();
+        files(&source, &mut all);
+        for file in all {
+            let text = std::fs::read_to_string(&file).expect("readable");
+            let code = text.split("#[cfg(test)]\nmod ").next().expect("the code before the tests");
+            let depth = file.strip_prefix(&source).expect("below").components().count();
+            for path in include.captures_iter(code).map(|c| c.get(1).expect("a path").as_str()) {
+                if path.split('/').take_while(|part| *part == "..").count() > depth {
+                    outside.push(format!("{}: {path}", file.display()));
+                }
+            }
+        }
+    }
+    assert!(outside.is_empty(), "name them in the crate's build.rs: {outside:#?}");
+}
+
 /// Intuition: `as_int` has no answer for a value a join left as several, so a default put in its place is a guess that
 /// runs on as certain. Bug: `\newlinechar`, `\lefthyphenmin` and `\catcodetable` read so took one arm's answer for both.
 /// Engine code asks `Machine::int_parameter`, or says what an open value means.
 #[test]
 fn an_open_value_is_never_a_default_number() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
     let mut paths = Vec::new();
-    ["engine", "analysis", "plugins"].iter().for_each(|dir| files(&src.join(dir), &mut paths));
+    for of in ["tex/src", "core/src"] {
+        ["engine", "analysis", "plugins"].iter().for_each(|dir| files(&src.join(of).join(dir), &mut paths));
+    }
     let (mut guesses, mut reads) = (Vec::new(), 0);
     for path in paths {
         let code: String = std::fs::read_to_string(&path).unwrap().split_whitespace().collect();
@@ -145,14 +277,13 @@ fn an_open_value_is_never_a_default_number() {
 
 /// The folders whose files no project brings: satex's own caches, the TeX Live database, and what only its developers
 /// run. `util` holds the way in.
-const OWN: [&str; 8] = [
+const OWN: [&str; 7] = [
     "util/mod.rs",
     "caches/",
     "cli/cache/",
     "analysis/machine/package_cache.rs",
     "analysis/machine/checkpoint/",
     "tlver/",
-    "oracle/",
     "bin/",
 ];
 
@@ -161,17 +292,14 @@ const OWN: [&str; 8] = [
 /// went around it: a pipe called `doc.aux` held `satex lint` up for good. `/proc` and `/dev` are the system's.
 #[test]
 fn a_file_of_a_project_is_opened_by_util() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut paths = Vec::new();
-    files(&src, &mut paths);
     let direct = regex::Regex::new(r"\b(fs::read|fs::read_to_string|File::open|fs::copy)\b").unwrap();
     let (mut found, mut way_in) = (Vec::new(), 0);
-    for path in paths {
-        let rel = path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+    let oracle = concat!(env!("CARGO_MANIFEST_DIR"), "/crates/oracle");
+    for (rel, path) in sources() {
         let text = std::fs::read_to_string(&path).unwrap();
         let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
         way_in += code.matches("util::read").count();
-        if OWN.iter().any(|own| rel.starts_with(own)) {
+        if OWN.iter().any(|own| rel.starts_with(own)) || path.starts_with(oracle) {
             continue;
         }
         for (n, line) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {

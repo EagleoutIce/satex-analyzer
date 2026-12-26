@@ -1471,7 +1471,7 @@ fn out_agrees_with_tex() {
 }
 
 /// Which gaps make an expansion give up on the text it assembled, and which keep it.
-/// `WIDEN_ON` in src/analysis/machine.rs lists them.
+/// `WIDEN_ON` in crates/core/src/analysis/machine.rs lists them.
 ///
 /// A gap satex invented (`\stop` meets a `}` after text it could not follow) is a guess, so
 /// the text is unknown.

@@ -16,3 +16,5 @@ doc/site/showcase/img/*.mp4
 
 # the pages of `satex gui`, packed for a release (scripts/pack-gui.py)
 /gui-pages.zip
+# what the crates embed, copied for a release (scripts/pack-crates.sh)
+/crates/*/embedded/

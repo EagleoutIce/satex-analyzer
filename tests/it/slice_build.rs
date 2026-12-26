@@ -753,12 +753,12 @@ fn playground_slices_typeset_their_line_like_the_original() {
     let mut failures = Vec::new();
     for (main, file, needles) in picks {
         let work = scratch(&format!("oracle-{main}"));
-        let doc = satex::oracle::slice::Document::prepare(&examples, main, &work).expect("the example builds");
+        let doc = satex_oracle::slice::Document::prepare(&examples, main, &work).expect("the example builds");
         let source = std::fs::read_to_string(examples.join(file)).unwrap();
         let criteria: Vec<(String, u32)> = needles.iter().map(|n| (file.to_string(), line_of(&source, n))).collect();
         let slices = doc.slice_all(&criteria, true);
-        for ((file, line, dir), verdict) in slices.iter().zip(satex::oracle::slice::check_all(&doc, &slices, 4)) {
-            if matches!(verdict, satex::oracle::slice::Verdict::Mismatch(_) | satex::oracle::slice::Verdict::Fail(_)) {
+        for ((file, line, dir), verdict) in slices.iter().zip(satex_oracle::slice::check_all(&doc, &slices, 4)) {
+            if matches!(verdict, satex_oracle::slice::Verdict::Mismatch(_) | satex_oracle::slice::Verdict::Fail(_)) {
                 failures.push(format!("{file}:{line}: {verdict:?} ({})", dir.display()));
             }
         }

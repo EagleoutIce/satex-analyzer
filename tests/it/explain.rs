@@ -711,7 +711,7 @@ fn item_means_differently_outside_and_inside_a_list() {
 fn item_context_meanings_show_with_no_document_uses_at_all() {
     // The smallest document uses `\item` nowhere, so no real use's context can be read;
     // the distinct meanings still show, found by entering each environment worth trying
-    // in a sandbox and calling `\item` there (src/analysis/probe.rs).
+    // in a sandbox and calling `\item` there (crates/core/src/analysis/probe.rs).
     if !installed() {
         return;
     }
@@ -1052,7 +1052,7 @@ fn every_builtin_primitive_has_a_description() {
     missing.dedup();
     assert!(
         missing.is_empty(),
-        "{} primitives lack a line in src/data/describe.tsv:\n{}",
+        "{} primitives lack a line in crates/reports/src/data/describe.tsv:\n{}",
         missing.len(),
         missing.join("\n")
     );

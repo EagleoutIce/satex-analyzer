@@ -29,7 +29,7 @@ state pins them exactly. -/
 /-- An abstract state with the pending prefixes, the `\afterassignment`
 token and `force_eof` (§ 1211, § 1269, § 361).
 source: tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720, § 1269 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473
-source: SaTeX `Machine::prefixes`, `Machine::after_assignment` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine.rs -/
+source: SaTeX `Machine::prefixes`, `Machine::after_assignment` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine.rs -/
 structure GState where
   a : AState
   pfx : Nat := 0
@@ -47,7 +47,7 @@ line. Only the input and `force_eof` move. -/
 
 /-- `get_next` (§ 357) over the global state: the token and the state after it.
 -- source: tex.web § 357 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7480
--- source: SaTeX `next_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs -/
+-- source: SaTeX `next_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/mouth.rs -/
 def GState.next (g : GState) : Option (Token × GState) :=
   match amouth g.a g.feof g.a.input with
   | some (t, ai, fe) => some (t, { g with a := { g.a with input := ai }, feof := fe })
@@ -146,7 +146,7 @@ concrete relation. The lemmas do not need the frame of the state: the
 /-- `get_r_token` (§ 1215) where the next token is a control sequence. A
 space before it (only a token list can hold one there) is not followed. -/
 -- source: tex.web § 1215 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web
--- source: SaTeX `read_r_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/values.rs
+-- source: SaTeX `read_r_token` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/values.rs
 def GState.rtoken (g : GState) : Option (CsRef × GState) :=
   match g.next with
   | some (.cs r, g1) => some (r, g1)
@@ -172,7 +172,7 @@ theorem rtoken_sound {g g1 : GState} {s s1 : State} {r r' : CsRef} (hg : g.γ s)
 /-- `\let`'s right side (§ 1221): an optional `=`, then one optional space.
 A space before the `=` (only a token list can hold one) is not followed. -/
 -- source: tex.web § 1221 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838
--- source: SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
+-- source: SaTeX `primitive_let` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs
 def GState.letRhs (g : GState) : Option (Token × GState) :=
   match g.next with
   | some (u, g1) =>
@@ -295,7 +295,7 @@ def isize : List AInput → Nat
 the matching `}`. A parameter character (`##`, `#1`) is not followed.
 `fuel` bounds the tokens read: this makes the function total. -/
 -- source: tex.web § 473 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9292
--- source: SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs
+-- source: SaTeX `make_macro` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/exec/commands.rs
 def abody : Nat → GState → Nat → Option (TokList × GState)
   | 0, _, _ => none
   | fuel + 1, g, d =>

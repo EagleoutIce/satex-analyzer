@@ -7,33 +7,43 @@ tests/known-red*      reports::
 doc/site/e2e/*        reports::
 scripts/release.sh    reports::
 scripts/e2e-stamp.sh  reports::
-src/lsp/*             lsp:: completions:: positions:: rename::
-src/queries/rename.rs rename::
-src/queries/*         lsp:: completions:: docs::
-src/linter/*          chktex:: build_lints:: fix:: lists:: colors:: clones:: units:: assertions::
-src/cli/*             profiles:: install:: format_flags::
-src/plugins/*         profiles:: docs:: l3build:: lua::
+crates/editor/src/lsp/*             lsp:: completions:: positions:: rename::
+crates/reports/src/queries/rename.rs rename::
+crates/reports/src/queries/*         lsp:: completions:: docs::
+crates/reports/src/linter/*          chktex:: build_lints:: fix:: lists:: colors:: clones:: units:: assertions::
+crates/rules/src/linter/*          chktex:: build_lints:: fix:: lists:: colors:: clones:: units:: assertions::
+crates/cli/src/cli/*             profiles:: install:: format_flags::
+crates/core/src/plugins/*         profiles:: docs:: l3build:: lua::
+crates/tex/src/plugins/*         profiles:: docs:: l3build:: lua::
 src/bin/*             docs:: install::
-src/engine/pdfbox.rs  compile::
-src/engine/linebreak.rs compile:: tex_compliance::
-src/engine/tfm.rs     fonts:: compile::
-src/engine/otf.rs     fonts::
-src/engine/hyph.rs    compile::
-src/project/literate.rs literate::
-src/project/config.rs profiles:: format_flags::
-src/project/paths.rs  paths::
-src/analysis/machine/package_cache.rs package_cache:: cache_agreement:: cache_semantics::
-src/analysis/budget.rs budgets:: no_hang:: limits::
-src/analysis/roles.rs lsp:: completions:: rename:: semantics_coverage::
-src/caches/*          package_cache:: cache_agreement:: cache_semantics:: document_cache:: distribution_guard::
-src/util/timing.rs    budgets::
-src/util/progress.rs  budgets::
-src/engine/builtins.rs primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
+crates/core/src/engine/pdfbox.rs  compile::
+crates/core/src/engine/linebreak.rs compile:: tex_compliance::
+crates/tex/src/engine/linebreak.rs compile:: tex_compliance::
+crates/tex/src/engine/tfm.rs     fonts:: compile::
+crates/tex/src/engine/otf.rs     fonts::
+crates/core/src/engine/hyph.rs    compile::
+crates/tex/src/engine/hyph.rs    compile::
+crates/core/src/project/literate.rs literate::
+crates/tex/src/project/config.rs profiles:: format_flags::
+crates/tex/src/project/paths.rs  paths::
+crates/core/src/analysis/machine/package_cache.rs package_cache:: cache_agreement:: cache_semantics::
+crates/core/src/analysis/budget.rs budgets:: no_hang:: limits::
+crates/tex/src/analysis/budget.rs budgets:: no_hang:: limits::
+crates/core/src/analysis/roles.rs lsp:: completions:: rename:: semantics_coverage::
+crates/tex/src/analysis/roles.rs lsp:: completions:: rename:: semantics_coverage::
+crates/core/src/caches/*          package_cache:: cache_agreement:: cache_semantics:: document_cache:: distribution_guard::
+crates/tex/src/caches/*          package_cache:: cache_agreement:: cache_semantics:: document_cache:: distribution_guard::
+crates/core/src/util/timing.rs    budgets::
+crates/base/src/util/progress.rs  budgets::
+crates/tex/src/engine/builtins.rs primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
 semantics/*           semantics_coverage::
-src/engine/value.rs   semantics:: join:: termination:: monotonicity::
-src/engine/exec.rs    documents:: budgets:: termination:: no_hang:: semantics:: primitives::
-src/analysis/machine/* documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
-src/analysis/machine.rs documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
+crates/tex/src/engine/value.rs   semantics:: join:: termination:: monotonicity::
+crates/core/src/engine/exec.rs    documents:: budgets:: termination:: no_hang:: semantics:: primitives::
+crates/tex/src/engine/exec.rs    documents:: budgets:: termination:: no_hang:: semantics:: primitives::
+crates/core/src/analysis/machine/* documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
+crates/tex/src/analysis/machine/* documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
+crates/core/src/analysis/machine.rs documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
+crates/tex/src/analysis/machine.rs documents:: budgets:: termination:: no_hang:: monotonicity:: semantics:: join:: latex::
 Cargo.toml            all
 Cargo.lock            all
 build.rs              all

@@ -1,6 +1,6 @@
 size 900 500
 alt The layers of the code, from the helpers at the bottom to the command line and the playground on top. A module may use only modules of its own layer or below, and a test enforces it.
-box l0 data 30 12 840 44 - cli, bin, oracle | the commands and the playground. May use: everything below.
+box l0 data 30 12 840 44 - cli, bin | the commands and the playground. May use: everything below.
 box l1 data 30 72 840 44 - lsp | the language server: completion, hover, code actions. May use: linter, queries and below.
 box l2 data 30 132 840 44 - linter, queries | the lint rules and satex query, read the facts of a run. May use: knowledge and below.
 box l3 data 30 192 840 44 - knowledge | facts about TeX itself, kept apart from any frontend. May use: caches and below.
