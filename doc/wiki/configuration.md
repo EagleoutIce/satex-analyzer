@@ -41,6 +41,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `at_letter` | `false` | treat @ as a letter from the start, as .sty files do |
 | `call_rows` | `true` | answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up |
 | `clock` | `"now"` | sets the date \year, \month, \day, \time and \pdfcreationdate report: now, unknown, or an ISO date-time |
+| `editors` | `{}` | how `$VISUAL` / `$EDITOR` is told the line of a finding, by program name: its arguments with {file} and {line}, only your own config sets it |
 | `engine` | `null` | the engine whose primitives exist: tex, pdftex, luatex or xetex |
 | `expand_in_reports` | `[]` | macros to show expanded in reports |
 | `fast` | `true` | expand a macro whose arguments lie whole in a token list by TeX's rules alone, without the full machine's records. Off, every call uses it |
@@ -98,7 +99,9 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `bib.backend` | `"biber"` | what makes a biblatex document's .bbl when neither its backend= option nor % !BIB program names one: biber or bibtex |
+| `bib.corporate` | `["Collaboration", "Consortium", "Group", "Team"]` | words that make an imported author an organisation, kept whole |
 | `bib.early` | `true` | make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only |
+| `bib.style` | `"plain"` | the \bibliographystyle quick fixes write where the document names none and no class or package chooses one |
 
 </details>
 
@@ -319,7 +322,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 | `lints.early.citations` | `["cite", "citep", "citet", "parencite", "textci…` | commands it reads as citing keys |
 | `lints.early.enabled` | `true` | show these findings before the run ends |
 | `lints.early.graphic_extensions` | `["pdf", "png", "jpg", "jpeg", "mps", "eps"]` | extensions it tries for a graphic named without one |
-| `lints.early.graphics` | `["includegraphics"]` | commands it reads as including a graphic file |
+| `lints.early.graphics` | `["includegraphics", "adjincludegraphics"]` | commands it reads as including a graphic file |
 | `lints.early.inline_verbatim` | `["verb", "lstinline", "mintinline"]` | commands the sketch reads verbatim to their delimiter |
 | `lints.early.inputs` | `["input", "include", "subfile"]` | commands the sketch follows into the file they name |
 | `lints.early.labels` | `["label"]` | commands the sketch reads as defining a label |
@@ -527,6 +530,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`. The
 
 | Setting | Default | What it does |
 | --- | --- | --- |
+| `project.depth` | `8` | folder levels below the project that are searched for documents, inputs and bibliographies |
 | `project.freeze_other_repositories` | `true` | files from another git repository (a submodule, a nested clone) count as frozen too |
 | `project.frozen` | `[]` | globs of files that are read and analyzed but get only the findings of errors that stop the build and no fixes, relative to this file |
 | `project.ignore_other_configs` | `false` | true: read only this satex.yaml, not the ones above it nor the global one. What only your own config sets still comes from there |
@@ -713,6 +717,8 @@ profiles:
 
 `project.root`: The root document, relative to the project directory: what a run starts from when none is named, over a `% !TeX root` line and every guess.
 
+`project.depth` (default `8`): How many folder levels below the project directory are searched for documents, inputs and bibliographies. `satex query project` lists the folders left out.
+
 A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) lists the rules, and `lint_off` turns one off.
 
 `lints.unused-definition.report_public` (default `true`): Whether the rule also reports a name that is not `private`. The package and class profiles turn it off, since such a name is the package's public interface, and the caller, not this run, is the one to use it.
@@ -757,7 +763,7 @@ A rule's own settings live under `lints.⟨name⟩`. [Lint rules](lints.md) list
 
 `lints.early.packages` (default `[usepackage, RequirePackage]`): Commands assumed to load the packages their argument lists, options in brackets before it.
 
-`lints.early.graphics` (default `[includegraphics]`): Commands assumed to include the graphic file their argument names, as graphicx's.
+`lints.early.graphics` (default `[includegraphics, adjincludegraphics]`): Commands assumed to include the graphic file their argument names, as graphicx's.
 
 `lints.early.graphic_extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
 

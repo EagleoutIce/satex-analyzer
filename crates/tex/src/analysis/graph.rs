@@ -1453,9 +1453,53 @@ impl DependencyGraph {
         runs
     }
 
-    pub fn to_dot(&self, it: &Interner, files: &[String]) -> String {
+    /// What `view` draws between its nodes (the graph's own edges without one): parallel edges are one.
+    /// Edges between two summed groups are not drawn.
+    pub fn view_edges(&self, view: Option<&View>) -> std::collections::BTreeMap<(usize, usize), EdgeKind> {
+        let mut out = std::collections::BTreeMap::<(usize, usize), EdgeKind>::new();
+        for (from, targets) in self.edges.table().iter().enumerate() {
+            for (to, kind) in targets {
+                let ends = match view {
+                    Some(view) => view.drawn(from, to.index()),
+                    None => Some((from, to.index())),
+                };
+                if let Some(ends) = ends {
+                    let at = out.entry(ends).or_default();
+                    at.0 |= kind.0;
+                }
+            }
+        }
+        out
+    }
+
+    /// The control dependencies `view` draws: from a node, on a node, the arm's name.
+    fn view_controls(&self, view: Option<&View>) -> Vec<(usize, usize, String)> {
+        let mut out = Vec::new();
+        for (i, v) in self.vertices.iter().enumerate() {
+            for cd in &v.cds {
+                let ends = match view {
+                    Some(view) => view.drawn(i, cd.on.index()),
+                    None => Some((i, cd.on.index())),
+                };
+                if let Some((from, on)) = ends {
+                    out.push((from, on, cd.arm_name().to_string()));
+                }
+            }
+        }
+        if view.is_some() {
+            out.sort_unstable();
+            out.dedup();
+        }
+        out
+    }
+
+    /// The graph as DOT, cut down as `view` says.
+    pub fn to_dot(&self, it: &Interner, files: &[String], view: Option<&View>) -> String {
         let mut s = String::from("digraph satex {\n  rankdir=LR;\n  node [shape=box, fontname=\"monospace\"];\n"); // not prose
         for (i, v) in self.vertices.iter().enumerate() {
+            if view.is_some_and(|view| view.node[i] != Some(i)) {
+                continue;
+            }
             let (shape, color) = match v.tag {
                 VertexTag::VariableDefinition => ("box", "#1f77b4"),
                 VertexTag::MacroDefinition => ("box3d", "#2ca02c"),
@@ -1471,29 +1515,36 @@ impl DependencyGraph {
                 escape(file),
                 v.span,
             ));
-            for cd in &v.cds {
-                s.push_str(&format!(
-                    "  n{i} -> n{} [style=dashed, color=\"#ff7f0e\", label=\"cd:{}\"];\n", // not prose
-                    cd.on,
-                    cd.arm_name()
-                ));
-            }
         }
-        for (from, targets) in self.edges.table().iter().enumerate() {
-            for (to, kind) in targets {
-                s.push_str(&format!("  n{from} -> n{to} [label=\"{}\"];\n", kind.names().join(","))); // not prose
-            }
+        for (g, (name, count)) in view.iter().flat_map(|view| view.groups.iter().enumerate()) {
+            let id = self.vertices.len() + g;
+            s.push_str(&format!("  n{id} [label=\"{}\\n{count} nodes\", shape=folder];\n", escape(name))); // not prose
+        }
+        for (from, on, arm) in self.view_controls(view) {
+            s.push_str(&format!("  n{from} -> n{on} [style=dashed, color=\"#ff7f0e\", label=\"cd:{arm}\"];\n")); // not prose
+        }
+        for ((from, to), kind) in self.view_edges(view) {
+            s.push_str(&format!("  n{from} -> n{to} [label=\"{}\"];\n", kind.names().join(","))); // not prose
         }
         s.push_str("}\n");
         s
     }
 
-    pub fn to_json(&self, it: &Interner, files: &[String]) -> serde_json::Value {
-        let vertices: Vec<_> = self
+    /// The graph as JSON, cut down as `view` says: a group is a vertex tagged `package`, and `cds` and
+    /// `within` name the node standing for theirs.
+    pub fn to_json(&self, it: &Interner, files: &[String], view: Option<&View>) -> serde_json::Value {
+        let stands = |id: NodeId| match view {
+            Some(view) => view.node[id.index()].map(NodeId::at),
+            None => Some(id),
+        };
+        let mut vertices: Vec<_> = self
             .vertices
             .iter()
             .enumerate()
+            .filter(|&(i, _)| view.is_none_or(|view| view.node[i] == Some(i)))
             .map(|(i, v)| {
+                let cds: Vec<_> =
+                    v.cds.iter().filter_map(|cd| Some(ControlDep { on: stands(cd.on)?, arm: cd.arm })).collect();
                 serde_json::json!({
                     "id": i,
                     "tag": v.tag.as_str(),
@@ -1501,21 +1552,38 @@ impl DependencyGraph {
                     "file": files.get(v.span.file as usize),
                     "line": v.span.line,
                     "col": v.span.col,
-                    "cds": v.cds,
-                    "within": v.within,
+                    "cds": cds,
+                    "within": v.within.and_then(stands),
                 })
             })
             .collect();
+        for (g, (name, count)) in view.iter().flat_map(|view| view.groups.iter().enumerate()) {
+            let id = self.vertices.len() + g;
+            vertices.push(serde_json::json!({ "id": id, "tag": "package", "name": name, "count": count }));
+        }
         let edges: Vec<_> = self
-            .edges
-            .table()
-            .iter()
-            .enumerate()
-            .flat_map(|(from, ts)| {
-                ts.iter().map(move |(to, k)| serde_json::json!({ "from": from, "to": to, "types": k.names() }))
-            })
+            .view_edges(view)
+            .into_iter()
+            .map(|((from, to), k)| serde_json::json!({ "from": from, "to": to, "types": k.names() }))
             .collect();
         serde_json::json!({ "vertices": vertices, "edges": edges })
+    }
+}
+
+/// A graph cut down for reading: the node that stands for each vertex.
+pub struct View {
+    /// Per vertex: itself, the node `vertices.len() + g` of the group `g` it is summed into, or none.
+    pub node: Vec<Option<usize>>,
+    /// Each group's name and how many vertices it sums.
+    pub groups: Vec<(String, usize)>,
+}
+
+impl View {
+    /// The nodes an edge of the graph runs between here: none where an end is left out, or both are groups.
+    pub fn drawn(&self, from: usize, to: usize) -> Option<(usize, usize)> {
+        let (a, b) = (self.node[from]?, self.node[to]?);
+        let vertices = self.node.len();
+        (a < vertices || b < vertices).then_some((a, b))
     }
 }
 

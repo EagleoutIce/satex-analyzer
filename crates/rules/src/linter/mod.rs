@@ -2,7 +2,19 @@
 
 use crate::analysis::machine::Analysis;
 use crate::queries::query::{Filter, Record};
+use satex_reports::linter as given;
 pub use satex_reports::linter::*;
+
+/// The ways into the linter for a program that never called [`install`]: each brings the rules along.
+macro_rules! with_rules {
+    ($of:ident: $($(#[$doc:meta])* fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $out:ty;)*) => {$(
+        $(#[$doc])*
+        pub fn $name($($arg: $ty),*) -> $out {
+            $crate::linter::install();
+            $of::$name($($arg),*)
+        }
+    )*};
+}
 
 pub mod assertions;
 pub mod bibdb;
@@ -99,18 +111,7 @@ pub fn install() {
     satex_reports::linter::install(Rules { lists: RULES, needs: &NEEDS });
 }
 
-/// The ways into the linter for a program that never called [`install`]: each brings the rules along.
-macro_rules! with_rules {
-    ($($(#[$doc:meta])* fn $name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {$(
-        $(#[$doc])*
-        pub fn $name($($arg: $ty),*) -> $out {
-            install();
-            satex_reports::linter::$name($($arg),*)
-        }
-    )*};
-}
-
-with_rules! {
+with_rules! { given:
     /// Every rule.
     fn all() -> impl Iterator<Item = &'static Rule>;
     fn explanation(code: &str) -> Option<&'static Rule>;
@@ -125,6 +126,43 @@ with_rules! {
     fn rules() -> Vec<Record>;
 }
 
+/// [`satex_reports::linter::apply`], with the rules.
+pub mod apply {
+    use super::{Analysis, Record};
+    use crate::project::config::Config;
+    use satex_reports::linter::apply as given;
+    pub use satex_reports::linter::apply::*;
+
+    with_rules! { given:
+        fn read(analysis: &Analysis) -> Reading;
+        fn fixpoint(main: &str, cfg: &Config, first: Reading, select: &dyn Fn(&Record) -> bool, unsafe_fixes: bool) -> Outcome;
+    }
+}
+
+/// [`satex_reports::linter::early`], with the rules.
+pub mod early {
+    use super::{Analysis, Record};
+    use crate::project::config::Config;
+    use satex_reports::linter::early as given;
+    pub use satex_reports::linter::early::*;
+
+    with_rules! { given:
+        fn lint(source: &str, main: &std::path::Path, cfg: &Config) -> (Analysis, Vec<Record>);
+    }
+}
+
+/// [`satex_reports::linter::chktex`], with the rules.
+pub mod chktex {
+    use super::{Record, Rule};
+    use satex_reports::linter::chktex as given;
+    pub use satex_reports::linter::chktex::*;
+
+    with_rules! { given:
+        fn covered_by(number: u8) -> Vec<&'static Rule>;
+        fn coverage() -> Vec<Record>;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// Intuition: a bug in one rule must not cost the user every other finding. The rule's findings up to the
@@ -133,7 +171,7 @@ mod tests {
     fn a_rule_s_bug_is_one_finding() {
         use super::*;
         use crate::engine::tex::Span;
-        pub use satex_reports::linter::Index;
+        use satex_reports::linter::shared::Index;
         install();
         fn buggy(report: &mut Report) {
             let start = Span { file: report.analysis.main_file, line: 1, col: 1 };

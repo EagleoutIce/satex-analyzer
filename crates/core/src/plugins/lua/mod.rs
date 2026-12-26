@@ -253,27 +253,6 @@ fn stored(m: &mut Machine, n: i64) -> Option<CatcodeTable> {
     })
 }
 
-/// `\luatexversion` of the installed engine, as `luatex --version` states it,
-/// else [`LUATEX_VERSION`]. LaTeX's Lua code compares it at every job start, so
-/// an unknown one would leave all it defines unknown.
-pub fn engine_version(cfg: &crate::project::config::Config) -> i64 {
-    let cache = crate::caches::format::enabled_cache_dir(cfg);
-    let answer = crate::caches::distribution::probed("luatex", "version", cache.as_deref(), || {
-        let Ok(output) = std::process::Command::new("luatex").arg("--version").output() else {
-            return Vec::new();
-        };
-        String::from_utf8_lossy(&output.stdout).lines().next().map(str::to_string).into_iter().collect()
-    });
-    answer.first().and_then(|line| version_in(line)).unwrap_or(LUATEX_VERSION)
-}
-
-/// `\luatexrevision`: what follows the version in the banner, "0" of 1.24.0.
-pub fn revision() -> String {
-    let banner = banner();
-    let version = banner.split("Version ").nth(1).and_then(|v| v.split_whitespace().next());
-    version.and_then(|v| v.split('.').nth(2)).unwrap_or("0").to_string()
-}
-
 /// `text` as LuaTeX makes a string of it for Lua (`textoken.w` `tokenlist_to_luastring`): each `\par` left out, so a
 /// blank line in a chunk is no error. `\luaescapestring` and `tex.toks` keep it.
 pub(super) fn without_par(m: &mut Machine, text: &[Token]) -> Vec<Token> {

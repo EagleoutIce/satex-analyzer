@@ -325,7 +325,9 @@ fn every_row_names_lean_rules() {
 /// two pieces gets two headings.
 #[test]
 fn queries_of_one_group_stand_together() {
-    let mut groups: Vec<&str> = satex::queries::query::Query::ALL.iter().map(|(_, q)| q.group()).collect();
+    // a query of no group is an older name kept for scripts: no list shows it
+    let all = satex::queries::query::Query::ALL.iter().map(|(_, q)| q.group());
+    let mut groups: Vec<&str> = all.filter(|g| !g.is_empty()).collect();
     groups.dedup();
     let distinct: std::collections::BTreeSet<&str> = groups.iter().copied().collect();
     assert_eq!(groups.len(), distinct.len(), "{groups:?}");

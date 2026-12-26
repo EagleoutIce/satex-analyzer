@@ -24,15 +24,13 @@ pub struct Discovery {
     pub typeset: Vec<PathBuf>,
     /// Whether ignore files were honored, which is what the walk reports.
     pub respects_ignores: bool,
+    /// The folders `project.depth` kept the walk out of: what they hold is unknown.
+    pub not_searched: Vec<PathBuf>,
 }
 
-/// Walk depth. Chapters sit a level or two down (`chapters/`,
-/// `sections/figures/`); deeper mostly finds build output.
-const MAX_DEPTH: usize = 4;
-
-/// The build configurations satex recognizes beside a document.
-const BUILD_FILES: [&str; 7] =
-    ["latexmkrc", ".latexmkrc", "Makefile", "justfile", "arara.yaml", "tectonic.toml", super::l3build::FILE];
+/// Build configurations beside those whose settings are read ([`crate::project::build_files::BUILD_FILES`]):
+/// they only hint at the root.
+const HINT_FILES: [&str; 3] = ["justfile", "arara.yaml", super::l3build::FILE];
 
 static WORKSPACE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
@@ -54,11 +52,15 @@ pub fn scan(root: &Path) -> Discovery {
 /// [`scan`] under the settings `cfg`. `top`: only the files in `root` itself, as a folder above a
 /// chapter may hold any tree.
 pub fn scan_in(root: &Path, cfg: &crate::project::config::Config, top: bool) -> Discovery {
-    walk(root, 1, cfg, if top { 1 } else { MAX_DEPTH })
+    if !top {
+        return walk(root, 1, cfg, cfg.project.depth);
+    }
+    // the folders beside are not asked for, so none counts as left out
+    Discovery { not_searched: Vec::new(), ..walk(root, 1, cfg, 1) }
 }
 
 /// Bytes read to tell a document from an input: `\documentclass` and the
-/// `% !TeX` lines stand at the top.
+/// `% !TeX` lines stand at the top. Who names what is asked of whole texts.
 const HEAD: usize = 64 * 1024;
 
 /// What one file of a project is.
@@ -82,6 +84,10 @@ struct Found {
 
 fn head_of(path: &Path) -> String {
     String::from_utf8_lossy(&crate::util::head(path, HEAD as u64).unwrap_or_default()).into_owned()
+}
+
+fn text_of(path: &Path) -> String {
+    crate::util::read_to_string(path).unwrap_or_default()
 }
 
 /// Whether `text` is a document's own: it names its class or opens it,
@@ -116,7 +122,7 @@ pub struct Texts(Vec<(PathBuf, String, PathBuf)>);
 
 impl Texts {
     pub fn of(found: &Discovery) -> Texts {
-        let read = |p: &PathBuf| (p.clone(), crate::util::read_to_string(p).unwrap_or_default(), canonical(p));
+        let read = |p: &PathBuf| (p.clone(), text_of(p), canonical(p));
         Texts(found.documents.iter().chain(&found.inputs).map(read).collect())
     }
 }
@@ -127,7 +133,8 @@ fn canonical(path: &Path) -> PathBuf {
 }
 
 /// Whether `text` names the file `stem` the way a load does: as a path
-/// argument, `{stem}`, `{dir/stem.tex}` or `\input stem `.
+/// argument, `{stem}`, `{dir/stem.tex}` or `\input stem`, which TeX ends at
+/// a blank, a comment or the next command.
 fn names(text: &str, file: &Path) -> bool {
     let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
     let name = file.file_name().and_then(|s| s.to_str()).unwrap_or_default();
@@ -135,8 +142,9 @@ fn names(text: &str, file: &Path) -> bool {
         && (text.match_indices(stem).any(|(at, _)| {
             let before = text[..at].chars().next_back();
             let after = text[at + stem.len()..].chars().next();
-            (matches!(before, Some('{' | '/' | ',')) || text[..at].ends_with("\\input "))
-                && matches!(after, None | Some('}' | '.' | ' ' | '\n' | ','))
+            let head = text[..at].trim_end();
+            (matches!(before, Some('{' | '/' | ',')) || (head.len() < at && head.ends_with("\\input")))
+                && after.is_none_or(|c| c.is_whitespace() || matches!(c, '}' | '.' | ',' | '%' | '\\'))
         }) || names_by_pattern(text, stem, name))
 }
 
@@ -159,7 +167,7 @@ fn names_by_pattern(text: &str, stem: &str, name: &str) -> bool {
 fn classify(path: &Path) -> Option<Found> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let found = |kind| Some(Found { kind, path: path.to_path_buf(), declares_root: None });
-    if BUILD_FILES.contains(&name) {
+    if HINT_FILES.contains(&name) || crate::project::build_files::BUILD_FILES.iter().any(|(file, _)| *file == name) {
         return found(Kind::Build);
     }
     match path.extension().and_then(|e| e.to_str()) {
@@ -183,7 +191,7 @@ fn classify(path: &Path) -> Option<Found> {
 /// which makes a large tree cheap to look at. Under the run's settings `cfg`,
 /// `project.root` names the root over every guess.
 pub fn scan_with(root: &Path, threads: usize, cfg: &crate::project::config::Config) -> Discovery {
-    walk(root, threads, cfg, MAX_DEPTH)
+    walk(root, threads, cfg, cfg.project.depth)
 }
 
 /// The empty path (`Path::parent` of a bare file name) walks nothing; it means the current directory.
@@ -214,15 +222,21 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
     let root = here(root);
     let mut builder = walker(root, depth, cfg);
     builder.threads(threads.max(1));
-    let mut files = match threads > 1 {
+    // A folder at the last level is listed but not entered. A `top` walk asks for no folder.
+    let cut = std::sync::Mutex::new(Vec::new());
+    let visit = |entry: ignore::DirEntry| {
+        let kind = entry.file_type()?;
+        if kind.is_dir() && entry.depth() == depth {
+            crate::util::lock(&cut).push(entry.path().to_path_buf());
+        }
+        kind.is_file().then(|| classify(entry.path())).flatten()
+    };
+    let mut files: Vec<Found> = match threads > 1 {
         true => {
             let collected = std::sync::Mutex::new(Vec::new());
             builder.build_parallel().run(|| {
                 Box::new(|entry| {
-                    if let Ok(entry) = entry
-                        && entry.file_type().is_some_and(|kind| kind.is_file())
-                        && let Some(found) = classify(entry.path())
-                    {
+                    if let Some(found) = entry.ok().and_then(&visit) {
                         crate::util::lock(&collected).push(found);
                     }
                     ignore::WalkState::Continue
@@ -230,19 +244,17 @@ fn walk(root: &Path, threads: usize, cfg: &crate::project::config::Config, depth
             });
             std::mem::take(&mut *crate::util::lock(&collected))
         }
-        false => builder
-            .build()
-            .flatten()
-            .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-            .filter_map(|entry| classify(entry.path()))
-            .collect(),
+        false => builder.build().flatten().filter_map(&visit).collect(),
     };
+    let mut not_searched = std::mem::take(&mut *crate::util::lock(&cut));
+    not_searched.sort();
 
     // The parallel walker returns files in thread finish order, and `read_dir`
     // is unsorted. `declared_root` takes the first `% !TeX root` it meets, so
     // the walk order would pick the root of a project with several.
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut found = Discovery { root: root.to_path_buf(), respects_ignores: true, ..Discovery::default() };
+    let mut found =
+        Discovery { root: root.to_path_buf(), respects_ignores: true, not_searched, ..Discovery::default() };
     for file in files {
         found.declared_root = found.declared_root.take().or(file.declares_root);
         let list = match file.kind {
@@ -284,7 +296,7 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
     let cached = |path: &Path| {
         cache.is_some() && std::path::absolute(path).ok().as_deref().and_then(Path::parent) == cache.as_deref()
     };
-    for entry in walker(root, MAX_DEPTH, cfg).build().flatten() {
+    for entry in walker(root, cfg.project.depth, cfg).build().flatten() {
         let path = entry.path();
         if entry.file_type().is_some_and(|kind| kind.is_dir()) {
             watched.extend([path.to_path_buf(), path.join(".gitignore"), path.join(".ignore")]);
@@ -306,7 +318,7 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
 /// accepts. Read only when asked, so files a build writes never change what discovery found. The folders
 /// walked are noted as listed.
 pub fn files_where(root: &Path, cfg: &crate::project::config::Config, hit: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
-    walker(here(root), MAX_DEPTH, cfg)
+    walker(here(root), cfg.project.depth, cfg)
         .build()
         .flatten()
         .inspect(|e| {
@@ -357,9 +369,9 @@ impl Discovery {
         // Only the project's own build files name its root: a vendored
         // bundle's `build.lua` names that bundle's examples.
         let top = |b: &&PathBuf| b.parent().is_some_and(|d| d == self.root || d.as_os_str().is_empty());
-        let head = head_of(path);
-        let hinted = self.build.iter().filter(top).any(|b| head_of(b).contains(name)) || head.contains("% arara:");
-        let reads = self.inputs.iter().filter(|input| names(&head, input)).count();
+        let text = text_of(path);
+        let hinted = self.build.iter().filter(top).any(|b| text_of(b).contains(name)) || text.contains("% arara:");
+        let reads = self.inputs.iter().filter(|input| names(&text, input)).count();
         (
             !hinted,
             path.components().count(),
@@ -381,10 +393,9 @@ impl Discovery {
         roots
     }
 
-    /// The documents that name `file` anywhere in their text, directly or
-    /// through inputs, nearest first. [`Self::candidate_roots`] reads only a
-    /// file's head, where a chapter's `\\input` may stand far below. For one
-    /// question about one file (the CLI given an input).
+    /// The documents that name `file` in their text, directly or through
+    /// inputs, nearest first. For one question about one file (the CLI given
+    /// an input).
     pub fn naming_roots(&self, file: &Path) -> Vec<PathBuf> {
         self.named_by(file, &Texts::of(self))
     }
@@ -428,15 +439,15 @@ impl Discovery {
             .into_iter()
             .flatten()
             .filter(|p| !seeds.iter().any(|s| crate::project::paths::same_file(p, s)))
-            .map(|p| (p, if forward { String::new() } else { head_of(p) }))
+            .map(|p| (p, if forward { String::new() } else { text_of(p) }))
             .collect();
         let mut next = 0;
         while next < set.len() {
             let file = set[next].clone();
-            let head = if forward { head_of(&file) } else { String::new() };
+            let own = if forward { text_of(&file) } else { String::new() };
             next += 1;
             for (path, text) in &texts {
-                if !set.contains(path) && if forward { names(&head, path) } else { names(text, &file) } {
+                if !set.contains(path) && if forward { names(&own, path) } else { names(text, &file) } {
                     set.push(path.to_path_buf());
                 }
             }
@@ -471,7 +482,7 @@ impl Discovery {
         self.packages
             .iter()
             .chain(&self.classes)
-            .filter(|p| !crate::project::paths::same_file(p, file) && names(&head_of(p), file))
+            .filter(|p| !crate::project::paths::same_file(p, file) && names(&text_of(p), file))
             .cloned()
             .collect()
     }
@@ -502,6 +513,7 @@ impl Discovery {
             ("bibliographies", self.bibliographies.clone()),
             ("literate", self.literate.clone()),
             ("typeset", self.typeset.clone()),
+            ("not searched (project.depth)", self.not_searched.clone()),
             ("unreachable", self.unreachable()),
         ]
     }
@@ -579,6 +591,42 @@ mod tests {
         std::fs::write(dir.join("segments/intro.tex"), "Intro.\n").unwrap();
         std::fs::write(dir.join("segments/end.tex"), "End.\n").unwrap();
         assert_eq!(scan(&dir).root_document(), Some(dir.join("thesis.tex")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TeX ends `\input name` at a comment, a command or any blank.
+    #[test]
+    fn a_name_ends_where_tex_ends_it() {
+        let file = Path::new("chap1.tex");
+        for load in
+            ["\\input chap1%", "\\input chap1\\relax", "\\input  chap1\r\n", "\\input\nchap1\t", "\\include {chap1}"]
+        {
+            assert!(names(load, file), "{load:?}");
+        }
+        for other in ["\\input chap10", "see chap1 below", "\\inputchap1"] {
+            assert!(!names(other, file), "{other:?}");
+        }
+    }
+
+    /// A load past the bytes that classify a file still reaches it, the build table's `makefile` hints at
+    /// the root, and a folder past `project.depth` is told, not dropped.
+    #[test]
+    fn whole_texts_one_build_table_and_a_told_cut() {
+        let dir = std::env::temp_dir().join(format!("satex-discover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a/b")).unwrap();
+        let long = "% x\n".repeat(HEAD / 4 + 1);
+        let doc = format!("\\documentclass{{article}}\n{long}\\input{{appendix}}\n");
+        std::fs::write(dir.join("main.tex"), doc).unwrap();
+        std::fs::write(dir.join("other.tex"), "\\documentclass{article}\n").unwrap();
+        std::fs::write(dir.join("appendix.tex"), "x\n").unwrap();
+        std::fs::write(dir.join("makefile"), "all:\n\tpdflatex other.tex\n").unwrap();
+        let found = scan(&dir);
+        assert_eq!(found.unreachable(), Vec::<PathBuf>::new());
+        assert_eq!(found.root_document(), Some(dir.join("other.tex")));
+        assert_eq!(found.not_searched, Vec::<PathBuf>::new());
+        std::fs::write(dir.join("satex.yaml"), "project:\n  depth: 2\n").unwrap();
+        assert_eq!(scan(&dir).not_searched, [dir.join("a/b")]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

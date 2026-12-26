@@ -608,3 +608,13 @@ fn an_input_in_a_folder_is_missing_early_under_its_written_name() {
     assert!(of(&early).iter().any(|m| m.contains("`chapters/missing.tex`")), "{:?}", messages(&early));
     assert_eq!(of(&early), of(&last));
 }
+
+/// A dot in a graphic's name is no extension: graphics tries `fig.v2` and then `fig.v2.png`.
+#[test]
+fn a_dotted_graphic_name_is_tried_with_each_extension() {
+    let png = "\u{89}PNG\r\n";
+    let body = "\\includegraphics{fig.v2}\\includegraphics{gone.v2}\\includegraphics{gone.png}\n";
+    let Some((early, _)) = of_codes("dotted", body, &[("fig.v2.png", png)], &["missing-graphic"]) else { return };
+    assert!(early.iter().all(|m| !m.contains("fig.v2")), "{early:#?}");
+    assert!(early.iter().any(|m| m.contains("gone.v2")) && early.iter().any(|m| m.contains("gone.png")), "{early:#?}");
+}

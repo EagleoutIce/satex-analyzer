@@ -35,7 +35,7 @@ if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --pr
 it() { "${IT[@]}" "$@"; }
 lib() {
     if [[ -z "${LIB_BINS-}" ]]; then
-        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --test library --test apart -- "$@"
+        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --bins --test library --test apart -- "$@"
         return
     fi
     local bin failed=0

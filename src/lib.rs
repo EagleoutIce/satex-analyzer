@@ -47,6 +47,6 @@ pub fn install() {
     #[cfg(feature = "lsp")]
     {
         _ = caches::document::JUDGE.set(lsp::output_fresh);
-        _ = queries::request::TYPE_PLUGINS.set(lsp::plugins::list);
+        _ = queries::request::TYPE_PLUGINS.set(lsp::type_plugins);
     }
 }

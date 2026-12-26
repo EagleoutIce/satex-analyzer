@@ -250,6 +250,9 @@ fn either_level(x: u32, y: u32) -> u32 {
 /// Saved entries, in write order.
 type Journal = Vec<Entry>;
 
+/// Entries of the save stack copied for the price of one map entry walked ([`Walked`]): a copy visits no map.
+const COPIED_PER_WALK: usize = 16;
+
 /// A logged write: the name, its group depth (0 if global: a local one is undone once fewer groups
 /// are open), and [`Env::assignments`] when made (0 when unknown).
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -3737,6 +3740,8 @@ impl Env {
             map.get_or_insert_with(|| Changed::collect(trail.map(|e| entry(e.0)), walked)).clone()
         });
         let low = self.lows.get(fork.level).copied().unwrap_or(fork.depth);
+        // The save stack is copied whole: a loop that saves a new name each round copies more of it each time.
+        self.walked.add((self.journal.len() + self.marks.len()) / COPIED_PER_WALK);
         PathEnv { slots, journal: self.journal.clone(), marks: self.marks.clone(), low, corr: self.corr.clone() }
     }
 
@@ -7048,6 +7053,24 @@ mod tests {
         assert_eq!(env.nest(), Some(before));
         env.unfork(fork);
         assert_eq!(copy.nest(), Some(before));
+    }
+
+    /// Intuition: saving a path copies the save stack, which grows by an entry per name a group assigns. The line pays
+    /// for the copy. Bug pinned: it was free, so a loop over new names took minutes in steps that counted seconds.
+    #[test]
+    fn saving_a_path_is_paid_by_the_save_stack_it_copies() {
+        let mut env = Env::with_capacity(64);
+        let fork = env.fork();
+        env.push_group(GroupKind::Simple, Span::default());
+        let paid = |env: &mut Env| {
+            env.path(&fork);
+            env.walked.take();
+            env.path(&fork);
+            env.walked.take()
+        };
+        let few = paid(&mut env);
+        (0..1600).for_each(|sym| env.set(Sym(sym), int(1), false));
+        assert_eq!(paid(&mut env) - few, 1600 / COPIED_PER_WALK as u64);
     }
 
     /// Intuition: paths taking turns differ in a few names, so a resume moves only those. It must leave

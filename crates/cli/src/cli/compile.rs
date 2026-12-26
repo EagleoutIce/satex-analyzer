@@ -593,7 +593,14 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     };
     // `context` picks its engine and reruns itself, and writes beside the document.
     let context_run = analysis.plugins.kernel == crate::plugins::Kernel::Context;
-    let context_program = context_run.then(|| at_home(crate::project::paths::which("context").ok()));
+    // The installation the settings name brings its programs; without one `PATH` says what builds.
+    let named = analysis.distribution.discovery == crate::caches::distribution::Discovery::Configured
+        || analysis.settings.texlive.year.is_some();
+    let found = |p: &str| match named {
+        true => analysis.distribution.program(p),
+        false => crate::project::paths::which(p).ok(),
+    };
+    let context_program = context_run.then(|| at_home(found("context")));
     let program = context_program.as_deref().unwrap_or(program);
     let out_dir = out_dir.filter(|_| !context_run);
     // Knuth's `tex` writes DVI only, so pdfTeX runs the same plain format. A document ending
@@ -605,7 +612,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         "xelatex" if plain => "xetex",
         _ => program,
     };
-    let installed = |p: &str| crate::project::paths::which(p).is_ok();
+    let installed = |p: &str| found(p).is_some();
     let arara = analysis.plugins.magic.iter().any(|m| m.key == "arara");
     let own_rc = crate::project::paths::latexmkrc();
     let brought = trust::brought(project, &analysis.plugins.magic, &main);
@@ -656,6 +663,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             .collect(),
         false => Vec::new(),
     };
+    // every engine and tool of the build is that of the installation analyzed, `PATH` behind it
+    if let Some(path) = analysis.distribution.bin.as_deref().filter(|_| named).and_then(with_bin) {
+        lock(&PATHS).push(("PATH", path));
+    }
     // a first line at once: what builds, before any check or tool runs
     Board::new().say("build", &format!("{chosen} {file}"));
     if !trusted {
@@ -1131,7 +1142,9 @@ fn own(
     }
     let _ = std::fs::remove_file(&done);
     // kpathsea's databases and search path, asked while the passes run
-    let ask = |args: &[&str]| Command::new("kpsewhich").args(args).stdout(std::process::Stdio::piped()).spawn().ok();
+    let ask = |args: &[&str]| {
+        Command::new("kpsewhich").args(args).envs(engine_env()).stdout(std::process::Stdio::piped()).spawn().ok()
+    };
     let asked = [ask(&["-all", "ls-R"]), ask(&["-show-path=tex"])];
     let aux = at.join(format!("{job}.aux"));
     if latex && !aux.exists() {
@@ -1636,6 +1649,13 @@ fn borrowed<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
     env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
 
+/// `PATH` with `bin` before it.
+fn with_bin(bin: &Path) -> Option<String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path));
+    std::env::join_paths(dirs).ok()?.into_string().ok()
+}
+
 /// What satex sets in the environment of each engine and tool.
 fn engine_env() -> Vec<(&'static str, String)> {
     std::iter::once((PRINT_LINE.0, PRINT_LINE.1.to_string())).chain(lock(&PATHS).iter().cloned()).collect()
@@ -1652,11 +1672,58 @@ struct Tool {
     input: String,
     /// The file it writes, in the output directory: it runs when this is missing.
     output: String,
+    /// Further files it writes: it runs when one is missing.
+    more: Vec<String>,
 }
 
 /// The style file glossaries names in the `.aux`: xindy's (`.xdy`, a Lisp program) or makeindex's.
 fn glossary_style(aux: &str) -> Option<&str> {
     aux.lines().find_map(|l| l.strip_prefix("\\@istfilename{")?.strip_suffix('}'))
+}
+
+/// The databases bib2gls reads for the resources `aux` names, and the files it writes for them. A line is
+/// `\glsxtr@resource{options}{name}`: the databases are the option `src`, else `name`.
+fn bib2gls_resources(aux: &str) -> (Vec<&str>, Vec<String>) {
+    // a leading `{…}` group and what follows it
+    fn group(text: &str) -> Option<(&str, &str)> {
+        let mut depth = 0;
+        for (i, b) in text.bytes().enumerate() {
+            match b {
+                b'{' => depth += 1,
+                b'}' if depth == 1 => return Some((&text[1..i], &text[i + 1..])),
+                b'}' => depth -= 1,
+                _ if depth == 0 => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+    let (mut sources, mut outputs) = (Vec::new(), Vec::new());
+    for line in aux.lines().filter_map(|l| l.strip_prefix("\\glsxtr@resource")) {
+        let Some((options, rest)) = group(line) else { continue };
+        let Some((name, _)) = group(rest) else { continue };
+        outputs.push(format!("{name}.glstex"));
+        // the value of the last `src`, commas inside braces being its own
+        let (mut depth, mut from, mut src) = (0, 0, None);
+        for (i, b) in options.bytes().chain(*b",").enumerate() {
+            match b {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                b',' if depth == 0 => {
+                    if let Some((key, value)) = options[from..i].split_once('=')
+                        && key.trim() == "src"
+                    {
+                        src = Some(value.trim());
+                    }
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+        let src = src.map(|v| group(v).map_or(v, |g| g.0));
+        sources.extend(src.unwrap_or(name).split(',').map(str::trim).filter(|s| !s.is_empty()));
+    }
+    (sources, outputs)
 }
 
 /// The tools the last pass asked for: BibTeX per `.aux` naming databases (multibib, bibunits) or
@@ -1679,12 +1746,23 @@ fn tools(
         |p: PathBuf| if p.is_file() { crate::util::read_to_string(p).unwrap_or_default() } else { String::new() };
     let read = |name: &str| load(at.join(name));
     let text = |ext: &str| read(&format!("{job}.{ext}"));
-    // the files a tool reads beside the document, as it names them: their edits rerun it
-    let files = |ext: &str, names: &mut dyn Iterator<Item = &str>| -> String {
-        let file = |n: &str| crate::plugins::bib::bibtex_file(n.trim(), ext);
-        names.map(|n| load(dir.join(file(n)))).collect()
+    // the files a tool reads, beside the document or where kpathsea finds them: their edits rerun it
+    let found = |file: String, format: &str| -> String {
+        let beside = dir.join(&file);
+        if beside.is_file() {
+            return load(beside);
+        }
+        let mut search = Command::new("kpsewhich");
+        search.arg(format!("-format={format}")).arg(&*crate::util::process::operand(&file));
+        let out = search.envs(engine_env()).current_dir(dir).output();
+        let path = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+        // found relative to the folder kpsewhich ran in
+        if path.is_empty() { String::new() } else { load(dir.join(path)) }
     };
-    let bib = |names: &mut dyn Iterator<Item = &str>| files("bib", names);
+    // `by` names the database to its tool ([`crate::plugins::bib::opened`])
+    let bib = |by: &str, names: &mut dyn Iterator<Item = &str>| -> String {
+        names.map(|n| found(crate::plugins::bib::opened(n.trim(), Some(by)), "bib")).collect()
+    };
     let mut listed: Vec<String> =
         std::fs::read_dir(at).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     listed.sort();
@@ -1698,6 +1776,7 @@ fn tools(
         args: args.iter().map(|a| a.to_string()).collect(),
         input,
         output,
+        more: Vec::new(),
     };
     let aux = text("aux");
     let bcf = text("bcf");
@@ -1713,14 +1792,16 @@ fn tools(
                 .filter(|l| ["\\citation", "\\bibdata", "\\bibstyle"].iter().any(|p| l.starts_with(p)))
                 .collect();
             let named = |p: &str| aux.lines().filter_map(|l| l.strip_prefix(p)?.strip_suffix('}')).collect::<Vec<_>>();
-            let style = files("bst", &mut named("\\bibstyle{").into_iter());
-            let input = cites.clone() + &bib(&mut named("\\bibdata{").into_iter().flat_map(|d| d.split(','))) + &style;
+            let style = |n: &str| found(crate::plugins::bib::bibtex_file(n.trim(), "bst"), "bst");
+            let style: String = named("\\bibstyle{").into_iter().map(style).collect();
+            let data = &mut named("\\bibdata{").into_iter().flat_map(|d| d.split(','));
+            let input = cites.clone() + &bib(crate::plugins::bib::BIBDATA, data) + &style;
             runs.push(tool("bibtex", &[&crate::util::process::operand(&stem)], input, format!("{stem}.bbl")));
         }
     } else {
         let sources =
             bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
-        let input = bcf.clone() + &bib(&mut sources.map(|n| n.trim_end_matches(".bib")));
+        let input = bcf.clone() + &bib(crate::plugins::bib::DATASOURCE, &mut { sources });
         runs.push(tool("biber", &[&crate::util::process::operand(job)], input, format!("{job}.bbl")));
     }
     for stem in stems("idx") {
@@ -1785,16 +1866,19 @@ fn tools(
     // glossaries-extra's `record`: bib2gls reads the resources the `.aux` names, and their databases
     if aux.contains("\\glsxtr@resource") {
         let resources: String = aux.lines().filter(|l| l.starts_with("\\glsxtr@")).collect::<Vec<_>>().join("\n");
-        let sources = resources.split("src={").skip(1).filter_map(|r| r.split_once('}').map(|(n, _)| n));
-        let input = resources.clone() + &bib(&mut sources.flat_map(|s| s.split(',')));
-        runs.push(tool("bib2gls", &[&crate::util::process::operand(job)], input, format!("{job}.glstex")));
+        let (sources, mut outputs) = bib2gls_resources(&aux);
+        let input = resources.clone() + &bib(crate::plugins::bib::BIBDATA, &mut sources.into_iter());
+        let first = if outputs.is_empty() { format!("{job}.glstex") } else { outputs.remove(0) };
+        let mut run = tool("bib2gls", &[&crate::util::process::operand(job)], input, first);
+        run.more = outputs;
+        runs.push(run);
     }
     let due: Vec<_> = runs
         .into_iter()
         .map(|t| {
             let stamp = keep.join(format!("{job}.{}-{}", t.program, t.output));
             let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
-            let missing = !at.join(&t.output).is_file();
+            let missing = std::iter::once(&t.output).chain(&t.more).any(|f| !at.join(f).is_file());
             let stale = missing || crate::util::read_to_string(&stamp).ok().as_deref() != Some(&hash);
             // a failure of this very input, kept by an earlier run
             let broke = crate::util::read_to_string(stamp.with_extension("failed")).ok();
@@ -2474,6 +2558,13 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 fn format_way() -> u64 {
     let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
     let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
+    // another installation's `bin` is another engine
+    let engine = lock(&PATHS)
+        .iter()
+        .filter(|(k, _)| *k == "PATH")
+        .map(|(_, v)| v.as_str())
+        .chain([&*engine])
+        .collect::<String>();
     bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
 }
 
@@ -3258,6 +3349,18 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 
 #[cfg(test)]
 mod tests {
+    /// The options of a resource are a key list: `src` in any place, braced or not, else the resource's name.
+    #[test]
+    fn bib2gls_databases_of_a_resource_line() {
+        let aux = "\\providecommand*{\\glsxtr@resource}[2]{}\n\
+                   \\glsxtr@resource{sort={de-CH},src=entries}{job}\n\
+                   \\glsxtr@resource{src={a, b},type={x}}{job-1}\n\
+                   \\glsxtr@resource{selection=all}{own}\n";
+        let (sources, outputs) = super::bib2gls_resources(aux);
+        assert_eq!(sources, ["entries", "a", "b", "own"]);
+        assert_eq!(outputs, ["job.glstex", "job-1.glstex", "own.glstex"]);
+    }
+
     use super::*;
 
     /// Intuition: a dump stopped from outside says nothing about the preamble and is started again. Bug pinned:

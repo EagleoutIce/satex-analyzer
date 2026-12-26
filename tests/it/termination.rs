@@ -3083,3 +3083,41 @@ fn an_input_of_an_unknown_name_ends_in_few_steps() {
     assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
     assert!(analysis.steps < 3_000_000, "{} steps", analysis.steps);
 }
+
+/// Intuition: the escape character prints with a name or it does not, and both names printed one after the other
+/// show the same. expl3's `\cs_to_str:N` prints `\ ` first to learn it, then drops the `\` of the name it is given.
+/// Bug pinned: with `\escapechar` 92 on one path and -1 on another, each `\string` gave "a character or nothing" of its
+/// own, so the name lost a letter or kept its `\`. `\tl_build_end:N` then never met the empty list it ends at, and
+/// every `\regex_match:nn` after such a join ran to the line's budget (3 minutes).
+#[test]
+fn names_printed_under_a_joined_escape_character_agree_on_it() {
+    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
+      \def\bare{\romannumeral\if\string\ \none\fi\expandafter\drop\string}
+      \def\none#1\drop{-\number\fi\expandafter\zero}\def\drop#1{\zero}
+      \escapechar=\ifodd\pdfuniformdeviate 9 92 \else -1 \fi
+      \edef\R{\bare\foo}";
+    let analysis = Machine::analyze(source, None, &cfg(1_000_000));
+    let text = |d: &satex::analysis::facts::Definition| {
+        satex::engine::tex::detokenize(&d.mac.as_ref().unwrap().replacement_text, &analysis.interner)
+    };
+    let printed: Vec<String> =
+        analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "R").map(text).collect();
+    assert!(!printed.is_empty() && printed.iter().all(|t| t == "foo"), "{printed:?}");
+}
+
+/// Intuition: a walk over names it makes up (`\x`, `\x'`, `\x''`, ...) ends at the one that is empty. On a path that lost
+/// that one no later name can be it, and each round costs the length of its name. Such a walk is cut like a call nested
+/// too deep, and the text after it is read. Bug pinned: each round assigns, which starts the other counts of rounds
+/// over, so it ran to the line's budget on every path.
+#[test]
+fn a_walk_over_ever_longer_names_is_cut_on_an_arm() {
+    let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
+      \def\e{}\def\drop#1{}\def\stop#1\endcsname{}\escapechar=92 \def\x{a}
+      \def\walk#1{\ifx#1\e\expandafter\stop\fi\let#1\e
+        \expandafter\walk\csname\expandafter\drop\string#1'\endcsname}
+      \ifodd\pdfuniformdeviate 9 \walk\x\fi\def\R{done}";
+    let analysis = Machine::analyze(source, None, &cfg(100_000_000));
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
+    assert!(analysis.steps < 2_000_000, "{} steps: {codes:?}", analysis.steps);
+}

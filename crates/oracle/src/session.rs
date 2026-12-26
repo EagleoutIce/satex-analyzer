@@ -82,7 +82,35 @@ pub fn said(analysis: &Analysis) -> Vec<String> {
     crate::queries::query::typeset_each(analysis, &mut |row| {
         out.push(format!("row|{}", serde_json::Value::Object(row)))
     });
+    number_in_order(&mut out);
     out
+}
+
+/// Counts the serials of unknown numbers in `lines` in the order they appear. A serial only tells two numbers apart. It is
+/// TeX's steps where the number was made, which may be off by a constant between two runs that say the same. One number
+/// taken for another still differs.
+fn number_in_order(lines: &mut [String]) {
+    let mark = crate::engine::scan::TYPED_DIGITS.trim_start_matches('\u{2}');
+    let mut seen: satex_core::fixed::HashMap<String, usize> = Default::default();
+    for line in lines.iter_mut().filter(|l| l.contains(mark)) {
+        let mut parts = line.split(mark);
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            // the interval, for a slice of a number that number's as well
+            let range = part.find(|c: char| !(c.is_ascii_digit() || ".-@:".contains(c))).unwrap_or(part.len());
+            out.extend([mark, &part[..range]]);
+            let Some(tail) = part[range..].strip_prefix('#') else {
+                out.push_str(&part[range..]);
+                continue;
+            };
+            let end = tail.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(tail.len());
+            let serial = tail[..end].trim_end_matches('.');
+            let next = seen.len();
+            let k = *seen.entry(serial.to_string()).or_insert(next);
+            out.push_str(&format!("#{k}{}", &tail[serial.len()..]));
+        }
+        *line = out;
+    }
 }
 
 /// Facts by place in the project's files, in place order: a resumed run writes the edited lines'
@@ -573,4 +601,21 @@ pub fn reduced(doc: &Doc, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<
     let texts: String = files.iter().map(|(name, text)| format!("--- {name}\n{text}")).collect();
     let edits: String = chain.iter().flat_map(|m| &m.edits).map(|e| format!("{e:?}\n")).collect();
     Some(format!("{texts}--- edits\n{edits}--- {how}"))
+}
+
+#[cfg(test)]
+mod tests {
+    /// Bug pinned: the numbers of pgf's PDF objects, all made 60 steps later in the kept run (CI, tikz/names-anchors).
+    #[test]
+    fn unknown_numbers_compare_by_which_are_one() {
+        let said = |names: [&str; 3]| {
+            let mut lines = names.map(|n| format!("occ|\u{2}unknown digits:0..8#{n} R")).to_vec();
+            super::number_in_order(&mut lines);
+            lines
+        };
+        let fresh = said(["3.205.0", "3.227.0", "3.205.0"]);
+        assert_eq!(fresh, said(["3.265.0", "3.287.0", "3.265.0"]));
+        assert_ne!(fresh, said(["3.265.0", "3.287.0", "3.287.0"]), "tied to the other");
+        assert_ne!(fresh, said(["3.265.0", "3.287.0", "3.309.0"]), "split in two");
+    }
 }

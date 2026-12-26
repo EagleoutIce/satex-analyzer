@@ -1,0 +1,31 @@
+# How an editor is told a line: its program's name, then its arguments ({file}, {line}).
+# An editor not listed gets the file alone. `editors:` in satex.yaml adds to and overrides these.
+vi +{line} {file}
+vim +{line} {file}
+nvim +{line} {file}
+gvim +{line} {file}
+nano +{line} {file}
+pico +{line} {file}
+micro +{line} {file}
+kak +{line} {file}
+emacs +{line} {file}
+emacsclient +{line} {file}
+gedit +{line} {file}
+joe +{line} {file}
+ne +{line} {file}
+code -g {file}:{line}
+code-insiders -g {file}:{line}
+codium -g {file}:{line}
+vscodium -g {file}:{line}
+cursor -g {file}:{line}
+windsurf -g {file}:{line}
+subl {file}:{line}
+zed {file}:{line}
+hx {file}:{line}
+kate -l {line} {file}
+kwrite -l {line} {file}
+mate -l {line} {file}
+idea --line {line} {file}
+pycharm --line {line} {file}
+clion --line {line} {file}
+notepad++ -n{line} {file}

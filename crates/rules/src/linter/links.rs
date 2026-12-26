@@ -188,11 +188,15 @@ fn shown_host(text: &str, like: &str) -> Option<String> {
     let host = net::host(&format!("x://{text}"))?;
     let labels: Vec<&str> = host.split('.').collect();
     let plain = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-');
-    let ending = labels.last().filter(|_| labels.len() > 1 && labels.iter().all(plain))?;
-    // RFC 920's domains, which no file ending is like
-    let common = ["com", "org", "net", "edu", "gov"].contains(ending) || like.rsplit('.').next() == Some(*ending);
-    (common || labels[0] == "www").then_some(host)
+    let ending = *labels.last().filter(|_| labels.len() > 1 && labels.iter().all(plain))?;
+    // a path after a dotted name whose ending is a word (`lab.example.xy/paper`)
+    let path = text.contains('/') && ending.len() > 1 && ending.chars().all(char::is_alphabetic);
+    let known = DOMAINS.split_whitespace().any(|d| d.eq_ignore_ascii_case(ending));
+    (path || known || like.rsplit('.').next() == Some(ending) || labels[0] == "www").then_some(host)
 }
+
+/// Top-level domains no file ending is like.
+const DOMAINS: &str = include_str!("domains.txt");
 
 fn misleading_link(report: &mut Report) {
     let sources = report.edits().sources;

@@ -1488,6 +1488,7 @@ dependencies = [
  "regex",
  "satex-core",
  "satex-reports",
+ "satex-rules",
  "serde",
  "serde_json",
  "serde_yaml_ng",

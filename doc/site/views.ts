@@ -3809,6 +3809,8 @@ const satexViews = (() => {
     }
     function header() {
       const m = st.header, out: HTMLElement[] = [], loaded = !!st0.header.package;
+      // another system sets the page style: nothing here would be right
+      if (s.header?.refuse) return [el('div', 'tv-text', ctx.markdown(s.header.refuse))];
       // no package for headers: the fields stand ready, the first text typed loads fancyhdr, the last one cleared drops it
       if (!loaded) out.push(el('div', 'tv-text tv-start', ctx.markdown(`No package for headers is loaded. Type into a field: Apply loads fancyhdr for it.${tagged('fancyhdr')}`)));
       else if (tagged(m.package)) out.push(el('div', 'tv-text', ctx.markdown(tagged(m.package).trim())));

@@ -172,7 +172,7 @@ impl Expansion {
 }
 
 /// A site met again depends on what governs every run of it, as its vertex does.
-fn keep_common(cds: &mut Vec<ControlDep>, again: &[ControlDep]) {
+pub fn keep_common(cds: &mut Vec<ControlDep>, again: &[ControlDep]) {
     cds.retain(|c| again.contains(c));
 }
 

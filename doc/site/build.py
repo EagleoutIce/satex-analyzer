@@ -515,13 +515,14 @@ def markdown(text):
 
 def tex_blocks(body, satex, work):
     """The page's TeX blocks coloured, each command with its card (`data-cs`), and under each what SaTeX computes of it:
-    the text it typesets and the errors TeX raises. A fragment runs as the body of an article."""
+    the text it typesets and the errors TeX raises. A fragment runs as the body of an article, one that ends in `\\bye` in
+    plain TeX on pdfTeX, as the wiki's own examples do (`tex` lacks its primitives)."""
     def computed(source):
         whole, plain = "\\documentclass" in source, "\\bye" in source
         # a line of a package reads `@` as a letter
         letters = "\\makeatletter" if re.search(r"\\[A-Za-z]*@", source) and "\\catcode" not in source and "\\makeat" not in source else ""
         first = 0 if whole else 1
-        text = (source if whole else f"% !TeX program = tex\n{source}\n" if plain
+        text = (source if whole else f"% !TeX program = pdftex\n{source}\n" if plain
                 else f"\\documentclass{{article}}\\begin{{document}}{letters}\n{source}\n\\end{{document}}\n")
         dir = work / "blocks" / digest(text.encode())
         dir.mkdir(parents=True, exist_ok=True)

@@ -100,9 +100,6 @@ impl Names {
     }
 }
 
-/// TeX Live's `max_in_open`: input files open at a time.
-pub(crate) const MAX_IN_OPEN: usize = 15;
-
 /// Group levels TeX and pdfTeX have (`max_quarterword`, tex.web § 110), and those of XeTeX and LuaTeX.
 pub(crate) const GROUP_LEVELS: usize = 255;
 

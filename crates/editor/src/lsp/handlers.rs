@@ -1094,9 +1094,9 @@ pub fn usage(sig: &str) -> String {
     out
 }
 
-/// The style a `\bibliographystyle` names or biblatex's `style=` option
-/// gives: its `.bst` or `.bbx` file when one is found, the databases it
-/// formats and what it does.
+/// The style a `\bibliographystyle` names or biblatex's `style=`, `bibstyle=` or `citestyle=`
+/// option gives: its `.bst`, `.bbx` or `.cbx` files where found, the databases it formats and
+/// what it does.
 fn bib_style_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<String> {
     use crate::engine::builtins::OccKind;
     let here = |line: u32, file| line == pos.line && analysis.file_name(file) == path;
@@ -1105,22 +1105,37 @@ fn bib_style_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Opt
         .occurrences
         .iter()
         .any(|o| o.key == word && o.kind == OccKind::BibStyle && here(o.span.line, o.span.file));
-    let style = |o: &String| o.split_once('=').is_some_and(|(k, v)| k.trim() == "style" && v.trim() == word);
-    let load = analysis
-        .facts
-        .loads
-        .iter()
-        .find(|l| l.name == "biblatex" && here(l.span.line, l.span.file) && l.options.iter().any(style));
+    // the files each of biblatex's style options loads
+    let kinds = |o: &String| -> &'static [&'static str] {
+        match o.split_once('=') {
+            Some((k, v)) if v.trim() == word => match k.trim() {
+                "style" => &["bbx", "cbx"],
+                "bibstyle" => &["bbx"],
+                "citestyle" => &["cbx"],
+                _ => &[],
+            },
+            _ => &[],
+        }
+    };
+    let load = analysis.facts.loads.iter().find(|l| {
+        l.name == "biblatex" && here(l.span.line, l.span.file) && l.options.iter().any(|o| !kinds(o).is_empty())
+    });
     if !bibtex && load.is_none() {
         return None;
     }
-    let (what, ext, topic) = if bibtex { ("BibTeX", "bst", "bst") } else { ("biblatex", "bbx", "biblatex style") };
+    let (what, topic) = if bibtex { ("BibTeX", "bst") } else { ("biblatex", "biblatex style") };
+    let exts: BTreeSet<&str> = match load.filter(|_| !bibtex) {
+        Some(l) => l.options.iter().flat_map(|o| kinds(o).iter().copied()).collect(),
+        None => BTreeSet::from(["bst"]),
+    };
     let mut md = heading(&format!("{what} style"), word);
-    let file = format!("{word}.{ext}");
-    let shipped =
-        load.and_then(|l| l.path.as_deref()).and_then(|p| Path::new(p).parent()).map(|d| d.join("bbx").join(&file));
-    if let Some(found) = style_file(analysis, path, &file, shipped) {
-        md.push_str(&format!("{}\n\n", code(&found.display().to_string())));
+    let own = load.and_then(|l| l.path.as_deref()).and_then(|p| Path::new(p).parent());
+    for ext in exts {
+        let file = format!("{word}.{ext}");
+        let shipped = own.filter(|_| !bibtex).map(|d| d.join(ext).join(&file));
+        if let Some(found) = style_file(analysis, path, &file, shipped) {
+            md.push_str(&format!("{}\n\n", code(&found.display().to_string())));
+        }
     }
     let databases: Vec<&str> = analysis
         .facts
@@ -2339,12 +2354,8 @@ pub(super) fn node_hits(analysis: &Analysis, doc: &Text, pos: Pos) -> Vec<super:
         return Vec::new();
     };
     let before: Vec<char> = before.chars().collect();
-    let Some(open) = before.iter().rposition(|c| !(c.is_alphanumeric() || " _-.:".contains(*c))) else {
-        return Vec::new();
-    };
-    let Some(command) = (before[open] == '(').then(|| statement_command(&before[..open])).flatten() else {
-        return Vec::new();
-    };
+    let Some(open) = open_paren(&before) else { return Vec::new() };
+    let commands = statement_commands(&before[..open]);
     let typed: String = before[open + 1..].iter().collect();
     if let Some((node, anchor)) = typed.split_once('.') {
         let shape = analysis.interner.lookup(&format!("pgf@sh@ns@{}", node.trim()));
@@ -2357,31 +2368,71 @@ pub(super) fn node_hits(analysis: &Analysis, doc: &Text, pos: Pos) -> Vec<super:
         return shape.map(anchor).into_iter().collect();
     }
     // the prefixes `(…)` of this command's statements formed in the run
-    let mut kinds = BTreeSet::new();
-    for (span, prefix) in &analysis.facts.slots {
-        let Some(at) = doc.offset(Pos::new(span.line, span.col)) else { continue };
-        // a statement is a few lines: what stands within a window before the slot
-        let body = &doc.body()[..at];
-        let from = body.char_indices().rev().nth(WINDOW).map_or(0, |(i, _)| i);
-        let text: Vec<char> = body[from..].chars().collect();
-        if text.last() == Some(&'(') && statement_command(&text[..text.len() - 1]).as_deref() == Some(command.as_str())
-        {
-            kinds.insert(prefix.clone());
+    let slots: Vec<(Vec<String>, &str)> = (analysis.facts.slots.iter())
+        .filter_map(|(span, prefix)| {
+            let at = doc.offset(Pos::new(span.line, span.col))?;
+            // a statement is a few lines: what stands within a window before the slot
+            let body = &doc.body()[..at];
+            let from = body.char_indices().rev().nth(WINDOW).map_or(0, |(i, _)| i);
+            let text: Vec<char> = body[from..].chars().collect();
+            (text.last() == Some(&'(')).then(|| (statement_commands(&text[..text.len() - 1]), prefix.as_str()))
+        })
+        .collect();
+    // the nearest command of the statement that the run saw form such a group
+    for command in &commands {
+        let kinds: BTreeSet<&str> = slots.iter().filter(|(c, _)| c.contains(command)).map(|(_, p)| *p).collect();
+        if !kinds.is_empty() {
+            return kinds.into_iter().map(|p| hit(p.to_string())).collect();
         }
     }
-    kinds.into_iter().map(hit).collect()
+    Vec::new()
+}
+
+/// Where the innermost unclosed `(` of the typed node name stands: names may hold braces,
+/// primes, slashes and balanced parentheses, not `,` or a line's end.
+fn open_paren(before: &[char]) -> Option<usize> {
+    let (mut parens, mut braces) = (0usize, 0usize);
+    for i in (0..before.len()).rev() {
+        match before[i] {
+            '(' if braces == 0 && parens == 0 => return Some(i),
+            '(' if braces == 0 => parens -= 1,
+            ')' if braces == 0 => parens += 1,
+            '}' => braces += 1,
+            '{' => braces = braces.checked_sub(1)?,
+            ',' | ';' | '\n' if braces == 0 => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// How many characters before a slot its statement may start.
 const WINDOW: usize = 2000;
 
-/// The command a statement starts with: the first control word after the
-/// `;` that ends the statement before (TikZ's statements end there).
-fn statement_command(before: &[char]) -> Option<String> {
-    let start = before.iter().rposition(|c| *c == ';').map_or(0, |i| i + 1);
-    let at = before[start..].iter().position(|c| *c == '\\')? + start + 1;
-    let name: String = before[at..].iter().take_while(|c| c.is_ascii_alphabetic()).collect();
-    (!name.is_empty()).then_some(name)
+/// The control words of the statement that goes on at the end of `before`, nearest first: those
+/// outside any group, back to the `;` that ends the statement before (TikZ's statements end
+/// there) or the brace that opened the block (a loop's body).
+fn statement_commands(before: &[char]) -> Vec<String> {
+    let (mut words, mut depth) = (Vec::new(), 0usize);
+    let escaped = |i: usize| before[..i].iter().rev().take_while(|c| **c == '\\').count() % 2 == 1;
+    for i in (0..before.len()).rev() {
+        match before[i] {
+            '}' | ']' | ')' if !escaped(i) => depth += 1,
+            '{' | '[' | '(' if !escaped(i) => match depth.checked_sub(1) {
+                Some(d) => depth = d,
+                None => break,
+            },
+            ';' if depth == 0 && !escaped(i) => break,
+            '\\' if depth == 0 && !escaped(i) => {
+                let name: String = before[i + 1..].iter().take_while(|c| c.is_ascii_alphabetic()).collect();
+                if !name.is_empty() {
+                    words.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    words
 }
 
 /// The defined names that start with `prefix`, without it, those that go on with `typed`.
@@ -2394,9 +2445,8 @@ fn made_at(analysis: &Analysis, full: &str, name: &str) -> Option<String> {
     let text = crate::project::overlay::read_to_string(Path::new(path)).ok()?;
     let line = text.lines().nth((def.span.line as usize).checked_sub(1)?)?.trim();
     let content = (line.split_once(&format!("({name})")))
-        .and_then(|(_, a)| a.split_once('{'))
-        .and_then(|(_, c)| c.split_once('}'))
-        .map(|(c, _)| format!("{{{}}}", c.trim()));
+        .and_then(|(_, a)| a.find('{').map(|i| &a[i..]))
+        .and_then(|a| super::tabular::group_end(a, 0).map(|e| format!("{{{}}}", a[1..e - 1].trim())));
     let what: String = content.unwrap_or_else(|| line.to_string()).chars().take(40).collect();
     Some(format!("{what} · line {}", def.span.line))
 }
@@ -2751,7 +2801,7 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
                 let (version, needs) = match identify {
                     true => f.head.get_or_init(|| {
                         let head = head(&f.path).unwrap_or_default();
-                        (provided(&head), needs(&head))
+                        (provided(&head), crate::queries::compat::engines_needed(&head))
                     }),
                     false => &(None, Vec::new()),
                 };
@@ -2853,32 +2903,6 @@ fn provided(head: &str) -> Option<String> {
 /// A file's first lines, where it identifies itself.
 fn head(path: &std::path::Path) -> Option<String> {
     Some(String::from_utf8_lossy(&crate::util::head(path, 16 * 1024).ok()?).into_owned())
-}
-
-/// The engines a file says it needs: `\RequireLuaTeX`, or a message such as "requires either
-/// XeTeX or LuaTeX" (fontspec). "Don't use XeTeX" is no such message. None found means any engine.
-fn needs(head: &str) -> Vec<crate::project::config::Engine> {
-    use crate::project::config::Engine;
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        let engine = r"(Lua|Xe)(?:La)?TeX";
-        Regex::new(&format!(
-            r"(?i)\\Require(Lua|Xe)TeX\b|requires?[\s~]+(?:either[\s~]+)?{engine}(?:[\s~]+or[\s~]+{engine})?|use[\s~]+{engine}(?:[\s~]+or[\s~]+{engine})?[\s~]+instead|{engine}[\s~]+(?:is[\s~]+)?required"
-        ))
-        .unwrap()
-    });
-    let mut out = Vec::new();
-    for line in head.lines().map(uncommented) {
-        // `\def\RequireLuaTeX` (iftex) defines the test, it does not ask for it.
-        let asked = |c: &regex::Captures| !line[..c.get(0).map_or(0, |m| m.start())].trim_end().ends_with("def");
-        for name in re.captures_iter(line).filter(asked).flat_map(|c| c.iter().skip(1).flatten().collect::<Vec<_>>()) {
-            let engine = if name.as_str().eq_ignore_ascii_case("lua") { Engine::LuaTeX } else { Engine::XeTeX };
-            if !out.contains(&engine) {
-                out.push(engine);
-            }
-        }
-    }
-    out
 }
 
 /// What a file of extension `ext` is, and the command this run loaded such
@@ -4088,5 +4112,36 @@ mod signature_tests {
         assert_eq!(argument_of("x \\frac{a}{b"), Some(("frac".into(), 1)));
         assert_eq!(argument_of("\\cmd[o]{a{b}c}{"), Some(("cmd".into(), 2)));
         assert_eq!(argument_of("plain {text"), None);
+    }
+}
+
+#[cfg(test)]
+mod statement_tests {
+    use super::{open_paren, statement_commands};
+
+    fn chars(s: &str) -> Vec<char> {
+        s.chars().collect()
+    }
+
+    /// A node name holds braces, primes and slashes: the `(` before it is still found.
+    #[test]
+    fn a_typed_node_name_may_hold_braces_and_primes() {
+        for (text, typed) in [("\\draw (v_{1}.", "v_{1}."), ("\\draw (n'.", "n'."), ("\\draw ($(a)+(b/c.", "b/c.")] {
+            let at = open_paren(&chars(text)).unwrap();
+            assert_eq!(&text[at + 1..], typed, "{text}");
+        }
+        assert_eq!(open_paren(&chars("\\draw (a) -- ")), None);
+    }
+
+    /// Environment and loop heads before the path command do not name the statement.
+    #[test]
+    fn the_statement_command_is_the_nearest() {
+        for text in [
+            "\\begin{tikzpicture}\n\\draw ",
+            "\\foreach \\i in {1,2} {\\draw (\\i) -- ",
+            "x;\\tikzset{a=1}\\draw[->] (0,0) -- (\\r) ",
+        ] {
+            assert_eq!(statement_commands(&chars(text))[0], "draw", "{text}");
+        }
     }
 }

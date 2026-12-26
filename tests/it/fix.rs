@@ -630,6 +630,18 @@ fn a_directive_in_verbatim_or_verb_suppresses_nothing() {
     assert_eq!(records.len(), 1, "{records:?}");
 }
 
+/// A `%` inside `\lstinline` is text: the directive after it on the line still counts.
+#[test]
+fn a_directive_after_an_inline_percent_counts() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\\lstinline|50%| \\label{a} % satex-disable-line unused-label\nx\n\\end{document}\n";
+    let (records, dir) = lint_codes("disable-after-inline", source, "unused-label");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(records.is_empty(), "{records:?}");
+}
+
 /// A magic comment counts only in the leading comment block; in the body or verbatim text it picks no engine.
 #[test]
 fn magic_comments_come_only_from_the_leading_comment_block() {
@@ -1517,6 +1529,12 @@ fn a_bibliography_the_build_fails_on_is_reported() {
     assert_eq!(told("no-style", "", body, "missing-bibliography-style").len(), 1);
     let styled = "\\bibliographystyle{plain}\n\\cite{k}\n\\bibliography{nosuchfile}";
     assert!(told("styled", "", styled, "missing-bibliography-style").is_empty());
+    // revtex chooses its own, which a `plain` of ours would override
+    let revtex =
+        "\\documentclass[aps]{revtex4-2}\n\\begin{document}\n\\cite{k}\n\\bibliography{nosuchfile}\n\\end{document}\n";
+    let (records, dir) = lint_codes("revtex", revtex, "missing-bibliography-style");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(records.is_empty(), "{records:?}");
 }
 
 /// The environment `\renewenvironment` names is no near name of itself.
@@ -1724,6 +1742,8 @@ fn prose_rules_read_ligatures_lines_and_neighbours() {
         ("t1-double", t1, "Hello,, there.".into(), "doubled-punctuation", &["opening quotation mark"]),
         ("labels", "", "We go 1) up and 2) down.".into(), "unbalanced-brackets", &[]),
         ("one-closer", "", "We go 1) up and down.".into(), "unbalanced-brackets", &["`)`"]),
+        ("accent-labels", "", "We go é) up and ê) down.".into(), "unbalanced-brackets", &[]),
+        ("accent-closer", "", "We go é) up and down.".into(), "unbalanced-brackets", &["`)`"]),
         ("verbatim-group", "", verbatim.into(), "ignored-verbatim-tail", &[]),
         ("aside", aside, "Word \\aside{x} more.".into(), "space-before-command", &["\\aside"]),
         ("badge", badge, "It is \\badge, yes.".into(), "space-before-punctuation", &["the text of `\\badge` ends"]),
@@ -1862,4 +1882,18 @@ fix_cases! {
     an_environment_begun_by_code_keeps_the_written_name("end-wrapper", "\\documentclass{article}\n\\newenvironment{col}{\\begin{minipage}{1cm}}{\\end{minipage}}\n\\begin{document}\n\\begin{col}\nx\n\\end{co}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\newenvironment{col}{\\begin{minipage}{1cm}}{\\end{minipage}}\n\\begin{document}\n\\begin{col}\nx\n\\end{col}\n\\end{document}\n");
     /// A frame runs its body from its own `\begin`: its right `\end{frame}` was rewritten to `\end{minipage}`.
     a_misspelled_end_in_a_frame_leaves_the_frame_s_end("end-frame", "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n\\begin{columns}\\begin{column}{1cm}\na\n\\end{colum}\\end{columns}\n\\end{frame}\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\n\\begin{columns}\\begin{column}{1cm}\na\n\\end{column}\\end{columns}\n\\end{frame}\n\\end{document}\n");
+}
+
+/// A model that cannot hold the darker colour (`Gray` counts in fifteen steps) is rewritten with its spec, as `rgb`.
+#[test]
+fn a_pale_color_of_another_model_is_rewritten_as_rgb() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{mine}{Gray}{13}\n\\begin{document}\n\
+                  Text \\textcolor{mine}{m}\n\\end{document}\n";
+    let fixed = fix("pale-model", source, "low-contrast-color", true);
+    let _ = std::fs::remove_dir_all(&fixed.dir);
+    assert!(fixed.text.contains("\\definecolor{mine}{rgb}{"), "{}", fixed.text);
+    assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }

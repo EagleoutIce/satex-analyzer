@@ -78,12 +78,16 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         // it define (biblatex's `\AtNextRefsection`); they do of one a file an option loads defines (`\rowcolors`)
         let plain = reached.iter().any(|(b, p)| direct.contains(b) && p.present.0 != 0);
         let open = !plain && reached.iter().any(|(b, _)| optioned.contains(b));
+        // a release that ships a file but has no name of it recorded ran it to no effect: not absent there
+        let silent: Vec<(Presence, crate::tlver::VerSet)> =
+            reached.iter().filter_map(|(b, _)| Some((db.package(b)?.presence, db.defining(b)?))).collect();
+        let blind = |i: usize| silent.iter().any(|(p, named)| p.at(i) == Avail::Yes && !named.has(i));
         let at = |i: usize| match reached
             .iter()
             .map(|(_, p)| p.at(i))
             .fold(if reached.is_empty() { Avail::Unknown } else { Avail::No }, either)
         {
-            Avail::No if open => Avail::Unknown,
+            Avail::No if open || blind(i) => Avail::Unknown,
             other => other,
         };
         cells(&at)
@@ -141,7 +145,14 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
             // `pluralothers`), or one the database cannot see (`\DeclareOption*`)
             let what = |k: &str| format!("\\{head}[{k}]{{{}}}", load.name);
             let records = records.get_or_insert_with(|| crate::queries::query::option_records(analysis, &load.name));
-            for key in key_rows(analysis, records, &what, key, value, true, true).into_iter().filter(|k| k.heard(db)) {
+            let mut keys = key_rows(analysis, records, &what, key, value, true, true);
+            keys.retain(|k| k.heard(db));
+            // the option is asked even where nothing is known of it: no row would read as fine. Where the
+            // package is missing is the package row's finding, not the option's too.
+            if keys.is_empty() {
+                row(what(key), cells(&|_| Avail::Unknown), &mut rows);
+            }
+            for key in keys {
                 let cells = key.cells(&answer);
                 row(key.what, cells.into_iter().enumerate().map(|(i, a)| both(has(i), a)).collect(), &mut rows);
             }
@@ -169,6 +180,20 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
             None => true,
         }
     };
+    // the commands some use gives `*` or `[…]`
+    let optional: HashSet<Sym> = analysis
+        .facts
+        .expansions
+        .iter()
+        .filter(|u| own(u.span))
+        .filter(|u| {
+            let Some((_, text)) = edits.text(u.span.file) else { return false };
+            let name = analysis.interner.name(u.name);
+            let after = text.offset(Pos::of(u.span)).and_then(|at| text.body()[at..].strip_prefix('\\'));
+            after.and_then(|r| r.strip_prefix(name)).is_some_and(|r| r.trim_start().starts_with(['*', '[']))
+        })
+        .map(|u| u.name)
+        .collect();
     let private = analysis.settings.texlive.private;
     let mut seen = HashSet::new();
     let mut once = HashSet::new();
@@ -179,6 +204,14 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         let gone = use_.meaning == MeaningKind::Undefined;
         let settled = !use_.meaning.undefined() && use_.meaning != MeaningKind::Unknown;
         if !own(use_.span) || !(settled || gone) || defined[use_.name.0 as usize] == 2 {
+            continue;
+        }
+        // a control symbol TeX itself has (`\ `, `\/`) is in every release, and no file of one defines it
+        let symbol = analysis.interner.name(use_.name);
+        if use_.meaning == MeaningKind::Primitive
+            && symbol.chars().count() == 1
+            && !symbol.starts_with(char::is_alphabetic)
+        {
             continue;
         }
         if guarded.iter().any(|g| g.holds(use_.span)) || !spelled(use_) {
@@ -200,7 +233,18 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         }
         // a name the run never defined is the format's, but a primitive is its engine's
         let kernel = defined[use_.name.0 as usize] == 0 && use_.meaning != MeaningKind::Primitive;
-        let cells = answer(&cs);
+        let mut cells = answer(&cs);
+        // A release without the helper this run's document command keeps its body in (ltcmd's `\x code`)
+        // defined the command another way: which `*` and `[…]` it took there is not known.
+        let code = format!("{} code", analysis.interner.name(use_.name));
+        if optional.contains(&use_.name) && analysis.interner.lookup(&code).is_some_and(|s| analysis.env.is_defined(s))
+        {
+            for (cell, helper) in cells.iter_mut().zip(answer(&format!("\\{code}"))) {
+                if *cell == Avail::Yes && helper == Avail::No {
+                    *cell = Avail::Unknown;
+                }
+            }
+        }
         // the undefined-name rules speak for a name no read file of any release had
         if !gone || cells.iter().any(|c| *c != Avail::Unknown) {
             rows.push(Row { cells, what: cs, span: use_.span, kernel });
@@ -295,15 +339,20 @@ pub fn call_keys(
     };
     let env = (name == "begin" && analysis.interner.lookup(&owner).is_some_and(|s| analysis.env.is_defined(s)))
         .then(|| owner.clone());
+    // the optional argument, else the first braced one (`\tcbset{…}`)
+    let list = scan.optional().or_else(|| scan.group()).and_then(|g| text.slice(g.inner_start, g.inner_end));
+    let items = list.map(crate::engine::tex::comma_split).unwrap_or_default();
+    // the keys are asked of a probe run of the command, which costs what a call of it does: only for an
+    // argument that reads as a key list, not for a tree or a formula (`\xytree{a & \b}`)
+    if !items.iter().any(|item| is_key(split_key(item).0)) {
+        return (env, Vec::new());
+    }
     let records = families.entry(owner.clone()).or_insert_with(|| query::options(analysis, &owner));
     let field = |r: &query::Record, f: &str| r.get(f).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-    // the optional argument, else the first braced one (`\tcbset{…}`)
-    let list = match records.iter().any(|r| !field(r, "name").is_empty()) {
-        true => scan.optional().or_else(|| scan.group()).and_then(|g| text.slice(g.inner_start, g.inner_end)),
-        false => None,
-    };
+    if !records.iter().any(|r| !field(r, "name").is_empty()) {
+        return (env, Vec::new());
+    }
     let mut out = Vec::new();
-    let items = list.map(crate::engine::tex::comma_split).unwrap_or_default();
     // a pgf family's `.unknown` handler may take a key a release lacks: then no stop is certain
     let mut pgf: Vec<String> = records.iter().map(|r| field(r, "family")).filter(|f| f.starts_with('/')).collect();
     pgf.sort();
@@ -315,6 +364,11 @@ pub fn call_keys(
         out.extend(key_rows(analysis, records, &|k| format!("{head}[{k}]"), key, value, stops, false));
     }
     (env, out)
+}
+
+/// Whether `key` can name a key: what is built by TeX code is none the database holds.
+fn is_key(key: &str) -> bool {
+    !key.is_empty() && !key.contains(['\\', '{', '}', '#'])
 }
 
 /// `key=value` as its key and value, both trimmed.
@@ -374,7 +428,7 @@ pub fn key_rows(
         full.strip_prefix(family).map_or(full, |k| k.trim_start_matches('/'))
     }
     let named: Vec<&crate::queries::query::Record> = records.iter().filter(|r| !field(r, "name").is_empty()).collect();
-    if key.is_empty() || named.is_empty() || key.contains(['\\', '{', '}', '#']) {
+    if !is_key(key) || named.is_empty() {
         return Vec::new();
     }
     let own: Vec<&&crate::queries::query::Record> =
@@ -541,4 +595,61 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
 pub fn open(settings: &crate::project::config::Config) -> Option<Box<dyn TlDb>> {
     let dir = crate::caches::format::cache_dir(settings)?;
     crate::tlver::load(&dir).ok()
+}
+/// Per row, the releases older than the LaTeX date a file it rests on requires (`\NeedsTeXFormat{LaTeX2e}[date]`):
+/// the one writing the use, and the one a load asks for. What is missing there is not claimed.
+pub fn unclaimed(analysis: &Analysis, db: &dyn TlDb, rows: &[Row]) -> Vec<VerSet> {
+    let sources = Sources::default();
+    let edits = Edits { analysis, sources: &sources };
+    let mut dates: std::collections::HashMap<FileId, String> = Default::default();
+    let mut date = |f: FileId| {
+        dates
+            .entry(f)
+            .or_insert_with(|| {
+                let Some((_, text)) = edits.text(f) else { return String::new() };
+                text.body().lines().map(crate::engine::tex::uncommented).find_map(needed_date).unwrap_or_default()
+            })
+            .clone()
+    };
+    rows.iter()
+        .map(|row| {
+            let loaded = analysis.facts.loads.iter().filter(|l| l.span == row.span && row.what.contains(&l.name));
+            let need = std::iter::once(row.span.file).chain(loaded.filter_map(|l| l.file)).map(&mut date).max();
+            let need = need.unwrap_or_default();
+            let older = db.versions().iter().enumerate().filter(|(_, v)| digits(&v.kernel_date) < need);
+            VerSet::of(older.map(|(i, _)| i))
+        })
+        .collect()
+}
+
+/// The digits of the date `line` requires of the LaTeX format.
+fn needed_date(line: &str) -> Option<String> {
+    let rest = line.split_once("\\NeedsTeXFormat")?.1.trim_start().strip_prefix("{LaTeX2e}")?;
+    let date = rest.trim_start().strip_prefix('[')?.split_once(']')?.0;
+    Some(digits(date))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each call was probed for its key families, whatever its argument: a tree drawn by `\xytree{…}`
+    /// cost a probe of minutes that no key row came from.
+    #[test]
+    fn a_call_is_probed_for_keys_only_where_its_argument_reads_as_a_key_list() {
+        let dir = std::env::temp_dir().join(format!("satex-call-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("doc.tex");
+        let source = "\\def\\tree#1{}\n\\def\\set#1{}\n\\tree{a & \\b}\n\\set{draft}\n";
+        std::fs::write(&path, source).unwrap();
+        let analysis = crate::analysis::machine::Machine::analyze(source, Some(&path), &Default::default());
+        let sources = Sources::default();
+        let edits = Edits { analysis: &analysis, sources: &sources };
+        let mut families = Families::default();
+        for use_ in analysis.facts.expansions.iter() {
+            call_keys(&analysis, &edits, use_, &mut families);
+        }
+        assert_eq!(families.keys().collect::<Vec<_>>(), ["set"]);
+        std::fs::remove_dir_all(dir).ok();
+    }
 }

@@ -33,7 +33,7 @@
   ["`satex query calls` shows which control sequences each macro's body invokes.", "doc/wiki/queries.md", "which control sequences each macro's body invokes"],
   ["`satex query gaps` lists the constructs a run could not interpret, grouped by cause.", "doc/wiki/queries.md", "constructs the run could not interpret"],
   ["`satex query files` lists every file read, in the order it was opened.", "doc/wiki/queries.md", "every file read, in the order it was opened"],
-  ["`satex query distribution` names the detected TeX installation and its searched trees.", "doc/wiki/queries.md", "the detected TeX installation"],
+  ["`satex query project` names the detected TeX installation and its searched trees.", "doc/wiki/queries.md", "the detected TeX installation"],
   ["`%\\satex@assert{\\thepage < 5}` in a comment makes SaTeX check it on every path.", "doc/wiki/lints.md", "Checks a condition on every path that reaches it"],
   ["`%\\satex@assume{...}` drops the paths where a condition fails.", "doc/wiki/lints.md", "Drops the paths where a condition fails"],
   ["`%\\satex@configure{...}` changes settings of `satex.yaml` until the group ends.", "doc/wiki/lints.md", "until the group ends"],

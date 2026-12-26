@@ -2779,7 +2779,13 @@ impl Machine<'_> {
             .iter()
             .any(|p| p.key.progress == progress && p.key.conds.len() == conds && p.key.groups.len() == groups)
         {
-            let live = self.save_config(fork, false);
+            // Only a path with a parked one's key has a partner: the bindings are copied for no other.
+            let (state, groups) = (self.save_path(), self.env.groups());
+            let key = Key::new(&state, &groups);
+            if !paths.parked.iter().any(|p| !p.ended && p.key == key) {
+                return;
+            }
+            let live = Config::new(state, self.env.path(fork), false);
             if partner(&paths.parked, &live, &|a, b| self.digits_apart(a, b)).is_some() {
                 let joined = self.absorb(paths, fork, live, true);
                 self.resume_config(fork, joined);

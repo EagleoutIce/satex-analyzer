@@ -427,3 +427,21 @@ fn a_nested_repository_hides_no_security_finding() {
     let _ = std::fs::remove_dir_all(&directory);
     assert!(found.iter().any(|r| r["code"] == "pdf-action"), "{found:?}");
 }
+
+/// Each glossary tool the run needs has a rule of its own: one for makeglossaries says nothing about bib2gls.
+#[test]
+fn a_second_glossary_tool_needs_its_own_dependency() {
+    if !installed() || !crate::support::installed_file_has("glossaries-extra.sty", "") {
+        return;
+    }
+    // bib2gls is run for the entries a resource file is asked for
+    let hybrid = GLOSSARY
+        .replace("{glossaries}", "[record=hybrid]{glossaries-extra}")
+        .replace("\\makeglossaries\n", "\\makeglossaries\n\\GlsXtrLoadResources\n");
+    let rc = "add_cus_dep('glo', 'gls', 0, 'makeglossaries');\n";
+    let found = findings("glossary-hybrid", rc, &hybrid);
+    assert!(has(&found, "build-missing-custom-dependency@latexmkrc:1"), "{found:?}");
+    let both = format!("{rc}add_cus_dep('aux', 'glstex', 0, 'run_bib2gls');\n");
+    let found = findings("glossary-hybrid-given", &both, &hybrid);
+    assert!(!found.iter().any(|f| f.contains("missing-custom-dependency")), "{found:?}");
+}

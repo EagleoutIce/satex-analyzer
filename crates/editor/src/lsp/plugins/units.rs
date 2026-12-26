@@ -113,39 +113,46 @@ fn literal(cx: &Cx) -> Option<Literal> {
     let at = (cx.pos.col as usize).checked_sub(1)?.min(chars.len().saturating_sub(1));
     let number = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
     let letter = |c: char| c.is_ascii_alphabetic();
-    let mut start = at;
-    while start > 0
-        && (letter(chars[start]) || number(chars[start]))
-        && (letter(chars[start - 1]) || number(chars[start - 1]))
-    {
-        start -= 1;
-    }
-    while start < chars.len() && letter(chars[start]) {
-        start += 1;
-    }
-    let digits = chars[start..].iter().take_while(|c| number(**c)).count();
-    let units = chars[start + digits..].iter().take_while(|c| letter(**c)).count();
-    if digits == 0 || units == 0 || start + digits + units < at || (start > 0 && chars[start - 1] == '\\') {
-        return None;
-    }
+    let digits_at = |s: usize| chars[s..].iter().take_while(|c| number(**c)).count();
+    // the number (from `start`), the blanks TeX takes before its unit, and the unit, around the cursor
+    let (start, digits, gap, units) = (0..=at).rev().find_map(|start| {
+        let digits = digits_at(start);
+        if digits == 0 || (start > 0 && (number(chars[start - 1]) || chars[start - 1] == '\\')) {
+            return None;
+        }
+        let gap = chars[start + digits..].iter().take_while(|c| **c == ' ').count();
+        let units = chars[start + digits + gap..].iter().take_while(|c| letter(**c)).count();
+        // apart from the number only where a length is read: `2 in` in prose is no inch
+        (units > 0 && at <= start + digits + gap + units && (gap == 0 || reads_length(&chars[..start])))
+            .then_some((start, digits, gap, units))
+    })?;
     let negative = start > 0 && chars[start - 1] == '-';
-    let written: String = chars[start..start + digits + units].iter().collect();
-    let unit = written[digits..].to_ascii_lowercase();
+    let value: String = chars[start..start + digits].iter().collect();
+    let written: String = chars[start..start + digits + gap + units].iter().collect();
+    let unit: String = written[digits + gap..].to_ascii_lowercase();
     // `2truecm` is `2cm` before `\mag` (§ 457)
     let unit = unit.strip_prefix("true").unwrap_or(&unit).to_string();
     if self::unit(&unit).is_none() || unit == "mu" {
         return None;
     }
-    let sp = parse_dimen(&format!("{}{unit}", &written[..digits]))? * if negative { -1 } else { 1 };
+    let sp = parse_dimen(&format!("{value}{unit}"))? * if negative { -1 } else { 1 };
     let from = start - usize::from(negative);
     Some(Literal {
         line: cx.pos.line,
         from: from as u32 + 1,
-        to: (start + digits + units) as u32 + 1,
+        to: (start + digits + gap + units) as u32 + 1,
         written: if negative { format!("-{written}") } else { written },
         unit,
         sp,
     })
+}
+
+/// Whether a length is read where `before` ends: an argument, a key's value or a control word's operand.
+fn reads_length(before: &[char]) -> bool {
+    let lead: String = before.iter().collect();
+    let lead = lead.trim_end_matches([' ', '-', '+']);
+    let word = lead.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
+    lead.ends_with(['{', '[', '(', '=', ',']) || (word.len() < lead.len() && word.ends_with('\\'))
 }
 
 /// A length register's name and its value when the run ended.

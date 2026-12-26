@@ -440,3 +440,13 @@ fn a_load_the_kernel_hook_makes_is_not_the_documents() {
     assert!(!own.contains(&"epstopdf-base"), "{own:?}");
     assert!(own.contains(&"graphicx"), "{own:?}");
 }
+
+/// A package or class file loads with `…WithOptions` too, and its successor is written in there.
+#[test]
+fn a_load_with_options_is_renamed_too() {
+    if !crate::support::installed_file_has("wrapfig2.sty", "") {
+        return;
+    }
+    let found = found("with-options", "\\RequirePackageWithOptions{wrapfig}\n", &[]);
+    assert_eq!(found.iter().map(|f| f.1.clone()).collect::<Vec<_>>(), [["wrapfig2"]], "{found:?}");
+}

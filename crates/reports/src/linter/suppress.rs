@@ -127,11 +127,8 @@ pub fn scan(path: &str, text: &str, verbatim: impl Fn(u32, u32) -> bool) -> (Fil
     if !text.contains("satex-") {
         return (sup, warnings);
     }
-    for (ln, at, line) in crate::engine::tex::real_comments(text) {
+    for (ln, at, line) in crate::engine::tex::real_comments(text, verbatim) {
         let ln = ln as u32;
-        if verbatim(ln, crate::engine::source::col_of_byte(line, at)) {
-            continue;
-        }
         let Some(mut dir) = parse_directive(&line[at + 1..]) else { continue };
         for code in dir.codes.iter_mut().flatten() {
             match crate::linter::explanation(code) {

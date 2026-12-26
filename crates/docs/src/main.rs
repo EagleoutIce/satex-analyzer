@@ -11,7 +11,7 @@
 //!   {{rules}}               Lint rules table from `satex lint --rules --format json`.
 //!   {{queries}}             Query names from `satex query --list`.
 //!   {{version}}             Crate version from `satex --version`.
-//!   {{crates}}              The crates satex is built from: a Mermaid flowchart and what an edit in each rebuilds, from the manifests.
+//!   {{crates}}              The crates satex is built from and what an edit in each rebuilds, from the manifests.
 //!   {{type-table}}          Types from `Ty::all` and `Ty::about`.
 //!   {{primitives}}          Every primitive `crates/tex/src/engine/builtins.rs` registers, by engine, with its verdict
 //!                           and the deciding arm.
@@ -231,15 +231,7 @@ fn crates() -> Result<String, String> {
     }
     let mut order: Vec<&Crate> = all.values().collect();
     order.sort_by_key(|c| (c.developers, std::cmp::Reverse(below[c.name.as_str()].len()), &c.name));
-    let mut out = String::from("```mermaid\nflowchart TB\n");
-    for c in &order {
-        // an edge another path already says is left out
-        for used in c.uses.iter().filter(|u| !c.uses.iter().any(|v| below[v.as_str()].contains(u.as_str()))) {
-            let arrow = if c.developers { "-.->" } else { "-->" };
-            let _ = writeln!(out, "  {} {arrow} {used}", c.name);
-        }
-    }
-    out.push_str("```\n\n| Crate | What it is | An edit there rebuilds |\n|---|---|---|\n");
+    let mut out = String::from("| Crate | What it is | An edit there rebuilds |\n|---|---|---|\n");
     for c in &order {
         let above = order.iter().filter(|o| !o.developers && below[o.name.as_str()].contains(c.name.as_str()));
         let above: Vec<String> = above.map(|o| format!("`{}`", o.name.trim_start_matches("satex-"))).collect();

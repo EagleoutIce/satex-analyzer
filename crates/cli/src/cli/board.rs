@@ -258,14 +258,42 @@ fn parent_of(pid: u32) -> Option<u32> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// Each process with its parent, as `/proc` lists them, else as `ps` does (macOS, the BSDs).
+#[cfg(not(windows))]
+fn processes() -> Vec<(u32, u32)> {
+    let listed: Vec<(u32, u32)> = pids().filter_map(|pid| Some((pid, parent_of(pid)?))).collect();
+    if listed.is_empty() { ps_processes() } else { listed }
+}
+
+#[cfg(not(windows))]
+fn ps_processes() -> Vec<(u32, u32)> {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=", "-o", "ppid="]).output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let row = |l: &str| {
+        let mut words = l.split_whitespace().map(|w| w.parse().ok());
+        Some((words.next()??, words.next()??))
+    };
+    text.lines().filter_map(row).collect()
+}
+
 /// Interrupts `root` and every process below it, deepest first (0: none). A process that ignores
 /// the interrupt, as background jobs of a script do, is told to end.
 fn stop_tree(root: u32) {
     if root == 0 {
         return;
     }
-    // parents from /proc (Linux); elsewhere only the pass's own process
-    let parents: Vec<(u32, u32)> = pids().filter_map(|pid| Some((pid, parent_of(pid)?))).collect();
+    // no kill(1) and no signals on Windows: taskkill ends the whole tree
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &root.to_string()]).output();
+    }
+    #[cfg(not(windows))]
+    interrupt_tree(root);
+}
+
+#[cfg(not(windows))]
+fn interrupt_tree(root: u32) {
+    let parents = processes();
     let mut tree = vec![root];
     let mut i = 0;
     while let Some(&p) = tree.get(i) {
@@ -273,11 +301,11 @@ fn stop_tree(root: u32) {
         i += 1;
     }
     for pid in tree.iter().rev() {
-        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
-        let ignored = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
-        let ignored = ignored.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok()).unwrap_or(0);
-        // SIGINT is signal 2, the mask's second bit.
-        let signal = if ignored >> 1 & 1 == 1 { "TERM" } else { "INT" };
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok();
+        let ignored = status.as_deref().and_then(|s| s.lines().find_map(|l| l.strip_prefix("SigIgn:")));
+        let ignored = ignored.and_then(|mask| u64::from_str_radix(mask.trim(), 16).ok());
+        // SIGINT is signal 2, the mask's second bit. Where the mask is unknown, TERM is the surer one.
+        let signal = if ignored.is_some_and(|mask| mask >> 1 & 1 == 0) { "INT" } else { "TERM" };
         crate::util::process::kill(pid, signal);
     }
 }
@@ -987,6 +1015,14 @@ mod tests {
     /// A pass whose command waits on a lock another build holds (px-27's `flock build/.lock
     /// pdflatex`) is named by its lock, and a stop ends the waiting process. Pins a board that
     /// shows a pass stuck at its last share with no word why, and a Ctrl-C that leaves it waiting,
+    /// The list a system without `/proc` is read from.
+    #[cfg(unix)]
+    #[test]
+    fn ps_lists_this_process_below_its_parent() {
+        let me = (std::process::id(), std::os::unix::process::parent_id());
+        assert!(super::ps_processes().contains(&me));
+    }
+
     /// also where the pass ignores interrupts, as under a script that runs satex in its background.
     #[test]
     #[cfg(target_os = "linux")]

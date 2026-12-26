@@ -245,6 +245,9 @@ fn a_link_that_reads_as_another_host_is_reported() {
         ("https://evil.example/www.example.org", "www.example.org"),
         ("https://evil.example/", "\\texttt{example.org/login}"),
         ("https://example.org.evil.example/", "example.org"),
+        ("https://evil.example/", "mybank.de"),
+        ("https://evil.example/", "uni-bremen.de/paper"),
+        ("https://evil.example/", "lab.example.xy/paper"),
     ]
     .into_iter()
     .enumerate()
@@ -258,6 +261,9 @@ fn a_link_that_reads_as_another_host_is_reported() {
         ("https://example.org/lib/node.js", "node.js"),
         ("https://example.org/", "the site of example.net"),
         ("mailto:a@example.org", "example.net"),
+        ("https://example.org/x", "main.py"),
+        ("https://example.org/x", "src/main.py"),
+        ("https://example.org/x", "and/or"),
     ]
     .into_iter()
     .enumerate()

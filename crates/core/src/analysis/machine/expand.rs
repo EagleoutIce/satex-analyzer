@@ -305,7 +305,7 @@ impl<'a> Machine<'a> {
             }
             _ => (meaning, m.cds.to_vec()),
         };
-        let reached = self.note_site(span, name, self.mode);
+        let reached = self.note_site(span, name, self.mode, None);
         self.note_use(calls::Use::Expansion(span, name, self.mode), 1);
         // Unwatched, the loop checks' counters stand ([`Machine::watch_loops`]).
         let progress = if watch { self.site_progress() } else { 0 };
@@ -1090,6 +1090,13 @@ impl<'a> Machine<'a> {
             // Compare the arguments with the last ones at this site. A recursion re-entering the site without
             // reading further terminates only if its arguments get smaller.
             let size: usize = arguments.iter().map(Vec::len).sum();
+            // Names count by their length, where the count is used: TeX's own path runs as TeX does.
+            let spelled = |t: &Token| t.cs().map_or(1, |s| self.name(s).len());
+            let own = self.exact() && !self.approximated;
+            let written = match !own && size >= last.rest.size {
+                true => arguments.iter().flatten().map(spelled).sum(),
+                false => 0,
+            };
             let below = last.rest.levels;
             let (shape, levels, under, vague) = self.call_shape_hash(&arguments, below);
             let nest = (self.conds.len(), self.env.depth());
@@ -1143,12 +1150,16 @@ impl<'a> Machine<'a> {
                     rest.cycled = if same { rest.cycled + 1 } else { 0 };
                     (rest.shape, rest.levels, rest.nest, rest.effective) = (shape, levels, nest, effective);
                     rest.group = self.env.group_id();
+                    let nothing_read = rest.under == below_mark && site.unread > 1;
                     (rest.other, rest.assigned, rest.under, rest.stepped) =
                         (other, assigned, below_mark, self.out.steps);
                     let shrank = size < std::mem::replace(&mut rest.size, size);
-                    (shrank, site.unread, (rest.deeper, rest.stacked, rest.erred.1), rest.cycled, rest.vagued, since)
+                    let longer = nothing_read && !shrank && written > rest.written;
+                    (rest.written, rest.longer) = (written, if longer { rest.longer + 1 } else { 0 });
+                    let deeper = (rest.deeper, rest.stacked, rest.erred.1, rest.longer);
+                    (shrank, site.unread, deeper, rest.cycled, rest.vagued, since)
                 }
-                None => (true, 1, (0, 0, 0), 0, 0, u64::MAX),
+                None => (true, 1, (0, 0, 0, 0), 0, 0, u64::MAX),
             };
             // The state of the last round again, through an arm `page_arm`
             // assumed: the next meeting of that choice takes the exit, no cut.
@@ -1206,7 +1217,7 @@ impl<'a> Machine<'a> {
             }
             // Same arguments and input, only deeper in conditionals or groups each
             // time: every round repeats the last, so none ends it.
-            let (deeper, stacked, erring) = deeper;
+            let (deeper, stacked, erring, longer) = deeper;
             let nesting = deeper > u32::from(self.limits.widen_after);
             // A re-entry with an abandoned scan and no shrinking argument looks in
             // the same place again, so widen at `recursion_depth`, not the site bound.
@@ -1223,7 +1234,10 @@ impl<'a> Machine<'a> {
             // A recursion assigning in every round escapes `repeats`, so count rounds that read nothing new
             // too (tex.web § 366). The factor 16 was measured.
             let never_read = self.limits.site_expansions.saturating_mul(16);
-            let spinning = self.approximated && unread > never_read;
+            // Arguments longer each round have no measure running out either, and a round costs their length: they may
+            // grow as often as a call may nest.
+            let growing = !own && longer > u32::from(self.limits.expansion_depth);
+            let spinning = self.approximated && unread > never_read || growing;
             if depth >= bound || visits > self.limits.site_expansions || stuck || spinning {
                 // No counts in the message, so the same cut met again is one finding.
                 let reason = if depth >= bound {

@@ -568,6 +568,25 @@ named_enum! {
     }
 }
 
+/// The LaTeX commands whose argument names a file to load.
+pub const LOAD_COMMANDS: [(&str, LoadKind); 10] = [
+    ("input", LoadKind::Input),
+    ("subfile", LoadKind::Input),
+    ("InputIfFileExists", LoadKind::Input),
+    ("include", LoadKind::Include),
+    ("usepackage", LoadKind::Package),
+    ("RequirePackage", LoadKind::Package),
+    ("RequirePackageWithOptions", LoadKind::Package),
+    ("documentclass", LoadKind::Class),
+    ("LoadClass", LoadKind::Class),
+    ("LoadClassWithOptions", LoadKind::Class),
+];
+
+/// How `cs` loads, where it is one of [`LOAD_COMMANDS`].
+pub fn load_command(cs: &str) -> Option<LoadKind> {
+    LOAD_COMMANDS.iter().find(|(name, _)| *name == cs).map(|(_, kind)| *kind)
+}
+
 /// What a LuaTeX primitive of the Lua interface does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum LuaOp {
@@ -1433,8 +1452,18 @@ const NOT_IN_LUATEX: &[&str] = &["TeXXeTstate", "beginL", "beginR", "endL", "end
 
 /// The catalog without what the installed engine lacks (`\partokenname` came with TeX Live 2022).
 pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
+    let binary = crate::project::paths::which(engine.as_str()).ok();
+    initial_meanings_of(it, engine, binary.as_deref())
+}
+
+/// [`initial_meanings`] of the engine `binary`.
+pub fn initial_meanings_of(
+    it: &mut Interner,
+    engine: Engine,
+    binary: Option<&std::path::Path>,
+) -> HashMap<Sym, Meaning> {
     let mut table = catalog(it, engine);
-    let absent = absent_primitives(engine, |_, ask| ask());
+    let absent = absent_primitives(engine, binary, |_, ask| ask());
     if !absent.is_empty() {
         table.retain(|sym, _| !absent.contains(it.name(*sym)));
     }
@@ -1447,21 +1476,23 @@ pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meani
 /// A probe that gave no answer is said and asked again, not remembered as "none".
 pub fn absent_primitives(
     engine: Engine,
+    binary: Option<&std::path::Path>,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> &'static crate::fixed::HashSet<String> {
     static SETS: Mutex<AbsentSets> = Mutex::new(Vec::new());
-    remember_absent(&mut crate::util::lock(&SETS), engine, || probe_absent(engine, kept))
+    remember_absent(&mut crate::util::lock(&SETS), engine, binary, || probe_absent(engine, binary, kept))
 }
 
-type AbsentSets = Vec<(Engine, &'static crate::fixed::HashSet<String>)>;
+type AbsentSets = Vec<(Engine, Option<std::path::PathBuf>, &'static crate::fixed::HashSet<String>)>;
 
 /// `engine`'s set of `sets`, else what `ask` finds; `None` from it is unknown.
 fn remember_absent(
     sets: &mut AbsentSets,
     engine: Engine,
+    binary: Option<&std::path::Path>,
     ask: impl FnOnce() -> Option<crate::fixed::HashSet<String>>,
 ) -> &'static crate::fixed::HashSet<String> {
-    if let Some((_, s)) = sets.iter().find(|(e, _)| *e == engine) {
+    if let Some((.., s)) = sets.iter().find(|(e, b, _)| *e == engine && b.as_deref() == binary) {
         return s;
     }
     let Some(set) = ask() else {
@@ -1471,19 +1502,19 @@ fn remember_absent(
         return NONE.get_or_init(Default::default);
     };
     let set: &'static _ = Box::leak(Box::new(set));
-    sets.push((engine, set));
+    sets.push((engine, binary.map(Into::into), set));
     set
 }
 
 fn probe_absent(
     engine: Engine,
+    binary: Option<&std::path::Path>,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> Option<crate::fixed::HashSet<String>> {
     // Knuth's TeX has no `\ifcsname` and a fixed catalog; without a binary there is none to ask.
-    let binary = engine.has_etex().then(|| crate::project::paths::which(engine.as_str()).ok()).flatten();
-    let Some(binary) = binary else { return Some(Default::default()) };
+    let Some(binary) = binary.filter(|_| engine.has_etex()) else { return Some(Default::default()) };
     let (_, probe) = probe_text(engine);
-    let lines = kept(&probe, &|| ask_engine(engine, &binary, &probe).unwrap_or_default());
+    let lines = kept(&probe, &|| ask_engine(engine, binary, &probe).unwrap_or_default());
     absent_of(lines)
 }
 
@@ -1501,18 +1532,23 @@ fn probe_text(engine: Engine) -> (Vec<String>, String) {
     let mut names: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
     names.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()));
     names.sort_unstable();
+    let body: String =
+        names.iter().map(|n| format!("\\ifcsname {n}\\endcsname\\else\\immediate\\write0{{{n}}}\\fi\n")).collect();
+    (names, probe_run(engine, &body))
+}
+
+/// An INITEX run of `engine` writing what `body` writes to the answer file.
+pub fn probe_run(engine: Engine, body: &str) -> String {
     let mut probe = String::from("\\catcode`\\{=1 \\catcode`\\}=2 ");
     // LuaTeX's INITEX starts with TeX's primitives only; a LaTeX format
     // enables the rest the same way.
     if engine.has_luatex() {
         probe.push_str("\\directlua{tex.enableprimitives('',tex.extraprimitives())}");
     }
-    probe.push_str("\\immediate\\openout0=absent.txt\n");
-    for n in &names {
-        probe.push_str(&format!("\\ifcsname {n}\\endcsname\\else\\immediate\\write0{{{n}}}\\fi\n"));
-    }
+    probe.push_str("\\immediate\\openout0=probe.out\n");
+    probe.push_str(body);
     probe.push_str(&format!("\\immediate\\write0{{{PROBED}}}\\immediate\\closeout0 \\end\n"));
-    (names, probe)
+    probe
 }
 
 /// The absent names of a probe's answer. No answer, or one without a working `\ifcsname`, says nothing.
@@ -1524,14 +1560,14 @@ fn absent_of(lines: Vec<String>) -> Option<crate::fixed::HashSet<String>> {
 /// The last line of a probe's answer that was not cut short.
 const PROBED: &str = "done";
 
-/// What `probe` wrote to `absent.txt` in an INITEX run of `binary`, if it ran to its end.
-fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
+/// What `probe` wrote to `probe.out` in an INITEX run of `binary`, if it ran to its end.
+pub fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
     // a run killed from outside answers the next time
     ask_once(engine, binary, probe).or_else(|| ask_once(engine, binary, probe))
 }
 
 fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
-    let dir = std::env::temp_dir().join(format!("satex-primitives-{}", engine.as_str()));
+    let dir = std::env::temp_dir().join(format!("satex-probe-{}", engine.as_str()));
     let dir = crate::util::fresh_dir(&dir).ok()?;
     let ran = std::fs::write(dir.join("probe.tex"), probe).ok().and_then(|()| {
         let mut command = std::process::Command::new(binary);
@@ -1539,9 +1575,14 @@ fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec
         if !engine.has_luatex() {
             command.arg("-etex");
         }
-        command.args(["-interaction=batchmode", "probe.tex"]).current_dir(&dir).output().ok()
+        command
+            .env("max_print_line", "10000")
+            .args(["-interaction=batchmode", "probe.tex"])
+            .current_dir(&dir)
+            .output()
+            .ok()
     });
-    let found = ran.and_then(|_| crate::util::read_to_string(dir.join("absent.txt")).ok());
+    let found = ran.and_then(|_| crate::util::read_to_string(dir.join("probe.out")).ok());
     let _ = std::fs::remove_dir_all(&dir);
     let lines: Vec<String> = found?.lines().map(str::to_string).collect();
     (lines.last()? == PROBED).then_some(lines)
@@ -2576,15 +2617,9 @@ impl Limit {
     }
 }
 
-/// Whether the installed LuaTeX takes its math mode parameters as ordinary integers
-/// (LuaTeX 1.22 and before, probed). Unknown or newer releases read them as fixed.
-fn lua_math_modes_assignable() -> bool {
-    crate::plugins::lua::installed_version().is_some_and(|v| v <= 122)
-}
-
 /// The parameters an engine range-checks, refuses to change, or starts away from zero.
 /// Ranges and recovery values differ by engine, so the engine decides.
-pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
+pub fn limit(name: &str, engine: Engine, math_modes_assignable: bool) -> Option<Limit> {
     Some(match name {
         // tex.web § 1244: `\prevgraf` may not be negative.
         "prevgraf" => Limit::Range { start: 0, lo: 0, hi: crate::engine::value::WORD_MAX, bad: None },
@@ -2603,12 +2638,12 @@ pub fn limit(name: &str, engine: Engine) -> Option<Limit> {
         // built, so a write is accepted and ignored; LuaTeX 1.22 (TeX Live
         // 2025, probed) still takes them as integer parameters.
         "mathnolimitsmode" | "mathitalicsmode" | "mathdelimitersmode"
-            if engine == Engine::LuaTeX && !lua_math_modes_assignable() =>
+            if engine == Engine::LuaTeX && !math_modes_assignable =>
         {
             Limit::Fixed(0)
         }
         "mathdefaultsmode" | "mathscriptboxmode" | "mathscriptcharmode"
-            if engine == Engine::LuaTeX && !lua_math_modes_assignable() =>
+            if engine == Engine::LuaTeX && !math_modes_assignable =>
         {
             Limit::Fixed(1)
         }
@@ -2890,7 +2925,7 @@ pub fn verdict(p: Primitive) -> Judgment {
         P::BeginCsname | P::LastNamedCs | P::Endcsname => at!(V::Exact, "LuaTeX manual, \"Macros\""),
         P::Reinject => at!(V::Exact, "eTeX manual § 3.4"),
         P::ScanTokens { .. } => {
-            at!(V::Exact, "eTeX manual § 3.9. A capacity overflow (`MAX_IN_OPEN`) is diagnosed, not assumed away")
+            at!(V::Exact, "eTeX manual § 3.9. A capacity overflow (`max_in_open`) is diagnosed, not assumed away")
         }
         P::Use(_) | P::Expanded => at!(V::Exact, "interface3, \"Selecting tokens\", and pdfTeX manual, \"\\expanded\""),
         P::Else | P::Or | P::Fi => {
@@ -3392,11 +3427,11 @@ mod tests {
     fn a_failed_probe_is_no_answer() {
         let mut sets = Vec::new();
         let engine = Engine::PdfTeX;
-        let (set, said) = crate::project::config::warned(|| remember_absent(&mut sets, engine, || None));
+        let (set, said) = crate::project::config::warned(|| remember_absent(&mut sets, engine, None, || None));
         assert!(set.is_empty() && sets.is_empty());
         assert!(said.iter().any(|w| w.contains("-ini` failed")), "{said:?}");
         let answer = || Some(["partokenname".to_string()].into_iter().collect());
-        assert!(remember_absent(&mut sets, engine, answer).contains("partokenname"));
+        assert!(remember_absent(&mut sets, engine, None, answer).contains("partokenname"));
     }
 
     /// Intuition: an engine that answers the second time has answered. Bug pinned: one run that wrote nothing
@@ -3409,7 +3444,7 @@ mod tests {
         let binary = dir.join("engine");
         let once = dir.join("failed");
         let script =
-            format!("#!/bin/sh\n[ -e {0} ] || {{ : > {0}; exit 1; }}\necho {PROBED} > absent.txt\n", once.display());
+            format!("#!/bin/sh\n[ -e {0} ] || {{ : > {0}; exit 1; }}\necho {PROBED} > probe.out\n", once.display());
         std::fs::write(&binary, script).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(ask_engine(Engine::PdfTeX, &binary, "\\end"), Some(vec![PROBED.to_string()]));

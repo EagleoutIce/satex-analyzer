@@ -29,7 +29,7 @@ pub mod registry;
 mod search;
 pub(crate) mod snapshot;
 pub mod templates;
-pub use plugins::{INTEGRATIONS, plugin_features, works_in};
+pub use plugins::{INTEGRATIONS, list as type_plugins, plugin_features, works_in};
 mod stream;
 mod tabular;
 mod tblr;
@@ -520,8 +520,8 @@ const SHOW_FIRST: &str = "Show first";
 /// The engine's notification of a new analysis: the client re-asks what it asked before (lenses, inlay hints).
 const REFRESH: &str = "satex/refresh";
 
-/// The names in force at a run's end (`file`: its root; `records`: [`crate::queries::query::scope_lean`]), sent when
-/// they changed; before a document's first run those of no document (`file` null), and those the class and packages its
+/// The names in force at a run's end (`file`: its root; `records`: [`crate::queries::query::scope_lean`]; `loaded`:
+/// the packages it loaded; `verbatim`: [`crate::linter::verbatim::called`]), sent when they changed; before a document's first run those of no document (`file` null), and those the class and packages its
 /// text names bring (`unread`, [`names_offered`]). A record with `load` true is not in force: its package is loaded with
 /// it. The page offers them after a `\\` itself: an offer never waits for this thread.
 const NAMES: &str = "satex/names";
@@ -1699,10 +1699,14 @@ impl Engine {
         }
         // (of no document: which names are missing, its text says)
         let records = names_offered(analysis, None, root.is_some());
+        let loaded: std::collections::BTreeSet<&str> =
+            (analysis.facts.loads.iter()).filter(|l| l.kind.is_package()).map(|l| l.name.as_str()).collect();
+        let (envs, commands) = crate::linter::verbatim::called(analysis);
+        let params = serde_json::json!({ "file": root, "records": records, "loaded": loaded,
+            "verbatim": { "envs": envs, "commands": commands } });
         let mut hash = std::hash::DefaultHasher::new();
-        serde_json::to_string(&records).unwrap_or_default().hash(&mut hash);
+        params.to_string().hash(&mut hash);
         if self.named.insert(root.map(Path::to_path_buf).unwrap_or_default(), hash.finish()) != Some(hash.finish()) {
-            let params = serde_json::json!({ "file": root, "records": records });
             let _ = self.outbox.send(Notification::new(NAMES.into(), params));
         }
     }

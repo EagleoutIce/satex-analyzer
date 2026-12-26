@@ -504,6 +504,29 @@ const WEB: &str = "https://eagleoutice.github.io/satex-analyzer";
 /// How many instances' logs stay: the newest, and every one whose instance still runs.
 const KEPT_LOGS: usize = 8;
 
+/// Whether the process `pid` runs.
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // SAFETY: signal 0 sends nothing, it only asks whether the process is there.
+    let there = |pid| unsafe { libc::kill(pid, 0) } == 0;
+    // another user's process refuses the signal (EPERM) and runs
+    libc::pid_t::try_from(pid)
+        .is_ok_and(|pid| pid > 0 && (there(pid) || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)))
+}
+
+/// Whether the process `pid` runs, by `tasklist` (which quotes the id in its CSV row).
+#[cfg(windows)]
+fn alive(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let out = std::process::Command::new("tasklist").args(["/NH", "/FO", "CSV", "/FI", &filter]).output();
+    out.map_or(true, |o| String::from_utf8_lossy(&o.stdout).contains(&format!("\"{pid}\"")))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn alive(_: u32) -> bool {
+    false
+}
+
 /// This instance's log, `gui/PORT-PID.log` under `cache`. Logs of ended instances are pruned to [`KEPT_LOGS`].
 fn log_file(cache: &Path, port: u16) -> PathBuf {
     let dir = cache.join("gui");
@@ -515,10 +538,7 @@ fn log_file(cache: &Path, port: u16) -> PathBuf {
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .filter(|(_, p)| {
             let live = |n: &str| {
-                n.split('-')
-                    .nth(1)
-                    .and_then(|p| p.strip_suffix(".log"))
-                    .is_some_and(|p| Path::new("/proc").join(p).exists())
+                n.split('-').nth(1).and_then(|p| p.strip_suffix(".log")).and_then(|p| p.parse().ok()).is_some_and(alive)
             };
             p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".log") && !live(n))
         })

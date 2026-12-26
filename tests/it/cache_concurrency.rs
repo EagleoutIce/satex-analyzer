@@ -170,3 +170,29 @@ fn writers_of_one_file_share_no_temporary() {
     assert_eq!(left, ["blobs.tlb"], "no temporary stays");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Extractions run at once (`query compat` in several projects) each read the layer before their runs and
+/// write after them: a plain write dropped the runs the others had made, and their packages answered "?" again.
+#[test]
+fn extractions_keep_each_others_runs() {
+    use satex::tlver::extract::{Blob, Blobs, Layer, Status};
+    const WRITERS: u64 = 8;
+    const ROUNDS: u64 = 10;
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-merge-{}", std::process::id())));
+    let layer = &Layer(dir.join("local"));
+    std::thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            scope.spawn(move || {
+                for round in 0..ROUNDS {
+                    let blob = Blob { status: Status::Ok, ..Blob::default() };
+                    let own: Blobs = [((writer * ROUNDS + round, "k".to_string()), blob)].into_iter().collect();
+                    let asked = [(writer.to_string(), round.to_string())].into_iter().collect();
+                    layer.merge(&own, &asked).expect("every merge lands");
+                }
+            });
+        }
+    });
+    assert_eq!(layer.load().unwrap().1.len() as u64, WRITERS * ROUNDS);
+    let _ = std::fs::remove_dir_all(&dir);
+}

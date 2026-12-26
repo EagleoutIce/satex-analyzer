@@ -266,8 +266,7 @@ impl Plugins {
             None => {
                 let detected = cfg.texmf.kpsewhich.then(Provider::detect).flatten();
                 note(Kind::Provider, if detected.is_some() { "detected" } else { "none found" });
-                let cache = crate::caches::format::enabled_cache_dir(cfg);
-                let version = detected.and_then(|p| p.version(cache.as_deref()));
+                let version = detected.and_then(|p| p.version(cfg));
                 (detected, version)
             }
         };
@@ -326,10 +325,10 @@ impl Plugins {
             },
         };
 
-        // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program; its first word is the binary.
+        // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program.
         let program = project
             .setting(engine.program())
-            .and_then(|command| Engine::named(command.split_whitespace().next()?))
+            .and_then(Engine::named)
             .map_or(engine.program(), |(program, _)| program)
             .to_string();
         let build = project.describe();
@@ -461,7 +460,7 @@ impl Plugins {
     }
 
     fn sniff_kernel(&mut self, source: &str, base: &std::path::Path) {
-        let named = magic::value(&self.magic, "TeX program").map(|v| v.trim().to_ascii_lowercase());
+        let named = magic::value(&self.magic, "TeX program").map(crate::project::config::program_name);
         let (kernel, how) = match named.as_deref() {
             Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
             // An engine started under its own name loads plain TeX's format, not LaTeX's.
@@ -517,7 +516,14 @@ impl Plugins {
 
     /// Auxiliary tools a build runs: those the packages imply, the build configuration names, or the output target needs.
     /// biblatex's backend is `% !BIB program`, else `backend`.
-    pub fn read_tools(&mut self, loads: &[(String, Vec<String>)], project: &Project, backend: bib::Backend) {
+    pub fn read_tools(
+        &mut self,
+        loads: &[(String, Vec<String>)],
+        written: &[&str],
+        asked: &[&str],
+        project: &Project,
+        backend: bib::Backend,
+    ) {
         let backend = magic::value(&self.magic, "BIB program")
             .and_then(tool::Tool::bib)
             .or(tool::Tool::bib(backend.as_str()))
@@ -542,6 +548,7 @@ impl Plugins {
                 }
             }
         }
+        tool::Tool::of_files(written, asked, &mut self.tools);
         if self.output == Output::PostScript {
             add(tool::Tool::Dvips, &mut self.tools);
             add(tool::Tool::Ps2pdf, &mut self.tools);

@@ -251,15 +251,22 @@ pub fn loaded(analysis: &Analysis) -> Vec<Status> {
 fn marked(analysis: &Analysis) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
     for l in analysis.facts.literals.iter() {
-        let text = l.text.trim();
-        let opened = text.strip_suffix("BDC").or_else(|| text.strip_suffix("BMC"));
-        let Some(tag) = opened.and_then(|t| t.strip_prefix('/')?.split_whitespace().next()) else { continue };
+        let Some(tag) = tag_of(&l.text) else { continue };
         match out.iter_mut().find(|(t, _)| t == tag) {
             Some(entry) => entry.1 += 1,
             None => out.push((tag.to_string(), 1)),
         }
     }
     out
+}
+
+/// The tag of a literal that opens marked content. A PDF name ends at white space or a delimiter
+/// (ISO 32000-2 § 7.2), so `/Span<<…>>BDC` is a `Span`.
+fn tag_of(literal: &str) -> Option<&str> {
+    let text = literal.trim();
+    let opened = text.strip_suffix("BDC").or_else(|| text.strip_suffix("BMC"))?;
+    let end = |c: char| c.is_whitespace() || "()<>[]{}/%".contains(c);
+    opened.strip_prefix('/')?.split(end).next().filter(|tag| !tag.is_empty())
 }
 
 /// The status codes of `files` (`geometry.sty`), loaded or not, by the installation's status
@@ -377,5 +384,20 @@ fn value(m: &Machine, toks: &[crate::engine::tex::Token]) -> Val {
     match out.trim() {
         "" => Val::Empty,
         t => Val::Text(t.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_tag_ends_at_a_delimiter() {
+        let tag = super::tag_of;
+        assert_eq!(tag("/Span<</MCID 3>>BDC"), Some("Span"));
+        assert_eq!(tag("/P <</MCID 0>> BDC"), Some("P"));
+        assert_eq!(tag("/Artifact BMC"), Some("Artifact"));
+        assert_eq!(tag("/OC/layer BDC"), Some("OC"));
+        assert_eq!(tag("/Span<</MCID 3>>"), None);
+        assert_eq!(tag("q BMC"), None);
+        assert_eq!(tag("/ BMC"), None);
     }
 }

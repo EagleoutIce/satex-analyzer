@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
 use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
@@ -5,7 +7,6 @@ use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
 use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
-use crate::plugins::Provider;
 use crate::util::nearest::closest;
 use crate::util::plural;
 pub use satex_reports::linter::correctness::*;
@@ -387,7 +388,7 @@ Fix by loading the package that provides the environment or by defining it with
 The file was searched for in the document's directory, the configured search
 paths and the TEXMF trees, and not found. Case mismatches on case-insensitive
 filesystems are also reported: they work on Windows or macOS but break on Linux.
-`satex query distribution` shows which installation was searched.
+`satex query project` shows which installation was searched.
 Where every installed file is listed, a class or package not found stops
 LaTeX (`File … not found`) and the finding is an error. In the playground,
 which fetches packages as they are named, it stays a warning.
@@ -2420,19 +2421,21 @@ fn graphics_dir(report: &Report, name: &str) -> Option<String> {
     })
 }
 
-/// The programs a restricted build runs (`shell_escape_commands` in texmf.cnf, via kpathsea). `None` when nothing
-/// can be asked, which differs from an empty list.
-pub(super) fn restricted_commands(provider: Option<Provider>) -> Option<&'static [String]> {
-    // Only the two kpathsea names exist, so one cell each beats a keyed cache.
-    static TEXLIVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    static MIKTEX: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    let locator = Provider::kpsewhich_of(provider)?;
-    let cell = if locator == Provider::MikTeX.locator() { &MIKTEX } else { &TEXLIVE };
-    let commands = cell.get_or_init(|| shell_escape_commands(locator));
-    (!commands.is_empty()).then_some(commands.as_slice())
+/// The programs a restricted build runs (`shell_escape_commands` in texmf.cnf), as the kpathsea program `locator`
+/// states them. `None` when nothing can be asked, which differs from an empty list.
+pub(super) fn restricted_commands(locator: &Path) -> Option<&'static [String]> {
+    static ASKED: std::sync::Mutex<Vec<(PathBuf, &'static [String])>> = std::sync::Mutex::new(Vec::new());
+    let mut asked = crate::util::lock(&ASKED);
+    let known = asked.iter().find(|(at, _)| at == locator).map(|(_, commands)| *commands);
+    let commands = known.unwrap_or_else(|| {
+        let commands: &'static [String] = shell_escape_commands(locator).leak();
+        asked.push((locator.to_path_buf(), commands));
+        commands
+    });
+    (!commands.is_empty()).then_some(commands)
 }
 
-fn shell_escape_commands(locator: &str) -> Vec<String> {
+fn shell_escape_commands(locator: &Path) -> Vec<String> {
     std::process::Command::new(locator)
         .args(["-var-value", "shell_escape_commands"])
         .output()

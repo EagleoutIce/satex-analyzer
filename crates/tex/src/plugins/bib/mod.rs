@@ -22,10 +22,15 @@ pub struct BibConfig {
     /// cited so far ([`crate::analysis::machine::Machine`]'s `early_tool_file`). Off, the
     /// bibliography tool runs between two runs only, as in a LaTeX build.
     pub early: bool,
+    /// The `\bibliographystyle` quick fixes write where no class or package chooses one.
+    pub style: String,
+    /// Words that make an imported name an organisation's, kept whole.
+    pub corporate: Vec<String>,
 }
 
 impl Default for BibConfig {
     fn default() -> BibConfig {
-        BibConfig { backend: Backend::default(), early: true }
+        let corporate = ["Collaboration", "Consortium", "Group", "Team"].map(String::from).to_vec();
+        BibConfig { backend: Backend::default(), early: true, style: "plain".into(), corporate }
     }
 }

@@ -464,21 +464,58 @@ pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>
     Ok(out)
 }
 
-/// The archive URL of a GitHub repository URL (`https://github.com/o/r`, `…/tree/ref/sub`) and
-/// the folder in it, or `None` for any other.
-pub fn github(url: &str) -> Option<(String, Option<String>)> {
+/// The archive URLs a GitHub repository URL (`https://github.com/o/r`, `…/tree/ref/sub`) can
+/// mean, each with its folder, or `None` for any other. A ref may hold slashes, so every split of
+/// what follows `tree/` is one, shortest ref first: git cannot have a branch `a` beside `a/b`.
+pub fn github(url: &str) -> Option<Vec<(String, Option<String>)>> {
     let rest = url.strip_prefix("https://github.com/").or_else(|| url.strip_prefix("github:"))?;
     let mut parts = rest.trim_end_matches('/').split('/');
     let (owner, repo) = (parts.next()?, parts.next()?.trim_end_matches(".git"));
     let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     (ok(owner) && ok(repo)).then_some(())?;
-    let (reference, sub) = match parts.next() {
-        Some("tree") => (parts.next()?.to_string(), parts.collect::<Vec<_>>().join("/")),
-        None => ("HEAD".into(), String::new()),
+    let path: Vec<&str> = match parts.next() {
+        Some("tree") => parts.collect(),
+        None => vec!["HEAD"],
         Some(_) => return None,
     };
-    let sub = (!sub.is_empty()).then_some(sub);
-    Some((format!("https://codeload.github.com/{owner}/{repo}/zip/{reference}"), sub))
+    let split = |n: usize| {
+        let sub = path[n..].join("/");
+        let url = format!("https://codeload.github.com/{owner}/{repo}/zip/{}", path[..n].join("/"));
+        (url, (!sub.is_empty()).then_some(sub))
+    };
+    (!path.is_empty()).then(|| (1..=path.len()).map(split).collect())
+}
+
+/// Files as their paths and bytes.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// The files of the first of `targets` that can be fetched and has its folder, with its URL.
+fn fetch_tree(
+    targets: Vec<(String, Option<String>)>,
+    cfg: &TemplatesConfig,
+    get: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Result<(Files, String, String), String> {
+    let mut failed = None;
+    for (url, sub) in targets {
+        let bytes = match get(&url) {
+            Ok(b) => b,
+            Err(e) => {
+                failed.get_or_insert(e);
+                continue;
+            }
+        };
+        let mut files = unzip(&bytes, cfg)?;
+        if let Some(sub) = sub {
+            let prefix = format!("{}/", sub.trim_matches('/'));
+            files = files.into_iter().filter_map(|(p, b)| Some((p.strip_prefix(&prefix)?.to_string(), b))).collect();
+            if files.is_empty() {
+                failed.get_or_insert(format!("{url}: no folder {sub}"));
+                continue;
+            }
+        }
+        return Ok((files, url, crate::util::digest::sha256(&bytes)));
+    }
+    Err(failed.unwrap_or_else(|| "nothing to fetch".into()))
 }
 
 /// A project from `from`: a GitHub repository URL, an HTTPS zip URL, a local zip or folder.
@@ -495,17 +532,12 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
         if !from.contains("://") && github(from).is_none() {
             return Err(format!("{from}: no such file or folder"));
         }
-        let (url, sub) = github(from).unwrap_or_else(|| (from.to_string(), None));
+        let targets = github(from).unwrap_or_else(|| vec![(from.to_string(), None)]);
         if !cfg.fetch {
             return Err(format!("{from}: fetching is off (`templates.fetch`)"));
         }
-        let bytes = download(&url, cfg)?;
-        let mut files = unzip(&bytes, cfg)?;
-        if let Some(sub) = sub {
-            let prefix = format!("{}/", sub.trim_matches('/'));
-            files = files.into_iter().filter_map(|(p, b)| Some((p.strip_prefix(&prefix)?.to_string(), b))).collect();
-        }
-        (files, url, Some(crate::util::digest::sha256(&bytes)))
+        let (files, url, sha) = fetch_tree(targets, cfg, |u| download(u, cfg))?;
+        (files, url, Some(sha))
     };
     from_files(files, origin, location, sha)
 }
@@ -704,11 +736,14 @@ mod tests {
     /// GitHub URLs map to their archive, a folder of a branch to its prefix.
     #[test]
     fn github_urls() {
-        assert_eq!(github("https://github.com/o/r").unwrap().0, "https://codeload.github.com/o/r/zip/HEAD");
+        assert_eq!(github("https://github.com/o/r").unwrap()[0].0, "https://codeload.github.com/o/r/zip/HEAD");
         assert_eq!(
-            github("https://github.com/o/r/tree/main/paper").unwrap(),
+            github("https://github.com/o/r/tree/main/paper").unwrap()[0],
             ("https://codeload.github.com/o/r/zip/main".into(), Some("paper".into()))
         );
+        // a branch with a slash: the longer ref is tried when the shorter one is not there
+        let all = github("https://github.com/o/r/tree/feature/x/paper").unwrap();
+        assert_eq!(all[1], ("https://codeload.github.com/o/r/zip/feature/x".into(), Some("paper".into())));
         assert_eq!(github("https://example.org/o/r"), None);
     }
 

@@ -170,7 +170,8 @@ fn interactionmode_outlives_the_group_it_was_set_in() {
 /// (TeX Live 2025) does, probed with lualatex (a write of 2 reads 2 back);
 /// 1.24 does not.
 fn math_modes_assignable() -> bool {
-    satex::plugins::lua::installed_version().is_some_and(|v| v <= 122)
+    use satex::project::config::Engine::LuaTeX;
+    satex::caches::programs::on_path(LuaTeX).is_some_and(|r| r.version <= 122)
 }
 
 /// Measured under `luatex 1.24.0`: each reads one value, before and after a
@@ -407,7 +408,7 @@ fn every_limited_name_is_a_primitive_of_that_engine() {
         let mut interner = satex::engine::tex::Interner::default();
         for (sym, meaning) in initial_meanings(&mut interner, engine) {
             let name = interner.name(sym);
-            let Some(limit) = satex::engine::builtins::limit(name, engine) else { continue };
+            let Some(limit) = satex::engine::builtins::limit(name, engine, math_modes_assignable()) else { continue };
             found += 1;
             match meaning {
                 Meaning::Primitive(Primitive::IntegerParameter) => {

@@ -2166,6 +2166,21 @@ fn hover_shows_the_bibliography_style() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// biblatex's `citestyle=` is hovered with its `.cbx`, not a `.bbx` that does not exist.
+#[test]
+fn hover_shows_the_citation_style_file() {
+    let text = "\\documentclass{article}\n\\usepackage[citestyle=numeric-comp,bibstyle=authoryear]{biblatex}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("blxcite", text);
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 26 } }),
+    );
+    let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(hover.contains("numeric-comp.cbx") && !hover.contains("numeric-comp.bbx"), "{hover}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// biblatex's `style=` option is hovered like a BibTeX style.
 #[test]
 fn hover_shows_the_biblatex_style() {
@@ -4370,6 +4385,32 @@ fn units_plugin_converts_lengths() {
     let acts = at(&mut server, &uri, "textDocument/codeAction", 2, c);
     assert!(acts.as_array().unwrap().iter().all(|a| a["data"]["ignore"] == true), "{acts}");
     assert_eq!(at(&mut server, &uri, "satex/view", 2, c), json!([]));
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// TeX reads `2.5 cm` as one length: the hover converts it; `2 in` in prose is none.
+#[test]
+fn units_read_a_blank_before_the_unit() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\hspace{2.5 cm} and 2 in the box\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("units-blank", text, &[]);
+    let md = hover_md(&at(&mut server, &uri, "textDocument/hover", 2, col(text, 2, "cm", 1)));
+    assert!(md.starts_with("### `2.5 cm`"), "{md}");
+    let prose = at(&mut server, &uri, "textDocument/hover", 2, col(text, 2, "in the", 1));
+    assert!(!prose.to_string().contains("### `2 in`"), "{prose}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A page style another package sets (titleps) is not answered by offering fancyhdr over it.
+#[test]
+fn page_view_refuses_another_header_system() {
+    let text = "\\documentclass{article}\n\\usepackage{titleps}\n\\newpagestyle{main}{\\sethead{A}{}{\\thepage}}\n\\pagestyle{main}\n\\begin{document}\nText\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("page-titleps", text, &[]);
+    let views = at(&mut server, &uri, "satex/view", 0, 2);
+    let s = &views.as_array().unwrap().iter().find(|v| v["plugin"] == "page").expect("a page view")["sections"][0];
+    assert!(s["header"]["refuse"].as_str().is_some_and(|r| r.starts_with("titleps")), "{}", s["header"]);
+    assert!(s["header"]["load"].is_null(), "{}", s["header"]);
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
@@ -9754,6 +9795,22 @@ fn printer_writes_the_documents_macros() {
         .request("satex/dialogApply", json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }));
     let out = server.response(id)["result"].clone();
     assert_eq!(out["edits"][0]["newText"], "TinyNet", "{out}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A command with a letter beyond ASCII is written back too.
+#[test]
+fn printer_writes_macros_beyond_ascii() {
+    let text = "\\documentclass{article}\n\\newcommand{\\Stadt}{Universität Ulm}\n\\begin{document}\nIn Old we are.\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("writing-umlaut", text, &["conventions.writing.macros=true"]);
+    let _ = at(&mut server, &uri, "textDocument/hover", 3, 1);
+    let line = |c: usize| json!({ "line": 3, "character": c });
+    let node = json!({ "kind": "text", "range": { "start": line(3), "end": line(6) }, "text": "Old", "body_at": [0, 3], "body": "Universität Ulm" });
+    let id = server
+        .request("satex/dialogApply", json!({ "textDocument": { "uri": uri }, "kind": "snapshot", "nodes": [node] }));
+    let out = server.response(id)["result"].clone();
+    assert_eq!(out["edits"][0]["newText"], "\\Stadt{}", "{out}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

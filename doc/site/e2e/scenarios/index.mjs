@@ -42,10 +42,11 @@ import reported from './reported.mjs';
 import layout from './layout.mjs';
 import motion from './motion.mjs';
 import texlive from './texlive.mjs';
+import pages from './pages.mjs';
 
 const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, clicks, select, edits, 'tints-typeset': tints, widgets,
   completion, 'double-click': dbl, 'footer-blank': foot, 'echo-paragraphs': newpara, 'follow-highlight': follow,
-  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, 'page-edits': pageEdits, generated, braces, reported, shown, layout, motion, texlive };
+  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, 'page-edits': pageEdits, generated, braces, reported, shown, layout, motion, texlive, pages };
 
 export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.map((sc) => ({ area, ...sc })));
 

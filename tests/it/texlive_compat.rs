@@ -708,6 +708,7 @@ fn a_load_option_is_a_key_of_the_packages_family() {
     let sty = "tex/latex/geometry/geometry.sty";
     let db = releases()
         .package("geometry.sty", &[2019, 2022, 2025], &[])
+        .name("\\newgeometry", sty, NameKind::Macro, &[2019, 2022, 2025])
         .name("\\KV@Gm@a4paper", sty, NameKind::Macro, &[2022, 2025])
         .build();
     assert_eq!(
@@ -766,4 +767,127 @@ fn an_option_explains_no_absence_its_files_show_without_it() {
         findings(&db, "\\usepackage[a4paper]{geometry}\n", "\\newgeometry{margin=1cm}"),
         ["`\\newgeometry` needs TeX Live 2022 or newer: not in 2019"]
     );
+}
+
+/// `query compat`'s table over an old release (2000) and the one the run reads, which is returned with it.
+/// `files` are written beside the document.
+fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<satex::queries::query::Record>) {
+    let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let directory = crate::support::tmp_root().join("satex-compat-table").join(format!(
+        "{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    for (name, text) in files {
+        std::fs::write(directory.join(name), text).unwrap();
+    }
+    let main = directory.join("main.tex");
+    std::fs::write(&main, &document).unwrap();
+    let analysis = Machine::analyze(&document, Some(&main), &crate::support::config());
+    let source = &analysis.format.as_ref().expect("a LaTeX run").source;
+    let ran = satex::caches::format::release_name(std::path::Path::new(source));
+    let year: u16 = ran.parse().expect("a dated kernel");
+    let mut db = Mem::new().version(2000, "2000-01-01").version(year, "2025-11-01");
+    for (name, _) in files {
+        db = db.package(name, &[2000, year], &[]);
+    }
+    let db = db
+        .name("\\NewDocumentCommand", KERNEL, NameKind::Macro, &[year])
+        .name("\\counterwithin", KERNEL, NameKind::Macro, &[2000, year])
+        .name("\\counterwithin code", KERNEL, NameKind::Macro, &[year])
+        .name_unknown("\\textbf", KERNEL, NameKind::Macro, &[year], &[2000])
+        .build();
+    let records = satex::queries::compat::records(&analysis, &db);
+    let _ = std::fs::remove_dir_all(&directory);
+    (ran, records)
+}
+
+/// The cells of the row for `what`: the old release, the run's, and why.
+fn cells(records: &[satex::queries::query::Record], ran: &str, what: &str) -> [String; 3] {
+    let row = records.iter().find(|r| r["use"] == what).unwrap_or_else(|| panic!("no row {what}: {records:?}"));
+    ["2000", ran, "why"].map(|k| row.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string())
+}
+
+/// A package that raises an error while it loads is there, and does not work: its row and the run's say so.
+#[test]
+fn an_error_of_the_run_is_no_ok() {
+    let sty = "\\ProvidesPackage{bad}\n\\PackageError{bad}{Patching failed}{}\n";
+    let (ran, records) = table(&[("bad.sty", sty)], "\\usepackage{bad}\n", "x");
+    let [old, run, why] = cells(&records, &ran, "\\usepackage{bad}");
+    assert_eq!([old.as_str(), run.as_str()], ["ok", "error"], "{records:?}");
+    assert!(why.contains("Patching failed"), "{why}");
+    let [old, run, why] = cells(&records, &ran, "(the run)");
+    assert_eq!([old.as_str(), run.as_str()], ["?", "error"], "{records:?}");
+    assert!(why.contains("not run"), "{why}");
+}
+
+/// A loop that never ends is an error, and what comes after it is not known to work.
+#[test]
+fn an_endless_loop_is_no_ok() {
+    let (ran, records) = table(&[], "", "\\def\\again{\\again}\n\\again\n\\textbf{x}");
+    assert_eq!(cells(&records, &ran, "(the run)")[1], "error", "{records:?}");
+    assert_ne!(cells(&records, &ran, "\\textbf")[1], "ok", "{records:?}");
+}
+
+/// A package that stops the run because it needs another engine claims no pdfTeX: not claimed, not an error.
+/// What the run never reached is no `ok`: the run's row says so.
+#[test]
+fn an_engine_the_package_never_claimed_is_no_fault() {
+    let sty = "\\ProvidesPackage{uni}\n\\RequirePackage{iftex}\n\\RequireLuaTeX\n";
+    let (ran, records) = table(&[("uni.sty", sty)], "\\usepackage{uni}\n\\usepackage{later}\n", "x");
+    assert_eq!(cells(&records, &ran, "(the run)")[1], "not claimed", "{records:?}");
+    assert_ne!(cells(&records, &ran, "\\usepackage{uni}")[1], "error", "{records:?}");
+}
+
+/// A release older than the LaTeX date the document requires is not claimed.
+#[test]
+fn a_release_older_than_the_required_date_is_not_claimed() {
+    let preamble = "\\NeedsTeXFormat{LaTeX2e}[2010/01/01]\n\\NewDocumentCommand\\hi{m}{#1}\n";
+    let (ran, records) = table(&[], preamble, "\\hi{x}");
+    assert_eq!(cells(&records, &ran, "\\NewDocumentCommand")[..2], ["not claimed", "ok"], "{records:?}");
+    let (ran, records) = table(&[], "\\NewDocumentCommand\\hi{m}{#1}\n", "\\hi{x}");
+    assert_eq!(cells(&records, &ran, "\\NewDocumentCommand")[..2], ["no", "ok"], "{records:?}");
+}
+
+/// An unknown cell says why, and the control space, which is TeX's own, is no row.
+#[test]
+fn an_unknown_cell_says_why() {
+    let (ran, records) = table(&[], "", "\\textbf{a\\ b}");
+    let [old, _, why] = cells(&records, &ran, "\\textbf");
+    assert_eq!((old.as_str(), why.as_str()), ("?", "release not probed for latex.ltx"), "{records:?}");
+    assert!(records.iter().all(|r| r["use"] != "\\ "), "{records:?}");
+    let text = satex::queries::compat::text(&records);
+    assert!(text.contains("why") && text.contains("release not probed for latex.ltx"), "{text}");
+}
+
+/// An option or an optional argument the database cannot vouch for is no `ok`: ltcmd's `\\x code` marks a
+/// command an older release defined another way.
+#[test]
+fn an_argument_the_database_cannot_vouch_for_is_unknown() {
+    let sty = "\\ProvidesPackage{opt}\n\\DeclareOption*{}\n\\ProcessOptions\n\\NewDocumentCommand\\mine{om}{}\n";
+    let (ran, records) = table(&[("opt.sty", sty)], "\\usepackage[fancy]{opt}\n", "x");
+    assert_eq!(cells(&records, &ran, "\\usepackage[fancy]{opt}")[0], "?", "{records:?}");
+}
+
+/// `\\counterwithin[\\roman]` where an older kernel had the name only: its optional argument is not verified.
+#[test]
+fn an_optional_argument_an_older_command_may_lack_is_unknown() {
+    let (ran, records) = table(&[], "", "\\counterwithin[\\roman]{footnote}{section}");
+    assert_eq!(cells(&records, &ran, "\\counterwithin")[..2], ["?", "ok"], "{records:?}");
+    let (ran, records) = table(&[], "", "\\counterwithin{footnote}{section}");
+    assert_eq!(cells(&records, &ran, "\\counterwithin")[..2], ["ok", "ok"], "{records:?}");
+}
+
+/// A file a release ships with no name recorded for it was run to no effect there: its names are not missing.
+#[test]
+fn a_file_recorded_with_no_name_makes_nothing_absent() {
+    if !crate::support::installed_file_has("aliascnt.sty", "") {
+        return;
+    }
+    let db = releases()
+        .package("aliascnt.sty", &[2019, 2022, 2025], &[])
+        .name("\\newaliascnt", "tex/latex/aliascnt/aliascnt.sty", NameKind::Macro, &[2025])
+        .build();
+    assert_eq!(findings(&db, "\\usepackage{aliascnt}\n", "\\newaliascnt{a}{page}"), Vec::<String>::new());
 }

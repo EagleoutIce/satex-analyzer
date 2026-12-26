@@ -21,6 +21,20 @@ pub fn plural(count: usize, word: &str) -> String {
     format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
+/// Up to `most` of `pieces` in a row, the same for a `seed` on every machine: the broken input a parser is tested on.
+#[doc(hidden)]
+pub fn scrambled(seed: u64, pieces: &[&str], most: usize) -> String {
+    // xorshift64*
+    let mut state = seed.wrapping_add(1).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut below = |n: usize| {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n.max(1)
+    };
+    (0..below(most + 1)).map(|_| pieces[below(pieces.len())]).collect()
+}
+
 /// The processors this process may use, 1 where the system does not say.
 pub fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)

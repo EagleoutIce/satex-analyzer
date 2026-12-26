@@ -174,16 +174,26 @@ jobs:
   # The kernel caches `satex cache fetch` downloads, built by the released Linux binary: one archive for each TeX Live
   # release and installation. A kernel is used only where every file it was built from is the same, so a `latest`
   # installation updated since builds its own. LuaTeX's is left out: its own file searches are not checked.
+  # The releases of TeX Live, as `scripts/tlver-ci.sh` lists them: the newest is `latest`.
+  releases:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - id: list
+        run: echo "list=$(bash scripts/tlver-ci.sh releases)" >> "$GITHUB_OUTPUT"
+
   kernels:
     name: Kernels of TeX Live ${{ matrix.texlive }} ${{ matrix.scheme }}
-    needs: build
+    needs: [build, releases]
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        texlive: ['2019', '2022', '2025', latest]
+        texlive: ${{ fromJSON(needs.releases.outputs.list) }}
         scheme: [small]
         image: ['']
         include:

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::NameStyle;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::uncommented_text as uncommented;
@@ -12,6 +13,8 @@ use crate::engine::tex::uncommented_text as uncommented;
 /// The entry types and fields of a style.
 #[derive(Default, Clone, Debug)]
 pub struct Model {
+    /// How the style writes name lists.
+    pub names: NameStyle,
     pub types: Vec<String>,
     pub fields: Vec<String>,
     /// Per entry type, the fields the style reads of it, in its order.
@@ -214,7 +217,11 @@ pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<P
         .chain(shipped)
         .chain(dirs.dirs.iter().map(|d| d.join(file)))
         .find(|p| crate::project::overlay::is_file(p));
-    found.or_else(|| crate::caches::distribution::file_under(&analysis.distribution.roots, "bibtex/bst", file))
+    let roots = &analysis.distribution.roots;
+    found.or_else(|| crate::caches::distribution::file_under(roots, "bibtex/bst", file)).or_else(|| {
+        let indexed = crate::caches::distribution::files_with(roots, file);
+        indexed.into_iter().find(|(n, _)| n == file).map(|(_, p)| p)
+    })
 }
 
 /// The braced group opening at the first `{` of `text`, and the rest after it.
@@ -346,6 +353,7 @@ pub fn bst(text: &str) -> Model {
     let defined = bodies.iter().map(|b| b.0.to_string()).collect();
     let sorts = text.lines().any(|l| l.trim() == "SORT");
     Model {
+        names: NameStyle::of(bodies.iter().map(|b| b.1)),
         types,
         fields,
         of_type,

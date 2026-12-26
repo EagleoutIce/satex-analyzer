@@ -2,7 +2,7 @@
 //! (the lax page model) both reuse it once the states meet.
 
 use super::checkpoint::{Window, edited_lines, mentions};
-use super::{Analysis, Machine};
+use super::{Analysis, FormatInfo, Machine};
 use std::rc::Rc;
 
 impl Machine<'_> {
@@ -553,7 +553,14 @@ fn splice_text(
         (offsets(&new.lines, &at.lines, lines, lens), "text lines"), (offsets(&new.lost, &at.lost, lost, lens), "text lost"),
         (offsets(&new.indents, &at.indents, indents, lens), "text indents"),
     ];
-    lists.into_iter().find(|(ok, _)| !ok).map_or(Ok(by), |(_, what)| Err(what))
+    if let Some((_, what)) = lists.into_iter().find(|(ok, _)| !ok) {
+        return Err(what);
+    }
+    // The rest's rules count the marks before them, whose number the edit may have changed.
+    for (.., marks) in &mut rules[new.rules.len()..] {
+        *marks = (*marks + new.align.len() as u32).checked_sub(at.align.len() as u32).ok_or("text rules")?;
+    }
+    Ok(by)
 }
 
 /// [`splice_out`] for what a run records outside its analysis ([`crate::analysis::observe::relate`]):
@@ -692,8 +699,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&new.files, &at.files, files, |_| window.is_none()), "files"),
         (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
             &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
-        (same(&(new.preamble_cost, &new.entry, &new.format, &new.config, &new.metadata),
-            &(at.preamble_cost, &at.entry, &at.format, &at.config, &at.metadata))
+        (same(&(new.preamble_cost, &new.entry, new.format.as_ref().map(FormatInfo::read), &new.config, &new.metadata),
+            &(at.preamble_cost, &at.entry, at.format.as_ref().map(FormatInfo::read), &at.config, &at.metadata))
             && new.kernel_sites == at.kernel_sites, "preamble"),
         ((&new.fonts, &new.font_states, &new.catcodes, new.exhausted) == (&at.fonts, &at.font_states, &at.catcodes, at.exhausted), "fonts"),
         ((&new.written, &new.written_runs, new.build_runs, &new.class_caches)

@@ -41,8 +41,7 @@ A value the run does not know shows as what it may be, alike in every query: `�
 - [files](#files): every file read, in the order it was opened
 - [dependencies](#dependencies): files, packages and classes read, and what loaded each
 - [dependency-graph](#dependency-graph): the program dependence graph as records: calls, definitions and uses, and what each depends on
-- [project](#project): document class, engine and build settings detected or assumed
-- [distribution](#distribution): the detected TeX installation, version and searched trees
+- [project](#project): document class, engine and build settings detected or assumed, and the detected TeX installation with its searched trees
 - [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
 - [summary](#summary): what the document and every file it loads contribute (since 0.2.11)
 - [updates](#updates): whether each loaded package is its newest release (since 0.2.11)
@@ -433,7 +432,7 @@ amsgen          package              amsbsy          already-loaded  amsbsy.sty 
 
 ### dependency-graph
 
-The dependency graph as records. `--format dot` renders it as DOT.
+The dependency graph as records, `--format dot` as DOT. A graph of everything a run read is too large to look at, so text, markdown and DOT show the nodes of your own files and sum the rest into one node per package (`format` for what no package loaded), with a last line saying what that leaves out. `--all` shows every node. Name nodes or files (`satex query dependency-graph mycommand chapter.tex`), or lines with `--at [FILE:]LINE`, to see that slice: those nodes and what they touch. JSON and CSV hold the whole graph unless you name a slice.
 
 ```text
 $ satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'
@@ -443,7 +442,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                                      paper.tex  @ paper.tex:1:1
 use                  11pt                                                                   paper.tex  @ paper.tex:1:1
 macro-call           \par                                                                   paper.tex  @ paper.tex:2:1
-… 545 more lines omitted
+… 546 more lines omitted
 ```
 
 ### project
@@ -454,31 +453,17 @@ The first row's `kernel` is the LaTeX kernel's release the run read (`\fmtversio
 The rows below list what the project scan found, without what `.gitignore` excludes.
 `unreachable` lists the inputs, packages, classes and bibliographies no root reads.
 Without `-f`, each root document is analyzed on its own.
+The `installation` row names the detected TeX installation: release, LaTeX2e version and the searched trees (`roots`). `satex --version` shows the same.
 
 ```text
 $ satex query project -f samples/paper.tex
-kind       name                                                      count  detail    message                           
-document   article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build configur…  
-latexmk    samples/latexmkrc                                                pdf_mod…                                    
-documents                                                            3      samples…                                    
-inputs                                                               1      samples…                                    
-packages                                                             1      samples…                                    
-… 1 more line omitted
-```
-
-### distribution
-
-The detected TeX installation: provider, version, and the texmf trees searched.
-
-```text
-$ satex query distribution -f samples/paper.tex
-kind        name                                                 count  message   root                                  
-                                                                        TeX Liv…                                        
-texmf-tree                                                                        ~/texmf                   
-texmf-tree                                                                        ~/.texliveYYYY/texmf-var  
-texmf-tree                                                                        /usr/local/texlive/texmf-local        
-texmf-tree                                                                        /usr/local/texlive/YYYY/texmf-config  
-… 5383 more lines omitted
+kind          name                                                      count  detail    message                        
+document      article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build confi…  
+installation                                                                   TeX Liv…                                 
+latexmk       samples/latexmkrc                                                pdf_mod…                                 
+documents                                                               3      samples…                                 
+inputs                                                                  1      samples…                                 
+… 2 more lines omitted
 ```
 
 ## The typeset result

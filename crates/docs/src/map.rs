@@ -64,9 +64,16 @@ pub fn svg(template: &str) -> Result<String, String> {
                 let (x1, y1, x2, y2) = (num(1)?, num(2)?, num(3)?, num(4)?);
                 let mid = (y1 + y2) / 2.0;
                 let way = if x1 == x2 || y1 == y2 { "L".into() } else { format!("C{x1} {mid},{x2} {mid},") };
+                // the head is part of the arrow: a shared marker is drawn by no browser once the first picture is hidden
+                let (dx, dy) = if y1 == y2 { ((x2 - x1).signum(), 0.0) } else { (0.0, (y2 - y1).signum()) };
+                let (bx, by) = (x2 - 8.0 * dx, y2 - 8.0 * dy);
                 let _ = write!(
                     body,
-                    "<path class=\"mp-arrow\" d=\"M{x1} {y1}{way}{x2} {y2}\" marker-end=\"url(#mp-tip)\"/>"
+                    "<path class=\"mp-arrow\" d=\"M{x1} {y1}{way}{bx} {by}\"/><path class=\"mp-tip\" d=\"M{x2} {y2} {} {} {} {}z\"/>",
+                    bx + 4.0 * dy,
+                    by + 4.0 * dx,
+                    bx - 4.0 * dy,
+                    by - 4.0 * dx
                 ); // not prose
                 let mut rest = line.split(" | ").skip(1);
                 if let Some(label) = rest.next() {
@@ -81,23 +88,17 @@ pub fn svg(template: &str) -> Result<String, String> {
         body.push('\n');
     }
     let (w, h) = size.ok_or("map: no size")?;
-    let marker = |id: &str| {
-        format!(
-            "<marker id=\"{id}\" viewBox=\"0 0 8 8\" refX=\"7\" refY=\"4\" markerWidth=\"8\" markerHeight=\"8\" markerUnits=\"userSpaceOnUse\" orient=\"auto\"><path d=\"M0 0 8 4 0 8z\"/></marker>"
-        )
-    };
     Ok(format!(
         "<svg class=\"map\"{side} width=\"{w}\" height=\"{h}\" style=\"--w:{w}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{}\">\n<style>\n\
          .map{{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}}\n\
          @media(prefers-color-scheme:dark){{.map{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}}}\n\
          .map text{{fill:var(--f-fg);font:13px system-ui,sans-serif}}.map .mp-t,.map .mp-u{{text-anchor:middle}}.map .mp-t{{font-weight:600}}.map .mp-u,.map .mp-h,.map .mp-l{{fill:var(--f-soft);font-size:11px}}\n\
-         .map .mp-back{{fill:var(--f-bg)}}.map .mp-zone{{fill:none;stroke:var(--f-line)}}.map path{{fill:none;stroke:var(--f-soft);stroke-width:1.4}}.map marker path{{fill:var(--f-soft);stroke:none}}\n\
+         .map .mp-back{{fill:var(--f-bg)}}.map .mp-zone{{fill:none;stroke:var(--f-line)}}.map path{{fill:none;stroke:var(--f-soft);stroke-width:1.4}}.map .mp-tip{{fill:var(--f-soft);stroke:none}}\n\
          .map .mp-box rect{{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}}.map .mp-data rect{{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}}\n\
          .map .mp-chip .mp-t{{font-weight:400;font-size:11px}}.map .on .mp-box rect{{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}}\n\
-         </style>\n<defs>{}</defs>\n\
+         </style>\n\
          <g><rect class=\"mp-back\" width=\"{w}\" height=\"{h}\" rx=\"8\"/>\n{body}</g>\n</svg>\n",
-        esc(&alt),
-        marker("mp-tip")
+        esc(&alt)
     ))
 }
 

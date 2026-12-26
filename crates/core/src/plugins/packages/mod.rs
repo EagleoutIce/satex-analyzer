@@ -30,6 +30,8 @@ named_enum! {
         /// Tectonic carries one bundle and takes what a document needs out of
         /// it, so nothing is installable and nothing is missing.
         Bundled => "this distribution bundles every package",
+        /// MiKTeX lists packages but not which of them holds a file.
+        NoFileSearch => "MiKTeX cannot be asked which package ships a file",
     }
 }
 
@@ -133,10 +135,11 @@ impl Manager {
                     None => Provided::Nothing,
                 }
             }
-            // MiKTeX has no file search: the only honest answer is a package named after the file.
+            // MiKTeX has no file search: a package named after the file is all that can be asked, and its
+            // absence says nothing about who ships the file.
             Provider::MikTeX => {
                 let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or(file);
-                if self.knows(stem) { Provided::By(stem.to_string()) } else { Provided::Nothing }
+                if self.knows(stem) { Provided::By(stem.to_string()) } else { Provided::Unasked(Unasked::NoFileSearch) }
             }
             Provider::Tectonic => Provided::Unasked(Unasked::Bundled),
         }
@@ -249,7 +252,7 @@ fn missing_file_error(text: &str) -> Option<String> {
     Some(rest[..rest.find("' not found")?].to_string())
 }
 
-/// Every package and class file the run looked for and did not find.
+/// Every package, class and, where LaTeX reports it, other file the run looked for and did not find.
 pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     let mut out: Vec<Missing> = Vec::new();
     let mut add = |file: String, name: String, span: Span| {
@@ -267,10 +270,9 @@ pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     }
     for occurrence in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message) {
         let Some(file) = missing_file_error(&occurrence.key) else { continue };
-        if !file.ends_with(".sty") && !file.ends_with(".cls") {
-            continue;
-        }
-        let name = file.rsplit_once('.').map_or(file.clone(), |(stem, _)| stem.to_string());
+        // a package or class is named without its ending
+        let stem = file.strip_suffix(".sty").or_else(|| file.strip_suffix(".cls"));
+        let name = stem.unwrap_or(&file).to_string();
         add(file, name, occurrence.span);
     }
     out

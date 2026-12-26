@@ -5,11 +5,10 @@
 .map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
 @media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
 .map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
-.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map marker path{fill:var(--f-soft);stroke:none}
+.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map .mp-tip{fill:var(--f-soft);stroke:none}
 .map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
 .map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
 </style>
-<defs><marker id="mp-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
 <g><rect class="mp-back" width="900" height="508" rx="8"/>
 
 
@@ -17,9 +16,9 @@
 <g class="mp-box mp-data"><rect x="30" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="155" y="43">the SaTeX build</text><text class="mp-u" x="155" y="58">digest of its source</text></g>
 <g class="mp-box mp-data"><rect x="325" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="450" y="43">analysis settings</text><text class="mp-u" x="450" y="58">engine, limits, load.*</text></g>
 <g class="mp-box mp-data"><rect x="620" y="28" width="250" height="36" rx="4"/><text class="mp-t" x="745" y="43">installation</text><text class="mp-u" x="745" y="58">its trees and search variables</text></g>
-<path class="mp-arrow" d="M270 64L270 112" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M450 64L450 112" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M850 64L850 112" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M270 64L270 104"/><path class="mp-tip" d="M270 112 274 104 266 104z"/>
+<path class="mp-arrow" d="M450 64L450 104"/><path class="mp-tip" d="M450 112 454 104 446 104z"/>
+<path class="mp-arrow" d="M850 64L850 104"/><path class="mp-tip" d="M850 112 854 104 846 104z"/>
 <rect class="mp-zone" x="8" y="98" width="884" height="236" rx="8"/><text class="mp-h" x="18" y="114">on disk, one cache each</text>
 <g class="mp-box mp-data"><rect x="20" y="124" width="166" height="196" rx="4"/><text class="mp-t" x="103" y="181.5">Kernel format</text><text class="mp-u" x="103" y="196.5">the state after</text><text class="mp-u" x="103" y="211.5">latex.ltx</text><text class="mp-u" x="103" y="226.5">key: installation,</text><text class="mp-u" x="103" y="241.5">engine</text><text class="mp-u" x="103" y="256.5">stale: the installation</text><text class="mp-u" x="103" y="271.5">tree changed</text></g>
 <g class="mp-box mp-data"><rect x="194" y="124" width="166" height="196" rx="4"/><text class="mp-t" x="277" y="181.5">Exports index</text><text class="mp-u" x="277" y="196.5">what a package</text><text class="mp-u" x="277" y="211.5">defines and loads,</text><text class="mp-u" x="277" y="226.5">read off its text</text><text class="mp-u" x="277" y="241.5">stale: its file changed</text><text class="mp-u" x="277" y="256.5">only a proposal:</text><text class="mp-u" x="277" y="271.5">a run confirms it</text></g>
@@ -30,10 +29,10 @@
 <g class="mp-box mp-work"><rect x="30" y="372" width="512" height="40" rx="20"/><text class="mp-t" x="286" y="389">replayed</text><text class="mp-u" x="286" y="404">the effect is installed, no line of it is read again</text></g>
 <g class="mp-box mp-work"><rect x="556" y="372" width="150" height="40" rx="20"/><text class="mp-t" x="631" y="389">resumed</text><text class="mp-u" x="631" y="404">runs from the state</text></g>
 <g class="mp-box mp-work"><rect x="720" y="372" width="150" height="40" rx="20"/><text class="mp-t" x="795" y="389">served</text><text class="mp-u" x="795" y="404">runs nothing</text></g>
-<path class="mp-arrow" d="M103 320L103 370" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M451 320L451 370" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M625 320L625 370" marker-end="url(#mp-tip)"/>
-<path class="mp-arrow" d="M799 320L799 370" marker-end="url(#mp-tip)"/>
+<path class="mp-arrow" d="M103 320L103 362"/><path class="mp-tip" d="M103 370 107 362 99 362z"/>
+<path class="mp-arrow" d="M451 320L451 362"/><path class="mp-tip" d="M451 370 455 362 447 362z"/>
+<path class="mp-arrow" d="M625 320L625 362"/><path class="mp-tip" d="M625 370 629 362 621 362z"/>
+<path class="mp-arrow" d="M799 320L799 362"/><path class="mp-tip" d="M799 370 803 362 795 362z"/>
 <rect class="mp-zone" x="8" y="438" width="884" height="62" rx="8"/><text class="mp-h" x="18" y="454">when a key does not match</text>
 <g class="mp-box mp-work"><rect x="30" y="458" width="840" height="32" rx="16"/><text class="mp-t" x="450" y="471">the file is read again and the new result is stored</text><text class="mp-u" x="450" y="486">the answer is always the one a full run gives</text></g>
 </g>

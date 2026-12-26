@@ -519,16 +519,22 @@ declare global {
   const VERB_ENV = /^(verbatim|Verbatim|BVerbatim|LVerbatim|lstlisting|minted|filecontents|comment)\*?$/;
   /** The verbatim bodies of `text`, in order: environments (`\begin{lstlisting}[…]`, `\begin{minted}{lang}`) and inline
    * (site.ts `satexVerb`). Comments are skipped. Once per text. */
-  let verbs: { of: string; spans: Verb[] } = { of: '', spans: [] }, VERBS: RegExp | undefined;
+  let verbs: { of: string; run: SatexRun | undefined; spans: Verb[] } = { of: '', run: undefined, spans: [] };
   function verbatim(text: string): Verb[] {
-    if (verbs.of === text) return verbs.spans;
-    const spans: Verb[] = [], re = VERBS ??= new RegExp(`${self.satexVerb.rule.source}|\\\\begin\\s*\\{([^}]*)\\}|\\\\[^A-Za-z]|%`, 'g');
+    // what the run read verbatim besides the names above: environments and commands the document or a package makes
+    const run = self.satexRun?.();
+    if (verbs.of === text && verbs.run === run) return verbs.spans;
+    const learned = run?.verbatim, own = (learned?.commands ?? []).map((c) => c.replace(/[^A-Za-z@]/g, '')).filter(Boolean);
+    // such a command's `|…|`, after its options: a `{…}` may be an argument TeX reads
+    const called = own.length ? `|\\\\(?:${own.join('|')})(?![A-Za-z@*])\\*?(?:\\s*\\[[^\\]\\n]*\\])?([^\\sA-Za-z0-9{}[\\]\\\\%])[^\\n]*?\\6` : '';
+    const spans: Verb[] = [], re = new RegExp(`${self.satexVerb.rule.source}|\\\\begin\\s*\\{([^}]*)\\}${called}|\\\\[^A-Za-z]|%`, 'g');
     re.lastIndex = 0;
     for (let m: RegExpExecArray | null; (m = re.exec(text));) {
       if (m[0] === '%') { const nl = text.indexOf('\n', m.index); re.lastIndex = nl < 0 ? text.length : nl; continue; }
       if (m[1]) { const { from, to, close } = self.satexVerb.body(m); spans.push({ from: m.index + from, to: m.index + to, block: false, close }); continue; }
+      if (m[6]) { spans.push({ from: m.index + m[0].lastIndexOf(m[6], m[0].length - 2) + 1, to: re.lastIndex - 1, block: false, close: m[6] }); continue; }
       const env = m[5];
-      if (!env || !VERB_ENV.test(env)) continue;
+      if (!env || !VERB_ENV.test(env) && !learned?.envs.includes(env)) continue;
       // its options and minted's language
       const args = /^(\s*\[[^\]\n]*\])?(\s*\{[^}\n]*\})?/.exec(text.slice(re.lastIndex))!;
       const from = re.lastIndex + (env.startsWith('minted') ? args[0].length : (args[1]?.length ?? 0));
@@ -536,7 +542,7 @@ declare global {
       spans.push({ from, to, block: true, close: `\\end{${env}}` });
       re.lastIndex = to;
     }
-    verbs = { of: text, spans };
+    verbs = { of: text, run, spans };
     return spans;
   }
   /** The verbatim body `at` stands in (its ends included), null outside one. */

@@ -1955,6 +1955,9 @@ area! {
         /// LaTeX allows only there (`preamble-unknown`).
         /// Empty reads the file by itself, with no document around it.
         pub alone: String = "article".into(),
+        /// Extensions (any case) of the files that hold text a document reads, so that one read
+        /// alone gets `alone` around it. A name without an extension counts too.
+        pub tex_extensions: Vec<String> = ["tex", "ltx", "latex", "tikz", "pgf"].map(String::from).to_vec(),
         /// Which file docstrip makes of a `.dtx` the run reads: one a batch file beside it
         /// generates, or the `.dtx` itself when it unpacks itself. Empty reads the `.dtx` as
         /// written, as `latex` typesets its documentation.
@@ -2426,6 +2429,10 @@ area! {
         /// LaTeX command to suggest instead. An empty value suggests nothing.
         /// Entries add to what the rule already knows, or override one.
         pub latex_alternatives: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
+        /// How `$VISUAL` / `$EDITOR` is told the line of a finding, by the program's name without its extension:
+        /// its arguments, with `{file}` and `{line}`. Entries add to the editors satex knows, or override one.
+        #[serde(serialize_with = "user_only")]
+        pub editors: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
         /// What SaTeX could not follow.
         pub gaps: Gaps = Gaps::default(),
         /// Where paths join, and what the run assumes.
@@ -2602,8 +2609,11 @@ named_enum! {
 
 /// A program as a command names it: editors write `XeLaTeX` too, and
 /// Windows paths end in `.exe`.
-fn program_name(program: &str) -> String {
-    let name = program.trim().rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+pub fn program_name(program: &str) -> String {
+    // options and latexmk's `%O %S` follow the program; a path may hold spaces
+    let command: Vec<&str> = program.split_whitespace().take_while(|w| !w.starts_with(['-', '%'])).collect();
+    let command = command.join(" ");
+    let name = command.trim_matches(['"', '\'']).rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
     name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
 }
 
@@ -2628,7 +2638,7 @@ impl Engine {
     /// derivative (ConTeXt "LMTX" documentation). satex models the LuaTeX primitives for both,
     /// so ConTeXt is experimental. The ConTeXt kernel itself is not interpreted. See
     /// [`crate::plugins::Kernel`].
-    pub const PROGRAMS: [(&'static str, Engine); 17] = [
+    pub const PROGRAMS: [(&'static str, Engine); 21] = [
         ("pdflatex", Engine::PdfTeX),
         ("lualatex", Engine::LuaTeX),
         ("xelatex", Engine::XeTeX),
@@ -2643,6 +2653,11 @@ impl Engine {
         ("lualatex-dev", Engine::LuaTeX),
         ("dvilualatex", Engine::LuaTeX),
         ("dviluatex", Engine::LuaTeX),
+        // TeX Live's development formats (`fmtutil.cnf`: `latex-dev`, ...)
+        ("latex-dev", Engine::PdfTeX),
+        ("pdflatex-dev", Engine::PdfTeX),
+        ("xelatex-dev", Engine::XeTeX),
+        ("dvilualatex-dev", Engine::LuaTeX),
         ("context", Engine::LuaTeX),
         ("contextjit", Engine::LuaTeX),
         ("luametatex", Engine::LuaTeX),
@@ -2661,7 +2676,11 @@ impl Engine {
     /// `dvilualatex` run pdfTeX or LuaTeX with `\pdfoutput` (`\outputmode`)
     /// zero, and Knuth's `tex` knows no other output.
     pub fn writes_dvi(program: &str) -> bool {
-        matches!(program_name(program).as_str(), "tex" | "latex" | "etex" | "amstex" | "dvilualatex" | "dviluatex")
+        let name = program_name(program);
+        matches!(
+            name.strip_suffix("-dev").unwrap_or(&name),
+            "tex" | "latex" | "etex" | "amstex" | "dvilualatex" | "dviluatex"
+        )
     }
     /// ε-TeX's extensions: in every engine but Knuth's TeX, which is
     /// `tex` (doc/primitive-facts.md).
@@ -2760,7 +2779,7 @@ impl Profile {
         // `\documentstyle{amsppt}` after `\input amstex` (or run by `amstex`) is AMS-TeX, not LaTeX 2.09
         let named = crate::plugins::magic::scan(source)
             .iter()
-            .any(|m| m.key.eq_ignore_ascii_case("TeX program") && m.value.trim().eq_ignore_ascii_case("amstex"));
+            .any(|m| m.key.eq_ignore_ascii_case("TeX program") && program_name(&m.value) == "amstex");
         if named || crate::plugins::Kernel::detect(source) == Some(crate::plugins::Kernel::Amstex) {
             return Profile::Plain;
         }
@@ -2972,7 +2991,7 @@ impl Default for Early {
             citations: strs(&["cite", "citep", "citet", "parencite", "textcite", "autocite", "footcite", "nocite"]),
             bibliographies: strs(&["bibliography", "addbibresource"]),
             packages: strs(&["usepackage", "RequirePackage"]),
-            graphics: strs(&["includegraphics"]),
+            graphics: strs(&["includegraphics", "adjincludegraphics"]),
             graphic_extensions: strs(&["pdf", "png", "jpg", "jpeg", "mps", "eps"]),
         }
     }
@@ -3675,6 +3694,9 @@ area! {
         /// The root document, relative to the project directory: what a run starts
         /// from when none is named, over a `% !TeX root` line and every guess.
         pub root: Option<PathBuf> = None,
+        /// How many folder levels below the project directory are searched for documents,
+        /// inputs and bibliographies. `satex query project` lists the folders left out.
+        pub depth: usize = 8,
     }
 }
 

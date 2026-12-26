@@ -145,6 +145,17 @@ fn skip_ws(s: &str, mut i: usize) -> usize {
     i
 }
 
+/// Past blanks, newlines and comments.
+fn skip_blank(s: &str, mut i: usize) -> usize {
+    loop {
+        match s.as_bytes().get(i) {
+            Some(b' ' | b'\t' | b'\r' | b'\n') => i += 1,
+            Some(b'%') => i = s[i..].find('\n').map_or(s.len(), |n| i + n),
+            _ => return i,
+        }
+    }
+}
+
 /// The table environments the run knows: `\begin{name}` runs into `\@array`'s code, not through a
 /// saved copy; array.sty's `\@tabarray` calls it by another name (`\let\@@array\@array`).
 pub(super) fn is_table(analysis: &crate::analysis::machine::Analysis, name: &str, calls: &Calls) -> bool {
@@ -264,7 +275,11 @@ fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
     let s = spec;
     while i < s.len() {
         let c = s[i..].chars().next().unwrap_or(' ');
-        let arg = |from: usize| group_end(s, from).map(|e| (s[from + 1..e - 1].to_string(), e));
+        // an argument: its content, its brace and its end; TeX skips blanks and comments before each
+        let arg = |from: usize| {
+            let open = skip_blank(s, from);
+            group_end(s, open).map(|e| (s[open + 1..e - 1].to_string(), open, e))
+        };
         match c {
             ' ' | '\t' | '\n' => i += 1,
             '|' | ':' => {
@@ -272,32 +287,36 @@ fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
                 i += 1;
             }
             '@' | '!' => {
-                let Some((a, e)) = arg(i + 1) else { break };
+                let Some((a, _, e)) = arg(i + 1) else { break };
                 seps.last_mut().unwrap().push_str(&format!("{c}{{{a}}}"));
                 i = e;
             }
             '>' => {
-                let Some((a, e)) = arg(i + 1) else { break };
+                let Some((a, _, e)) = arg(i + 1) else { break };
                 pre_at.get_or_insert(i);
                 pre.push_str(&format!(">{{{a}}}"));
                 i = e;
             }
             '<' => {
-                let Some((a, e)) = arg(i + 1) else { break };
+                let Some((a, _, e)) = arg(i + 1) else { break };
                 if let Some((col, _, _)) = cols.last_mut() {
                     Col::post_push(col, &a);
                 }
                 i = e;
             }
             '*' => {
-                let Some((n, e)) = arg(i + 1) else { break };
-                let Some((body, end)) = arg(e) else { break };
+                let Some((n, _, e)) = arg(i + 1) else { break };
+                let Some((body, open, end)) = arg(e) else { break };
                 let (more, more_seps) = spec_at(&body);
                 pre_at = None;
                 for _ in 0..n.trim().parse::<usize>().unwrap_or(1) {
                     seps.last_mut().unwrap().push_str(&more_seps[0]);
                     for (k, (col, at, (x, y))) in more.iter().enumerate() {
-                        cols.push((col.clone(), at.map(|(a, b)| (e + 1 + a, e + 1 + b)), (e + 1 + x, e + 1 + y)));
+                        cols.push((
+                            col.clone(),
+                            at.map(|(a, b)| (open + 1 + a, open + 1 + b)),
+                            (open + 1 + x, open + 1 + y),
+                        ));
                         seps.push(more_seps[k + 1].clone());
                     }
                 }
@@ -307,21 +326,21 @@ fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
                 let start = pre_at.take().unwrap_or(i);
                 i += c.len_utf8();
                 let mut col = Col { align: c.to_string(), pre: std::mem::take(&mut pre), ..Default::default() };
-                let (open, wants) = (s[i..].chars().next(), matches!(c, 'p' | 'm' | 'b' | 'w' | 'W'));
+                let (open, wants) = (s[skip_blank(s, i)..].chars().next(), matches!(c, 'p' | 'm' | 'b' | 'w' | 'W'));
                 let mut at = None;
                 // a width in braces (`p{3cm}`), options in brackets (siunitx's `S[…]`, tabularray's `X[2,c]`, `Q[r]`)
                 if ((wants && open == Some('{')) || (!wants && open == Some('[')))
-                    && let Some((a, e)) = arg(i)
+                    && let Some((a, open, e)) = arg(i)
                 {
                     col.arg = a;
-                    at = wants.then_some((i + 1, e - 1));
+                    at = wants.then_some((open + 1, e - 1));
                     i = e;
                 }
                 // more braced groups are the letter's own (`w{c}{3cm}`, dcolumn's `D{.}{,}{2}`): kept as written
-                while s[i..].starts_with('{')
-                    && let Some((_, e)) = arg(i)
+                while s[skip_blank(s, i)..].starts_with('{')
+                    && let Some((_, open, e)) = arg(i)
                 {
-                    col.post.push_str(&s[i..e]);
+                    col.post.push_str(&s[open..e]);
                     i = e;
                 }
                 cols.push((col, at, (start, i)));
@@ -1026,6 +1045,16 @@ mod tests {
     use super::*;
 
     const PAPER: &str = "\\begin{tabular}{lc}\n    Method & Score \\\\ \\hline\n    Ours     & 0.92  \\\\\n    Baseline & 1.5   \\\\\n  \\end{tabular}";
+
+    /// Blanks and comments may stand before an argument: `p {3cm}` is one column with its width.
+    #[test]
+    fn a_blank_before_a_column_argument_is_skipped() {
+        let spec = "l >{x} p {3cm} @ {} *{2} {c}";
+        let cols = spec_at(spec).0;
+        let got: Vec<_> =
+            cols.iter().map(|(c, at, _)| (c.align.as_str(), c.arg.as_str(), at.map(|(a, b)| &spec[a..b]))).collect();
+        assert_eq!(got, [("l", "", None), ("p", "3cm", Some("3cm")), ("c", "", None), ("c", "", None)]);
+    }
 
     #[test]
     fn a_table_round_trips_its_text() {

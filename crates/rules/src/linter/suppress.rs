@@ -6,7 +6,13 @@
 //! findings, so every output format and `--fix` (which relints after each round) see the same set.
 
 use crate::linter::{Category, Rule, Severity};
+use satex_reports::linter::suppress as given;
 pub use satex_reports::linter::suppress::*;
+
+with_rules! { given:
+    fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> crate::queries::query::Record;
+    fn apply(analysis: &crate::analysis::machine::Analysis, records: Vec<crate::queries::query::Record>) -> Vec<crate::queries::query::Record>;
+}
 
 pub static RULES: &[Rule] = &[Rule {
     code: "unknown-suppress-code",

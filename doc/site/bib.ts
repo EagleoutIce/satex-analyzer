@@ -83,8 +83,10 @@ declare global {
     // a GitHub repository (its page, a file in it, `owner/repo` after github.com): its citation file, else its metadata
     const gh = t.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i);
     if (gh) return { repo: `${gh[1]}/${gh[2]}`, url: `https://github.com/${gh[1]}/${gh[2]}`, what: `GitHub ${gh[1]}/${gh[2]}` };
-    const arxiv = t.match(/(?:arxiv\.org\/(?:abs|pdf)\/|arxiv:\s*)?(\d{4}\.\d{4,5})(?:v\d+)?/i);
-    if (arxiv && (/arxiv/i.test(t) || /^\d{4}\.\d{4,5}(v\d+)?$/.test(t))) return { doi: `10.48550/arXiv.${arxiv[1]}`, what: `arXiv ${arxiv[1]}` };
+    // both grammars of an id, `1706.03762` and `math.GT/0309136`; the archive's subject class is no part of the old one
+    const id = String.raw`(\d{4}\.\d{4,5}|[a-z]+(?:-[a-z]+)*(?:\.[A-Za-z-]{2,})?\/\d{7})(?:v\d+)?`;
+    const arxiv = t.match(new RegExp(String.raw`(?:arxiv\.org\/(?:abs|pdf|html)\/|arxiv(?::\s*|\s+))${id}`, 'i')) ?? t.match(new RegExp(`^${id}$`));
+    if (arxiv) { const n = arxiv[1]!.replace(/\.[A-Za-z-]+(?=\/)/, ''); return { doi: `10.48550/arXiv.${n}`, what: `arXiv ${n}` }; }
     const doi = t.match(/10\.\d{4,9}\/[^\s"'<>]+/);
     if (doi) return { doi: doi[0].replace(/[.,;]$/, ''), what: `DOI ${doi[0]}` };
     if (/^https?:\/\//.test(t)) return { url: t, what: t };
@@ -131,7 +133,10 @@ declare global {
    * which the server's RIS and CSL imports use); blanks joined. `url` and `doi` stay raw. */
   const safe = (v: unknown) => { let prev = ' '; return [...String(v).split(/\s+/).join(' ')].map((c) => { const o = /[%&#_]/.test(c) && prev !== '\\' ? `\\${c}` : c; prev = c; return o; }).join(''); };
   const field = ([k, v]: [string, unknown]) => `  ${k} = ${brace(/^(?:url|doi)$/.test(k) ? v : safe(v))}`;
-  const names = (people: unknown) => (Array.isArray(people) ? people : []).map((p: any) => p?.['family-names'] ? `${p['family-names']}${p['given-names'] ? `, ${p['given-names']}` : ''}` : p?.name ? `{${p.name}}` : '').filter(Boolean).join(' and ');
+  // BibTeX's `von Last, Jr, First`
+  const names = (people: unknown) => (Array.isArray(people) ? people : []).map((p: any) => p?.['family-names']
+    ? [[p['name-particle'], p['family-names']].filter(Boolean).join(' '), p['name-suffix'], p['given-names']].filter(Boolean).join(', ')
+    : p?.name ? `{${p.name}}` : '').filter(Boolean).join(' and ');
   const keyOf = (repo: string, year: string) => `${repo.split('/')[1]!.replace(/[^\w]/g, '')}${year}`;
   /** A BibTeX entry from a repository's CITATION.cff: its preferred citation (a paper) when it names one, else the software. */
   function cff(text: string, repo: string): string | null {

@@ -1956,7 +1956,7 @@ See [hyperref § 6](https://ctan.org/pkg/hyperref).
 
 The document cites, but no `\bibliography`, `\addbibresource` or `thebibliography` says where the entries stand: every citation prints `?`, and BibTeX stops with `I found no \bibdata command`. With biblatex a document can name its databases and lack the `\printbibliography` that prints the list: its citations point at nothing. Styles that cite a work in full (`verbose`) and `\fullcite` need no list.
 
-The quick fix names the `.bib` files beside the main file: with biblatex `\addbibresource` in the preamble and `\printbibliography` at the end, else `\bibliographystyle{plain}` and `\bibliography` at the end.
+The quick fix names the `.bib` files beside the main file: with biblatex `\addbibresource` in the preamble and `\printbibliography` at the end, else `\bibliography` at the end, after a `\bibliographystyle` where no class or package chooses one (`bib.style` in `satex.yaml`).
 
 ### missing-bibliography-style
 
@@ -1966,7 +1966,7 @@ The quick fix names the `.bib` files beside the main file: with biblatex `\addbi
 
 `\bibliography` hands the databases to BibTeX, which also wants a style: without `\bibliographystyle`, here or in a package or class, it stops with `I found no \bibstyle command`. biblatex takes its style as an option.
 
-The quick fix writes `\bibliographystyle{plain}` before `\bibliography`.
+The quick fix writes `\bibliographystyle` (`bib.style` in `satex.yaml`, by default `plain`) before `\bibliography`.
 
 ### missing-character
 
@@ -2530,7 +2530,7 @@ See [source2e § ltxref.dtx](https://ctan.org/pkg/source2e).
 
 **file not installed**
 
-The file was searched for in the document's directory, the configured search paths and the TEXMF trees, and not found. Case mismatches on case-insensitive filesystems are also reported: they work on Windows or macOS but break on Linux. `satex query distribution` shows which installation was searched. Where every installed file is listed, a class or package not found stops LaTeX (`File … not found`) and the finding is an error. In the playground, which fetches packages as they are named, it stays a warning.
+The file was searched for in the document's directory, the configured search paths and the TEXMF trees, and not found. Case mismatches on case-insensitive filesystems are also reported: they work on Windows or macOS but break on Linux. `satex query project` shows which installation was searched. Where every installed file is listed, a class or package not found stops LaTeX (`File … not found`) and the finding is an error. In the playground, which fetches packages as they are named, it stays a warning.
 
 Fix by installing the package, adding its directory to `search_paths` in `satex.yaml`, pointing `texmf.roots` at the right installation, or (for case mismatches) renaming the file to match the requested name. The quick fix deletes the load of a package not installed.
 

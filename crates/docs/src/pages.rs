@@ -19,7 +19,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/how/grow.film", "doc/wiki/img/how-grow.svg"),
     ("doc/src/wiki/how/edit.film", "doc/wiki/img/how-edit.svg"),
     ("doc/src/wiki/how/caches.map", "doc/wiki/img/how-caches.svg"),
-    ("doc/src/wiki/how/layers.map", "doc/wiki/img/how-layers.svg"),
+    ("doc/src/wiki/how/crates.map", "doc/wiki/img/how-crates.svg"),
     ("doc/src/wiki/how/products.map", "doc/wiki/img/how-products.svg"),
     ("doc/src/wiki/how/arch.map", "doc/wiki/img/how-arch.svg"),
     ("doc/src/wiki/types.md.in", "doc/wiki/types.md"),

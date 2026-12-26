@@ -3,6 +3,9 @@
 use super::*;
 use crate::util::slot::Held;
 
+/// The file a bibliography or index tool makes: where, and its text, None where the tool writes none.
+type Made = Option<(PathBuf, Option<String>)>;
+
 /// The names a machine holds, the first after the empty one whatever the engine. No file can
 /// spell the odd ones with the catcodes a run starts with.
 ///
@@ -37,11 +40,13 @@ fn finding(severity: Severity, code: &'static str, span: Span, message: String) 
 impl<'a> Machine<'a> {
     /// The names and meanings `engine` starts INITEX with.
     fn initex(cfg: &Config, engine: crate::project::config::Engine) -> (Interner, Env) {
-        crate::engine::builtins::absent_primitives(engine, |probe, ask| {
+        let binary = crate::caches::programs::program(cfg, engine.as_str());
+        crate::engine::builtins::absent_primitives(engine, binary.as_deref(), |probe, ask| {
             // The question is part of the topic: another catalog asks anew.
             let topic = format!("primitives-{:016x}", format::digest(probe.as_bytes()));
             let cache = format::enabled_cache_dir(cfg);
-            crate::caches::distribution::probed(engine.as_str(), &topic, cache.as_deref(), ask)
+            let binary = binary.as_deref().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::caches::distribution::probed(&binary, &topic, cache.as_deref(), ask)
         });
         let mut interner = Interner::default();
         // Sym(0) is the empty name, used where an event has no subject.
@@ -116,12 +121,14 @@ impl<'a> Machine<'a> {
                     index_cache: None,
                     roots: Vec::new(),
                     discovery: crate::caches::distribution::Discovery::None,
+                    bin: None,
                     year: None,
                     format_version: None,
                     indexed: 0,
                     index_cached: false,
                     bundle: None,
                     installation: Default::default(),
+                    input_levels: Default::default(),
                 },
                 document_depth: None,
                 preamble_cost: None,
@@ -1097,7 +1104,14 @@ impl<'a> Machine<'a> {
     fn tool_files(analysis: &mut Analysis, base: &Path, path: &Path) -> Vec<PathBuf> {
         let mut gone = Vec::new();
         let mut unreadable = Vec::new();
-        let made = [Machine::virtual_bbl(analysis, base, path, &mut unreadable), Machine::virtual_ind(analysis, path)];
+        let bbl = Machine::contained("making the bibliography", Machine::bbl_path(base, path), || {
+            Machine::virtual_bbl(analysis, base, path, &mut unreadable)
+        });
+        let ind = Machine::contained("making the index", Some(Machine::job_file(path, "ind")), || {
+            Machine::virtual_ind(analysis, path)
+        });
+        let (made, bugs): (Vec<_>, Vec<_>) = [bbl, ind].into_iter().unzip();
+        analysis.facts.diagnostics.extend(bugs.into_iter().flatten());
         for file in unreadable {
             analysis.facts.diagnostics.push(finding(
                 Severity::Warning,
@@ -1114,6 +1128,22 @@ impl<'a> Machine<'a> {
             }
         }
         gone
+    }
+
+    /// The file a tool makes at `at`, or, where a bug in satex ends its making, any text and the finding that says so:
+    /// the document's runs and lints stand, and nothing is claimed about what the file holds.
+    pub(super) fn contained(
+        doing: &str,
+        at: Option<PathBuf>,
+        make: impl FnOnce() -> Made,
+    ) -> (Made, Option<crate::analysis::facts::Diagnostic>) {
+        match crate::util::guard::caught(make) {
+            Ok(made) => (made, None),
+            Err(bug) => {
+                let any = at.map(|at| (at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
+                (any, Some(finding(Severity::Unsupported, BUG, Span::default(), bug.message(doing))))
+            }
+        }
     }
 
     /// Build run `run` once more, from the files it read ([`Report::Files`]). `undo` holds the
@@ -1205,7 +1235,9 @@ impl<'a> Machine<'a> {
         // What the run wrote so far, related as its end relates it: the same keys, the same file.
         let mut so_far = self.clone();
         crate::analysis::observe::relate(&mut so_far);
-        if let Some((at, Some(text))) = Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new()) {
+        // a bug here is told at the run's end, where the file is made again
+        let made = || Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new());
+        if let Some((at, Some(text))) = Machine::contained("", Some(at), made).0 {
             crate::project::overlay::set_written(&at, text);
         }
     }
@@ -1215,12 +1247,7 @@ impl<'a> Machine<'a> {
     /// its text. None without a bibliography database or a citation.
     /// A database that cannot be read is pushed to `unreadable`, and the file is then any text: its
     /// entries may be cited, so a `.bbl` made from the readable ones would be a claim about them.
-    pub(super) fn virtual_bbl(
-        analysis: &Analysis,
-        base: &Path,
-        path: &Path,
-        unreadable: &mut Vec<PathBuf>,
-    ) -> Option<(PathBuf, Option<String>)> {
+    pub(super) fn virtual_bbl(analysis: &Analysis, base: &Path, path: &Path, unreadable: &mut Vec<PathBuf>) -> Made {
         let cites = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite);
         let keys: Vec<&str> = cites.map(|o| o.key.as_str()).collect();
         let mut files: Vec<PathBuf> = Vec::new();
@@ -1261,8 +1288,15 @@ impl<'a> Machine<'a> {
         let rest: Vec<&str> = if all { known.iter().map(|e| e.key.as_str()).collect() } else { Vec::new() };
         let mut cited: Vec<crate::plugins::bib::Entry> = Vec::new();
         let mut taken: HashSet<usize> = HashSet::default();
+        let mut missing: Vec<&str> = Vec::new();
         for key in keys.into_iter().chain(rest) {
-            let Some(&i) = named.get(&model.key(key)).filter(|i| taken.insert(**i)) else { continue };
+            let Some(&i) = named.get(&model.key(key)) else {
+                missing.extend(Some(key).filter(|k| *k != "*"));
+                continue;
+            };
+            if !taken.insert(i) {
+                continue;
+            }
             // BibTeX writes the key as first cited, biber as the entry spells it
             let key = if model.biblatex { known[i].key.as_str() } else { key };
             cited.push(crate::plugins::bib::Entry { key: key.to_string(), ..known[i].clone() });
@@ -1303,7 +1337,9 @@ impl<'a> Machine<'a> {
         let number = |key: &str| value(key)?.parse().ok();
         let sort_names = number("maxsortnames").zip(number("minsortnames"));
         let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
-        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble };
+        // BibTeX says it in its log alone
+        missing.retain(|_| control.is_none());
+        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble, missing };
         let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }
@@ -1748,7 +1784,14 @@ impl<'a> Machine<'a> {
                 .map(|load| (load.name.clone(), load.options.clone()))
                 .collect();
             let project = m.out.project.clone();
-            m.out.plugins.read_tools(&loads, &project, m.cfg.bib.backend);
+            fn extension(file: &String) -> Option<&str> {
+                std::path::Path::new(file).extension()?.to_str()
+            }
+            let opened = m.out.written.iter().map(|(name, _)| name);
+            let written: Vec<&str> = m.out.facts.written_files.iter().chain(opened).filter_map(extension).collect();
+            let read = m.out.facts.loads.iter().map(|load| &load.name);
+            let asked: Vec<&str> = m.out.facts.absent.iter().chain(read).filter_map(extension).collect();
+            m.out.plugins.read_tools(&loads, &written, &asked, &project, m.cfg.bib.backend);
         }
         if let Some(dir) = m.cache_dir() {
             crate::caches::format::tidy(&dir, m.cfg.eviction());
@@ -2043,6 +2086,20 @@ impl IndexMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bug in the making of a `.bbl` costs what the file holds, never the findings of the whole document. Pins a name
+    /// list the reader crashed on: `satex lint` ended without one finding.
+    #[test]
+    fn a_bug_in_a_tool_step_leaves_a_file_of_any_text() {
+        let at = PathBuf::from("main.bbl");
+        let (made, bug) = Machine::contained("making the bibliography", Some(at.clone()), || panic!("lost"));
+        let (place, text) = made.expect("a file");
+        assert!(place == at && text.is_some_and(|t| t.starts_with(crate::engine::tex::UNKNOWN_ANY)));
+        let bug = bug.expect("a finding");
+        assert!(bug.code == BUG && bug.message.contains("making the bibliography"), "{}", bug.message);
+        let (made, bug) = Machine::contained("", None, || Some((at, None)));
+        assert!(made.is_some() && bug.is_none());
+    }
 
     /// The `.idx` of `doc` is written for `gind.ist`: `=` shows another text than the sort key, `!` quotes the next
     /// character and `>` opens a sublevel. Read with the default style, makeindex's `!` split an entry like

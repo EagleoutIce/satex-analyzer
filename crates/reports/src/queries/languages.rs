@@ -157,14 +157,21 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
 }
 
 /// Pygments lexers from `pygmentize -L lexers`, read once: each lexer's first
-/// alias, then its others. Else the completion seed.
-pub fn pygments(analysis: &Analysis) -> Vec<Lang> {
+/// alias, then its others. The flag says whether that set is whole; else it is the completion seed.
+pub fn pygments(analysis: &Analysis) -> (Vec<Lang>, bool) {
     static LEXERS: OnceLock<Option<Vec<Lang>>> = OnceLock::new();
     let program = &analysis.settings.type_plugins.language.pygmentize;
     let lexers = LEXERS.get_or_init(|| lexers(program));
-    lexers.clone().unwrap_or_else(|| {
-        SEED.iter().map(|n| Lang { name: n.to_string(), aliases: Vec::new(), source: "minted".into() }).collect()
-    })
+    or_seed(lexers.clone())
+}
+
+fn or_seed(lexers: Option<Vec<Lang>>) -> (Vec<Lang>, bool) {
+    let lang =
+        |n: &&str| Lang { name: n.to_string(), aliases: Vec::new(), source: "satex's list of common lexers".into() };
+    match lexers {
+        Some(all) => (all, true),
+        None => (SEED.iter().map(lang).collect(), false),
+    }
 }
 
 /// Common lexers, where Pygments is not installed (an editor completion seed).
@@ -216,6 +223,13 @@ fn lexers(program: &str) -> Option<Vec<Lang>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn without_pygments_the_lexers_are_said_to_be_partial() {
+        let (seed, whole) = super::or_seed(None);
+        assert!(!whole && seed.iter().all(|l| l.source != "minted"));
+        assert!(super::or_seed(Some(Vec::new())).1);
+    }
+
     #[test]
     fn a_listings_name_keys_as_its_driver() {
         assert_eq!(super::listings_key("Python"), "python$");

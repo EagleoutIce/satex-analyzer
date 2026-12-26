@@ -114,3 +114,33 @@ test("Compile in the browser", async () => {
   assert.deepEqual(records.map((r) => [r.path, r.line, r.severity]), [['sub.tex', 3, 'error'], ['main.tex', 9, 'error']]);
   delete globalThis.location;
 });
+
+// The playground's program table is satex's: every program a `% !TeX program` may name, resolved by one rule.
+test('the engine of a named program is satex\'s, whatever folder names it', () => {
+  const page = readFileSync(new URL('playground.js', SITE), 'utf8'), config = readFileSync(new URL('../../crates/tex/src/project/config.rs', SITE), 'utf8');
+  const from = page.indexOf('const ENGINES ='), to = page.indexOf('const engineOf =', from);
+  const engineWhy = new Function(`${page.slice(from, to)} return engineWhy;`)();
+  const table = /const PROGRAMS: [^=]*= \[([\s\S]*?)\n    \];/.exec(config)[1];
+  const programs = [...table.matchAll(/\("([\w-]+)", Engine::(\w+)\)/g)];
+  assert.ok(programs.length > 10, 'the table was read');
+  for (const [, program, engine] of programs) {
+    const [kernel, why] = engineWhy(`% !TeX program = ${program}\n`);
+    assert.equal(why, 'magic comment', program);
+    assert.ok(kernel === 'context' || kernel === (engine === 'Tex' ? 'plain' : engine.toLowerCase()), `${program}: ${kernel}`);
+  }
+  assert.deepEqual(engineWhy('% !TeX program = /usr/bin/XeLaTeX.exe\n'), ['xetex', 'magic comment', 'xelatex']);
+  assert.deepEqual(engineWhy('% !TeX program = tectonic\n'), ['pdftex', 'default', 'tectonic']);
+});
+
+// A load is written only when the run does not have the package: what a package loads in turn the run knows, no table.
+// Verbatim environments and commands the run read are the editor's too.
+test('the run says what is loaded and what is read verbatim', () => {
+  const PA = self.satexPageActions, doc = '\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n';
+  self.satexRun = () => ({ loaded: ['mathtools', 'amsmath'], verbatim: { envs: ['mine'], commands: ['Verb'] } });
+  try {
+    assert.deepEqual(PA.load(doc, doc, 'amsmath', false), { have: true });
+    assert.ok('edit' in PA.load(doc, doc, 'xcolor', false));
+    const text = '\\begin{mine}\n% \\foo{\n\\end{mine}\n\\Verb|a{b| x';
+    assert.deepEqual(self.satexPdfEdit.verbatim(text).map((v) => text.slice(v.from, v.to)), ['\n% \\foo{\n', 'a{b']);
+  } finally { delete self.satexRun; }
+});

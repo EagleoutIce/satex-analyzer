@@ -280,6 +280,7 @@ pub struct Db {
     names: Section<NameFact>,
     reads: Section<LinkFact>,
     loads: Section<LinkFact>,
+    defining: OnceLock<HashMap<String, super::VerSet>>,
 }
 
 impl Db {
@@ -308,7 +309,7 @@ impl Db {
             Section::new(header.reads.clone(), n).ok_or_else(corrupt)?,
             Section::new(header.loads.clone(), n).ok_or_else(corrupt)?,
         );
-        Ok(Db { header, body, names, reads, loads })
+        Ok(Db { header, body, names, reads, loads, defining: OnceLock::new() })
     }
 
     fn provider(&self, file: u32) -> Provider {
@@ -331,6 +332,23 @@ impl Db {
 impl TlDb for Db {
     fn versions(&self) -> &[VersionInfo] {
         &self.header.versions
+    }
+    fn defining(&self, file: &str) -> Option<super::VerSet> {
+        let base = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+        let all = self.defining.get_or_init(|| {
+            let mut all: HashMap<String, super::VerSet> = HashMap::new();
+            for bounds in self.header.names.windows(2) {
+                let raw: Vec<(String, Vec<Raw>)> =
+                    unpack(&self.body[bounds[0] as usize..bounds[1] as usize]).unwrap_or_default();
+                for row in raw.into_iter().flat_map(|(_, rows)| rows) {
+                    let Some(provider) = self.header.files.get(row.file as usize) else { continue };
+                    let set = all.entry(base(&provider.file)).or_default();
+                    *set = set.or(row.presence.present);
+                }
+            }
+            all
+        });
+        all.get(&base(file)).copied()
     }
     fn name(&self, cs: &str) -> &[NameFact] {
         let fact =

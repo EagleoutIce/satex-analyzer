@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Instant;
 
 use serde_json::Value as Json;
 
@@ -207,13 +208,18 @@ pub fn read(analysis: &Analysis) -> Reading {
     Reading { found: crate::linter::lint(analysis), page, ends }
 }
 
-/// [`read`] of the document with `texts` in place of the files.
-fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>) -> Option<Reading> {
+/// [`read`] of the document with `texts` in place of the files. The runs since `started` share one `limits.seconds`:
+/// `None` once it is spent.
+fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>, started: Instant) -> Option<Reading> {
+    let mut cfg = cfg.clone();
+    if cfg.limits.seconds > 0 {
+        cfg.limits.seconds = cfg.limits.seconds.checked_sub(started.elapsed().as_secs()).filter(|&s| s > 0)?;
+    }
     for (path, text) in texts {
         crate::project::overlay::set(Path::new(path), text.clone());
     }
     let source = crate::project::overlay::read_to_string(Path::new(main)).ok()?;
-    Some(read(&Machine::analyze(&source, Some(Path::new(main)), cfg)))
+    Some(read(&Machine::analyze(&source, Some(Path::new(main)), &cfg)))
 }
 
 /// Whether `after` holds an error or warning, by rule and message, that `before` lacks.
@@ -397,6 +403,9 @@ impl Trial {
 /// An error can hide others: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it. So an error's
 /// fix that removed it stands on trial with more errors, or with another in its place, until later rounds remove them.
 /// If they do not, everything since goes back with it.
+///
+/// The runs of all rounds together take `limits.seconds` at most, as the run before them did: past it the round being
+/// tried goes back and the rest stays open.
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
@@ -415,7 +424,7 @@ pub fn fixpoint(
         refused: Default::default(),
     };
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
-    let mut undone = 0;
+    let (mut undone, started) = (0, Instant::now());
     let mut trial: Option<Trial> = None;
     let open =
         |found: &[Record], all: bool| planned(&found.iter().filter(|r| select(r)).cloned().collect::<Vec<_>>(), all);
@@ -449,7 +458,7 @@ pub fn fixpoint(
             if done.is_empty() || now.texts == before {
                 break 'rounds;
             }
-            let Some(Reading { found: next, page, ends }) = analyze(main, cfg, &now.texts) else {
+            let Some(Reading { found: next, page, ends }) = analyze(main, cfg, &now.texts, started) else {
                 now.texts = before;
                 break 'rounds;
             };
@@ -679,6 +688,17 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: `limits.seconds` is what the user waits. Bug pinned: each round of `--fix` got the whole limit anew,
+    /// so a document whose every run took minutes was not done after 45 at a limit of 10.
+    #[test]
+    fn the_rounds_share_one_time_limit() {
+        let mut cfg = Config::default();
+        cfg.limits.seconds = 5;
+        let spent = Instant::now().checked_sub(std::time::Duration::from_secs(5)).unwrap();
+        assert!(analyze("none.tex", &cfg, &BTreeMap::from([("none.tex".into(), "x".into())]), spent).is_none());
+        crate::project::overlay::clear();
+    }
 
     #[test]
     fn unified_diff_marks_the_changed_line() {

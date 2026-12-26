@@ -26,6 +26,7 @@ use satex::cli::gui::{compile, http};
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn main() -> ExitCode {
+    satex::install();
     STARTED.get_or_init(std::time::Instant::now);
     match run() {
         Ok(()) => ExitCode::SUCCESS,

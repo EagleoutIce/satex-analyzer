@@ -54,7 +54,8 @@ citations point at nothing.  Styles that cite a work in full (`verbose`) and
 
 The quick fix names the `.bib` files beside the main file: with biblatex
 `\\addbibresource` in the preamble and `\\printbibliography` at the end,
-else `\\bibliographystyle{plain}` and `\\bibliography` at the end.",
+else `\\bibliography` at the end, after a `\\bibliographystyle` where no class or
+package chooses one (`bib.style` in `satex.yaml`).",
         references: &[],
         fixes: &[Applicability::Unsafe],
         engines: &[],
@@ -91,7 +92,8 @@ Fix by correcting the name, or by adding the file.",
 without `\\bibliographystyle`, here or in a package or class, it stops with
 `I found no \\bibstyle command`. biblatex takes its style as an option.
 
-The quick fix writes `\\bibliographystyle{plain}` before `\\bibliography`.",
+The quick fix writes `\\bibliographystyle` (`bib.style` in `satex.yaml`, by
+default `plain`) before `\\bibliography`.",
         references: &[],
         fixes: &[Applicability::Unsafe],
         engines: &[],
@@ -339,7 +341,9 @@ fn missing_bibliography(report: &mut Report) {
             Some(changes)
         }
         false => {
-            edits.insert_before(end, &format!("\\bibliographystyle{{plain}}\n\\bibliography{{{}}}", bases.join(",")))
+            let style = crate::plugins::bib::missing_style(analysis);
+            let style = style.map(|s| format!("\\bibliographystyle{{{s}}}\n")).unwrap_or_default();
+            edits.insert_before(end, &format!("{style}\\bibliography{{{}}}", bases.join(",")))
         }
     });
     match changes {
@@ -407,9 +411,7 @@ fn missing_bibliography_style(report: &mut Report) {
     let analysis = report.analysis;
     let called =
         |names: &[&str]| analysis.facts.expansions.iter().find(|x| names.contains(&analysis.interner.name(x.name)));
-    if crate::linter::shared::loaded(analysis, "biblatex") || called(&["bibliographystyle", "bibstyle"]).is_some() {
-        return;
-    }
+    let Some(style) = crate::plugins::bib::missing_style(analysis) else { return };
     // Only a document that cites: with nothing cited, nothing needs BibTeX.
     if !analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Cite) {
         return;
@@ -419,8 +421,9 @@ fn missing_bibliography_style(report: &mut Report) {
         return;
     }
     let message = "no `\\bibliographystyle` is named: BibTeX stops without one".to_string();
-    let edits = report.edits().insert_before(span, "\\bibliographystyle{plain}");
-    let fix = Fix::new("write `\\bibliographystyle{plain}`", Applicability::Unsafe, edits);
+    let call = format!("\\bibliographystyle{{{style}}}");
+    let edits = report.edits().insert_before(span, &call);
+    let fix = Fix::new(format!("write `{call}`"), Applicability::Unsafe, edits);
     report.add_fix(span, "bibliography", message, fix);
 }
 

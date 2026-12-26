@@ -34,6 +34,8 @@ named_enum! {
 pub struct Distribution {
     pub roots: Vec<PathBuf>,
     pub discovery: Discovery,
+    /// Where this installation's programs are; `None` where `PATH` has them ([`Distribution::program`]).
+    pub bin: Option<PathBuf>,
     pub year: Option<u32>,
     pub format_version: Option<String>,
     pub indexed: usize,
@@ -44,9 +46,39 @@ pub struct Distribution {
     pub bundle: Option<PathBuf>,
     /// The installation as the run found it.
     pub installation: Installation,
+    /// [`Distribution::max_in_open`], once asked.
+    #[serde(skip)]
+    pub input_levels: OnceLock<usize>,
 }
 
+/// web2c's `max_in_open` (tex.ch `setup_bound_var`, `const_chk`): TeX's default, and its bounds.
+const MAX_IN_OPEN: usize = 15;
+use crate::engine::source::INF_MAX_IN_OPEN;
+const SUP_MAX_IN_OPEN: usize = 127;
+
 impl Distribution {
+    /// The input files `program` may have open at a time: what `texmf.cnf` or the environment says, else TeX's
+    /// default. Asked once, and only when a run nests deeply enough for it to matter.
+    pub fn max_in_open(&self, program: &str) -> usize {
+        *self.input_levels.get_or_init(|| {
+            let request = &self.installation.request;
+            let said = request.provider.filter(|_| request.use_kpsewhich).map(|provider| {
+                let (locator, env) = (provider.locator(), &request.kpse_env);
+                let topic = format!("levels-{program}-{:08x}", digest(format!("{env:?}").as_bytes()));
+                let ask = || {
+                    let said = std::process::Command::new(locator)
+                        .args([format!("-progname={program}"), "-var-value=max_in_open".into()])
+                        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                        .output();
+                    said.map(|o| vec![String::from_utf8_lossy(&o.stdout).trim().to_string()]).unwrap_or_default()
+                };
+                probed_under(locator, &topic, request.cache_dir().as_deref(), || cnf_files(locator), ask)
+            });
+            let set = said.and_then(|said| said.first()?.parse::<usize>().ok());
+            set.map_or(MAX_IN_OPEN, |n| n.clamp(INF_MAX_IN_OPEN, SUP_MAX_IN_OPEN))
+        })
+    }
+
     /// Where the installation's `tex` tree has the file `name`.
     pub fn tex_file(&self, name: &str) -> Option<PathBuf> {
         tex_file(&self.roots, name)
@@ -236,8 +268,10 @@ pub fn discover(request: &Request) -> Trees {
         index_cache,
         bundle: request.bundle.clone().filter(|b| roots.contains(b)),
         installation: Installation { request: request.clone(), trees: index.stamps.clone() },
+        bin: crate::caches::programs::bin(&roots, discovery),
         roots,
         discovery,
+        input_levels: OnceLock::new(),
     };
     Trees { distribution, index }
 }
@@ -306,7 +340,9 @@ fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf
     let mut roots = Vec::new();
     // More than one personal tree can exist per platform; probe each.
     roots.extend(platform.home_trees().into_iter().filter(|tree| tree.is_dir()));
-    let on_path = on_path.filter(|_| year.is_none());
+    // Year-less trees (a distribution package's) are of whatever year they are asked as.
+    let release = |path: &Path| year_in(path).or_else(|| released(path));
+    let on_path = on_path.filter(|tree| year.is_none_or(|year| release(tree) == Some(year)));
     roots.extend(on_path.clone());
     for pattern in platform.roots().iter().filter(|p| on_path.is_none() || !p.contains('*')) {
         // A pattern matches one directory per installed version: the wanted
@@ -315,7 +351,10 @@ fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf
             crate::project::paths::glob(pattern).into_iter().filter(|path| path.is_dir()).collect();
         found.sort();
         let chosen = match year {
-            Some(year) => found.into_iter().find(|path| year_in(path) == Some(year)),
+            Some(year) => {
+                let versioned = pattern.contains('*');
+                found.into_iter().find(|path| release(path).map_or(!versioned, |of| of == year))
+            }
             None => found.pop(),
         };
         if let Some(path) = chosen {
@@ -334,7 +373,7 @@ pub fn released(root: &Path) -> Option<u32> {
 }
 
 /// `text` as the year of a release.
-fn year(text: &str) -> Option<u32> {
+pub fn year(text: &str) -> Option<u32> {
     text.parse().ok().filter(|y| (1990..=2100).contains(y))
 }
 
@@ -681,11 +720,14 @@ fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, listed: im
 fn format_version(index: &Table) -> Option<String> {
     let latex = index.get("latex.ltx").find(|path| path.is_file())?;
     let text = std::fs::read_to_string(latex).ok()?;
-    let version = braced_after(&text, "\\fmtversion")?;
-    Some(match braced_after(&text, "\\def\\patch@level") {
-        Some(patch) if patch != "0" => format!("{version} patch level {patch}"),
-        _ => version,
-    })
+    let (version, patch) = kernel_version(&text)?;
+    Some(if patch == "0" { version } else { format!("{version} patch level {patch}") })
+}
+
+/// `latex.ltx`'s `\fmtversion` and patch level, 0 where it names none. Comments say neither.
+pub fn kernel_version(latex: &str) -> Option<(String, String)> {
+    let first = |marker| latex.lines().find_map(|line| braced_after(crate::engine::tex::uncommented(line), marker));
+    Some((first("\\fmtversion")?, first("\\def\\patch@level").unwrap_or_else(|| "0".into())))
 }
 
 /// The contents of the first `{…}` after `marker`.
@@ -770,41 +812,50 @@ pub fn probed_under(
     answer
 }
 
+/// Each place a `texmf.cnf` is read from.
+fn cnf_files(locator: &str) -> Vec<PathBuf> {
+    let asked = std::process::Command::new(locator).arg("--expand-braces=$TEXMFCNF").output();
+    let said = asked.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    std::env::split_paths(&said).map(|dir| dir.join("texmf.cnf")).collect()
+}
+
 fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> Vec<PathBuf> {
     // The variables the project's paths add are part of the question.
     let topic = match env.is_empty() {
         true => "roots".to_string(),
         false => format!("roots-{:08x}", digest(format!("{env:?}").as_bytes())),
     };
-    // Each place a `texmf.cnf` is read from: one written there may move any tree (`TEXMFHOME`).
-    let settings = || {
-        let asked = std::process::Command::new(locator).arg("--expand-braces=$TEXMFCNF").output();
-        let said = asked.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        std::env::split_paths(&said).map(|dir| dir.join("texmf.cnf")).collect()
-    };
-    let fields = probed_under(locator, &topic, cache, settings, || {
-        let request: Vec<String> = TEXMF_VARIABLES.iter().map(|name| format!("${name}")).collect();
-        let Ok(output) = std::process::Command::new(locator)
-            .arg(format!("--expand-var={}", request.join(&KPSE_SEPARATOR.to_string())))
-            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .output()
-        else {
-            return Vec::new();
-        };
-        let Ok(text) = String::from_utf8(output.stdout) else { return Vec::new() };
-        let mut fields: Vec<String> = text.trim().split(KPSE_SEPARATOR).map(|field| field.trim().to_string()).collect();
-        // A distribution may add trees no variable above names (Debian's
-        // `/usr/share/texmf`), but its `$TEXMF` search list holds them all.
-        if let Ok(output) = std::process::Command::new(locator)
-            .arg("--expand-path=$TEXMF")
-            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-            .output()
-        {
-            let list = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            fields.extend(std::env::split_paths(&list).map(|tree| tree.display().to_string()));
-        }
-        fields
-    });
+    // one written in a `texmf.cnf` may move any tree (`TEXMFHOME`)
+    let fields = probed_under(
+        locator,
+        &topic,
+        cache,
+        || cnf_files(locator),
+        || {
+            let request: Vec<String> = TEXMF_VARIABLES.iter().map(|name| format!("${name}")).collect();
+            let Ok(output) = std::process::Command::new(locator)
+                .arg(format!("--expand-var={}", request.join(&KPSE_SEPARATOR.to_string())))
+                .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .output()
+            else {
+                return Vec::new();
+            };
+            let Ok(text) = String::from_utf8(output.stdout) else { return Vec::new() };
+            let mut fields: Vec<String> =
+                text.trim().split(KPSE_SEPARATOR).map(|field| field.trim().to_string()).collect();
+            // A distribution may add trees no variable above names (Debian's
+            // `/usr/share/texmf`), but its `$TEXMF` search list holds them all.
+            if let Ok(output) = std::process::Command::new(locator)
+                .arg("--expand-path=$TEXMF")
+                .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .output()
+            {
+                let list = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                fields.extend(std::env::split_paths(&list).map(|tree| tree.display().to_string()));
+            }
+            fields
+        },
+    );
     let mut roots: Vec<PathBuf> = Vec::new();
     for field in fields {
         // `!!` tells kpathsea to trust `ls-R` alone; it is not part of the path.
@@ -816,57 +867,22 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
     roots
 }
 
-/// The first line `program --version` prints, asked once per process: the
-/// release of the engine a document is run with, which decides the facts
-/// that change between releases (`\pdftexrevision`, `\XeTeXrevision`,
-/// LuaTeX's math modes). `None` without that engine on `PATH`.
-pub fn engine_banner(program: &'static str) -> Option<String> {
-    engine_says(program)?.lines().next().map(str::to_string)
-}
-
-/// `\pdftexbanner` (pdftex.web `pdftex_banner`): pdfTeX's release and its kpathsea's, as `pdftex --version`
-/// prints them on its first two lines.
-pub fn pdftex_banner() -> Option<String> {
-    let said = engine_says("pdftex")?;
-    let (release, library) = said.split_once('\n')?;
-    Some(format!("This is pdfTeX, Version {} {}", release.strip_prefix("pdfTeX ")?, library.lines().next()?))
-}
-
-/// What `program --version` prints, asked once per process and state of the program.
-fn engine_says(program: &'static str) -> Option<String> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    /// A program and the hash of its file.
-    type Program = (&'static str, Option<u64>);
-    static BANNERS: OnceLock<Mutex<HashMap<Program, Option<String>>>> = OnceLock::new();
-    let banners = BANNERS.get_or_init(Default::default);
-    let mut banners = crate::util::lock(banners);
-    banners
-        .entry((program, crate::project::paths::which(program).ok().and_then(|at| content_hash(&at))))
-        .or_insert_with(|| {
-            let output = std::process::Command::new(program)
-                .arg("--version")
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output()
-                .ok()?;
-            Some(String::from_utf8_lossy(&output.stdout).into_owned()).filter(|said| !said.is_empty())
-        })
-        .clone()
-}
-
-/// The last `-`-separated field of a banner's version, as `pdftex
-/// --version` prints `pdfTeX 3.141592653-2.6-1.40.28 (TeX Live 2025)`:
-/// `1.40.28`.
-pub fn engine_release(program: &'static str) -> Option<String> {
-    let banner = engine_banner(program)?;
-    let version = banner.split_whitespace().nth(1)?;
-    Some(version.rsplit('-').next()?.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `max_in_open` is the installation's setting, within tex.ch's bounds, and 15 where none is asked for.
+    #[test]
+    fn max_in_open_is_read_from_the_installation() {
+        let Some(provider) = Provider::detect() else { return };
+        let asked = |value: Option<&str>| {
+            let kpse_env = value.map(|v| ("max_in_open".to_string(), v.to_string())).into_iter().collect();
+            let request = Request { use_kpsewhich: true, provider: Some(provider), kpse_env, ..Request::default() };
+            discover(&request).distribution.max_in_open("pdflatex")
+        };
+        assert_eq!((asked(Some("23")), asked(Some("500")), asked(Some("1"))), (23, 127, 6));
+        assert_eq!(discover(&Request::default()).distribution.max_in_open("pdflatex"), 15);
+    }
 
     /// Intuition: an archive unpacks a tree with new times and the same bytes, and a stamp is only a
     /// shortcut for content. A tree stands while its `ls-R` (or, without one, each directory's
@@ -1027,8 +1043,9 @@ mod tests {
         let roots = fallback_roots(None, Platform::Linux, tree.clone());
         assert!(roots.contains(&dir.join("2019/texmf-dist")), "{roots:?}");
         assert!(!roots.iter().any(|r| r.starts_with("/usr/local/texlive/") && r.ends_with("texmf-dist")), "{roots:?}");
-        // a year asked for still wins
-        assert!(!fallback_roots(Some(2019), Platform::Linux, tree).contains(&dir.join("2019/texmf-dist")));
+        // a year asked for wins, and the tree on the path is taken if it is of that year
+        assert!(!fallback_roots(Some(2022), Platform::Linux, tree.clone()).contains(&dir.join("2019/texmf-dist")));
+        assert!(fallback_roots(Some(2019), Platform::Linux, tree).contains(&dir.join("2019/texmf-dist")));
         assert_eq!(installation_of(Path::new("/usr/bin/tex")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

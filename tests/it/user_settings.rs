@@ -10,7 +10,7 @@ use std::path::Path;
 /// norms; TeX knows nothing of the space in `z. B.`) and `lints.ignored-request.messages` (which English wording
 /// of a raised warning says that a request had no effect). Both are matched against text only.
 const FREE: &str = "
-    analysis.join_paths_at answer cache.index.class cache.index.common cache.index.engines
+    analysis.join_paths_at answer bib.corporate bib.style cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
     depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments
     docs.declare_environments docs.describe docs.doc_root docs.option_declarers docs.option_tables
@@ -27,7 +27,7 @@ const FREE: &str = "
     lints.spelled-out-macro.equivalence lints.style-prompt.categories lints.style-prompt.keep
     lints.unused-definition.ignore lints.unused-definition.private lints.user-pattern.patterns
     lints.user-pattern.regexes lints.wrong-dash.except load.alone load.build_extensions load.product
-    load.expect load.skip load.unpack magic.prefixes opaque_conditionals paths.bibinputs paths.bstinputs
+    load.expect load.skip load.tex_extensions load.unpack magic.prefixes opaque_conditionals paths.bibinputs paths.bstinputs
     paths.encfonts paths.output_directory paths.texinputs paths.tfmfonts playground.font
     playground.math_inline playground.pdf_zoom playground.shortcuts playground.theme
     playground.tint_argument playground.tint_macro playground.tint_moved playground.typeset_layers

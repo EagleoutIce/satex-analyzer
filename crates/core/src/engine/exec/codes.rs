@@ -81,13 +81,18 @@ impl Machine<'_> {
         };
         // Any may be the one assigned, so each holds its old code or the new.
         if let [character] = chars[..] {
-            let target = self.char_code_sym(table, character);
-            self.env.set_value(target, value, global);
-            return self.record(Step::Assign, target, span);
+            return self.write_code(table, character, value, global, span);
         }
         for character in chars {
             self.join_code(table, character, &value, global, span);
         }
+    }
+
+    /// `c`'s entry holds `value` from here.
+    pub(crate) fn write_code(&mut self, table: CodeTable, c: char, value: Value, global: bool, span: Span) {
+        let target = self.char_code_sym(table, c);
+        self.env.set_value(target, value, global);
+        self.record(Step::Assign, target, span);
     }
 
     /// An assignment that may have named `c`'s entry: it holds its old code or `value`.

@@ -4863,7 +4863,9 @@ fn conclude(what: &str, tally: &Tally, start: std::time::Instant, wrong: &[Strin
 /// later paragraphs (the indent) stood with the later ones' places in the text. (2), (3) a build's rerun that went on
 /// from a state of the run before forgot the sites only it had met, so an expansion or definition met there again
 /// was recorded twice. (4) a build whose files did not settle leaves them joined (one page or two), and every later
-/// build of the session read the join, though its run wrote one text whichever it read.
+/// build of the session read the join, though its run wrote one text whichever it read. (5) a key no database holds,
+/// corrected: the files of the build before still asked for biber, and a run on them asks again whatever it cites. (6) a rule of
+/// the rest taken from the last run stood among the marks of its line by their old number: before the box it follows.
 #[test]
 fn edits_whose_run_once_said_otherwise() {
     if !installed() {
@@ -4879,7 +4881,26 @@ fn edits_whose_run_once_said_otherwise() {
                    \\caption{Results\\section{S}, the first one still pending.}\\label{fig:res}\n\\end{figure}\n\\end{figure}\n\\end{verbatim}\n\\end{document}\n";
     let spanning = "\\documentclass{article}\n\\usepackage{booktabs,longtable}\n\\begin{document}\n\\begin{longtable}[l]{@{}ll@{}}\n  \
                     \\endfoot\n  \\bottomrule\n\\end{longtable}\nTable~\\ref{tab:tide} is the last one.\n\\end{document}\n";
+    let cites = |backend: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{filecontents}}{{own.bib}}\n@book{{key, author = {{A. Author}}, title = {{A Title}}, date = {{2001}}}}\n\\end{{filecontents}}\n\
+             \\usepackage[backend={backend}]{{biblatex}}\n\\addbibresource{{own.bib}}\n\\begin{{document}}\nAs \\cite{{key}} and \\cite{{key}} say.\n\\printbibliography\n\\end{{document}}\n"
+        )
+    };
+    let ruled = "\\documentclass[11pt,oneside]{memoir}\n\\chapterstyle{bianchi}\n\\begin{document}\n\\tableofcontents*\n\
+                 \\listoffigures*\n  \\section{Lemma}\n\\backmatter\n\\chapter{Closing words}\n\\end{document}\n";
+    let (biber, bibtex) = (cites("biber"), cites("bibtex"));
+    let only = biber.replace(" and \\cite{key}", "");
+    let typo = vec![("\\cite{key} say", "\\cite{kex} say"), ("\\cite{kex} say", "\\cite{key} say")];
     let rows = [
+        ("a key no database holds, corrected, with biber", biber.as_str(), typo.clone()),
+        ("a key no database holds, corrected, with BibTeX", bibtex.as_str(), typo),
+        (
+            "the only key, in no database, corrected",
+            only.as_str(),
+            vec![("\\cite{key}", "\\cite{kex}"), ("\\cite{kex}", "\\cite{key}")],
+        ),
+        ("a chapter's rules after another number of marks", ruled, vec![("\\backmatter", "ackmatter")]),
         ("a line of a paragraph deleted", paragraph.as_str(), vec![("Then they are equal.\n", "")]),
         (
             "a word typed at a paragraph's end",

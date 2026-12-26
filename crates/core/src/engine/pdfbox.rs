@@ -78,13 +78,14 @@ impl<'a> Objects<'a> {
     fn read(pdf: &'a [u8], left: &mut usize) -> Option<Self> {
         let mut bodies: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>> = HashMap::new();
         let mut roots = Vec::new();
-        let mut add = |n: u32, body: std::borrow::Cow<'a, [u8]>| {
-            let list = bodies.entry(n).or_default();
-            // Two already say that it has no one body.
-            if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
-                list.push(body);
-            }
-        };
+        let add =
+            |bodies: &mut HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>>, n: u32, body: std::borrow::Cow<'a, [u8]>| {
+                let list = bodies.entry(n).or_default();
+                // Two already say that it has no one body.
+                if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
+                    list.push(body);
+                }
+            };
         let mut at = 0;
         let mut streams = Vec::new();
         while let Some(i) = find(&pdf[at..], b"obj") {
@@ -114,11 +115,11 @@ impl<'a> Objects<'a> {
                     if kind == Some(&b"ObjStm"[..]) {
                         streams.push((dict, &rest[s.1..data_end]));
                     }
-                    add(n, std::borrow::Cow::Borrowed(dict));
+                    add(&mut bodies, n, std::borrow::Cow::Borrowed(dict));
                 }
                 None => {
                     at = k + 3 + end;
-                    add(n, std::borrow::Cow::Borrowed(body));
+                    add(&mut bodies, n, std::borrow::Cow::Borrowed(body));
                 }
             }
         }
@@ -128,18 +129,10 @@ impl<'a> Objects<'a> {
             roots.extend(value(skip_space(&pdf[t..]), b"/Root").and_then(reference));
         }
         for (dict, data) in streams {
-            // Only plain deflate: a predictor or another filter is not read.
-            if value(dict, b"/DecodeParms").is_some() {
-                continue;
-            }
-            let data = match value(dict, b"/Filter").map(name) {
-                None => data.to_vec(),
-                Some(Some(b"FlateDecode")) => match inflate_zlib(data, left) {
-                    Some(d) => d,
-                    None if *left == 0 => return None,
-                    None => continue,
-                },
-                _ => continue,
+            let data = match unfiltered(&bodies, dict, data, left) {
+                Some(data) => data,
+                None if *left == 0 => return None,
+                None => continue,
             };
             let (Some(count), Some(first)) = (value(dict, b"/N").and_then(int), value(dict, b"/First").and_then(int))
             else {
@@ -159,7 +152,7 @@ impl<'a> Objects<'a> {
                 let end =
                     head.get(2 * j + 3).map_or(Some(data.len()), |o| usize::try_from(*o).ok().map(|o| first + o))?;
                 let body = data.get(start..end)?.to_vec();
-                add(u32::try_from(pair[0]).ok()?, std::borrow::Cow::Owned(body));
+                add(&mut bodies, u32::try_from(pair[0]).ok()?, std::borrow::Cow::Owned(body));
             }
         }
         roots.sort_unstable();
@@ -170,18 +163,12 @@ impl<'a> Objects<'a> {
 
     /// The one body of object `n`.
     fn get(&self, n: u32) -> Option<&[u8]> {
-        match self.bodies.get(&n)?.as_slice() {
-            [body] => Some(body),
-            _ => None,
-        }
+        one_body(&self.bodies, n)
     }
 
     /// `v`, or what the object it refers to holds.
     fn resolve<'b>(&'b self, v: &'b [u8]) -> Option<&'b [u8]> {
-        match reference(v) {
-            Some(n) => self.get(n).map(trim),
-            None => Some(v),
-        }
+        resolved(&self.bodies, v)
     }
 
     /// The attributes of page `page`: `None` where the tree cannot be read,
@@ -241,6 +228,107 @@ impl<'a> Objects<'a> {
         }
         Some(())
     }
+}
+
+/// The one body object `n` was given.
+fn one_body<'b>(bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>, n: u32) -> Option<&'b [u8]> {
+    match bodies.get(&n)?.as_slice() {
+        [body] => Some(body),
+        _ => None,
+    }
+}
+
+/// `v`, or what the object it refers to holds: borrowed, since an array may name one large object any number
+/// of times.
+fn resolved<'b>(bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>, v: &'b [u8]) -> Option<&'b [u8]> {
+    match reference(v) {
+        Some(n) => one_body(bodies, n).map(trim),
+        None => Some(v),
+    }
+}
+
+/// The data of a stream as its `/Filter` chain gives it (PDF 1.7 § 7.4): `FlateDecode`, a PNG predictor in
+/// its `/DecodeParms` undone (§ 7.4.4.4). `None` for another filter or predictor.
+fn unfiltered<'b>(
+    bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>,
+    dict: &'b [u8],
+    data: &[u8],
+    left: &mut usize,
+) -> Option<Vec<u8>> {
+    // one value or an array of them, either given indirectly
+    let listed = |key: &[u8]| -> Option<Vec<&[u8]>> {
+        let Some(v) = value(dict, key) else { return Some(Vec::new()) };
+        let v = resolved(bodies, v)?;
+        let Some(mut rest) = v.strip_prefix(b"[") else { return Some(vec![v]) };
+        let mut items = Vec::new();
+        loop {
+            rest = skip_space(rest);
+            if rest.starts_with(b"]") {
+                return Some(items);
+            }
+            let n = item_len(rest)?;
+            items.push(resolved(bodies, &rest[..n])?);
+            rest = &rest[n..];
+        }
+    };
+    let (filters, parms) = (listed(b"/Filter")?, listed(b"/DecodeParms")?);
+    // borrowed until a filter makes its own: streams may begin in each other's data
+    let mut data = std::borrow::Cow::Borrowed(data);
+    for (i, filter) in filters.iter().enumerate() {
+        (name(filter)? == b"FlateDecode").then_some(())?;
+        data = inflate_zlib(&data, left)?.into();
+        let Some(parm) = parms.get(i).filter(|p| p.starts_with(b"<<")) else { continue };
+        let entry = |key: &[u8], default: i64| match value(parm, key) {
+            Some(v) => int(resolved(bodies, v)?).and_then(|n| usize::try_from(n).ok()),
+            None => usize::try_from(default).ok(),
+        };
+        match entry(b"/Predictor", 1)? {
+            1 => {}
+            10.. => {
+                let pixel = entry(b"/Colors", 1)?.checked_mul(entry(b"/BitsPerComponent", 8)?)?;
+                let row = pixel.checked_mul(entry(b"/Columns", 1)?)?.div_ceil(8);
+                data = unpredicted(&data, row, pixel.div_ceil(8))?.into();
+            }
+            _ => return None,
+        }
+    }
+    Some(data.into_owned())
+}
+
+/// PNG's row filters undone (RFC 2083 § 6): each row of `row` bytes follows the byte naming its filter, `step`
+/// bytes a pixel.
+fn unpredicted(data: &[u8], row: usize, step: usize) -> Option<Vec<u8>> {
+    let step = step.max(1);
+    (row > 0 && row < data.len() && data.len().is_multiple_of(row + 1)).then_some(())?;
+    let mut out: Vec<u8> = Vec::with_capacity(data.len());
+    for line in data.chunks(row + 1) {
+        let start = out.len();
+        for (i, &byte) in line[1..].iter().enumerate() {
+            let left = if i < step { 0 } else { out[start + i - step] };
+            let up = if start == 0 { 0 } else { out[start - row + i] };
+            let corner = if start == 0 || i < step { 0 } else { out[start - row + i - step] };
+            let add = match line[0] {
+                0 => 0,
+                1 => left,
+                2 => up,
+                3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+                4 => {
+                    let p = i16::from(left) + i16::from(up) - i16::from(corner);
+                    let near = |v: u8| (p - i16::from(v)).abs();
+                    if near(left) <= near(up) && near(left) <= near(corner) {
+                        left
+                    } else if near(up) <= near(corner) {
+                        up
+                    } else {
+                        corner
+                    }
+                }
+                _ => return None,
+            };
+            out.push(byte.wrapping_add(add));
+        }
+    }
+    Some(out)
 }
 
 /// The page box when every page has the same one, read without the page tree:
@@ -389,6 +477,10 @@ fn skip_value(s: &[u8]) -> Option<usize> {
         }
         i += 1;
         if depth == 0 {
+            // an unterminated string has no end
+            if i > s.len() {
+                return None;
+            }
             // A dictionary or array ends here; anything else ends at the first delimiter after it.
             if matches!(s[0], b'<' | b'[' | b'(') {
                 return Some(i);
@@ -417,19 +509,23 @@ fn value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
         i += klen;
         i += s[i..].len() - skip_space(&s[i..]).len();
         let v = &s[i..];
-        let mut vlen = if v.starts_with(b"/") {
-            1 + v[1..].iter().position(|c| is_delimiter(*c)).unwrap_or(v.len() - 1)
-        } else {
-            skip_value(v)?
-        };
-        if let Some(n) = reference_len(v) {
-            vlen = n;
-        }
+        let vlen = item_len(v)?;
         if this == key {
             return Some(&v[..vlen]);
         }
         i += vlen;
     }
+}
+
+/// The length of the value at the start of `v`: a name, a reference or any other object.
+fn item_len(v: &[u8]) -> Option<usize> {
+    if let Some(n) = reference_len(v) {
+        return Some(n);
+    }
+    if v.starts_with(b"/") {
+        return Some(1 + v[1..].iter().position(|c| is_delimiter(*c)).unwrap_or(v.len() - 1));
+    }
+    skip_value(v)
 }
 
 /// The length of the indirect reference `N G R` at the start of `v`.
@@ -849,6 +945,46 @@ mod tests {
         // zlib header, one final stored block "abc".
         let data = [0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
         assert_eq!(super::inflate_zlib(&data, &mut { 100 }).as_deref(), Some(&b"abc"[..]));
+    }
+
+    /// An object stream under an array `/Filter`, plain or predicted, still gives the page tree.
+    #[test]
+    fn a_filter_array_and_a_png_predictor_are_undone() {
+        // one stored block, as zlib writes it
+        fn packed(data: &[u8]) -> Vec<u8> {
+            let n = data.len() as u16;
+            [&[0x78, 0x01, 0x01][..], &n.to_le_bytes(), &(!n).to_le_bytes(), data].concat()
+        }
+        let objects = [
+            "<< /Type /Pages /Count 2 /Kids [ 3 0 R 4 0 R ] >>",
+            "<< /Type /Page /MediaBox [0 0 90 30] >>",
+            "<< /Type /Page /MediaBox [0 0 60 20] >>",
+        ];
+        let mut head = String::new();
+        let mut at = 0;
+        for (n, body) in [1, 3, 4].into_iter().zip(objects) {
+            head += &format!("{n} {at} ");
+            at += body.len();
+        }
+        let plain = format!("{head}{}", objects.concat());
+        // rows of 1 byte, filter `Sub` with nothing to the left: the bytes stand
+        let predicted: Vec<u8> = plain.bytes().flat_map(|b| [1, b]).collect();
+        for (filter, data) in [
+            ("/Filter [/FlateDecode]", packed(plain.as_bytes())),
+            ("/Filter [/FlateDecode] /DecodeParms [<< /Predictor 12 >>]", packed(&predicted)),
+        ] {
+            let mut pdf = b"%PDF-1.5\n2 0 obj << /Type /Catalog /Pages 1 0 R >> endobj\n".to_vec();
+            let dict = format!(
+                "5 0 obj << /Type /ObjStm /N 3 /First {} /Length {} {filter} >> stream\n",
+                head.len(),
+                data.len()
+            );
+            pdf.extend(dict.bytes());
+            pdf.extend(&data);
+            pdf.extend(b"\nendstream endobj\ntrailer << /Root 2 0 R >>\n");
+            let size = super::page_box(&pdf, "media", 2);
+            assert_eq!(size, Some((super::bp_to_sp(60.0), super::bp_to_sp(20.0))), "{filter}");
+        }
     }
 
     /// Pages that all share one media box give it; a crop box on one page leaves the size unknown.

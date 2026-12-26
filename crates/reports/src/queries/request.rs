@@ -6,6 +6,7 @@ use serde_json::{Value as Json, json};
 
 use crate::analysis::machine::{Analysis, Machine};
 use crate::project::config::Config;
+use crate::queries::graph_view::{self, Asked};
 use crate::queries::query::{self, Query, Record, line_in};
 
 /// The rows of the editor's plugins, where the program has an editor ([`Query::TypePlugins`]).
@@ -35,6 +36,7 @@ pub fn takes(kind: &str) -> &'static [&'static str] {
         Some(Query::Options) => &["name"],
         Some(Query::Explain) => &["names", "all", "at"],
         Some(Query::Controls) => &["names", "all"],
+        Some(Query::DependencyGraph) => &["names", "all", "at"],
         Some(Query::Scope) => &["all", "lean", "at"],
         Some(Query::FeatureModel | Query::Clones | Query::Tlver) => &["names"],
         Some(_) => &[],
@@ -238,6 +240,12 @@ fn answered(
             query::slice(analysis, &names, at.as_ref(), direction)
         }
         "options" => query::options(analysis, needed("name")?),
+        "dependency-graph" => {
+            let names = strings("names");
+            let asked = Asked { names: &names, at: string("at"), all: flag("all") };
+            let view = graph_view::view(analysis, source, &asked, true)?;
+            query::dependency_graph(analysis, view.as_ref())
+        }
         "produces" => query::produces(analysis, source, needed("text")?),
         "providers" => query::providers(analysis, &strings("names")),
         "docs" => query::docs(analysis),

@@ -31,16 +31,6 @@ pub struct Site {
     pub pos: Pos,
 }
 
-/// How a command's text reads: the loads it names, the files they resolve as.
-fn load_kind(cs: &str) -> Option<LoadKind> {
-    Some(match cs {
-        "input" | "include" | "subfile" | "InputIfFileExists" => LoadKind::Input,
-        "usepackage" | "RequirePackage" | "RequirePackageWithOptions" => LoadKind::Package,
-        "documentclass" | "LoadClass" | "LoadClassWithOptions" => LoadKind::Class,
-        _ => return None,
-    })
-}
-
 /// Whether `cs` is a definition primitive or a kernel defining command.
 fn defines(cs: &str) -> bool {
     matches!(
@@ -150,7 +140,9 @@ pub fn sites(analysis: &Analysis, current: &str, name: &str) -> Vec<Site> {
             let mut hits = Vec::new();
             while let Some(lexeme) = scan.advance() {
                 let Some(cs) = scan.name(&lexeme).map(str::to_string) else { continue };
-                if let Some(kind) = load_kind(&cs) {
+                if let Some(kind) = crate::engine::builtins::load_command(&cs) {
+                    // `\include` finds its file as `\input` does
+                    let kind = if kind == LoadKind::Include { LoadKind::Input } else { kind };
                     for load in load_names(&mut scan) {
                         let found = resolver.resolve(&load, kind, &base);
                         if let Some(file) = found.filter(|_| depth < MAX_DEPTH) {

@@ -1392,8 +1392,11 @@ fn a_package_probe_is_kept_between_processes() {
     )
     .expect("the document");
     // a probe is a run of a text without a file
+    // `SATEX_*` variables are part of a verdict's key: no other test's kept verdict serves the cold lint
+    let own = format!("{}-{:?}", std::process::id(), std::time::SystemTime::now());
     let lint = || {
         let out = crate::support::satex()
+            .env("SATEX_TEST_RUN", &own)
             .args(["-v", "-f", "doc.tex", "lint", "--format", "json"])
             .current_dir(&dir)
             .stdin(std::process::Stdio::null())

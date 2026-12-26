@@ -344,15 +344,35 @@ pub fn reaches(
     false
 }
 
-/// The tables and figures the run entered and left, outermost first.
-pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, &'static str)> {
-    let kind = |key: &str| match key.trim_end_matches('*') {
-        "table" | "sidewaystable" | "longtable" | "tabular" | "tabularx" => Some("table"),
-        "figure" | "sidewaysfigure" => Some("figure"),
-        _ => None,
+/// The tables and figures the run entered and left, outermost first, each with its kind: a float
+/// is an environment whose code set `\@captype`, a table one that reaches `\@tabular`.
+pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, String)> {
+    let name = |sym| analysis.interner.name(sym);
+    let mut floats: HashMap<&str, String> = HashMap::default();
+    for def in analysis.facts.defs.iter().filter(|d| name(d.name) == "@captype") {
+        // `\captionof` in the text makes no object of the whole document
+        let Some(env) = def.context.last().map(|&e| name(e)).filter(|&e| e != "document") else { continue };
+        let Some(mac) = &def.mac else { continue };
+        let kind = crate::engine::tex::text_of(&mac.replacement_text, &analysis.interner);
+        floats.entry(env).or_insert(kind);
+    }
+    let mut tables: HashMap<String, bool> = HashMap::default();
+    let tabular = |key: &str| {
+        let Some(sym) = analysis.interner.lookup(key).filter(|_| key != "document") else { return false };
+        let meaning = analysis.env.meaning(sym);
+        let body = meaning.as_macro().map(|m| &m.replacement_text[..]).unwrap_or_default();
+        reaches(analysis, body, &mut |sym, _| (name(sym) == "@tabular").then_some(true))
     };
-    let found = environments(analysis, |key| kind(key).is_some());
-    found.into_iter().map(|(b, e, key)| (b, e, kind(key).unwrap_or("table"))).collect()
+    let entered = environments(analysis, |_| true);
+    let kind = |key: &str| {
+        let float = floats.get(key).or_else(|| floats.get(key.trim_end_matches('*'))).cloned();
+        float.or_else(|| {
+            let is = *tables.entry(key.to_string()).or_insert_with(|| tabular(key));
+            is.then(|| "table".to_string())
+        })
+    };
+    let mut kind = kind;
+    entered.into_iter().filter_map(|(b, e, key)| Some((b, e, kind(key)?))).collect()
 }
 
 /// The environments named as `keep` wants that the run entered and left: where each began and
@@ -429,7 +449,7 @@ pub struct Index<'a> {
     origins: RefCell<Vec<Option<bool>>>,
     live: Once<Vec<bool>>,
     looked: Once<HashSet<crate::engine::env::NodeId>>,
-    objects: Once<Vec<(Span, Span, &'static str)>>,
+    objects: Once<Vec<(Span, Span, String)>>,
     /// The `.bib` databases and the style's model, for the rules on them.
     pub(crate) bib: Once<crate::linter::bibdb::Bib>,
     /// What rules read off the whole run and more than one asks for ([`Index::derived`]), by type and key.

@@ -12,7 +12,7 @@ use serde_json::{Map, Value as Json, json};
 
 use super::interface::stem;
 use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
-use crate::analysis::graph::EdgeKind;
+use crate::analysis::graph::{EdgeKind, View};
 use crate::analysis::machine::Analysis;
 use crate::analysis::probe::{is_if_setter, is_key};
 use crate::engine::builtins::{LoadKind, OccKind};
@@ -372,8 +372,8 @@ impl Query {
         ("files", Query::Files, "Files and setup", "0.1.0", "every file read, in the order it was opened"),
         ("dependencies", Query::Dependencies, "Files and setup", "0.1.0", "files, packages and classes read, and what loaded each", ),
         ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the program dependence graph as records: calls, definitions and uses, and what each depends on", ),
-        ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed", ),
-        ("distribution", Query::Distribution, "Files and setup", "0.1.0", "the detected TeX installation, version and searched trees", ),
+        ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed, and the detected TeX installation with its searched trees", ),
+        ("distribution", Query::Distribution, "", "0.1.0", "the detected TeX installation, version and searched trees", ),
         ("compat", Query::Compat, "Files and setup", "0.2.11", "per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?`", ),
         ("summary", Query::Summary, "Files and setup", "0.2.11", "what the document and every file it loads contribute", ),
         ("updates", Query::Updates, "Files and setup", "0.2.11", "whether each loaded package is its newest release", ),
@@ -401,6 +401,12 @@ impl Query {
 
     fn row(self) -> &'static (&'static str, Query, &'static str, &'static str, &'static str) {
         Self::TABLE.iter().find(|r| r.1 == self).expect("every query has a row")
+    }
+
+    /// The names lists and completion offer: all but a retired one, which stands under no heading and
+    /// answers old scripts.
+    pub fn listed() -> impl Iterator<Item = (&'static str, Query)> {
+        Self::ALL.into_iter().filter(|(_, query)| !query.group().is_empty())
     }
 
     /// The query `name` stands for. `pgfkeys` is what `keys` was called up to 0.2.10.
@@ -1377,6 +1383,10 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
         let i = sites.partition_point(|s| *s < key(from));
         sites.get(i).is_none_or(|s| *s > key(to))
     };
+    let blank = |from: Span, to: Span| {
+        let i = inked.partition_point(|s| *s < key(from));
+        inked.get(i).is_none_or(|s| *s > key(to))
+    };
     let mut out = Vec::new();
     // each open environment, and whether a picture its code ran (a `forest`'s) ended in it
     let mut open: Vec<(&str, Span, bool)> = Vec::new();
@@ -1399,7 +1409,11 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
                     // Text an environment reads back at its end (a frame) is placed after `\end{…}`.
                     let end = Span { col: o.span.col + format!("\\end{{{name}}}").len() as u32, ..o.span };
                     // What the picture drew, read from the literals the run wrote.
-                    let sketch = match (name == "tikzpicture" || drew) && own && from.file == o.span.file {
+                    // Any other environment that only draws (`pgfpicture`) is a picture too, unless one
+                    // inside it already is.
+                    let holds = |d: &Drawn| !d.2.is_null() && key(d.0) > key(from) && key(d.3) < key(o.span);
+                    let draws = name == "tikzpicture" || drew || (blank(from, end) && !out.iter().any(holds));
+                    let sketch = match draws && own && from.file == o.span.file && name != "document" {
                         true => crate::queries::picture::draw(analysis, from, end).unwrap_or(Json::Null),
                         false => Json::Null,
                     };
@@ -2705,7 +2719,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Occurrences => occurrences(analysis),
         Query::Recursion => recursion(analysis),
         Query::Calls => calls(analysis),
-        Query::DependencyGraph => dependency_graph(analysis),
+        Query::DependencyGraph => dependency_graph(analysis, None),
         Query::Trace => crate::queries::debug::steps(analysis, |_| true),
         Query::Files => files(analysis),
         Query::Diagnostics => diagnostics(analysis),
@@ -2966,28 +2980,40 @@ fn calls(analysis: &Analysis) -> Vec<Record> {
     out
 }
 
-fn dependency_graph(analysis: &Analysis) -> Vec<Record> {
-    analysis
+/// The graph's nodes as records, cut down as `view` says: a group is a record tagged `package`.
+pub fn dependency_graph(analysis: &Analysis, view: Option<&View>) -> Vec<Record> {
+    // By target: the order they were added in depends on which kept effects were replayed.
+    let mut outgoing: BTreeMap<usize, Vec<Json>> = BTreeMap::new();
+    for ((from, to), kind) in analysis.graph.view_edges(view) {
+        outgoing.entry(from).or_default().push(json!({ "to": to, "types": kind.names() }));
+    }
+    let mut out: Vec<Record> = analysis
         .graph
         .vertices
         .iter()
         .enumerate()
+        .filter(|&(id, _)| view.is_none_or(|view| view.node[id] == Some(id)))
         .map(|(id, vertex)| {
-            // By target: the order they were added in depends on which kept effects were replayed.
-            let mut edges = analysis.graph.outgoing(NodeId::at(id)).to_vec();
-            edges.sort_unstable_by_key(|&(to, _)| to);
             let mut record = place(analysis, vertex.span);
             record.insert("node".into(), json!(id));
             record.insert("tag".into(), json!(vertex.tag.as_str()));
             record.insert("name".into(), json!(vertex.render(&analysis.interner)));
-            record.insert(
-                "edges".into(),
-                json!(edges.iter().map(|(to, kind)| json!({ "to": to, "types": kind.names() })).collect::<Vec<_>>()),
-            );
+            record.insert("edges".into(), json!(outgoing.remove(&id).unwrap_or_default()));
             record.insert("controls".into(), json!(vertex.cds.len()));
             record
         })
-        .collect()
+        .collect();
+    for (group, (name, count)) in view.iter().flat_map(|view| view.groups.iter().enumerate()) {
+        let id = analysis.graph.vertices.len() + group;
+        let mut record = Map::new();
+        record.insert("node".into(), json!(id));
+        record.insert("tag".into(), json!("package"));
+        record.insert("name".into(), json!(name));
+        record.insert("edges".into(), json!(outgoing.remove(&id).unwrap_or_default()));
+        record.insert("count".into(), json!(count));
+        out.push(record);
+    }
+    out
 }
 
 fn files(analysis: &Analysis) -> Vec<Record> {
@@ -3079,13 +3105,30 @@ fn letters(analysis: &Analysis) -> Vec<Record> {
         .collect()
 }
 
-fn distribution(analysis: &Analysis) -> Vec<Record> {
+/// The TeX installation the run found: the row `project` shows of it.
+fn installation(analysis: &Analysis) -> Record {
     let found = &analysis.distribution;
+    let mut record = facts_of(found);
+    record.insert("kind".into(), json!("installation"));
+    record.insert("detail".into(), json!(found.describe()));
+    record.insert("roots".into(), json!(found.roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>()));
+    record
+}
+
+/// The installation's facts, as `project` and `distribution` name them.
+fn facts_of(found: &crate::caches::distribution::Distribution) -> Record {
     let mut record = Map::new();
     record.insert("discovery".into(), json!(found.discovery.as_str()));
     record.insert("year".into(), json!(found.year));
     record.insert("format".into(), json!(found.format_version));
     record.insert("indexed".into(), json!(found.indexed));
+    record
+}
+
+/// `project` says the same of the installation; this older name adds what the index holds.
+fn distribution(analysis: &Analysis) -> Vec<Record> {
+    let found = &analysis.distribution;
+    let mut record = facts_of(found);
     record.insert("message".into(), json!(found.describe()));
     let mut out = vec![record];
     for root in &found.roots {
@@ -3168,7 +3211,7 @@ fn project(analysis: &Analysis) -> Vec<Record> {
     if let Some(kernel) = crate::analysis::machine::macro_text(analysis, "fmtversion") {
         first.insert("kernel".into(), json!(kernel));
     }
-    let mut out = vec![first];
+    let mut out = vec![first, installation(analysis)];
     for file in &analysis.project.files {
         let mut record = Map::new();
         record.insert("kind".into(), json!(file.tool));
@@ -6077,7 +6120,9 @@ pub fn probe_offered(analysis: &Analysis, all: bool) {
         true => scope_named(analysis, None, false, |_| true),
         false => Vec::new(),
     };
-    let rest = rest.iter().filter(|row| row.plain).filter_map(|row| analysis.interner.lookup(&row.name));
+    // of thousands of names only those an author types: `\msg text > …` and `\c_…` are in no list of the document's text
+    let typed = |row: &&&ScopeRow| row.plain && crate::linter::shared::writable(row.name.trim_start_matches('\\'));
+    let rest = rest.iter().filter(typed).filter_map(|row| analysis.interner.lookup(&row.name));
     let defined = |sym: &Sym| !matches!(analysis.env.meaning(*sym), Meaning::Undefined);
     let first = || first.iter().copied().filter(defined);
     crate::analysis::probe::work_out(analysis, first());

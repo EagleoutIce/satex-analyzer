@@ -88,7 +88,7 @@ pub enum Command {
         /// The query to run. See `satex query --list`.
         #[arg(value_name = "NAME")]
         #[cfg_attr(not(target_os = "emscripten"), arg(add = clap_complete::ArgValueCandidates::new(|| {
-            crate::queries::query::Query::ALL.iter().map(|(n, _)| clap_complete::CompletionCandidate::new(*n)).collect::<Vec<_>>()
+            crate::queries::query::Query::listed().map(|(n, _)| clap_complete::CompletionCandidate::new(n)).collect::<Vec<_>>()
         })))]
         name: Option<String>,
         /// Filter expression, for example `tag=switch and package~^my`.
@@ -205,7 +205,6 @@ pub enum Command {
         fail_on: Option<crate::project::config::FailOn>,
     },
     /// What the document and every file it loads contribute.
-    #[command(hide = true)]
     Summary {
         /// Every file, and the names each one defines.
         #[arg(long)]
@@ -215,7 +214,6 @@ pub enum Command {
         depth: Option<usize>,
     },
     /// Control sequences visible at a position, for completion.
-    #[command(hide = true)]
     Scope {
         /// Position as `[FILE:]LINE:COL`, the main file without FILE. Omit it
         /// for the end of the document.
@@ -229,7 +227,6 @@ pub enum Command {
         all: bool,
     },
     /// What a control sequence means and where it comes from.
-    #[command(hide = true)]
     Explain {
         /// Control sequence names to explain, with or without the leading
         /// backslash.
@@ -274,7 +271,7 @@ pub enum Command {
         out: Option<std::path::PathBuf>,
     },
     /// Everything a switch, option or conditional governs. Without a name, the switches and options in effect. Several names answer in one table, with a `for` column per row.
-    #[command(alias = "options", hide = true)]
+    #[command(alias = "options")]
     Controls {
         /// A switch (`\ifdraft`), a package option, or any conditional.
         /// Repeatable.
@@ -287,7 +284,17 @@ pub enum Command {
     /// The program dependence graph (data dependencies plus control
     /// dependencies) as DOT or JSON.
     #[command(alias = "deps")]
-    Dependencies,
+    Dependencies {
+        /// Names of nodes or files to slice the graph to.
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+        /// Slice the graph to the nodes of these lines.
+        #[arg(long, value_name = "[FILE:]LINE[:COL]")]
+        at: Option<String>,
+        /// Sum nothing into packages.
+        #[arg(long)]
+        all: bool,
+    },
     /// The execution trace, step by step.
     Trace {
         /// Filter expression, for example `step=expand and name~^\\my`.
@@ -378,15 +385,12 @@ pub enum Command {
     },
     /// Whether each package the document loads is its newest release (`updates.index`), and
     /// with `updates.changes` what the newest defines differently, from running both.
-    #[command(hide = true)]
     Updates,
     /// The TeX Live version database: which releases ship a file, a date, a command.
-    #[command(hide = true)]
     Tlver {
         #[command(subcommand)]
         action: tlver::Action,
     },
-    #[command(hide = true)]
     /// Code that stands in more than one package: whole files, blocks and definitions copied, also
     /// with names, values or comments changed, and how much each two packages share. Reads files
     /// as TeX's mouth does and runs none. `satex query clones --installed` compares the installed
@@ -416,7 +420,6 @@ pub enum Command {
         all: bool,
     },
     /// The token stream the mouth produces.
-    #[command(hide = true)]
     Tokens,
     /// Print the shell completion script: bash, zsh, fish, elvish or
     /// powershell. Values complete from the running binary. `install
@@ -429,7 +432,7 @@ pub enum Command {
         shell: String,
         /// The shell `install` sets up. Without it, every shell installed
         /// or in use.
-        #[arg(value_name = "TARGET", value_parser = AUTO_SHELLS)]
+        #[arg(value_name = "TARGET", value_parser = ["bash", "zsh", "fish", "elvish", "powershell"])]
         target: Option<String>,
     },
     /// A Language Server Protocol server: a thin facade over the queries and
@@ -561,7 +564,7 @@ pub enum CacheAction {
         /// An archive's URL or path instead of the release's.
         #[arg(long)]
         url: Option<String>,
-        /// The archive's SHA-256; a local file may have it beside it in `.sha256`.
+        /// The archive's SHA-256. A local file may have it beside it in `.sha256`.
         #[arg(long, requires = "url")]
         sha256: Option<String>,
     },
@@ -663,7 +666,7 @@ impl Command {
                 return Some("satex tlver query is now `satex query tlver`".into());
             }
             Command::Tlver { .. } => return Some("satex tlver is now `satex cache tlver`".into()),
-            Command::Dependencies => {
+            Command::Dependencies { .. } => {
                 return Some("satex dependencies is now `satex query dependency-graph --format dot`".into());
             }
             _ => return None,
@@ -697,7 +700,7 @@ impl Command {
             "explain" => Command::Explain { names, all, at: at.clone() },
             "controls" => Command::Controls { names, all },
             "tokens" => Command::Tokens,
-            "dependency-graph" if format == Format::Dot => Command::Dependencies,
+            "dependency-graph" if format == Format::Dot => Command::Dependencies { names, at: at.clone(), all },
             "updates" => Command::Updates,
             "clones" => Command::Clones {
                 paths: names.into_iter().map(Into::into).collect(),
@@ -810,7 +813,7 @@ impl Command {
             | Command::Scope { .. }
             | Command::Explain { .. }
             | Command::Controls { .. }
-            | Command::Dependencies
+            | Command::Dependencies { .. }
             | Command::Trace { .. }
             | Command::Clones { .. }
             | Command::Tokens => true,
@@ -827,7 +830,7 @@ impl Command {
     /// Whether standard output is one document in a language of its own (DOT, LaTeX), which a note
     /// after it would break: notes go to stderr.
     pub fn writes_document(&self) -> bool {
-        matches!(self, Command::Dependencies | Command::Slice { list: false, out: None, .. })
+        matches!(self, Command::Dependencies { .. } | Command::Slice { list: false, out: None, .. })
             || matches!(self, Command::Query { name: Some(n), .. } if n == "feature-model")
     }
 
@@ -852,7 +855,9 @@ impl Command {
             Command::Completions { .. } | Command::Lsp { .. } | Command::Gui { .. } | Command::Tlver { .. } => {
                 (format == Format::Text, "text")
             }
-            Command::Dependencies => (matches!(format, Format::Text | Format::Json | Format::Dot), "text, json or dot"),
+            Command::Dependencies { .. } => {
+                (matches!(format, Format::Text | Format::Json | Format::Dot), "text, json or dot")
+            }
             Command::Query { name: Some(n), .. } if n == "feature-model" => {
                 (generic || matches!(format, Format::Uvl | Format::Dot), "text, json, csv, markdown, uvl or dot")
             }
@@ -869,7 +874,7 @@ impl Command {
             Command::Updates => Some("updates"),
             Command::Scope { .. } => Some("scope"),
             Command::Tokens => Some("tokens"),
-            Command::Dependencies => Some("dependencies"),
+            Command::Dependencies { .. } => Some("dependencies"),
             _ => None,
         }
     }
@@ -898,7 +903,7 @@ impl Command {
 
     pub fn run(&self, context: &Context, out: &mut impl Write) -> Result<Output, String> {
         match self {
-            Command::Query { name, filter, text, prefix, for_, args, list, .. } => query::run(
+            Command::Query { name, filter, text, prefix, for_, args, all, at, list, .. } => query::run(
                 context,
                 name.as_deref(),
                 filter.as_deref(),
@@ -906,6 +911,8 @@ impl Command {
                 prefix.as_deref(),
                 for_.as_deref(),
                 args,
+                *all,
+                at.as_deref(),
                 *list,
                 out,
             ),
@@ -941,7 +948,10 @@ impl Command {
                 inspect::slice(context, names, query, out_dir.as_deref(), out)
             }
             Command::Controls { names, all } => inspect::controls(context, names, *all),
-            Command::Dependencies => graph::run(context, out),
+            Command::Dependencies { names, at, all } => {
+                let asked = crate::queries::graph_view::Asked { names, at: at.as_deref(), all: *all };
+                graph::run(context, &asked, out)
+            }
             // `main.rs` special-cases every `Cache { .. }` and
             // `Lsp` before a `Context` exists, the same way it does
             // `Query { request: Some(_) }`.
@@ -966,6 +976,31 @@ impl Command {
             Command::Updates | Command::Clones { .. } | Command::Tlver { .. } => Ok(Output::Done),
         }
     }
+}
+
+/// Whether the subcommand `sub` only repeats `satex query NAME`: named like a query, with no option `query`
+/// lacks (`trace` has its own).
+pub fn repeats_query(query: &clap::Command, sub: &clap::Command) -> bool {
+    crate::queries::query::Query::parse(sub.get_name()).is_some()
+        && sub
+            .get_arguments()
+            .filter_map(clap::Arg::get_long)
+            .all(|l| query.get_arguments().any(|a| a.get_long() == Some(l)))
+}
+
+/// `root` as help, completion and suggestions know it: each command that [`repeats_query`] is gone, under a
+/// name nothing typed comes near. Hidden alone would not do: clap completes and suggests hidden commands where
+/// no other fits. Old scripts are parsed by the whole tree.
+pub fn without_repeats(mut root: clap::Command) -> clap::Command {
+    let Some(query) = root.find_subcommand("query").cloned() else { return root };
+    let repeats: Vec<String> =
+        root.get_subcommands().filter(|c| repeats_query(&query, c)).map(|c| c.get_name().to_string()).collect();
+    for (i, name) in repeats.into_iter().enumerate() {
+        // clap keeps a name for the life of the program: a handful, once per process
+        let gone: &'static str = String::leak("\u{1}".repeat(i + 1));
+        root = root.mut_subcommand(name, |c| c.name(gone).alias(clap::builder::Resettable::Reset).hide(true));
+    }
+    root
 }
 
 /// A package name, not a document: `satex install doc.tex` would install nothing and read every

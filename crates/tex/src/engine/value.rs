@@ -323,10 +323,12 @@ impl Num {
     }
 
     /// Widening: a bound that grew goes to the end of TeX's 32-bit range, not `\maxdimen`, which
-    /// `\advance` may pass (tex.web § 1238), so a loop that keeps advancing stays covered.
+    /// `\advance` may pass (tex.web § 1238), so a loop that keeps advancing stays covered. A bound past that range, which
+    /// only a number of satex's own has (a digest of what Lua ran), has no end.
     pub fn widen(&self, next: &Num) -> Num {
-        let lo = if next.lo < self.lo { WORD_MIN } else { self.lo };
-        let hi = if next.hi > self.hi { WORD_MAX } else { self.hi };
+        let end = |past: bool, word: i64, none: i64| if past { none } else { word };
+        let lo = if next.lo < self.lo { end(next.lo < WORD_MIN, WORD_MIN, i64::MIN) } else { self.lo };
+        let hi = if next.hi > self.hi { end(next.hi > WORD_MAX, WORD_MAX, i64::MAX) } else { self.hi };
         let nz = self.excludes_zero() && next.excludes_zero();
         Num::without_zero(lo, hi, nz).expect("a widening is never empty")
     }
@@ -1246,6 +1248,16 @@ pub fn scale_by(unit: Scaled, factor: &str) -> Option<Scaled> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Intuition: a widened number holds both it came from, also one past TeX's 32 bits, which satex keeps itself (a
+    /// digest of the Lua that ran). Bug pinned: its end went down to 2^31-1, below its start, and the run panicked.
+    #[test]
+    fn a_widened_number_holds_both() {
+        for (a, b) in [(3, 5), (5, 3), (1 << 40, 1 << 50), (1 << 50, 1 << 40), (-(1 << 50), -(1 << 40)), (0, 1 << 40)] {
+            let w = Num::exact(a).widen(&Num::exact(b));
+            assert!([a, b].iter().all(|n| w.lo <= *n && *n <= w.hi), "{a} and {b}: {} to {}", w.lo, w.hi);
+        }
+    }
 
     #[test]
     fn units() {

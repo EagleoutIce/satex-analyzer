@@ -34,7 +34,7 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
         if !own || !once || !in_force || !name.bytes().all(|c| c.is_ascii_alphabetic()) {
             continue;
         }
-        let body = written(&crate::engine::tex::detokenize(&m.replacement_text, &a.interner));
+        let body = written(&spelled(a, &m.replacement_text));
         // a body of one command is an alias, not text
         let alias = body.starts_with('\\') && body[1..].bytes().all(|c| c.is_ascii_alphabetic());
         if body.chars().count() < 2 || body != body.trim() || body.contains(['#', '%']) || alias || !balanced(&body) {
@@ -44,6 +44,15 @@ pub(super) fn own_macros(a: &Analysis) -> Vec<(String, String, &Definition)> {
     }
     out.sort_by_key(|(_, b, _)| std::cmp::Reverse(b.len()));
     out
+}
+
+/// The text of `tokens` with every character as itself, never `^^X`. An engine that reads bytes holds a letter
+/// beyond ASCII as its UTF-8 bytes, one character each: they are that letter again.
+fn spelled(a: &Analysis, tokens: &[crate::engine::tex::Token]) -> String {
+    use crate::engine::tex::Shows;
+    let text = crate::engine::tex::detokenize_shown(tokens, &a.interner, Shows::All);
+    let bytes: Option<Vec<u8>> = text.chars().map(|c| u8::try_from(c).ok()).collect();
+    bytes.and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or(text)
 }
 
 /// A detokenized body as a source writes it: `\mathbb {R}` becomes `\mathbb{R}`.
@@ -83,11 +92,6 @@ pub(super) fn balanced(t: &str) -> bool {
     depth == 0
 }
 
-/// A character that changes no state in running text under standard catcodes.
-fn plain(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, ' ' | '\n' | '.' | ',' | '-')
-}
-
 /// What decides a rewrite in one file: its typeset characters and the load tree.
 struct Site<'a> {
     a: &'a Analysis,
@@ -118,17 +122,27 @@ impl<'a> Site<'a> {
         Span { file: self.file, line: p.line, col: p.col }
     }
 
+    /// A character that changes no state in running text: a letter of any script (inputenc's
+    /// active ones typeset themselves), else one the run reads as itself and babel made no shorthand of.
+    fn plain(&self, c: char) -> bool {
+        use crate::engine::tex::Catcode;
+        c.is_alphanumeric()
+            || matches!(c, ' ' | '\n')
+            || (matches!(self.a.catcodes.get(c), Catcode::Letter | Catcode::Other)
+                && !self.a.defined(&format!("active@char{c}")))
+    }
+
     /// The place of the prose character that plain text leads back to from `chars`
     /// (inserted, read backwards) and then byte `old`.
     fn anchor(&self, chars: impl Iterator<Item = char>, old: usize) -> Option<Span> {
-        if !chars.into_iter().all(plain) {
+        if !chars.into_iter().all(|c| self.plain(c)) {
             return None;
         }
         for (at, c) in self.text.body()[..old].char_indices().rev() {
-            if !plain(c) {
+            if !self.plain(c) {
                 return None;
             }
-            if c.is_ascii_alphanumeric() {
+            if c.is_alphanumeric() {
                 let span = self.span(at);
                 return (self.prose.get(&span) == Some(&Some(c))).then_some(span);
             }
@@ -184,7 +198,7 @@ fn with_macros(site: &Site, macros: &[(String, String, &Definition)], from: usiz
     let (lo, hi) = inserted(&text[from..to], t);
     let mut chosen: Vec<(usize, usize, &str)> = Vec::new();
     for (name, body, def) in macros {
-        if !body.chars().all(plain) || body.contains('\n') {
+        if !body.chars().all(|c| site.plain(c)) || body.contains('\n') {
             continue;
         }
         for (k, _) in t[lo..hi].match_indices(body.as_str()) {
@@ -194,7 +208,7 @@ fn with_macros(site: &Site, macros: &[(String, String, &Definition)], from: usiz
             }
             let prev = t[..k].chars().next_back().or_else(|| text[..from].chars().next_back());
             let next = t[end..].chars().next().or_else(|| text[to..].chars().next());
-            let letter = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+            let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
             if letter(prev) || letter(next) {
                 continue;
             }

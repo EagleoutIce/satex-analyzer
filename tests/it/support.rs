@@ -45,6 +45,8 @@ pub fn settings(dir: &Path) -> Config {
 /// (`XDG_CONFIG_HOME`, `APPDATA`), so the developer's settings never reach a test. macOS
 /// has no variable for the folder but `HOME`.
 pub fn user_config() -> PathBuf {
+    // as the program does at its start: a test alone has no other test before it that did
+    satex::install();
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-user");
     satex::project::config::USER_CONFIG.get_or_init(|| dir.join("satex/satex.yaml"));
     dir

@@ -134,12 +134,13 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
             if all.iter().filter(|x| x.key == e.key).count() > 1 {
                 dups.push(json!({ "why": "the same key" }));
             }
-            let who = crate::plugins::bib::names(&e.author);
+            // braces and all: `{The ATLAS Collaboration}` is one name
+            let who = crate::plugins::bib::names(&field("author").unwrap_or_default());
             let author = match who.len() {
                 0 => field("editor").unwrap_or_default(),
-                1 => who[0].0.clone(),
-                2 => format!("{} and {}", who[0].0, who[1].0),
-                _ => format!("{} et al.", who[0].0),
+                1 => who[0].family.clone(),
+                2 => format!("{} and {}", who[0].family, who[1].family),
+                _ => format!("{} et al.", who[0].family),
             };
             let constants: Vec<String> = e
                 .fields
@@ -442,14 +443,14 @@ fn convert(cx: &Cx, l: &List) -> Vec<Json> {
         bib.push_str("}\n");
     }
     let biblatex = crate::linter::shared::loaded(cx.analysis, "biblatex");
-    let styled = cx.analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::BibStyle);
     // through the printer: the list becomes the commands that print the database
     let begin = text.find("\\begin{document}").unwrap_or(0);
     let call = |cmd: &str, args: &[&str]| snapshot::Node::call(cmd, args, span(cx.doc, begin, begin).start);
-    let print = match (biblatex, styled) {
-        (true, _) => vec![call("printbibliography", &[])],
-        (false, true) => vec![call("bibliography", &[&name])],
-        (false, false) => vec![call("bibliographystyle", &["plain"]), call("bibliography", &[&name])],
+    let print = if biblatex {
+        vec![call("printbibliography", &[])]
+    } else {
+        let style = crate::plugins::bib::missing_style(cx.analysis);
+        style.map(|s| call("bibliographystyle", &[s])).into_iter().chain([call("bibliography", &[&name])]).collect()
     };
     let add = biblatex.then(|| call("addbibresource", &[&format!("{name}.bib")]));
     let how: Vec<String> =
@@ -612,7 +613,7 @@ fn converted(model: &Model, node: &mut snapshot::Node, to: &str) -> Vec<String> 
 /// comes with its snapshot at the end of `file`. `into`: the entry a dblp answer updates.
 fn import(analysis: &Analysis, dbs: &[Db], file: &str, p: &Json) -> Result<Json, String> {
     use crate::plugins::bib::convert;
-    let mut got = convert::parse(p["text"].as_str().unwrap_or_default());
+    let mut got = convert::parse(p["text"].as_str().unwrap_or_default(), &analysis.settings.bib.corporate);
     if got.is_empty() {
         return Err("no references found: BibTeX, RIS, EndNote, CSL-JSON, arXiv's Atom or dblp's JSON".into());
     }

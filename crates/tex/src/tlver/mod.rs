@@ -14,7 +14,7 @@ pub use format::{Db, Flags, LinkFact, Runs, Store};
 pub type Year = u16;
 
 /// The identity of the extractor: a database written by another one is stale.
-pub const EXTRACTOR: &str = "tlver-4";
+pub const EXTRACTOR: &str = "tlver-5";
 
 /// A set of releases: bit `i` is the `i`-th of [`TlDb::versions`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash, Serialize, Deserialize)]
@@ -142,6 +142,11 @@ pub trait TlDb {
             if list.is_empty() { min.is_none_or(|m| y >= m) && max.is_none_or(|m| y <= m) } else { list.contains(&y) }
         };
         VerSet::of(self.versions().iter().enumerate().filter(|(_, v)| ok(v.year)).map(|(i, _)| i))
+    }
+    /// The releases whose `file` (by its base name) defines some name here: where a release ships a file and
+    /// none is recorded, its run saw nothing, and a name's absence there says nothing. `None` where not told.
+    fn defining(&self, _file: &str) -> Option<VerSet> {
+        None
     }
     /// Every provider of `cs`, written with or without its backslash.
     fn name(&self, cs: &str) -> &[NameFact];

@@ -13,7 +13,7 @@
 use super::reach::{Place, Reached, Root, Source, Sources, Write};
 use super::{Module, Print};
 use crate::analysis::machine::{Machine, Unk};
-use crate::engine::builtins::{LoadKind, OccKind, Primitive};
+use crate::engine::builtins::{CodeTable, LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, LineState, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::Value;
 use crate::util::digest::Digest;
@@ -139,6 +139,8 @@ struct Shared {
     runs: RefCell<Vec<Rc<LuaRun>>>,
     /// How many runs there were, with those that left the state as it was.
     ran: Cell<u64>,
+    /// What was made unknown since the run `last` names: it still is.
+    settled: RefCell<(i64, Taint)>,
 }
 
 impl Shared {
@@ -205,6 +207,10 @@ enum Kept {
 type Taint = std::collections::BTreeSet<Write>;
 
 const CHUNK: &str = "[\\directlua";
+
+/// Bytes of Lua's memory looked through for the price of one map entry walked ([`crate::engine::env::Env::walked`]):
+/// 16 objects of 64 bytes.
+const HEAP_PER_WALK: usize = 1024;
 
 /// The error of a `\directlua` chunk as LuaTeX prints it, `None` for one satex made up.
 fn own_error(trace: &str) -> Option<String> {
@@ -549,6 +555,11 @@ const OPS: &[(&str, Op)] = &[
     ("tex.cprint", tex_cprint),
     ("tex.getcatcode", get_catcode),
     ("tex.setcatcode", set_catcode),
+    ("tex.setlccode", |run, lua, args| set_case_code(run, lua, args, CodeTable::Lower, CodeTable::Upper)),
+    ("tex.setuccode", |run, lua, args| set_case_code(run, lua, args, CodeTable::Upper, CodeTable::Lower)),
+    ("tex.setsfcode", set_space_code),
+    ("tex.setmathcode", set_math_code),
+    ("tex.setdelcode", set_del_code),
     ("tex.enableprimitives", enable_primitives),
     ("tex.extraprimitives", extra_primitives),
     ("kpse.find_file", find_file),
@@ -1181,9 +1192,31 @@ fn enter(
 
 /// Makes what `writes` name unknown for this path. `false`: this state is no path's from here on.
 fn mark_unfinished(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) -> bool {
-    let whole = taint(lua, shared, writes).is_ok();
+    // Inside a run, what it wrote so far is no run's yet.
+    let outer = m.lua.depth == 0;
+    let settled = outer && {
+        let settled = shared.settled.borrow();
+        settled.0 == shared.last.get() && writes.is_subset(&settled.1)
+    };
+    let whole = settled || taint(lua, shared, writes).is_ok();
+    if !settled {
+        // A function's local is looked for through every object Lua holds: the line pays for the walk.
+        let local = |p: &Place| matches!(p.root, Root::Upvalue(..));
+        let walks = writes.iter().map(|w| match w {
+            Write::Upvalue { .. } => 1,
+            Write::Field { places: Some(places), .. } => places.iter().filter(|p| local(p)).count(),
+            _ => 0,
+        });
+        m.env.walked.add(walks.sum::<usize>() * (lua.used_memory() / HEAP_PER_WALK));
+    }
     if !whole {
         shared.last.set(-1);
+    } else if outer && !settled {
+        let mut settled = shared.settled.borrow_mut();
+        if settled.0 != shared.last.get() {
+            *settled = (shared.last.get(), Taint::default());
+        }
+        settled.1.extend(writes.iter().cloned());
     }
     let mut hash = Digest::new();
     hash.put(&(shared.all.get(), &*shared.tainted.borrow()));
@@ -2081,7 +2114,7 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     let mut run = run.borrow_mut();
     match key.as_str() {
         "inputlineno" => ret(lua, known(lua, run.m.input_line())?),
-        "luatexversion" => ret(lua, super::engine_version(&run.m.cfg)),
+        "luatexversion" => ret(lua, run.m.release(crate::project::config::Engine::LuaTeX).version),
         // An integer parameter by its name (`tex.outputmode`, which iftex's `\ifpdf` reads).
         _ => {
             let sym = run.m.intern_named(&key);
@@ -2202,6 +2235,75 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
         return Err(mlua::Error::runtime("invalid catcode"));
     };
     run.borrow_mut().m.set_catcode(c, cat, global.then_some(true));
+    ret(lua, ())
+}
+
+/// `([global,] c, …)`: the scope, the character and what follows it, a table's entries spread out.
+fn code_args(lua: &State, args: MultiValue) -> R<(bool, char, Vec<i64>)> {
+    let mut args: Vec<LV> = args.into_iter().collect();
+    let global = matches!(args.first(), Some(LV::String(s)) if s.as_bytes() == b"global");
+    args.drain(..usize::from(global));
+    if let Some(LV::Table(t)) = args.get(1) {
+        let entries = list(lua, t)?;
+        args.splice(1.., entries);
+    }
+    let mut numbers = args.iter().map(|v| int(lua, v));
+    let c = char_of(lua, known(lua, numbers.next())??)?;
+    Ok((global, c, numbers.collect::<R<_>>()?))
+}
+
+/// `tex.setlccode([global,] c, code [, other])`, and `setuccode`: `other` is the second table's code.
+fn set_case_code<'r, 'a>(
+    run: &RefCell<Run<'r, 'a>>,
+    lua: &State,
+    args: MultiValue,
+    table: CodeTable,
+    second: CodeTable,
+) -> R<MultiValue> {
+    let (global, c, codes) = code_args(lua, args)?;
+    if !matches!(codes.len(), 1 | 2) || codes.iter().any(|&n| crate::engine::tex::char_of(n).is_none()) {
+        return unknown(lua);
+    }
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    for (table, code) in [table, second].into_iter().zip(codes) {
+        run.m.write_code(table, c, Value::Int(code), global, span);
+    }
+    ret(lua, ())
+}
+
+/// `tex.setsfcode([global,] c, code)`.
+fn set_space_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (global, c, codes) = code_args(lua, args)?;
+    let [code @ 0..=0x7fff] = codes[..] else { return unknown(lua) };
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    run.m.write_code(CodeTable::Space, c, Value::Int(code), global, span);
+    ret(lua, ())
+}
+
+/// `tex.setmathcode([global,] c, class, family, char)` (LuaTeX manual, "Math"), or the three in a table.
+fn set_math_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (global, c, codes) = code_args(lua, args)?;
+    let [class @ 0..=7, family @ 0..=255, slot] = codes[..] else { return unknown(lua) };
+    if crate::engine::tex::char_of(slot).is_none() {
+        return unknown(lua);
+    }
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    run.m.write_code(CodeTable::Math, c, Value::Int(family << 24 | class << 21 | slot), global, span);
+    ret(lua, ())
+}
+
+/// `tex.setdelcode([global,] c, smallfam, smallchar, largefam, largechar)`. Only what TeX82's number holds is kept.
+fn set_del_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (global, c, codes) = code_args(lua, args)?;
+    let [a, b, x, y] = codes[..] else { return unknown(lua) };
+    let fits = [a, x].iter().all(|f| (0..16).contains(f)) && [b, y].iter().all(|s| (0..256).contains(s));
+    let value = if fits { Value::Int(a << 20 | b << 12 | x << 8 | y) } else { Value::Unknown };
+    let mut run = run.borrow_mut();
+    let span = run.span;
+    run.m.write_code(CodeTable::Delimiter, c, value, global, span);
     ret(lua, ())
 }
 

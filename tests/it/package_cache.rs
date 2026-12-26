@@ -2419,7 +2419,11 @@ fn a_package_that_repeats_an_error_raises_it_where_it_is_the_first() {
         let sty = format!("\\ProvidesPackage{{{name}}}\n\\errmessage{{the same}}\n");
         std::fs::write(dir.join(format!("{name}.sty")), sty).expect("the package");
     }
-    run(&dir, &DOCUMENT.replacen("{outer}", "{firsterr,seconderr}", 1));
+    let both = DOCUMENT.replacen("{outer}", "{firsterr,seconderr}", 1);
+    run(&dir, &both);
+    // recorded behind the first, it is stored all the same, not read again in every run
+    let again = run(&dir, &both);
+    assert_eq!(served(&again, "seconderr"), Some(true), "{:?}", again.package_caches);
     let document = DOCUMENT.replacen("{outer}", "{seconderr}", 1);
     let second = run(&dir, &document);
     assert!(second.facts.raised.iter().any(|r| r.text.contains("the same")), "{:?}", second.package_caches);

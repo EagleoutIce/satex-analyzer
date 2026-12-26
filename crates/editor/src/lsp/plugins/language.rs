@@ -21,7 +21,7 @@ impl TypePlugin for Language {
     fn hover(&self, cx: &Cx, hit: &Hit) -> Option<String> {
         let name = name(cx, hit);
         let mut md = crate::lsp::handlers::heading("code language", &name);
-        let langs = offered(cx);
+        let (langs, whole) = offered(cx);
         let key = |l: &Lang| languages::listings_key(&l.name);
         let found = match value(cx) {
             true => langs.iter().find(|l| key(l) == languages::listings_key(&name)),
@@ -32,6 +32,9 @@ impl TypePlugin for Language {
                 md.push_str(&format!("Defined in {}.\n", crate::util::markdown::prose(&l.source)))
             }
             Some(_) => md.push_str("A language the run defined.\n"),
+            None if !whole && !value(cx) => {
+                md.push_str("Pygments is not available here, so its lexers are not all known.\n")
+            }
             None => md.push_str("A language neither the run nor its language files define.\n"),
         }
         Some(md)
@@ -39,7 +42,7 @@ impl TypePlugin for Language {
 
     fn complete(&self, cx: &Cx, _hit: &Hit) -> Option<Vec<CompletionItem>> {
         let used: Vec<String> = languages::used(cx.analysis).into_iter().map(|w| w.to_lowercase()).collect();
-        let items = offered(cx).into_iter().map(|l| {
+        let items = offered(cx).0.into_iter().map(|l| {
             let mine = used.contains(&l.name.to_lowercase()) || l.aliases.iter().any(|a| used.contains(a));
             let filter = std::iter::once(l.name.clone()).chain(l.aliases.iter().cloned()).collect::<Vec<_>>().join(" ");
             CompletionItem {
@@ -62,9 +65,9 @@ fn value(cx: &Cx) -> bool {
 }
 
 /// The languages a position takes: listings' for a key's value, else Pygments' lexers.
-fn offered(cx: &Cx) -> Vec<Lang> {
+fn offered(cx: &Cx) -> (Vec<Lang>, bool) {
     match value(cx) {
-        true => languages::listings(cx.analysis).map(|(l, _)| l).unwrap_or_default(),
+        true => languages::listings(cx.analysis).unwrap_or((Vec::new(), true)),
         false => languages::pygments(cx.analysis),
     }
 }

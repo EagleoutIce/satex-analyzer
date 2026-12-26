@@ -44,6 +44,26 @@ fn install_writes_the_named_shell_file() {
     assert!(home.join(".config/fish/completions/satex.fish").exists());
 }
 
+/// Each shell's own override says where its file is, and PowerShell gets its line without a home.
+#[test]
+fn shell_overrides_and_manual_lines() {
+    let home = scratch("override");
+    let config = home.join("dots");
+    let out = crate::support::satex()
+        .args(["completions", "install", "fish"])
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &config)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(config.join("fish/completions/satex.fish").exists());
+    assert!(!home.join(".config").exists());
+    let out =
+        crate::support::satex().args(["completions", "install", "powershell"]).env_remove("HOME").output().unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && err.contains("Invoke-Expression") && !err.contains("HOME"), "{err}");
+}
+
 /// `--version` hints on stderr, in one line, at shells without completion.
 #[test]
 fn version_hints_for_shells_without_completion() {
@@ -122,4 +142,49 @@ fn install_keeps_a_startup_file_that_is_not_utf8() {
     // a file that cannot be read is left alone: here a folder
     std::fs::create_dir_all(home.join(".zshrc")).unwrap();
     assert!(!run(&home, "/bin/bash", &["completions", "install", "zsh"]).status.success());
+}
+
+/// A command that only repeats a query is offered nowhere: clap completes and suggests hidden commands where no
+/// other fits (`satex d` offered `dependencies`). It still answers, as the query does.
+#[test]
+fn a_command_that_repeats_a_query_is_offered_nowhere() {
+    let repeats = [
+        "summary",
+        "scope",
+        "explain",
+        "controls",
+        "options",
+        "tokens",
+        "updates",
+        "clones",
+        "tlver",
+        "dependencies",
+        "deps",
+    ];
+    let said = |args: &[&str], env: &[(&str, &str)]| {
+        let out = crate::support::satex().args(args).envs(env.iter().copied()).output().expect("satex runs");
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    let complete = |word: &str| said(&["--", "satex", word], &[("COMPLETE", "fish")]);
+    let all = complete("");
+    assert!(all.lines().any(|l| l.split('\t').next() == Some("query")), "{all}");
+    for word in ["", "d", "de", "expl", "summ", "opt"] {
+        let offered = complete(word);
+        for line in offered.lines() {
+            assert!(!repeats.contains(&line.split('\t').next().unwrap_or_default()), "`{word}` offers {line}");
+        }
+    }
+    let help = said(&["--help"], &[]);
+    for line in help.lines() {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        assert!(!repeats.contains(&first.trim_end_matches(',')), "{line}");
+    }
+    let near = said(&["dependncies"], &[]);
+    assert!(near.contains("unrecognized subcommand") && !near.contains("'dependencies'"), "{near}");
+    let near = said(&["explan"], &[]);
+    assert!(!near.contains("'explain'"), "{near}");
+    assert!(said(&["explain", "--help"], &[]).contains("--at"), "the old name still has its help");
+    let tree: serde_json::Value = serde_json::from_str(&said(&["completions", "json"], &[])).expect("JSON");
+    let queries = tree["queries"].as_array().unwrap();
+    assert!(queries.iter().any(|q| q == "project") && !queries.iter().any(|q| q == "distribution"));
 }

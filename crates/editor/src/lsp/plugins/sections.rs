@@ -10,7 +10,8 @@ use crate::text::Pos;
 use lsp_types::CodeAction;
 use std::path::Path;
 
-const LEVELS: [&str; 7] = ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
+pub(super) const LEVELS: [&str; 7] =
+    ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 /// What ends every section: the appendix, the bibliography, the back matter, the index.
 const STOPS: [&str; 5] = ["appendix", "backmatter", "bibliography", "printbibliography", "printindex"];
 

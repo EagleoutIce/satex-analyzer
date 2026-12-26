@@ -1333,3 +1333,81 @@ fn a_place_past_the_end_names_nothing() {
     let (code, _, said) = run(&["slice", "--at", "4", "rootmacro"]);
     assert!(code == Some(2) && said.contains("cannot be used with"), "{said}");
 }
+
+/// The graph of a whole run has tens of thousands of nodes. A reader gets the document's own, each package
+/// summed into one node, and is told what that leaves out. A slice or `--all` shows more, and tools get all of it.
+#[test]
+fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
+    let dir = project("graph-view");
+    std::fs::write(dir.join("mine.sty"), "\\newcommand\\ownmacro{y}\n").unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{mine}\n\\newcommand\\rootmacro{\\ownmacro}\n\
+        \\begin{document}\n\\rootmacro\\input{chap}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(args)
+            .args(["-f", "main.tex"])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    // `  n12 [`, not the style line `  node [` nor an edge
+    let is_node = |l: &str| l.strip_prefix("  n").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
+    let nodes = |dot: &str| dot.lines().filter(|l| is_node(l) && !l.contains(" -> ")).count();
+    let (ok, short) = run(&["dependencies"]);
+    let (_, all) = run(&["dependencies", "--all"]);
+    assert!(ok && nodes(&short) < nodes(&all), "{short}");
+    let (end, last) = (short.trim_end().lines().last().unwrap(), short.trim_end().lines().rev().nth(1).unwrap());
+    assert!(end == "}" && last.starts_with("  // ") && last.contains("`--all`") && !all.contains("// "), "{last}");
+    assert!(short.contains("rootmacro") && short.contains("shape=folder"), "{short}");
+    assert_eq!(short, run(&["query", "dependency-graph", "--format", "dot"]).1);
+    // every edge ends at a node that is drawn
+    let drawn: std::collections::HashSet<&str> =
+        short.lines().filter(|l| !l.contains(" -> ")).filter_map(|l| l.split_whitespace().next()).collect();
+    for edge in short.lines().filter(|l| l.contains(" -> ")) {
+        let mut ends = edge.split_whitespace();
+        assert!(drawn.contains(ends.next().unwrap()) && drawn.contains(ends.nth(1).unwrap()), "{edge}");
+    }
+    for slice in [&["dependencies", "ownmacro"][..], &["dependencies", "--at", "3"], &["dependencies", "chap.tex"]] {
+        let (ok, sliced) = run(slice);
+        // `chap.tex` is plain text: whether any node stands in it is the run's own matter
+        let some = nodes(&sliced) > 0 || slice[1] == "chap.tex";
+        assert!(ok && some && nodes(&sliced) < nodes(&all), "{slice:?}: {sliced}");
+        assert!(sliced.contains("left out"), "{slice:?}: {sliced}");
+    }
+    assert!(!run(&["dependencies", "nosuchname"]).0);
+    let records = |args: &[&str]| -> Vec<serde_json::Value> {
+        serde_json::from_str(&run(args).1).unwrap_or_else(|e| panic!("{args:?}: {e}"))
+    };
+    let whole = records(&["query", "dependency-graph", "--format", "json"]);
+    assert!(whole.iter().all(|r| r["tag"] != "package"));
+    assert_eq!(whole.len(), nodes(&all));
+    assert!(records(&["query", "dependency-graph", "ownmacro", "--format", "json"]).len() < whole.len());
+}
+
+/// `project` says which TeX installation the run used. `distribution`, its older name, keeps its rows.
+#[test]
+fn the_project_query_names_the_installation() {
+    let dir = project("installation");
+    let run = |args: &[&str]| -> serde_json::Value {
+        let out = crate::support::satex()
+            .args(args)
+            .args(["-f", "main.tex", "--format", "json"])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{args:?}: {e}"))
+    };
+    let project = run(&["query", "project"]);
+    let found = project.as_array().unwrap().iter().find(|r| r["kind"] == "installation").expect("its row");
+    let old = run(&["query", "distribution"]);
+    assert_eq!(found["detail"], old[0]["message"]);
+    assert_eq!(found["year"], old[0]["year"]);
+    let trees = old.as_array().unwrap().iter().filter(|r| r["kind"] == "texmf-tree").count();
+    assert_eq!(found["roots"].as_array().unwrap().len(), trees);
+    let names = run(&["query", "--list"]);
+    assert!(!names.as_array().unwrap().iter().any(|r| r["name"] == "distribution"));
+}

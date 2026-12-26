@@ -167,6 +167,8 @@ test("the bibliography manager's model (bib.js)", async () => {
   assert.ok(!matches(r, '', ['type:book']) && !matches(r, '', ['cited']) && !matches(r, 'lamport', []));
   assert.ok(matches(r, '', ['type:book', 'type:article']), 'types: any of them');
   assert.deepEqual(identify('https://arxiv.org/abs/1706.03762v7'), { doi: '10.48550/arXiv.1706.03762', what: 'arXiv 1706.03762' });
+  for (const [text, id] of [['arXiv:hep-th/9901001', 'hep-th/9901001'], ['https://arxiv.org/abs/math/0309136v2', 'math/0309136'], ['math.GT/0309136', 'math/0309136']])
+    assert.equal(identify(text).doi, `10.48550/arXiv.${id}`, text);
   assert.equal(identify('doi:10.1145/3360588.').doi, '10.1145/3360588');
   assert.equal(identify('https://doi.org/10.1145/3360588').doi, '10.1145/3360588');
   assert.equal(identify('https://example.org/paper').url, 'https://example.org/paper');

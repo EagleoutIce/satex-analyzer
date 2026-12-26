@@ -12,7 +12,7 @@ pub enum Action {
     /// local layer and rebuild the database.
     Extract {
         root: PathBuf,
-        /// The snapshot's name, as an image id; default the folder.
+        /// The snapshot's name, as an image id. The folder's name by default.
         #[arg(long)]
         id: Option<String>,
         #[arg(long, default_value_t = 4)]
@@ -46,19 +46,19 @@ pub enum Action {
     Pack { out: PathBuf },
     /// Download the base pack, check its SHA-256, and rebuild.
     Fetch {
-        /// A pack's URL or path; default the release of this satex's extractor.
+        /// A pack's URL or path. By default the release of this satex's extractor.
         #[arg(long)]
         url: Option<String>,
-        /// The pack's SHA-256; default the `.sha256` beside it.
+        /// The pack's SHA-256. By default the `.sha256` beside it.
         #[arg(long)]
         sha256: Option<String>,
     },
-    /// Releases, files, and how many runs settled per release; with `--files`, the files only partly extracted.
+    /// Releases, files, and how many runs settled per release. With `--files`, also the files only partly extracted.
     Report {
         #[arg(long)]
         files: bool,
     },
-    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`; `--readers` and `--loads` only here.
+    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`. Only this one has `--readers` and `--loads`.
     Query {
         names: Vec<String>,
         /// The files that read each name instead of those defining it.

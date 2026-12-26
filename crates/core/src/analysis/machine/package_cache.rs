@@ -340,6 +340,7 @@ impl Packed for CachedExpansion {
         to.num(self.count.into());
         to.num(u64::from(self.mode.bits()) << 1 | u64::from(self.current));
         to.num(self.repeats.into());
+        to.list(&self.cds);
     }
     fn unpack(from: &mut Unpacker) -> Option<CachedExpansion> {
         let (name, span, fact, count) = (Sym::unpack(from)?, from.span()?, Packed::unpack(from)?, from.num()? as u32);
@@ -352,6 +353,7 @@ impl Packed for CachedExpansion {
             mode: crate::engine::mode::Modes::of_bits((mode >> 1) as u8),
             repeats: from.num()? as u32,
             current: mode & 1 != 0,
+            cds: from.list()?,
         })
     }
 }
@@ -365,7 +367,6 @@ impl Packed for CachedFact {
         self.within.pack(to);
         to.num(self.arguments.len() as u64);
         self.arguments.iter().for_each(|text| to.list(text));
-        to.list(&self.cds);
         to.num(u64::from(self.depth) << 1 | u64::from(self.tokenized));
     }
     fn unpack(from: &mut Unpacker) -> Option<CachedFact> {
@@ -375,7 +376,6 @@ impl Packed for CachedFact {
             meaning: (from.num()? as u8, Packed::unpack(from)?),
             within: Packed::unpack(from)?,
             arguments: (0..from.num()?).map(|_| from.list().map(Into::into)).collect::<Option<_>>()?,
-            cds: from.list()?,
             depth: 0,
             tokenized: false,
         };
@@ -460,6 +460,8 @@ struct CachedExpansion {
     count: u32,
     /// Modes of the segment's calls there.
     mode: crate::engine::mode::Modes,
+    /// What governs all of them, or where the fact is of an undefined name, its first.
+    cds: Vec<(VRef, u32)>,
     repeats: u32,
     /// Whether the last call read nothing new (what the next call compares).
     current: bool,
@@ -471,7 +473,6 @@ struct CachedFact {
     meaning: (u8, Option<VRef>),
     within: Option<Sym>,
     arguments: Vec<Box<[Token]>>,
-    cds: Vec<(VRef, u32)>,
     depth: u16,
     tokenized: bool,
 }
@@ -1029,8 +1030,8 @@ pub(super) struct Log {
     sites: Vec<((Span, Sym), u32)>,
     /// The conditionals met since the last checkpoint, and where each stands in the list.
     pub(super) conditionals: (Vec<crate::analysis::facts::Conditional>, crate::fixed::LookupMap<Span, usize>),
-    /// Modes of the calls at each site in `sites`.
-    site_modes: HashMap<(Span, Sym), crate::engine::mode::Modes>,
+    /// Modes of the calls at each site in `sites`, and what governs all of them.
+    site_modes: HashMap<(Span, Sym), (crate::engine::mode::Modes, Vec<ControlDep>)>,
     /// Sites first reached (for identifying a site's first segment).
     first_seen: HashSet<(Span, Sym)>,
     pub(super) shapes: Vec<(Sym, String)>,
@@ -1041,6 +1042,9 @@ pub(super) struct Log {
     rows_seen: HashSet<usize>,
     csnames: Vec<(Span, CsnameRole)>,
     csname_spans: HashSet<Span>,
+    /// Errors of the segment that stood before the load, so are no row of it: another run may
+    /// lack the earlier one, so the replay raises them again.
+    repeated: Vec<RaisedError>,
     origins: Vec<((RegKind, u16), u8)>,
     identifications: Vec<(usize, Option<String>)>,
     opened: Vec<String>,
@@ -2264,7 +2268,14 @@ impl Machine<'_> {
             ends: std::array::from_fn(|i| ended[i] > m.ends[i]),
             literals: literals.iter_from(m.literals).map(|l| (out(l.at), l.text.clone())).collect(),
             drawn: fill.is_some() && occurrences.iter_from(m.occurrences).any(|o| o.kind == OccKind::Pdf),
-            raised: raised[m.raised..].iter().map(|r| RaisedError { span: out(r.span), ..r.clone() }).collect(),
+            raised: self
+                .package_capture
+                .as_ref()
+                .map_or(&[][..], |rec| &rec.log.repeated)
+                .iter()
+                .chain(&raised[m.raised..])
+                .map(|r| RaisedError { span: out(r.span), ..r.clone() })
+                .collect(),
             items: items[m.items..].iter().map(|i| ListItem { span: out(i.span), ..i.clone() }).collect(),
             label_counters: label_counters[m.label_counters..].to_vec(),
             skips: skips[m.skips..].iter().map(|at| at - m.occurrences).collect(),
@@ -3975,15 +3986,14 @@ impl Machine<'_> {
         let mut sites = Vec::with_capacity(st.expansions.len());
         for e in &st.expansions {
             let key = (span_in(e.span, site), e.name);
-            self.note_replayed_site(key, e.mode);
-            if let Some(existing) = self.expansion_sites.get(&key) {
-                let fact = existing.fact();
-                let cds = match &e.fact {
-                    Some(f) if !self.out.facts.expansions[fact].cds.is_empty() => {
-                        self.resolve_cds(&st, &mut ids, &reached, before, site, &f.cds)
-                    }
-                    _ => Vec::new(),
-                };
+            let existing = self.expansion_sites.get(&key).map(|s| s.fact());
+            let unread = existing.is_some_and(|fact| self.out.facts.expansions[fact].cds.is_empty());
+            let cds = match unread && self.package_capture.is_none() {
+                true => Vec::new(),
+                false => self.resolve_cds(&st, &mut ids, &reached, before, site, &e.cds),
+            };
+            self.note_replayed_site(key, e.mode, &cds);
+            if let Some(fact) = existing {
                 self.out.facts.expansions[fact].again(e.count, e.mode, &cds);
                 sites.push((key, fact, e.repeats, e.current));
                 continue;
@@ -4007,7 +4017,6 @@ impl Machine<'_> {
                 }
                 _ => MeaningKind::Unknown,
             };
-            let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &f.cds);
             let fact = self.out.facts.expansions.len();
             self.out.facts.expansions.push(Expansion {
                 name: e.name,
@@ -4529,6 +4538,7 @@ impl Machine<'_> {
         rec.log.rows_seen.clear();
         rec.log.site_modes.clear();
         rec.log.conditionals = Default::default();
+        rec.log.repeated.clear();
     }
 
     /// Checkpoint when the package's file is at line start and interpreter matches initial state.
@@ -4772,7 +4782,7 @@ impl Machine<'_> {
 
     /// A site a served segment expanded, inside a recording: as [`Machine::note_site`], with
     /// the fact of a site from before the recording as the template it extends.
-    fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes) {
+    fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes, cds: &[ControlDep]) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if let Some(site) = self.expansion_sites.get(&key)
             && site.fact() < rec.expansions_start
@@ -4784,19 +4794,29 @@ impl Machine<'_> {
                 rec.log.touched.insert(key, (fact, count));
             }
         }
-        self.note_site(key.0, key.1, mode);
+        self.note_site(key.0, key.1, mode, Some(cds));
     }
 
-    /// Call site about to expand in `mode`: note it and call count on first segment reach.
+    /// Call site about to expand in `mode`, governed by `cds` (as the run is now): note it and call count on first
+    /// segment reach.
     /// Gives whether a recording reached it for the first time in the segment.
-    pub(super) fn note_site(&mut self, span: Span, name: Sym, mode: crate::engine::mode::Modes) -> bool {
+    pub(super) fn note_site(
+        &mut self,
+        span: Span,
+        name: Sym,
+        mode: crate::engine::mode::Modes,
+        cds: Option<&[ControlDep]>,
+    ) -> bool {
         let Some(rec) = self.package_capture.as_mut() else { return false };
+        let cds = cds.unwrap_or(&self.cds);
         match rec.log.site_modes.entry((span, name)) {
-            std::collections::hash_map::Entry::Occupied(mut modes) => {
-                *modes.get_mut() = modes.get().union(mode);
+            std::collections::hash_map::Entry::Occupied(mut met) => {
+                let (modes, all) = met.get_mut();
+                *modes = modes.union(mode);
+                crate::analysis::facts::keep_common(all, cds);
                 return false;
             }
-            std::collections::hash_map::Entry::Vacant(modes) => _ = modes.insert(mode),
+            std::collections::hash_map::Entry::Vacant(met) => _ = met.insert((mode, cds.to_vec())),
         }
         let count =
             self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
@@ -4873,14 +4893,16 @@ impl Machine<'_> {
         self.out.facts.csnames.entry(span).or_insert(role);
     }
 
-    /// Keep `row` unless an equal one stands. One from before the recording is no read of it,
-    /// so the recording ends: another run may lack it.
+    /// Keep `row` unless an equal one stands. A recording keeps one that stands from before it.
     pub(crate) fn raise_once(&mut self, row: RaisedError) {
         let Some(at) = self.out.facts.raised.iter().position(|known| known.same(&row)) else {
             return self.out.facts.raised.push(row);
         };
-        if self.package_capture.as_ref().is_some_and(|rec| at < rec.before.raised) {
-            self.spoil_recording("it raises an error a second time");
+        if let Some(rec) = self.package_capture.as_mut()
+            && at < rec.before.raised
+            && !rec.log.repeated.iter().any(|known| known.same(&row))
+        {
+            rec.log.repeated.push(row);
         }
     }
 
@@ -5384,16 +5406,17 @@ impl Machine<'_> {
                 },
                 within: template.within,
                 arguments: template.arguments.clone(),
-                cds: cds(&template.cds),
                 depth: template.depth,
                 tokenized: template.tokenized,
             });
+            let (mode, all) = rec.log.site_modes.get(key).cloned().unwrap_or_default();
             expansions.push(CachedExpansion {
                 name: key.1,
                 span: span_out(key.0, site),
                 fact,
                 count: current.count.saturating_sub(*base),
-                mode: rec.log.site_modes.get(key).copied().unwrap_or_default(),
+                mode,
+                cds: cds(if first && template.meaning.undefined() { &template.cds } else { &all }),
                 repeats: site_state.repeats,
                 current: site_state.progress == now,
             });
@@ -5798,6 +5821,7 @@ impl Machine<'_> {
         rec.lookups = self.resolver.asked();
         rec.log.site_modes.clear();
         rec.log.conditionals = Default::default();
+        rec.log.repeated.clear();
         for (key, _) in std::mem::take(&mut rec.log.sites) {
             rec.log.first_seen.insert(key);
         }

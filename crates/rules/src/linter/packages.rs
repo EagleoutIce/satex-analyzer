@@ -185,7 +185,10 @@ fn rename_load(
     let (path, text) = report.edits().text(span.file)?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
-    matches!(scan.name(&head)?, "usepackage" | "RequirePackage").then_some(())?;
+    let command = scan.name(&head)?.to_string();
+    (crate::engine::builtins::load_command(&command)? == crate::engine::builtins::LoadKind::Package).then_some(())?;
+    // `…WithOptions` takes no option list of its own
+    (options.is_empty() || !command.ends_with("WithOptions")).then_some(())?;
     let optional = scan.optional();
     let list = scan.group()?;
     if !options.is_empty() {
@@ -235,6 +238,10 @@ pub(crate) fn absent(report: &Report) -> Severity {
 /// the package manager could install `file`. `unresolved-file` skips what this answers for.
 pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &str) -> Option<String> {
     let (stem, extension) = file.rsplit_once('.')?;
+    // only a load by name is renamed: another file is written as a path of the document's own
+    if !matches!(extension, "sty" | "cls") {
+        return None;
+    }
     if analysis.distribution.indexed == 0 || installable(analysis, file).is_some() {
         return None;
     }

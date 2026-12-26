@@ -49,7 +49,8 @@ pub fn scan_with(source: &str, cfg: &MagicConfig) -> Vec<Magic> {
         .lines()
         .position(|l| !l[..crate::engine::tex::comment_start(l).unwrap_or(l.len())].trim().is_empty())
         .map_or(usize::MAX, |i| i + 1);
-    crate::engine::tex::real_comments(source)
+    // the leading block has no code, so nothing in it is verbatim
+    crate::engine::tex::real_comments(source, |_, _| false)
         .into_iter()
         .take_while(|(line, ..)| *line < first_code)
         .filter_map(|(line, at, text)| {

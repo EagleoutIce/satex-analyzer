@@ -129,7 +129,7 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
         .collect();
     let calls: Vec<usize> = match read.is_empty() {
         true => Vec::new(),
-        false => (text.match_indices("\\includegraphics").map(|(at, _)| at))
+        false => figure_calls(text, &analysis.settings.lints.early.graphics)
             .filter(|&at| on.is_none_or(|line| doc.pos(at).line == line))
             .collect(),
     };
@@ -147,6 +147,16 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
     out.sort_by_key(|t| (t.start, t.end));
     out.dedup_by_key(|t| t.start);
     out
+}
+
+/// Where a graphics command of `names` is called (`lints.early.graphics`).
+fn figure_calls<'a>(text: &'a str, names: &'a [String]) -> impl Iterator<Item = usize> + 'a {
+    let named = |at: usize| {
+        let rest = &text[at + 1..];
+        let len = rest.find(|c: char| !(c.is_ascii_alphabetic() || c == '@')).unwrap_or(rest.len());
+        names.iter().any(|n| n == &rest[..len])
+    };
+    text.match_indices('\\').map(|(at, _)| at).filter(move |&at| named(at))
 }
 
 /// Whether `\begin{name}` at the start of `env` is followed on its line by a braced column spec
@@ -399,13 +409,21 @@ fn context(analysis: &Analysis) -> Json {
 fn natural(file: Option<&str>, page: i64) -> Option<[f64; 2]> {
     let path = std::path::PathBuf::from(file?);
     let bytes = crate::project::overlay::read_bytes(&path).ok()?;
-    let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-    let (w, h) = match pdf {
-        true => crate::engine::pdfbox::page_box(&bytes, "crop", page)?,
-        false => crate::engine::pdfbox::raster_size(&bytes, 72)?,
-    };
+    let (w, h) = natural_sp(&bytes, page)?;
     let bp = |sp: i64| sp as f64 / 65536.0 * 72.0 / 72.27;
     Some([bp(w), bp(h)])
+}
+
+/// The size in sp of a figure, by what the file is, not by its name.
+fn natural_sp(bytes: &[u8], page: i64) -> Option<(i64, i64)> {
+    use crate::engine::pdfbox::{eps_page_size, page_box, raster_size};
+    if bytes.starts_with(b"%PDF") {
+        page_box(bytes, "crop", page)
+    } else if bytes.starts_with(b"%!") || bytes.starts_with(b"\xC5\xD0\xD3\xC6") {
+        eps_page_size(bytes)
+    } else {
+        raster_size(bytes, 72)
+    }
 }
 
 fn page(img: &graphic::Image) -> i64 {

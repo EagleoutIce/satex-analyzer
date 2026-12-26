@@ -45,6 +45,8 @@ declare global {
     siteCM: { (): Promise<any>; loaded?: Promise<any> };
     siteTex: { (): Promise<SiteTex>; loaded?: Promise<SiteTex> };
     satexVerb: { rule: RegExp; body(m: RegExpMatchArray): { from: number; to: number; close: string } };
+    /** What the current root's last run did (playground.js `namesSent`, `satex/names`): the packages it loaded, and what it read verbatim. */
+    satexRun?: () => { loaded?: string[]; verbatim?: { envs: string[]; commands: string[] } } | undefined;
     satexCards: SiteCards;
     satexTip: { card: SiteFloat; note: SiteFloat };
     satexCalls(gone?: (why: string) => void, silentMs?: number): SatexCalls;
@@ -2557,16 +2559,16 @@ interface Stream {
     const names = (s: SVGElement) => [...s.querySelectorAll<SVGElement>('.fm-stage')].map((g) => g.dataset.say!.replace(/^\d+ /, '')).join(', ');
     const box = Object.assign(document.createElement('div'), { className: 'film-box' });
     const keys = Object.assign(document.createElement('div'), { className: 'film-keys', innerHTML:
-      '<button class="ghost" type="button" data-go="back">◀</button><button class="ghost" type="button"></button>' +
+      '<button class="ghost" type="button" data-go="back">◀</button><button class="ghost" type="button"></button><button class="ghost film-in" type="button"></button>' +
       '<button class="ghost" type="button" data-go="on">▶</button><div class="film-bar">' +
-      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="${esc(`${steps[i]!.dataset.where}: ${names(steps[i]!)}`)}"><i></i></button>`).join('') + '</div><span></span><button class="ghost film-in" type="button"></button>' });
+      steps.map((_, i) => `<button type="button" aria-label="step ${i + 1} of ${steps.length}" title="${esc(`${steps[i]!.dataset.where}: ${names(steps[i]!)}`)}"><i></i></button>`).join('') + '</div><span></span>' });
     box.style.setProperty('--hold', `${film.dataset.hold}s`);
     film.classList.add('still');
     film.before(box);
     box.append(film);
     if (steps.length > 1) box.append(keys);
-    const [back, toggle, on] = keys.querySelectorAll('button'), parts = [...keys.querySelectorAll<HTMLButtonElement>('.film-bar button')];
-    const into = keys.querySelector<HTMLButtonElement>('.film-in')!, place = keys.querySelector('span')!;
+    const [back, toggle, into, on] = keys.querySelectorAll('button'), parts = [...keys.querySelectorAll<HTMLButtonElement>('.film-bar button')];
+    const place = keys.querySelector('span')!;
     let at = 0;
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, key = Math.min(+(film.dataset.key ?? steps.length - 1), steps.length - 1);
     let playing = false;
@@ -2591,16 +2593,16 @@ interface Stream {
         : ['◀ Back', 'The step before'];
       Object.assign(on!, { textContent: onText, title: `${onTitle} (→)` }); on!.setAttribute('aria-label', onTitle);
       Object.assign(back!, { textContent: backText, title: `${backTitle} (←)` }); back!.setAttribute('aria-label', backTitle);
-      into.hidden = !inner;
-      into.textContent = within[at] ? 'Step out' : 'Step inside';
-      into.title = within[at] ? 'Back to the command of the document (i)' : `${count > 9 ? `This command runs ${count} steps of the kernel and the packages. ` : ''}Show the first of them (i)`;
+      into!.hidden = !inner;
+      into!.textContent = within[at] ? 'Step out' : 'Step inside';
+      into!.title = within[at] ? 'Back to the command of the document (i)' : `${count > 9 ? `This command runs ${count} steps of the kernel and the packages. ` : ''}Show the first of them (i)`;
     };
     let moved = false;
     const step = (i: number) => { moved = true; play(false); show(i); };
     const along = (i: number, by: number) => { do i = (i + by + steps.length) % steps.length; while (!open(i)); return i; };
     back!.onclick = () => step(along(at, -1));
     on!.onclick = () => step(along(at, 1));
-    into.onclick = () => { if (within[at]) { const main = outer[at]!; opened = -1; step(main); } else { opened = at; step(at + 1); } };
+    into!.onclick = () => { if (within[at]) { const main = outer[at]!; opened = -1; step(main); } else { opened = at; step(at + 1); } };
     // with reduced motion Play steps on instead of running the bar
     const start = () => { if (calm) step(along(at, 1)); else { if (at === key && !moved) show(0); play(true); } };
     toggle!.onclick = () => (playing ? play(false) : start());

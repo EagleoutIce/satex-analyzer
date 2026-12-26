@@ -78,8 +78,11 @@ fn a_build_without_tex_on_the_path_says_so() {
     let dir = crate::support::tmp_root().join(format!("satex-compile-nopath-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("doc.tex"), "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n").unwrap();
+    // a tree with no programs beside it: an installation satex found would be built with, `PATH` or not
+    std::fs::create_dir_all(dir.join("tree")).unwrap();
+    let tree = format!("texmf.roots=[{}]", dir.join("tree").display());
     let out = crate::support::satex()
-        .args(["compile", "-f", "doc.tex", "--set", "limits.seconds=0"])
+        .args(["compile", "-f", "doc.tex", "--set", "limits.seconds=0", "--set", &tree])
         .current_dir(&dir)
         .env("PATH", dir.join("none"))
         .output()

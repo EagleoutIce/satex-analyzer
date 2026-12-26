@@ -773,11 +773,11 @@ fn seed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     use LoadKind as L;
     use OccKind as O;
     let first = |kind| vec![Role { arg: 0, kind, prefix: String::new(), suffix: String::new() }];
+    if let Some(kind) = crate::engine::builtins::load_command(cmd) {
+        return first(RoleKind::Load(kind));
+    }
     match cmd {
-        "documentclass" | "LoadClass" => first(RoleKind::Load(L::Class)),
-        "usepackage" | "RequirePackage" => first(RoleKind::Load(L::Package)),
-        "input" | "subfile" => first(RoleKind::Load(L::Input)),
-        "include" | "includeonly" => first(RoleKind::Load(L::Include)),
+        "includeonly" => first(RoleKind::Load(L::Include)),
         "begin" => first(RoleKind::Occ(O::BeginEnvironment)),
         "end" => first(RoleKind::Occ(O::EndEnvironment)),
         "includegraphics" => first(RoleKind::Occ(O::Graphics)),

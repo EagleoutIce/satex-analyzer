@@ -449,7 +449,11 @@ pub fn fix_path() {
 
 /// The user's own latexmk settings, as latexmk looks for them.
 pub fn latexmkrc() -> Option<PathBuf> {
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| Some(home_dir()?.join(".config")));
+    // latexmk.pl: an empty `XDG_CONFIG_HOME` names no file, an unset one `~/.config`
+    let xdg = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(set) => (!set.is_empty()).then(|| PathBuf::from(set)),
+        None => home_dir().map(|h| h.join(".config")),
+    };
     let places = [xdg.map(|d| d.join("latexmk/latexmkrc")), home_dir().map(|h| h.join(".latexmkrc"))];
     places.into_iter().flatten().find(|f| f.is_file())
 }

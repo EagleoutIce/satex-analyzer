@@ -111,7 +111,7 @@ jobs:
       - name: Build
         run: |
           cargo build --locked --profile ci -p satex-analyzer -p satex-docs --bin satex --bin satex-doc
-          cargo test --locked --profile ci --workspace --no-run --test it --lib --test library --test apart --message-format=json \
+          cargo test --locked --profile ci --workspace --no-run --test it --lib --bins --test library --test apart --message-format=json \
             | jq -r 'select(.profile.test == true and .executable != null) | "\(if .target.name == "it" then "test" else "lib" end) \(.executable)"' > bins.txt
           cat bins.txt
           cp "$(awk '$1 == "test" {print $2}' bins.txt)" target/ci/it-bin
@@ -352,7 +352,7 @@ jobs:
         run: |
           # the integration tests run after failed unit tests too: one round shows every failure
           failed=0
-          cargo test --locked --profile ci --no-fail-fast --workspace --lib --test library --test apart || failed=1
+          cargo test --locked --profile ci --no-fail-fast --workspace --lib --bins --test library --test apart || failed=1
           bash scripts/ci-test.sh quick \
             distribution_guard:: \
             engine:: \

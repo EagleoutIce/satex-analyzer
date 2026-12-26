@@ -203,12 +203,11 @@ impl Guess {
             std::iter::once(dir.to_path_buf()).chain(self.graphics_path.iter().map(|d| dir.join(d))).collect();
         let mut resolver = None;
         for (span, name) in std::mem::take(&mut self.graphics) {
-            let named = Path::new(&name).extension().is_some();
-            let files: Vec<String> = named
-                .then(|| name.clone())
-                .into_iter()
-                .chain(early.graphic_extensions.iter().map(|e| format!("{name}.{e}")))
-                .collect();
+            // graphics tries a dotted name as written, then `fig.v2` with each extension
+            let ext = Path::new(&name).extension();
+            let known = ext.is_some_and(|x| early.graphic_extensions.iter().any(|e| x.eq_ignore_ascii_case(e)));
+            let suffixed = early.graphic_extensions.iter().filter(|_| !known).map(|e| format!("{name}.{e}"));
+            let files: Vec<String> = ext.map(|_| name.clone()).into_iter().chain(suffixed).collect();
             let tried = |d: &PathBuf| files.iter().any(|f| crate::project::overlay::is_file(&d.join(f)));
             let mut installed = |files: &[String]| {
                 let resolver = resolver.get_or_insert_with(|| {

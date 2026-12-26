@@ -258,14 +258,48 @@ pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
 /// `\xcolor@{cls}{drv}{model}{spec}`, as `\XC@definec@lor` stores every
 /// color (xcolor.sty): read the last two groups back as a [`Colors`].
 fn parse_stored_color(m: &Machine, body: &[Token]) -> Option<crate::engine::value::Colors> {
-    let xcolor_at = m.out.interner.lookup("xcolor@")?;
-    let start = body.iter().position(|t| matches!(t.tok, Tok::Cs(sym) if sym == xcolor_at))?;
+    let xcolor_at = m.out.interner.lookup("xcolor@");
+    let found = body.iter().position(|t| matches!(t.tok, Tok::Cs(sym) if Some(sym) == xcolor_at));
+    // without xcolor the macro holds what setting the color writes (color.sty § "driver interface")
+    let Some(start) = found else {
+        let plain = body.iter().all(|t| matches!(t.tok, Tok::Chr(..)));
+        let color = plain.then(|| set_color(&crate::engine::tex::text_of(body, &m.out.interner)))??;
+        return Some(crate::engine::value::Colors::exact(color));
+    };
     let groups = brace_groups(&body[start + 1..], 4)?;
     let model = crate::engine::tex::text_of(groups[2], &m.out.interner);
     let spec = crate::engine::tex::text_of(groups[3], &m.out.interner);
     let model = crate::engine::value::Model::parse(model.trim())?;
     let color = crate::engine::value::parse_color(model, &spec)?;
     Some(crate::engine::value::Colors::exact(color))
+}
+
+/// The color a driver's operators set: PDF's `r g b rg r g b RG` (`g`, `k` alike), or dvips'
+/// and xdvipdfmx's `rgb r g b` (`gray`, `cmyk` alike).
+fn set_color(operators: &str) -> Option<crate::engine::value::Color> {
+    use crate::engine::value::Model;
+    let words: Vec<&str> = operators.split_whitespace().collect();
+    let (&first, rest) = words.split_first()?;
+    let (model, parts) = match first {
+        "gray" => (Model::Gray, rest),
+        "rgb" => (Model::Rgb, rest),
+        "cmyk" => (Model::Cmyk, rest),
+        _ => {
+            // the fill operators, then the same in upper case for strokes
+            let half = words.len() / 2;
+            let (fill, stroke) = words.split_at(half);
+            let (&op, parts) = fill.split_last()?;
+            let model = match op {
+                "g" => Model::Gray,
+                "rg" => Model::Rgb,
+                "k" => Model::Cmyk,
+                _ => return None,
+            };
+            let same = stroke.split_last().is_some_and(|(s, v)| *s == op.to_ascii_uppercase() && v == parts);
+            same.then_some((model, parts))?
+        }
+    };
+    crate::engine::value::parse_color(model, &parts.join(","))
 }
 
 /// `\XC@definec@lor` expansions with five arguments, by the color name each read,
@@ -2669,5 +2703,24 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     // a script of one character ends with it
     if m.script_pending.take().is_some() && m.mode.within(crate::engine::mode::Modes::ANY_MATH) {
         align(m, crate::analysis::facts::Align::ScriptEnd);
+    }
+}
+
+#[cfg(test)]
+mod set_color_tests {
+    use super::set_color;
+
+    #[test]
+    fn a_drivers_operators_name_the_color() {
+        let spelled = |ops: &str| set_color(ops).map(|c| format!("{} {}", c.model.as_str(), c.spell()));
+        assert_eq!(spelled("1 0 0 rg 1 0 0 RG").as_deref(), Some("rgb 1,0,0"));
+        assert_eq!(spelled("0.5 g 0.5 G").as_deref(), Some("gray 0.5"));
+        assert_eq!(spelled("0 0 0 1 k 0 0 0 1 K").as_deref(), Some("cmyk 0,0,0,1"));
+        assert_eq!(spelled("rgb 1 0 0").as_deref(), Some("rgb 1,0,0"));
+        assert_eq!(spelled("gray 1").as_deref(), Some("gray 1"));
+        assert_eq!(spelled("1 0 0 rg 0 1 0 RG"), None);
+        assert_eq!(spelled("1 0 rg 1 0 RG"), None);
+        assert_eq!(spelled("red"), None);
+        assert_eq!(spelled(""), None);
     }
 }

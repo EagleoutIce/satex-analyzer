@@ -153,7 +153,7 @@ main { min-width: 0; padding: 1rem 0; }
 /* a Lean file has no contents beside it: its long lines take that column */
 @media (min-width: 72.01rem) { .layout:not(:has(> .toc)) > main:has(> pre.lean) { grid-column: 2 / -1; } }
 /* a long name in prose breaks only where it alone is wider than the line */
-main :is(p, li, dd) code { overflow-wrap: anywhere; }
+main :is(p, li, dd, figcaption, td) :is(code, samp) { overflow-wrap: anywhere; }
 /* a formula wider than the phone scrolls in its paragraph */
 main p:has(> math) { overflow-x: auto; overflow-y: hidden; }
 /* documentation text: tight headings, blocks and tables */
@@ -201,7 +201,7 @@ body .film .fm-bg { stroke: none; } .film.still .fm-f { animation: none !importa
 /* the floor keeps a phone's film legible: a desktop's column scales it whole */
 @media (min-width: 52.01rem) { .film-box > svg.film { min-width: 0; } }
 .film-keys { display: flex; align-items: center; gap: .35rem; margin-top: .4rem; position: sticky; left: 0; }
-.film-keys > button { padding: .15rem .6rem; } .film-keys span { color: var(--muted); font-size: .84rem; margin-left: .3rem; font-variant-numeric: tabular-nums; }
+.film-keys > button { padding: .15rem .6rem; font-size: .8rem; font-weight: 500; } .film-keys span { color: var(--muted); font-size: .84rem; margin-left: .3rem; font-variant-numeric: tabular-nums; }
 /* a film stands still at its key frame: the controls show on hover or focus, always where there is no hover */
 .film-keys { opacity: 0; transition: opacity var(--quick); } .film-box:is(:hover, :focus-within) .film-keys, .film-box:not(.paused) .film-keys { opacity: 1; } @media (hover: none) { .film-keys { opacity: 1; } }
 .film-box svg.film { cursor: pointer; }

@@ -37,7 +37,7 @@ A release in `known` but not in `present` is a definite "no". A release outside 
 
 A release settles a name of a file when:
 
-- the file is missing from the release, so the name is not provided by it, or
+- the release does not ship the file there, and every file of that name it does ship was settled (TeX finds a file by its name, and releases move files), or
 - SaTeX ran the file on that release and the run reached the document's end with the whole kernel read.
 
 A run that stopped early, timed out or crashed settles nothing: its names count as present, everything else stays unknown.
@@ -76,7 +76,7 @@ The file has a header and three sections. Each section keeps its keys in hash bu
 
 The flag byte says how the file wrote the name: blind (`\def`), after testing whether it is defined (`\newcommand`), after reading its meaning (a patch), and on every path. Zero means not recorded. Rows of one file that differ in flags stay apart.
 The header holds the releases, the files, the packages with their identification lines, and per release the counts of runs that settled, stopped early or failed.
-The format is named by its extractor, `tlver-4`. A database, layer or pack of another extractor is refused as stale, before the rest of it is decoded.
+The format is named by its extractor, `tlver-5`. A database, layer or pack of another extractor is refused as stale, before the rest of it is decoded.
 
 A sanity gate leaves out a release with under half the files of the release before. Such a release comes from a broken or partial tree and would otherwise claim that every missing file was removed. Its answers stay unknown, and `build --force` takes it. A release whose runs did not settle needs no gate: an unsettled run claims no absence.
 
@@ -100,7 +100,7 @@ A program asks for this with `tlver::extract::on_demand(cache, root, packages)`.
 
 ### The base pack from GitHub
 
-`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-4` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another `https://` URL, then only with `--sha256`, or a local file.
+`satex cache tlver fetch` downloads `tlver-base.tlp` from the release `tlver-5` (the extractor's identity), checks it against the SHA-256 in `tlver-base.tlp.sha256` beside it, or the one given with `--sha256`, and rebuilds `db.tlv`. `--url` takes another `https://` URL, then only with `--sha256`, or a local file.
 A database written by another extractor is refused as stale, never read.
 
 The workflow `.github/workflows/tlver.yml` builds the pack and publishes it on that release. It runs after each satex release, monthly and by hand.
@@ -111,7 +111,7 @@ It does only what changed:
 - A release too long for one job publishes what it has and goes on in the next run.
 - The pack holds one entry per release and only the runs these need. The same facts give the same bytes, and those are not uploaded again.
 
-A release whose extraction failed keeps its published facts and is tried again in the next run. A new extractor (`tlver-5`) starts its own release from nothing, so older versions of satex keep the database they can read.
+A release whose extraction failed keeps its published facts and is tried again in the next run. A new extractor (`tlver-6`) starts its own release from nothing, so older versions of satex keep the database they can read.
 
 ## What a package is asked
 

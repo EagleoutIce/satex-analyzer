@@ -412,6 +412,33 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 
+/// The page's editors leave alone what the run read verbatim and load nothing it has: `satex/names` says both, so
+/// neither is a list of names in the page.
+#[test]
+fn gui_names_say_what_was_loaded_and_read_verbatim() {
+    if !crate::support::installed() {
+        return;
+    }
+    let main = "\\documentclass{article}\n\\usepackage{fancyvrb,url,mathtools}\n\\usepackage[most]{tcolorbox}\n\\newenvironment{mine}{\\verbatim}{\\endverbatim}\n\\begin{document}\n\\section{S}\nA \\Verb|a{b| B \\url{a%b} C \\textbf{d}\n\\begin{mine}\n\\foo{\n\\end{mine}\n\\begin{tcblisting}{}\n\\foo{\n\\end{tcblisting}\n\\end{document}\n";
+    let gui = Gui::start("verbatim", &[("main.tex", main)]);
+    gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": [], "cwd": gui.dir }).to_string());
+    gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
+    let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
+    let doc = serde_json::json!({ "uri": uri, "languageId": "latex", "version": 1, "text": main });
+    let open =
+        serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } });
+    gui.lsp(open);
+    // the page asks for the run itself
+    let ran = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }));
+    let of_run = |m: &&serde_json::Value| m["method"] == "satex/names" && m["params"]["loaded"].is_array();
+    let sent = ran.iter().find(of_run).expect("the run's names")["params"].clone();
+    let has = |list: &serde_json::Value, name: &str| list.as_array().is_some_and(|l| l.iter().any(|n| n == name));
+    assert!(has(&sent["loaded"], "amsmath") && has(&sent["loaded"], "mathtools"), "{}", sent["loaded"]);
+    let (envs, commands) = (&sent["verbatim"]["envs"], &sent["verbatim"]["commands"]);
+    assert!(has(envs, "mine") && has(envs, "tcblisting") && !has(envs, "document"), "{envs}");
+    assert!(has(commands, "Verb") && !has(commands, "section") && !has(commands, "textbf"), "{commands}");
+}
+
 /// A chapter opened alone is offered what its root's text loads, before any run, under the root's name, where the page
 /// looks. Bug pinned: its own text loads nothing, so the page had the kernel's names only.
 #[test]
@@ -536,6 +563,11 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     let ran = analyze(serde_json::json!({ "first": uri }));
     assert!(ran.iter().any(|m| m["method"] == "satex/more"), "the idle work waits for a quiet page");
     let quiet = analyze(serde_json::json!({}));
+    // tried ahead: what an author can type, not the thousands of names inside expl3 (it kept a core busy for minutes)
+    let tried =
+        quiet.iter().filter(|m| m["params"]["why"] == "its arguments").filter_map(|m| m["params"]["probe"].as_str());
+    let untyped: Vec<&str> = tried.filter(|n| !satex::linter::shared::writable(n.trim_start_matches('\\'))).collect();
+    assert!(untyped.is_empty(), "{untyped:?}");
     let names = quiet.iter().find(|m| m["method"] == "satex/names").expect("the names again, with their arguments");
     let records = names["params"]["records"].as_array().unwrap();
     for (name, want) in [("\\includegraphics", 1), ("\\subsection", 1), ("\\newcommand", 2), ("\\usepackage", 1)] {

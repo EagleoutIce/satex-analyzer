@@ -1,6 +1,7 @@
 pub mod compat;
 pub mod debug;
 pub mod features;
+pub mod graph_view;
 pub mod interface;
 pub mod knowledge;
 pub mod languages;

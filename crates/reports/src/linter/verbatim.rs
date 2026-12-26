@@ -8,6 +8,7 @@
 //! What an undefined command or environment leaves on the page is program text too: [`code`] adds it.
 
 use crate::fixed::{HashMap, HashSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use crate::analysis::machine::Analysis;
@@ -251,6 +252,33 @@ fn verbatim_of(analysis: &Analysis, sources: &Sources) -> Verbatims {
         true => verbatims(analysis, &files(analysis, sources)),
         false => Verbatims::default(),
     }
+}
+
+/// The environments, and the commands called by the files themselves, whose text the run read verbatim:
+/// what an editor has to leave alone without knowing their names.
+pub fn called(analysis: &Analysis) -> (BTreeSet<&str>, BTreeSet<&str>) {
+    let facts = &analysis.facts;
+    let spans: HashSet<_> = facts.occurrences.iter().filter(|o| verbatim_reader(o)).map(|o| o.span).collect();
+    let end = analysis.interner.lookup("end");
+    let ends: HashSet<_> = (facts.expansions.iter())
+        .filter(|e| Some(e.name) == end && e.within.is_none())
+        .map(|e| (e.span.file, e.span.line))
+        .collect();
+    // the document's `\begin` may read verbatim for a moment: its `\end` is then a call, a verbatim body's is text
+    let called: HashSet<&str> = (facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::EndEnvironment && ends.contains(&(o.span.file, o.span.line)))
+        .map(|o| o.key.as_str())
+        .collect();
+    let envs = (facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::BeginEnvironment && spans.contains(&o.span) && !called.contains(o.key.as_str()))
+        .map(|o| o.key.as_str())
+        .collect();
+    let commands = (facts.expansions.iter())
+        .filter(|e| e.within.is_none() && spans.contains(&e.span))
+        .map(|e| analysis.interner.name(e.name))
+        .filter(|n| !matches!(*n, "begin" | "end"))
+        .collect();
+    (envs, commands)
 }
 
 /// Every position the run read verbatim, built once per lint run.

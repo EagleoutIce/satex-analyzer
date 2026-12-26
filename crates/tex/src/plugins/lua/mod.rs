@@ -10,30 +10,6 @@
 
 pub mod run;
 
-/// `\luatexversion` without a `luatex` on `PATH` (a browser, a machine without
-/// TeX): LuaTeX 1.24 (TeX Live 2026), whose `\pdftexversion` and `\XeTeXversion` stand in too.
-pub const LUATEX_VERSION: i64 = 124;
-
-/// `\luatexversion` of the `luatex` on `PATH`, asked once per process.
-pub fn installed_version() -> Option<i64> {
-    version_in(&crate::caches::distribution::engine_banner("luatex")?)
-}
-
-/// The banner of the `luatex` on `PATH`, else of [`LUATEX_VERSION`].
-pub fn banner() -> String {
-    crate::caches::distribution::engine_banner("luatex").filter(|b| version_in(b).is_some()).unwrap_or_else(|| {
-        let (major, minor) = (LUATEX_VERSION / 100, LUATEX_VERSION % 100);
-        format!("This is LuaTeX, Version {major}.{minor}.0 (TeX Live 2026)")
-    })
-}
-
-/// The version a banner names: "Version 1.24.0" is 124.
-pub fn version_in(banner: &str) -> Option<i64> {
-    let mut parts = banner.split("Version ").nth(1)?.split_whitespace().next()?.split('.');
-    let (major, minor): (i64, i64) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-    Some(major * 100 + minor)
-}
-
 /// Lua's tokens as far as satex reads Lua: names and numbers, strings as their
 /// value behind a `"`, and punctuation. Comments are dropped (Lua manual § 3.1).
 pub fn lex(text: &str) -> Vec<String> {

@@ -270,7 +270,7 @@ fn without_os_code(message: &str) -> String {
 }
 
 fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
-    let mut cmd = <Cli as clap::CommandFactory>::command();
+    let mut cmd = public();
     cmd.build();
     let mut out = satex::cli::out::stdout();
     if shell == "install" {
@@ -296,7 +296,7 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
         };
         let text = satex::cli::json_text(&serde_json::json!({
             "command": json,
-            "queries": query::Query::ALL.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+            "queries": query::Query::listed().map(|(n, _)| n).collect::<Vec<_>>(),
             "config_keys": satex::project::config::keys(),
             "rules": satex::linter::rules().iter().filter_map(|r| r.get("code").cloned()).collect::<Vec<_>>(),
             "types": types,
@@ -321,15 +321,22 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
 /// What to do with `satex completions <shell>`: the line that loads the script, and where it belongs.
 #[cfg(not(target_os = "emscripten"))]
 fn completion_setup(shell: &str) -> String {
+    let home = satex::project::paths::home_dir();
+    let found = completion_file(home.as_deref().unwrap_or(Path::new("~")), shell);
+    // as a person writes it
+    let shown = |file: &Path| match home.as_deref().and_then(|h| file.strip_prefix(h).ok()) {
+        Some(rest) => Path::new("~").join(rest).display().to_string(),
+        None => file.display().to_string(),
+    };
     let line = match shell {
-        "fish" => "satex completions fish > ~/.config/fish/completions/satex.fish".into(),
+        "fish" => format!("satex completions fish > {}", found.as_ref().map(|f| shown(&f.0)).unwrap_or_default()),
         "elvish" => "eval (satex completions elvish | slurp)".into(),
         "powershell" => "satex completions powershell | Out-String | Invoke-Expression".into(),
         _ => format!("source <(satex completions {shell})"),
     };
-    match completion_file(std::path::Path::new("~"), shell) {
+    match found {
         Some(_) if shell == "fish" => format!("run once:\n  {line}\nor: satex completions install fish\n"),
-        Some((file, _)) => format!("add to {}:\n  {line}\nor: satex completions install {shell}\n", file.display()),
+        Some((file, _)) => format!("add to {}:\n  {line}\nor: satex completions install {shell}\n", shown(&file)),
         None => format!("add to the startup file of {shell}:\n  {line}\n"),
     }
 }
@@ -340,17 +347,33 @@ fn project_of(cli: &Cli, cfg: &Config) -> satex::project::build_files::Project {
 }
 
 /// The startup file of `shell` under `home` and the completion hook line.
-fn completion_file(home: &std::path::Path, shell: &str) -> Option<(std::path::PathBuf, &'static str)> {
+fn completion_file(home: &Path, shell: &str) -> Option<(PathBuf, &'static str)> {
+    // each shell's own override of where it reads its configuration
+    let moved = |var: &str| std::env::var_os(var).map(PathBuf::from).filter(|d| !d.as_os_str().is_empty());
     match shell {
-        "bash" => Some((home.join(".bashrc"), "source <(COMPLETE=bash satex)")),
-        // zsh reads `$ZDOTDIR/.zshrc` when that is set
-        "zsh" => {
-            let dir = std::env::var_os("ZDOTDIR").filter(|d| !d.is_empty()).map_or(home.to_path_buf(), Into::into);
-            Some((dir.join(".zshrc"), "source <(COMPLETE=zsh satex)"))
+        "bash" => Some((bash_file(home, cfg!(target_os = "macos")), "source <(COMPLETE=bash satex)")),
+        "zsh" => Some((moved("ZDOTDIR").unwrap_or_else(|| home.into()).join(".zshrc"), "source <(COMPLETE=zsh satex)")),
+        // XDG: a relative path is not a configuration folder
+        "fish" => {
+            let config = moved("XDG_CONFIG_HOME").filter(|d| d.is_absolute()).unwrap_or_else(|| home.join(".config"));
+            Some((config.join("fish/completions/satex.fish"), "COMPLETE=fish satex | source"))
         }
-        "fish" => Some((home.join(".config/fish/completions/satex.fish"), "COMPLETE=fish satex | source")),
         _ => None,
     }
+}
+
+/// The file an interactive bash reads under `home`. Where terminals start a login shell (macOS), that is the
+/// first of the login files, unless it sources `.bashrc` (bash manual, "Bash Startup Files").
+fn bash_file(home: &Path, login: bool) -> PathBuf {
+    let rc = home.join(".bashrc");
+    if !login {
+        return rc;
+    }
+    let files = [".bash_profile", ".bash_login", ".profile"].map(|f| home.join(f));
+    let Some(file) = files.iter().find(|f| f.exists()) else { return files[0].clone() };
+    let sources = satex::util::read_to_string(file)
+        .is_ok_and(|t| t.lines().any(|l| l.split('#').next().is_some_and(|code| code.contains(".bashrc"))));
+    if sources { rc } else { file.clone() }
 }
 
 /// The shell that started satex, by its parent's process name.
@@ -393,7 +416,7 @@ fn known_shells(home: &std::path::Path) -> Vec<&'static str> {
 
 /// After `--version`: one hint on stderr naming the shells without the completion.
 fn completion_hints() {
-    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
+    let Some(home) = satex::project::paths::home_dir() else { return };
     let missing: Vec<&str> = known_shells(&home).into_iter().filter(|shell| !completion_set_up(&home, shell)).collect();
     if !missing.is_empty() {
         eprintln!("no shell completion for {}: run `satex completions install`", missing.join(", "));
@@ -403,17 +426,23 @@ fn completion_hints() {
 /// Adds the completion hook to a shell's startup file, once: `target`, else
 /// every shell [`known_shells`] finds.
 fn install_completions(target: Option<&str>) -> Result<(), String> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).ok_or("HOME is not set")?;
+    let manual = |shell: &str| format!("no automatic setup for the shell `{shell}`: {}", completion_setup(shell));
+    // before a home is needed: PowerShell on Windows is told its line
+    if let Some(shell) = target.filter(|s| !satex::cli::AUTO_SHELLS.contains(s)) {
+        return Err(manual(shell).trim_end().to_string());
+    }
+    let home = satex::project::paths::home_dir().ok_or("no home folder is set")?;
     let shells: Vec<&str> = match target {
         Some(shell) => vec![shell],
         None => known_shells(&home),
     };
     if shells.is_empty() {
-        return Err("found no bash, zsh or fish to set up. Name one: `satex completions install zsh`".into());
+        return Err("found no bash, zsh or fish to set up. Name one: `satex completions install zsh`, \
+                    or `satex completions powershell` for its line"
+            .into());
     }
     for shell in shells {
-        let (file, line) = completion_file(&home, shell)
-            .ok_or_else(|| format!("no automatic setup for the shell `{shell}`. See `satex completions --help`"))?;
+        let (file, line) = completion_file(&home, shell).ok_or_else(|| manual(shell))?;
         // bytes, appended: a startup file in any encoding keeps every line, and one that cannot be read stays
         let text = match satex::util::read(&file) {
             Ok(text) => text,
@@ -515,10 +544,31 @@ fn suggested(mut error: clap::Error, words: impl Iterator<Item = String>) -> cla
     error
 }
 
+/// The command line as help and completion show it ([`satex::cli::without_repeats`]).
+fn public() -> clap::Command {
+    satex::cli::without_repeats(<Cli as clap::CommandFactory>::command())
+}
+
+/// `args` read by the tree help shows, or by the whole one where they name a command it no longer has.
+fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli, clap::Error> {
+    let mut shown = public();
+    let parsed = shown.try_get_matches_from_mut(&args).and_then(|mut matches| {
+        <Cli as clap::FromArgMatches>::from_arg_matches_mut(&mut matches).map_err(|e| e.format(&mut shown))
+    });
+    let Err(error) = parsed else { return parsed };
+    let whole = <Cli as clap::CommandFactory>::command();
+    let Some(query) = whole.find_subcommand("query") else { return Err(error) };
+    let mut named = args.iter().skip(1).filter_map(|a| whole.find_subcommand(a.to_str()?));
+    match named.any(|c| satex::cli::repeats_query(query, c)) {
+        true => <Cli as Parser>::try_parse_from(args),
+        false => Err(error),
+    }
+}
+
 fn run() -> Result<(), String> {
     #[cfg(not(target_os = "emscripten"))]
-    clap_complete::CompleteEnv::with_factory(<Cli as clap::CommandFactory>::command).complete();
-    let mut cli = match Cli::try_parse() {
+    clap_complete::CompleteEnv::with_factory(public).complete();
+    let mut cli = match parse(std::env::args_os().collect()) {
         Ok(cli) => cli,
         Err(error) if error.use_stderr() => suggested(error, std::env::args().skip(1)).exit(),
         // `--help`: clap's own exit drops an error of the output
@@ -529,7 +579,7 @@ fn run() -> Result<(), String> {
     };
     // a query's words are names: a file among them would be passed over (`clones` compares folders)
     if let Some(Command::Query { name, args, .. }) = &cli.command
-        && name.as_deref() != Some("clones")
+        && !matches!(name.as_deref(), Some("clones" | "dependency-graph"))
         && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
     {
         return Err(format!("`{file}` is a file or folder: name it with -f {file}"));
@@ -540,7 +590,7 @@ fn run() -> Result<(), String> {
         }
         if at.is_some() && !names.is_empty() {
             let why = "the argument '[NAME]...' cannot be used with '--at <[FILE:]LINE[:COL]>'";
-            <Cli as clap::CommandFactory>::command().error(clap::error::ErrorKind::ArgumentConflict, why).exit();
+            public().error(clap::error::ErrorKind::ArgumentConflict, why).exit();
         }
     }
     // before a query that is a command of its own is folded into it, which drops what it does not take
@@ -626,7 +676,7 @@ fn run() -> Result<(), String> {
     // `satex -f main.tex` in a script must not pass for a checked document
     if let (None, false, Some(file)) = (&cli.command, cli.version, &cli.file) {
         let why = format!("no command: to check the document, run `satex lint -f {}`", file.display());
-        <Cli as clap::CommandFactory>::command().error(clap::error::ErrorKind::MissingSubcommand, why).exit();
+        public().error(clap::error::ErrorKind::MissingSubcommand, why).exit();
     }
     if cli.version || cli.command.is_none() {
         if !matches!(cli.format, Format::Text | Format::Json) {
@@ -716,17 +766,13 @@ fn is_stream(path: &Path) -> bool {
         || std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir())
 }
 
-/// Whether a word of the command line is a file or folder meant as the input: one spelled as a path or as
-/// a TeX file or archive. A switch or command name that happens to name a folder is not: on Windows `\a` is one too.
+/// Whether a word of the command line is a file or folder meant as the input: one spelled as a path, or a
+/// file with an extension (a name a query takes has none that is also a file here). A switch or command name that happens to name a folder is not: on Windows `\a` is one too.
 fn names_an_input(path: &Path) -> bool {
     if path.to_string_lossy().starts_with('\\') && !path.to_string_lossy().starts_with("\\\\") {
         return false;
     }
-    let spelled = path.components().count() > 1
-        || path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-            ["tex", "sty", "cls", "dtx", "ins", "zip", "tar", "gz", "tgz", "xz", "txz", "bz2", "tbz2"].contains(&e)
-        });
-    spelled && path.exists()
+    (path.components().count() > 1 && path.exists()) || (path.extension().is_some() && path.is_file())
 }
 
 /// `path` as satex names it in a line of its own.
@@ -1493,7 +1539,12 @@ fn scan(cli: &Cli, dir: &Path, top: bool) -> satex::plugins::discovery::Discover
     #[cfg(target_os = "linux")]
     satex::cli::warm::reclaim_all(dir);
     let cfg = layered(cli, dir, |_| Ok(None)).map_or_else(|_| Config::default(), |(cfg, _)| cfg);
-    satex::plugins::discovery::scan_in(dir, &cfg, top)
+    let found = satex::plugins::discovery::scan_in(dir, &cfg, top);
+    if let [first, rest @ ..] = found.not_searched.as_slice() {
+        let more = rest.len();
+        eprintln!("satex: not searched below `project.depth`: {} and {more} more folders", first.display());
+    }
+    found
 }
 
 /// [`configure`] for another document than the command line's: the language server's roots.
@@ -1619,12 +1670,11 @@ fn effective_paths(
 fn installation_summary(cfg: &Config, project: &satex::project::build_files::Project) -> String {
     let mut request = cfg.distribution_request();
     request.kpse_env = satex::project::paths::env_vars(&effective_paths(cfg, project));
-    let (roots, discovery) = satex::caches::distribution::locate(&request);
-    if roots.is_empty() {
-        "no installation".to_string()
-    } else {
-        format!("{} via {}", satex::util::plural(roots.len(), "tree"), discovery.as_str())
+    if satex::caches::distribution::locate(&request).0.is_empty() {
+        return "no installation".to_string();
     }
+    // as `satex query project` and `lint -v` say it
+    satex::caches::distribution::discover(&request).distribution.describe()
 }
 
 /// What `satex --version` prints: the build, the plugins it can use, and the
@@ -2123,5 +2173,20 @@ mod tests {
         let mut faults = Vec::new();
         walk(&mut <super::Cli as clap::CommandFactory>::command(), &mut faults);
         assert!(faults.is_empty(), "rephrase into short sentences:\n{}", faults.join("\n"));
+    }
+
+    /// A login shell reads its first login file, not `.bashrc`, unless that file sources it.
+    #[test]
+    fn bash_completion_goes_where_the_shell_reads() {
+        let home = std::env::temp_dir().join(format!("satex-bash-file-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let file = |login| super::bash_file(&home, login).file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(file(false), ".bashrc");
+        assert_eq!(file(true), ".bash_profile");
+        std::fs::write(home.join(".profile"), "# . ~/.bashrc\n").unwrap();
+        assert_eq!(file(true), ".profile");
+        std::fs::write(home.join(".profile"), "[ -f ~/.bashrc ] && . ~/.bashrc\n").unwrap();
+        assert_eq!(file(true), ".bashrc");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -10,6 +10,7 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
+    satex::install();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

@@ -103,7 +103,8 @@ fn xetex_margin_codes_name_a_glyph() {
 fn xetex_string_utilities_and_characters() {
     // xetex: `-1ABY0.999997` (TeX Live 2025): the version is the installed
     // engine's, 0.999998 where there is none.
-    let release = satex::caches::distribution::engine_release("xetex").unwrap_or_else(|| "0.999998".into());
+    let asked = satex::caches::programs::on_path(satex::project::config::Engine::XeTeX);
+    let release = asked.map_or_else(|| "0.999998".into(), |r| format!("0{}", r.revision));
     assert_eq!(
         out_in(
             Engine::XeTeX,

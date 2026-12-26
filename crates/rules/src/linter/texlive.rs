@@ -153,8 +153,8 @@ pub fn run_with(report: &mut Report, db: &dyn TlDb) {
         report.add_as(Severity::Info, Span::default(), "texlive", message, None);
     }
     let rows = rows(analysis, db);
-    for row in &rows {
-        if let Some(message) = message(db, row, set).filter(|_| report.wanted(row.span)) {
+    for (row, unclaimed) in rows.iter().zip(unclaimed(analysis, db, &rows)) {
+        if let Some(message) = message(db, row, unclaimed.not_in(set)).filter(|_| report.wanted(row.span)) {
             report.add(row.span, &row.what, message, None);
         }
     }

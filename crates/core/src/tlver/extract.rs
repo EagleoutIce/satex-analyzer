@@ -211,6 +211,39 @@ impl Layer {
         std::fs::create_dir_all(&self.0)?;
         save(&self.0.join("blobs.tlb"), &(EXTRACTOR, sorted(blobs)))
     }
+    /// Adds `blobs` and `answered` to what is there: other processes write the same files while this one
+    /// runs, so what was read at its start is stale by now.
+    pub fn merge(&self, blobs: &Blobs, answered: &BTreeSet<(String, String)>) -> Result<(), DbError> {
+        let _lock = lock(self.0.parent().unwrap_or(&self.0))?;
+        std::fs::create_dir_all(&self.0)?;
+        let path = self.0.join("blobs.tlb");
+        let mut all: Blobs = match path.exists() {
+            true => Self::blobs(&path, &raw(&path)?).map(|b| b.into_iter().collect::<Blobs>()).unwrap_or_default(),
+            false => Blobs::new(),
+        };
+        for (key, blob) in blobs {
+            match all.get_mut(key) {
+                Some(old) => join(old, blob.clone()),
+                None => drop(all.insert(key.clone(), blob.clone())),
+            }
+        }
+        save(&path, &(EXTRACTOR, sorted(&all)))?;
+        let mut list = self.answered();
+        let known = list.len();
+        list.extend(answered.iter().cloned());
+        if list.len() > known {
+            self.save_answered(&list)?;
+        }
+        Ok(())
+    }
+}
+
+/// The write lock of the database directory `dir`, held until the file is dropped.
+fn lock(dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::File::options().create(true).truncate(false).write(true).open(dir.join("lock"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 /// Writes base and local layers of `dir` as one pack to `out`: one shard a year, and only the runs these ask for.
@@ -244,6 +277,8 @@ pub fn dir(cache: &Path) -> PathBuf {
 /// Joins the shards and blobs of `base` then `local` (a later shard of the
 /// same release wins) into `<dir>/db.tlv`. `force` skips the sanity gate.
 pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
+    // a slower build of older layers must not be written over a newer one
+    let _lock = lock(dir)?;
     let store = build_layers(dir, force)?;
     let out = dir.join("db.tlv");
     crate::util::write_atomic(&out, &store.encode())?;
@@ -329,12 +364,23 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
         }
         runs.push(r);
     }
-    // a file's row is known where its run settled, where the file is missing, and where seen; an engine is in
+    // TeX finds a file by its name, wherever a release keeps it (`oberdiek/aliascnt.sty`, later
+    // `aliascnt/`): the releases shipping a file of this name whose run did not settle it
+    let mut open: HashMap<&str, VerSet> = HashMap::new();
+    for (path, (shipped, settled, _)) in &paths {
+        let at = open.entry(file_name(path)).or_default();
+        *at = at.or(shipped.and(settled.not_in(all)));
+    }
+    // a file's row is known where its run settled, where no file of its name is left unsettled, and where seen; an engine is in
     // the trees that copied it out, so a tree without it says nothing; a name a macro defines on a later call
     // (`NameKind::Inner`) is seen where it is, never settled absent
     let presence = |path: &str, present: VerSet, inner: bool| {
         let (shipped, settled, _) = paths.get(path).copied().unwrap_or_default();
-        let gone = if path.starts_with(ENGINES) { VerSet::default() } else { shipped.not_in(all) };
+        let gone = if path.starts_with(ENGINES) {
+            VerSet::default()
+        } else {
+            shipped.not_in(all).and(open.get(file_name(path)).copied().unwrap_or_default().not_in(all))
+        };
         let settled = if inner { VerSet::default() } else { settled };
         Presence { present, known: settled.or(gone).or(present) }
     };
@@ -357,6 +403,10 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
     store.packages = packages.into_iter().collect();
     store.runs = runs;
     Ok(store)
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// What `extract` runs alone: packages and classes.
@@ -455,17 +505,15 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         )));
     }
     let year = crate::caches::distribution::released(&dist)
-        .or_else(|| root.components().rev().find_map(|c| c.as_os_str().to_str()?.parse().ok()))
+        .or_else(|| root.components().rev().find_map(|c| crate::caches::distribution::year(c.as_os_str().to_str()?)))
         .ok_or_else(|| DbError::Corrupt(format!("{}: no TeX Live year", root.display())))?;
     // The kernel's date keys the shard: an unreadable `latex.ltx` or a missing date would key every such tree alike.
     let ltx = dist.join("tex/latex/base/latex.ltx");
     let latex = std::fs::read_to_string(&ltx).map_err(|e| DbError::Corrupt(format!("{}: {e}", ltx.display())))?;
-    let braced = |m| {
-        crate::caches::distribution::braced_after(&latex, m)
-            .ok_or_else(|| DbError::Corrupt(format!("{}: no {m}", ltx.display())))
-    };
-    let kernel_date = braced("\\fmtversion")?.replace('/', "-");
-    let release = format!("{kernel_date} patch level {}", braced("\\def\\patch@level")?);
+    let (version, patch) = crate::caches::distribution::kernel_version(&latex)
+        .ok_or_else(|| DbError::Corrupt(format!("{}: no \\fmtversion", ltx.display())))?;
+    let kernel_date = version.replace('/', "-");
+    let release = format!("{kernel_date} patch level {patch}");
     let owners: HashMap<String, String> = super::tlpdb::read(root)
         .unwrap_or_default()
         .into_iter()
@@ -483,8 +531,9 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         let package = owners.get(&rel).cloned().unwrap_or_default();
         let source = path.extension().is_some_and(|e| e == "tex") || source(&bytes);
         let text = String::from_utf8_lossy(if source { &bytes } else { &[] });
-        let ident = ident(&text[..text.floor_char_boundary(IDENT_WINDOW)]);
-        let releases = releases(&text);
+        let code = code(&text);
+        let ident = ident(&code[..code.floor_char_boundary(IDENT_WINDOW)]);
+        let releases = releases(&code);
         files.push(FileRow {
             path: rel,
             package,
@@ -504,17 +553,25 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
     Ok(Shard { extractor: EXTRACTOR.into(), version, files })
 }
 
+/// `text` without its comments, which show commands and run none.
+fn code(text: &str) -> String {
+    text.lines().map(crate::engine::tex::uncommented).collect::<Vec<_>>().join("\n")
+}
+
 /// The date and version of a file's identification, as written:
 /// `\ProvidesPackage{x}[2020/01/01 v1.2 text]` or `\ProvidesExplPackage{x}{date}{version}{text}`,
 /// either possibly across `%`-ended lines. A date given by a macro is none.
 pub fn ident(text: &str) -> Option<(String, String)> {
+    let text = code(text);
+    text.match_indices("\\Provides").find_map(|(at, word)| identification(&text[at + word.len()..]))
+}
+
+/// [`ident`] of one `\Provides`, `rest` following that word.
+fn identification(rest: &str) -> Option<(String, String)> {
     // lines an identification may span
     const HEADER_LINES: usize = 6;
-    let at = text.find("\\Provides")?;
-    let rest = &text[at + 9..];
     let (word, rest) = rest.split_at(rest.find(|c: char| !c.is_ascii_alphabetic())?);
-    let flat: String =
-        rest.lines().take(HEADER_LINES).map(|l| l.split('%').next().unwrap_or(l).trim()).collect::<Vec<_>>().join(" ");
+    let flat: String = rest.lines().take(HEADER_LINES).map(str::trim).collect::<Vec<_>>().join(" ");
     let (names, after) = groups(&flat, '{', '}');
     let date = |w: &str| w.len() >= 8 && w.get(..4).is_some_and(|y| y.chars().all(|c| c.is_ascii_digit()));
     if word.starts_with("Expl") {
@@ -579,6 +636,10 @@ fn kind(name: &str, m: &crate::engine::tex::Meaning) -> Option<NameKind> {
     })
 }
 
+/// Diagnostics of code a run did not follow: what that code defines is missing from it.
+const LEFT_OUT: [&str; 6] =
+    ["limit-reached", "line-budget-cut", "stalled-line-skipped", "region-skipped", "fault-contained", "paths-budget"];
+
 /// The line that runs `file` (a `.sty` or `.cls` base name, or `plain.tex`; none: the kernel and article).
 fn document(file: Option<&str>) -> String {
     // a file of a package that the package reads at the document's request (`\\tcbuselibrary`, an option):
@@ -640,10 +701,13 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
     }
     let a = crate::Machine::analyze(&document(file), None, &cfg);
     let ended = a.env.peek(a.interner.lookup("satextlvend").map_or(u32::MAX, |s| s.0)).is_some();
-    let status = match (ended, a.format.as_ref().is_none_or(|f| f.complete())) {
-        (true, true) => Status::Ok,
-        (false, _) => Status::Partial("the run stopped before the document's end".into()),
-        (_, false) => Status::Partial("the kernel was read in part".into()),
+    // the end alone does not say the file was read: a budget or a fault may have left code out on the way there
+    let skipped = a.facts.diagnostics.iter().find(|d| LEFT_OUT.contains(&d.code));
+    let status = match (ended, a.format.as_ref().is_none_or(|f| f.complete()), skipped) {
+        (true, true, None) => Status::Ok,
+        (false, ..) => Status::Partial("the run stopped before the document's end".into()),
+        (_, false, _) => Status::Partial("the kernel was read in part".into()),
+        (.., Some(d)) => Status::Partial(format!("code left out: {}", d.code)),
     };
     let rel = |id: usize| {
         let p = Path::new(&a.files.get(id)?.path);
@@ -860,8 +924,10 @@ fn join(old: &mut Blob, new: Blob) {
 pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let start = std::time::Instant::now();
     let local = Layer(e.out.join("local"));
+    let lock_held = lock(&e.out)?;
     let (shards, mut blobs) = local.load_current()?;
     blobs.extend(Layer(e.out.join("base")).load_current()?.1);
+    drop(lock_held);
     // a release already walked under this id is not walked again: on demand runs only the files asked
     let (shard, walked) = match shards.into_iter().find(|s| s.version.id == e.id) {
         Some(s) => (s, false),
@@ -872,7 +938,6 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
         local.save_shard(&shard)?;
     }
     let mut answered = local.answered();
-    let known = answered.len();
     let asked = |file: Option<&str>| (e.id.clone(), file.unwrap_or_default().to_string());
     let kernel = shard.version.kernel_date.clone();
     let digest: HashMap<&str, u64> = shard.files.iter().map(|f| (f.path.as_str(), f.digest)).collect();
@@ -964,7 +1029,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
                         }
                     }
                     if (n + 1).is_multiple_of(CHECKPOINT_EVERY) {
-                        local.save_blobs(blobs).ok();
+                        local.merge(blobs, answered).ok();
                         eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
                     }
                 }
@@ -985,11 +1050,8 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     }
     report.wrote = walked || engines || report.ran > 0;
     if report.wrote {
-        local.save_blobs(&blobs)?;
+        local.merge(&blobs, &answered)?;
         local.save_shard(&shard)?;
-        if answered.len() > known {
-            local.save_answered(&answered)?;
-        }
     }
     report.seconds = start.elapsed().as_secs_f64();
     Ok(report)

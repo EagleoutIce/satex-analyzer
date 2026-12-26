@@ -95,7 +95,6 @@ mimalloc = ["satex-core/mimalloc"]
 [[bin]]
 name = "satex"
 path = "src/main.rs"
-test = false  # no unit tests of its own; tests/ drives the binary
 
 [[bin]]
 name = "satex-playground"

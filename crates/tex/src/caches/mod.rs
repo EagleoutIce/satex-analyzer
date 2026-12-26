@@ -1,6 +1,7 @@
 pub mod distribution;
 pub mod document;
 pub mod format;
+pub mod programs;
 
 /// The environment variables the installation's trees and programs are found by, sorted: what every
 /// cached answer that depends on them is keyed on. `SATEX_CACHE` only says where answers are kept.

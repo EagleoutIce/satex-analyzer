@@ -479,14 +479,28 @@ fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
         // the name's closing brace, then the model and the spec
         while !matches!(scan.advance()?.tok, crate::engine::tex::Tok::Chr(_, crate::engine::tex::Catcode::End)) {}
         let (model, spec) = (scan.group()?, scan.group()?);
-        let model = crate::engine::value::Model::parse(text.slice(model.inner_start, model.inner_end)?.trim())?;
+        let (model, at) = (
+            crate::engine::value::Model::parse(text.slice(model.inner_start, model.inner_end)?.trim())?,
+            (model.inner_start, model.inner_end),
+        );
         let written = crate::engine::value::parse_color(model, text.slice(spec.inner_start, spec.inner_end)?)?;
         let (was, stored) = (written.rgb()?, def.value.as_ref()?.rgb()?);
         same_color(was, stored).then_some(())?;
         let gray = c[0] == c[1] && c[1] == c[2];
-        let (_, replacement) =
-            specs(c, true).into_iter().find(|(m, _)| *m == model.as_str() && (gray || *m != "gray"))?;
-        Some(vec![Edit { path, start: spec.inner_start, end: spec.inner_end, replacement }])
+        let written = specs(c, true);
+        match written.iter().find(|(m, _)| *m == model.as_str() && (gray || *m != "gray")) {
+            Some((_, new)) => {
+                Some(vec![Edit { path, start: spec.inner_start, end: spec.inner_end, replacement: new.clone() }])
+            }
+            // a model that cannot hold `c` (`Gray`, `cmy`): both become `rgb`, which every package has
+            None => {
+                let (_, new) = written.into_iter().find(|(m, _)| *m == "rgb")?;
+                Some(vec![
+                    Edit { path: path.clone(), start: at.0, end: at.1, replacement: "rgb".into() },
+                    Edit { path, start: spec.inner_start, end: spec.inner_end, replacement: new },
+                ])
+            }
+        }
     })();
     Fix::new(description, Applicability::Unsafe, edits)
 }

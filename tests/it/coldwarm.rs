@@ -1106,6 +1106,41 @@ fn every_kind_of_fact_is_the_same_read_served_and_served_from_a_shared_cache() {
     );
 }
 
+/// The first run after an update builds the kernel and every package cache, the next one is served by them, and an
+/// editor's session goes from one to the other. Both hold the same rows, and no answer sees them apart
+/// ([`Analysis::apart`]).
+fn built_and_served_agree(name: &str, of: &str) {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let main = Path::new(env!("CARGO_MANIFEST_DIR")).join(of);
+    let mut cfg = crate::support::config();
+    let cache = crate::support::tmp_root().join(format!("coldwarm-kernel-{name}"));
+    let _ = std::fs::remove_dir_all(&cache);
+    cfg.cache.dir = Some(cache.clone());
+    cfg.cache.document = false;
+    let text = std::fs::read_to_string(&main).unwrap();
+    let [built, served, again] = [(); 3].map(|()| Machine::analyze(&text, Some(&main), &cfg));
+    let _ = std::fs::remove_dir_all(&cache);
+    let cached = |a: &Analysis| a.format.as_ref().is_some_and(|f| f.cached);
+    assert!(!cached(&built) && cached(&served));
+    for (how, a, b) in [("built, then served", &built, &served), ("served twice", &served, &again)] {
+        let told = difference(&said(a), &said(b));
+        let words = b.apart(a).err().unwrap_or_default();
+        assert!(told.is_empty() && words.is_empty(), "{how}: {words}\n{told}");
+    }
+}
+
+#[test]
+fn a_paper_says_the_same_where_its_run_builds_the_kernel() {
+    built_and_served_agree("paper", "samples/paper.tex");
+}
+
+#[test]
+fn a_tagged_document_says_the_same_where_its_run_builds_the_kernel() {
+    built_and_served_agree("tagging", "doc/site/examples/tagging.tex");
+}
+
 /// How a file is read is no part of its text: XeTeX reads the lines after `\XeTeXinputencoding`, and every file under
 /// `\XeTeXdefaultencoding` or `\XeTeXinputnormalization`, otherwise than they stand. Pins: a package served up to a
 /// line that asks the document something read its rest as it stands, and `é` was character 233, as sure, where XeTeX

@@ -14,7 +14,7 @@ use crate::analysis::facts::{
 use crate::analysis::graph::{CallGraph, ControlDep, DependencyGraph, EdgeKind, VertexTag};
 use crate::caches::format::{self, Format};
 use crate::engine::builtins::{
-    DefMode, LoadKind, OccKind, Primitive, Typeset, category, initial_meanings, kernel_meanings, pdf_string_skip,
+    DefMode, LoadKind, OccKind, Primitive, Typeset, category, kernel_meanings, pdf_string_skip,
 };
 use crate::engine::env::{Binding, Env, GroupKind, NodeId};
 use crate::engine::loader::Resolver;
@@ -354,6 +354,11 @@ pub struct FormatInfo {
 }
 
 impl FormatInfo {
+    /// What a run read of the kernel, however it came by it. How far a build got is its own: one cut short is not kept.
+    pub(crate) fn read(&self) -> impl serde::Serialize + '_ {
+        (&self.source, self.definitions, &self.definers, &self.catcodes)
+    }
+
     pub fn complete(&self) -> bool {
         self.lines == 0 || self.reached * 10 >= self.lines * 9
     }
@@ -4272,6 +4277,10 @@ struct SiteRest {
     /// How many tokens the last expansion here was handed. A recursion that does not make this
     /// smaller has no measure running out.
     size: usize,
+    /// The characters those tokens are written with, and how many expansions in a row, with nothing new read, were each
+    /// handed more of them than the last: a walk that makes up its next name (`\x'`, `\x''`, ...).
+    written: usize,
+    longer: u32,
     /// The arguments and input the last expansion here had, hashed, with the input levels it
     /// stood on and its conditional and group depth.
     shape: u64,
@@ -4348,6 +4357,8 @@ impl std::fmt::Debug for Rest {
 impl SiteRest {
     const FRESH: SiteRest = SiteRest {
         size: usize::MAX,
+        written: usize::MAX,
+        longer: 0,
         shape: 0,
         levels: usize::MAX,
         nest: (0, 0),

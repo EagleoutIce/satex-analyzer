@@ -4,6 +4,7 @@
 //! § 3, the pdfTeX manual) and answers with the engine's value where typesetting does not decide it.
 
 use crate::analysis::machine::{CondLimit, Machine, Unk, Whatsit};
+use crate::caches::programs::Release;
 use crate::engine::builtins::DefMode;
 use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Primitive, Special, Syntax};
 use crate::engine::env::GroupKind;
@@ -12,9 +13,11 @@ use crate::engine::mode::group;
 use crate::engine::source::{DEFAULT_ENCODING, Foreign};
 use crate::engine::tex::{Body, Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
+use crate::project::config::Engine;
 pub use satex_tex::engine::commands::*;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The METAFONT files `name` can be made from: its own, else what the source `mktexmf` writes for a name
 /// that ends in its size reads (the script's cases; `generate ecrm` of `ec` and `tc` reads `ecrm` too).
@@ -59,14 +62,15 @@ const ETEX_VERSION: i64 = 2;
 
 const ETEX_REVISION: &str = ".6";
 
-/// `\pdftexversion` is 140 for 1.40, `\pdftexrevision` the last part of the TeX Live version.
-/// Installed `pdftex` where there is one, else these values.
+/// Assumed where no engine can be asked (a browser, a machine without TeX): pdfTeX 1.40.29,
+/// XeTeX 0.999998 and LuaTeX 1.24.0.
 const PDFTEX_VERSION: i64 = 140;
 
 const PDFTEX_REVISION: &str = "29";
 
-/// `\XeTeXversion` and `\XeTeXrevision` of XeTeX 0.999998.
 const XETEX_VERSION: i64 = 0;
+
+const LUATEX_VERSION: i64 = 124;
 
 /// XeTeX's math code packing: family from bit 24, class in bits 21-23, slot below (probed, XeTeX 0.999998).
 const UMATH_FAMILY_SHIFT: i64 = 24;
@@ -114,34 +118,6 @@ const SCALE_UNITY: i64 = 1000;
 
 /// tex.web § 1259: an improper `at` size is replaced by 10pt.
 const DEFAULT_AT: Scaled = 10 * UNIT;
-
-/// Of the installed engine: version 1.40.28 is 140 and "28" (pdfTeX manual).
-fn pdftex_release() -> (i64, String) {
-    let parsed = crate::caches::distribution::engine_release("pdftex").and_then(|v| {
-        let mut parts = v.split('.');
-        let (major, minor, revision) = (parts.next()?, parts.next()?, parts.next()?);
-        let version = major.parse::<i64>().ok()? * 100 + minor.parse::<i64>().ok()?;
-        revision.parse::<u32>().ok()?;
-        Some((version, revision.to_string()))
-    });
-    parsed.unwrap_or((PDFTEX_VERSION, PDFTEX_REVISION.to_string()))
-}
-
-/// Of the installed engine: version 0.999997 is 0 and ".999997" (XeTeX reference).
-fn xetex_release() -> (i64, String) {
-    let parsed = crate::caches::distribution::engine_release("xetex").and_then(|v| {
-        let (major, revision) = v.split_once('.')?;
-        revision.parse::<u32>().ok()?;
-        Some((major.parse::<i64>().ok()?, format!(".{revision}")))
-    });
-    parsed.unwrap_or((XETEX_VERSION, XETEX_REVISION.to_string()))
-}
-
-/// Whether the installed XeTeX's `\creationdate` appends pool bytes after the date:
-/// 0.999991 (TeX Live 2019) does, 0.999994 (TeX Live 2022) does not. Releases between count as 0.999991.
-pub(crate) fn xetex_date_overreads() -> bool {
-    xetex_release().1.strip_prefix('.').and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r < 999_994)
-}
 
 thread_local! {
     /// pdfTeX's `\ifincsname` depth: open `\csname`/`\ifcsname` scans, exact as they nest.
@@ -316,6 +292,59 @@ enum FontSource {
 }
 
 impl Machine<'_> {
+    /// What the installation's `engine` says of its release; `None` without one to ask.
+    pub(crate) fn asked_release(&mut self, engine: Engine) -> Option<Arc<Release>> {
+        let binary = self.resolver_mut().distribution().program(engine.as_str())?;
+        let cache = crate::caches::format::enabled_cache_dir(&self.cfg);
+        crate::caches::programs::release(engine, &binary, cache.as_deref())
+    }
+
+    /// [`Machine::asked_release`], else the assumed release, which is said.
+    pub(crate) fn release(&mut self, engine: Engine) -> Arc<Release> {
+        if let Some(release) = self.asked_release(engine) {
+            return release;
+        }
+        let distribution = self.resolver_mut().distribution();
+        let year = distribution.year.map(|year| format!(" (TeX Live {year})")).unwrap_or_default();
+        let (version, revision, banner) = match engine {
+            Engine::LuaTeX => {
+                let (major, minor) = (LUATEX_VERSION / 100, LUATEX_VERSION % 100);
+                let banner = format!("This is LuaTeX, Version {major}.{minor}.0{year}");
+                (LUATEX_VERSION, "0", Some(banner))
+            }
+            Engine::XeTeX => (XETEX_VERSION, XETEX_REVISION, None),
+            _ => (PDFTEX_VERSION, PDFTEX_REVISION, None),
+        };
+        // A machine with no installation at all has nothing to be wrong about.
+        if distribution.indexed > 0 {
+            let name = engine.as_str();
+            crate::project::config::warn(format!(
+                "satex: no `{name}` of the installation can be asked: assuming version {version}, revision {revision}"
+            ));
+        }
+        Arc::new(Release { version, revision: revision.to_string(), banner })
+    }
+
+    /// `\pdftexbanner` (pdftex.web `pdftex_banner`), as the installation's pdfTeX has it.
+    fn pdftex_banner(&mut self) -> Option<String> {
+        self.asked_release(Engine::PdfTeX)?.banner.clone()
+    }
+
+    /// Whether `\creationdate` of this XeTeX appends pool bytes after the date: 0.999991 (TeX Live 2019)
+    /// does, 0.999994 (TeX Live 2022) does not. Releases between count as 0.999991.
+    pub(crate) fn xetex_date_overreads(&mut self) -> bool {
+        let revision = &self.release(Engine::XeTeX).revision;
+        revision.strip_prefix('.').and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r < 999_994)
+    }
+
+    /// [`crate::engine::builtins::limit`] of the parameter `name` in this run's engine.
+    pub(crate) fn limit_of(&mut self, name: Sym) -> Option<crate::engine::builtins::Limit> {
+        let engine = self.out.plugins.engine;
+        // LuaTeX 1.22 and before takes its math mode parameters as ordinary integers (probed).
+        let assignable = engine == Engine::LuaTeX && self.asked_release(engine).is_some_and(|r| r.version <= 122);
+        crate::engine::builtins::limit(self.name(name), engine, assignable)
+    }
+
     pub(crate) fn engine_sym(&mut self, key: &str) -> Sym {
         self.engine_sym_fmt(format_args!("{key}"))
     }
@@ -904,7 +933,7 @@ impl Machine<'_> {
             }
             L::InputLineNo => self.input_line().map(|line| Value::Int(line.into())),
             L::EtexVersion => int(ETEX_VERSION),
-            L::PdftexVersion => int(pdftex_release().0),
+            L::PdftexVersion => int(self.release(Engine::PdfTeX).version),
             // A group standing for any number of groups: at least the rest.
             L::GroupLevel => match self.env.many_groups() {
                 false => int(self.env.group_level() as i64),
@@ -1015,9 +1044,9 @@ impl Machine<'_> {
             }
             // a mark may sit off the page too, so any number
             L::LastXPos | L::LastYPos => None,
-            L::XetexVersion => int(xetex_release().0),
+            L::XetexVersion => int(self.release(Engine::XeTeX).version),
             // LuaTeX's version varies across installs, so it is read from `luatex --version`.
-            L::LuatexVersion => int(crate::plugins::lua::engine_version(&self.cfg)),
+            L::LuatexVersion => int(self.release(Engine::LuaTeX).version),
             L::PdfPageCount => {
                 self.read_file_name();
                 None
@@ -1432,7 +1461,7 @@ impl Machine<'_> {
                 let global = self.take_global();
                 let table = if math { CodeTable::Math } else { CodeTable::Delimiter };
                 let named = self.env.identity(by);
-                let limit = crate::engine::builtins::limit(self.name(named), self.out.plugins.engine);
+                let limit = self.limit_of(named);
                 match c {
                     Some(c) => {
                         let sym = self.char_code_sym(table, c);
@@ -2930,7 +2959,7 @@ impl Machine<'_> {
                 }
             }
             Syntax::Deferred => self.prefixes.immediate = false,
-            Syntax::MathOption if crate::plugins::lua::engine_version(&self.cfg) < MATHOPTION_ENDS => {
+            Syntax::MathOption if self.release(Engine::LuaTeX).version < MATHOPTION_ENDS => {
                 // Up to 1.22 it knows one key, any other text is typeset with a warning.
                 if self.scan_keyword("old") {
                     self.scan_int();
@@ -3223,14 +3252,13 @@ impl Machine<'_> {
                 // `\Umathcharnumdef` range-checks its packed code the way
                 // `\Umathcodenum` does, and recovers the same way.
                 let named = self.env.identity(by);
-                let code =
-                    match crate::engine::builtins::limit(self.name(named), self.out.plugins.engine).filter(|_| num) {
-                        Some(limit) => match self.limited(named, name, limit, code, span) {
-                            Some(stored) => stored.as_int(),
-                            None => code,
-                        },
+                let code = match self.limit_of(named).filter(|_| num) {
+                    Some(limit) => match self.limited(named, name, limit, code, span) {
+                        Some(stored) => stored.as_int(),
                         None => code,
-                    };
+                    },
+                    None => code,
+                };
                 let Some(code) = code else {
                     self.define(name, Meaning::Unknown, by, DefMode::Declare, span);
                     return;
@@ -3694,15 +3722,15 @@ impl Machine<'_> {
             C::EtexRevision if self.out.plugins.engine.has_luatex() => Some(".2".into()),
             C::EtexRevision => Some(ETEX_REVISION.into()),
             C::EtexFullVersion => Some("2.2".into()),
-            C::PdftexRevision => Some(pdftex_release().1),
-            C::XetexRevision => Some(xetex_release().1),
+            C::PdftexRevision => Some(self.release(Engine::PdfTeX).revision.clone()),
+            C::XetexRevision => Some(self.release(Engine::XeTeX).revision.clone()),
             C::FormatName => match self.out.plugins.kernel {
                 crate::plugins::Kernel::Latex => Some("lualatex".into()),
                 crate::plugins::Kernel::Plain => Some("luatex".into()),
                 _ => None,
             },
-            C::LuatexBanner => Some(crate::plugins::lua::banner()),
-            C::LuatexRevision => Some(crate::plugins::lua::revision()),
+            C::LuatexBanner => self.release(Engine::LuaTeX).banner.clone(),
+            C::LuatexRevision => Some(self.release(Engine::LuaTeX).revision.clone()),
             C::NoBackend if self.writes_pdf() == Some(false) => Some(String::new()),
             C::NoBackend => {
                 let text = "this reads a DVI backend, and the run writes a PDF".into();
@@ -3996,7 +4024,7 @@ impl Machine<'_> {
                 None
             }
             C::CreationDate => return self.creation_date(span),
-            C::PdftexBanner if let Some(banner) = crate::caches::distribution::pdftex_banner() => Some(banner),
+            C::PdftexBanner if let Some(banner) = self.pdftex_banner() => Some(banner),
             C::NormalDeviate | C::PdftexBanner => {
                 self.side_effects += 1;
                 None

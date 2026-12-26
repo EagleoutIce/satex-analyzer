@@ -1166,7 +1166,11 @@
    * package it does not load defines, and until its first run ended (`unread`) those its text's class and packages bring. */
   const rootNames = new Map(), offeredNames = new Map();
   let installed = null;
-  function namesSent({ file, records, unread }) {
+  const rootRuns = new Map();
+  /** What the current root's last run did, for the edit printers (actions.ts, pdfedit.ts). */
+  self.satexRun = () => rootRuns.get(path(state.root ?? state.file));
+  function namesSent({ file, records, unread, loaded, verbatim }) {
+    if (file != null && !unread) rootRuns.set(file, { loaded, verbatim });
     insertions.clear();
     const items = nameItems(records);
     if (file == null) { installed = items; return; }
@@ -2865,7 +2869,7 @@
     if (tsHf.key !== key) {
       tsHf = { key, fields: null };
       const s = await pageSection();
-      if (tsHf.key !== key || !s) return;
+      if (tsHf.key !== key || !s || s.header?.refuse) return;
       const P = self.satexViews.page, m = P.headerOf(s.header, !!s.twoside), cleared = (s.header?.calls ?? []).some((c) => c.name === 'fancyhf');
       // the package's own fields where the document sets none (fancyhdr's, plain's page number)
       const dflt = !m.package ? { foot: { OC: '\\thepage' } } : m.package === 'fancyhdr' && !cleared ? { head: { OL: '\\leftmark', OR: '\\rightmark' }, foot: { OC: '\\thepage' } } : {};
@@ -6375,22 +6379,25 @@
   // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
   /** `Engine::PROGRAMS` (crates/tex/src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
-  const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex'], ['luatex', 'lualatex luatex lualatex-dev dvilualatex dviluatex'],
-    ['xetex', 'xelatex xetex'], ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
-  /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default']`. */
+  const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex amstex latex-dev pdflatex-dev'],
+    ['luatex', 'lualatex luatex lualatex-dev dvilualatex dvilualatex-dev dviluatex'], ['xetex', 'xelatex xetex xelatex-dev'],
+    ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
+  /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default', the program named]`. */
   function engineWhy(text = '') {
-    const named = ENGINES[text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*([\w-]+)/m)?.[1].toLowerCase()];
-    if (named) return [named, 'magic comment'];
-    if (/^\s*\\start(?:text|product)\b/m.test(text) && !/\\documentclass/.test(text)) return ['context', 'its opening'];
-    return /\\bye\b/.test(text) && !/\\documentclass/.test(text) ? ['plain', 'its opening'] : ['pdftex', 'default'];
+    // the program as satex names it (`program_name`): no folder, no `.exe`
+    const program = text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(\S+)/m)?.[1].split(/[/\\]/).pop().toLowerCase().replace(/\.exe$/, '');
+    if (Object.hasOwn(ENGINES, program ?? '')) return [ENGINES[program], 'magic comment', program];
+    if (/^\s*\\start(?:text|product)\b/m.test(text) && !/\\documentclass/.test(text)) return ['context', 'its opening', program];
+    return /\\bye\b/.test(text) && !/\\documentclass/.test(text) ? ['plain', 'its opening', program] : ['pdftex', 'default', program];
   }
   const engineOf = (text) => engineWhy(text)[0];
   // an engine offered on another kernel's bundle (ConTeXt on LuaTeX's) names itself in `engine`
   const wanted = () => Math.max(0, manifest.kernels.findIndex((k) => (k.engine ?? k.id) === engineOf(state.texts[state.root])));
   /** The selector says where its engine came from. */
   const kernelWhy = () => {
-    const root = state.root ?? state.file, why = engineWhy(state.texts[state.root])[1];
-    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} names no % !TeX program)` : `from ${root}'s ${why}`}`;
+    const root = state.root ?? state.file, [, why, program] = engineWhy(state.texts[state.root]);
+    const names = program && why !== 'magic comment' ? `names ${program} in % !TeX program, which SaTeX does not know` : 'names no % !TeX program';
+    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} ${names})` : `from ${root}'s ${why}${program && why !== 'magic comment' ? ` (it ${names})` : ''}`}`;
   };
   /** Loads and selects the engine the root asks for, unless the selector was used; true if it changed. */
   async function followRoot() {
@@ -6439,7 +6446,7 @@
     asked.clear();
     commandItems.clear();
     // the next server sends its own
-    rootNames.clear(); offeredNames.clear(); installed = null;
+    rootNames.clear(); offeredNames.clear(); rootRuns.clear(); installed = null;
     loadSeed();
     for (const p of pending.values()) p.resolve(null);
     pending.clear();
@@ -12593,7 +12600,7 @@
     const out = [];
     for (const [file, text] of Object.entries(pdfTexts())) {
       if (typeof text !== 'string' || !/\.bib$/.test(file)) continue;
-      for (const m of text.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,/g)) {
+      for (const m of text.matchAll(/@(\w+)\s*[{(]\s*([^,\s]+)\s*,/g)) {
         if (/^(comment|string|preamble)$/i.test(m[1])) continue;
         const fields = [], end = text.indexOf('\n@', m.index + 1) < 0 ? text.length : text.indexOf('\n@', m.index + 1);
         for (const f of text.slice(m.index, end).matchAll(/(\w+)\s*=\s*([{"]?)/g)) {
@@ -12695,6 +12702,7 @@
     const ws = pdfWordsOn(page), fl = pdfFootLine(page), band = fl ? ws.filter((w) => Math.abs(w[4] - fl[0]) < 1) : [];
     const spot = third(x), cell = band.filter((w) => third((w[1] + w[3]) / 2) === spot), ref = cell[0] ?? band[0] ?? word ?? ws.at(-1);
     if (!ref) return;
+    if (s.header?.refuse) return toast(s.header.refuse);
     const font = pdfFontOf(img, ref);
     const pkg0 = s.header?.package ?? null, letterOf = (p) => (p === 'scrlayer-scrpage' ? 'ico' : 'LCR')[spot], text = editor.text();
     const setup = self.satexViews.page.footSetup(s, spot, !!pkg0 && !!PE.footArg(text, pkg0, letterOf(pkg0)));

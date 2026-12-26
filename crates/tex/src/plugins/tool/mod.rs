@@ -6,6 +6,7 @@ pub enum Tool {
     Biber,
     Bibtex,
     Makeindex,
+    Bib2gls,
     Xindy,
     Makeglossaries,
     Dvips,
@@ -14,10 +15,11 @@ pub enum Tool {
 
 impl Tool {
     /// Every tool with its name and the file extensions it consumes and produces.
-    const TABLE: [(Tool, &'static str, &'static [&'static str], &'static [&'static str]); 7] = [
+    const TABLE: [(Tool, &'static str, &'static [&'static str], &'static [&'static str]); 8] = [
         (Tool::Biber, "biber", &["bcf"], &["bbl"]),
         (Tool::Bibtex, "bibtex", &["aux"], &["bbl"]),
-        (Tool::Makeindex, "makeindex", &["idx"], &["ind"]),
+        (Tool::Makeindex, "makeindex", &["idx", "nlo"], &["ind", "nls"]),
+        (Tool::Bib2gls, "bib2gls", &["aux"], &["glstex"]),
         (Tool::Xindy, "xindy", &["idx"], &["ind"]),
         (Tool::Makeglossaries, "makeglossaries", &["glo"], &["gls"]),
         (Tool::Dvips, "dvips", &["dvi"], &["ps"]),
@@ -56,6 +58,18 @@ impl Tool {
         }
     }
 
+    /// The tools a run shows the build needs: it writes a file the tool reads and asks for one the tool
+    /// makes, both given by extension. Of two that make the same file the one already in `known` or first
+    /// in the table stands.
+    pub fn of_files(written: &[&str], asked: &[&str], known: &mut Vec<Tool>) {
+        for tool in Tool::all() {
+            let made = |e: &&str| asked.contains(e) && !known.iter().any(|k| k.produces().contains(e));
+            if tool.consumes().iter().any(|e| written.contains(e)) && tool.produces().iter().any(made) {
+                known.push(tool);
+            }
+        }
+    }
+
     /// The tool a package pulls into the build: biblatex runs `backend`
     /// unless its `backend=` option says otherwise, `makeidx` runs makeindex,
     /// and `glossaries` runs makeglossaries (each package's manual).
@@ -70,6 +84,10 @@ impl Tool {
             ),
             "natbib" | "cite" | "bibunits" => Some(Tool::Bibtex),
             "makeidx" | "index" | "imakeidx" => Some(Tool::Makeindex),
+            // `record` hands the sorting to bib2gls (glossaries-extra manual).
+            "glossaries-extra" if options.iter().any(|o| o.split('=').next().is_some_and(|k| k.trim() == "record")) => {
+                Some(Tool::Bib2gls)
+            }
             "glossaries" | "glossaries-extra" => Some(Tool::Makeglossaries),
             _ => None,
         }
@@ -85,5 +103,19 @@ mod tests {
         assert_eq!(Tool::implied_by("biblatex", &[], Tool::Bibtex), Some(Tool::Bibtex));
         assert_eq!(Tool::implied_by("biblatex", &["backend=biber".into()], Tool::Bibtex), Some(Tool::Biber));
         assert_eq!(Tool::implied_by("natbib", &[], Tool::Biber), Some(Tool::Bibtex));
+    }
+
+    /// No package is named here: what the run wrote and asked for says it.
+    #[test]
+    fn files_written_and_asked_for_name_their_tool() {
+        let of = |written: &[&str], asked: &[&str]| {
+            let mut tools = Vec::new();
+            Tool::of_files(written, asked, &mut tools);
+            tools
+        };
+        assert_eq!(of(&["aux", "nlo"], &["nls"]), [Tool::Makeindex]);
+        assert_eq!(of(&["aux"], &["glstex"]), [Tool::Bib2gls]);
+        assert_eq!(of(&["aux", "bcf"], &["bbl"]), [Tool::Biber]);
+        assert_eq!(of(&["aux"], &["toc"]), []);
     }
 }

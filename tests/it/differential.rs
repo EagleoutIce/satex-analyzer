@@ -1866,6 +1866,22 @@ fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
     assert_eq!(picture["approximate"], false);
 }
 
+/// A picture is what draws, whatever its environment is called; one that draws nothing is none.
+#[test]
+fn a_pgfpicture_is_drawn_like_a_tikzpicture() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "Text.\n\n\\begin{pgfpicture}\n\\pgfpathmoveto{\\pgfpointorigin}\\pgfpathlineto{\\pgfpoint{2cm}{1cm}}\n\
+                \\pgfusepath{stroke}\n\\end{pgfpicture}\n\n\\begin{quote}\\end{quote}";
+    let rows = typeset_rows("pgfpicture", "\\usepackage{tikz}", body);
+    let drawn = |r: &serde_json::Value| {
+        r["sketches"].as_array().cloned().unwrap_or_default().into_iter().chain([r["sketch"].clone()])
+    };
+    let pictures: Vec<_> = rows.iter().flat_map(drawn).filter(|p| p.is_object()).collect();
+    assert_eq!(pictures.len(), 1, "{rows:?}");
+}
+
 /// The numbers of SVG path data as `x, y` pairs.
 fn path_points(p: &serde_json::Value) -> Vec<[f64; 2]> {
     let v: Vec<f64> = p["d"].as_str().unwrap().split(' ').filter_map(|w| w.parse().ok()).collect();

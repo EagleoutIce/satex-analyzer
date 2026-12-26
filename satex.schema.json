@@ -231,6 +231,24 @@
           "x-example": "`backend: bibtex`\n`\\usepackage{biblatex}` then runs bibtex in the build, not biber",
           "x-plugin": "bib"
         },
+        "corporate": {
+          "default": [
+            "Collaboration",
+            "Consortium",
+            "Group",
+            "Team"
+          ],
+          "description": "words that make an imported author an organisation, kept whole",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`The ATLAS Collaboration` is imported braced, as one name",
+          "x-plugin": "bib"
+        },
         "early": {
           "default": true,
           "description": "make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only",
@@ -239,6 +257,16 @@
             "speed"
           ],
           "x-example": "off: `\\cite{k}` before `\\bibliography{refs}` finds its label in run 3, not run 2",
+          "x-plugin": "bib"
+        },
+        "style": {
+          "default": "plain",
+          "description": "the \\bibliographystyle quick fixes write where the document names none and no class or package chooses one",
+          "type": "string",
+          "x-affects": [
+            "output"
+          ],
+          "x-example": "`style: IEEEtran`",
           "x-plugin": "bib"
         }
       },
@@ -5035,6 +5063,11 @@
       },
       "type": "object"
     },
+    "editors": {
+      "description": "how `$VISUAL` / `$EDITOR` is told the line of a finding, by program name: its arguments with {file} and {line}, only your own config sets it",
+      "properties": {},
+      "type": "object"
+    },
     "engine": {
       "description": "the engine whose primitives exist: tex, pdftex, luatex or xetex",
       "enum": [
@@ -6561,7 +6594,8 @@
             },
             "graphics": {
               "default": [
-                "includegraphics"
+                "includegraphics",
+                "adjincludegraphics"
               ],
               "description": "commands it reads as including a graphic file",
               "items": {
@@ -7933,6 +7967,19 @@
           ],
           "x-example": "`skip: [tikz]`\nno `\\tikz` picture is followed"
         },
+        "tex_extensions": {
+          "default": [
+            "tex",
+            "ltx",
+            "latex",
+            "tikz",
+            "pgf"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "unpack": {
           "default": [],
           "description": "docstrip batch files (.ins) whose products the run may read. A package given as an archive or folder sets them to the ones it ships",
@@ -9206,6 +9253,17 @@
     "project": {
       "description": "which files are the project's own, and which are someone else's",
       "properties": {
+        "depth": {
+          "default": 8,
+          "description": "folder levels below the project that are searched for documents, inputs and bibliographies",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "`depth: 3` for a project whose deeper folders hold build output\n`satex query project` lists the folders that were not searched"
+        },
         "freeze_other_repositories": {
           "default": true,
           "description": "files from another git repository (a submodule, a nested clone) count as frozen too",

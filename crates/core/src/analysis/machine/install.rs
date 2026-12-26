@@ -8,14 +8,17 @@ impl<'a> Machine<'a> {
         use crate::engine::builtins::Primitive as P;
         use crate::engine::value::Value;
         let engine = self.out.plugins.engine;
-        let table = initial_meanings(&mut self.out.interner, engine);
+        let binary = self.resolver_mut().distribution().program(engine.as_str());
+        let table = crate::engine::builtins::initial_meanings_of(&mut self.out.interner, engine, binary.as_deref());
+        let assignable = engine == crate::project::config::Engine::LuaTeX
+            && self.asked_release(engine).is_some_and(|r| r.version <= 122);
         for (sym, meaning) in table {
             let zero = match meaning {
                 // A range-checked parameter starts where the engine does, not always at zero.
                 Meaning::Primitive(P::IntegerParameter) => {
                     let name = self.out.interner.name(sym);
                     Value::Int(
-                        crate::engine::builtins::limit(name, engine)
+                        crate::engine::builtins::limit(name, engine, assignable)
                             .and_then(|l| l.start())
                             .or_else(|| crate::engine::builtins::initial(name, engine))
                             .unwrap_or(0),
@@ -59,7 +62,7 @@ impl<'a> Machine<'a> {
             self.set_engine(mark, crate::engine::value::Value::Int(0), true);
         }
         if self.out.plugins.engine.has_luatex() {
-            let version = crate::plugins::lua::engine_version(&self.cfg);
+            let version = self.release(crate::project::config::Engine::LuaTeX).version;
             let sym = self.intern("luatexversion");
             self.env.set_value(sym, crate::engine::value::Value::Int(version), true);
         }
@@ -293,10 +296,9 @@ impl<'a> Machine<'a> {
         text
     }
 
-    /// Whether `\creationdate` prints more than the date ([`crate::engine::commands::xetex_date_overreads`]).
-    pub(super) fn date_overreads(&self) -> bool {
-        self.out.plugins.engine == crate::project::config::Engine::XeTeX
-            && crate::engine::commands::xetex_date_overreads()
+    /// Whether `\creationdate` prints more than the date ([`Machine::xetex_date_overreads`]).
+    pub(super) fn date_overreads(&mut self) -> bool {
+        self.out.plugins.engine == crate::project::config::Engine::XeTeX && self.xetex_date_overreads()
     }
 
     /// When the file on disk at `path` was last written, kept with the caches as what the run read of the
@@ -872,7 +874,9 @@ will look undefined",
         use crate::plugins::{Kernel, code_words, discovery};
         let plugins = &self.out.plugins;
         let class = self.cfg.load.alone.clone();
-        let named = path?.extension().is_some_and(|e| matches!(e.to_str(), Some("tex" | "ltx")));
+        let named = path?
+            .extension()
+            .is_none_or(|e| self.cfg.load.tex_extensions.iter().any(|known| e.eq_ignore_ascii_case(known.as_str())));
         if !named
             || kind != LoadKind::Input
             || self.out.literate.is_some()

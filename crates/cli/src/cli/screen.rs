@@ -979,16 +979,14 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
         lock(&PICKED).push(at);
         return;
     };
-    let mut words = editor.split_whitespace();
-    let cmd = words.next().unwrap_or_default();
-    let name = std::path::Path::new(cmd).file_name().and_then(|n| n.to_str()).unwrap_or(cmd);
-    let place = path.display().to_string();
-    let args: Vec<String> = match (name, line) {
-        (_, "") => vec![place],
-        ("code" | "codium" | "cursor", l) => vec!["-g".into(), format!("{place}:{l}")],
-        ("subl" | "zed" | "hx", l) => vec![format!("{place}:{l}")],
-        (_, l) => vec![format!("+{l}"), place],
+    // a path with spaces is one program, not a program and its options
+    let mut words: Vec<&str> = match std::path::Path::new(&editor).is_file() {
+        true => vec![&editor],
+        false => editor.split_whitespace().collect(),
     };
+    let cmd = words.remove(0);
+    let configured = crate::project::config::Config::discover(&dir).editors;
+    let args = editor_args(&configured, cmd, &path.display().to_string(), line);
     let _draw = lock(&DRAW);
     leave();
     let status = std::process::Command::new(cmd).args(words).args(args).status();
@@ -996,6 +994,28 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
     wipe(term);
     if let Err(e) = status {
         ui.say(format!("{cmd}: {e}"));
+    }
+}
+
+/// The arguments that open `file` at `line` (empty: none) in the editor `cmd`, after `configured` and
+/// `editors.txt`.
+fn editor_args(
+    configured: &std::collections::BTreeMap<String, String>,
+    cmd: &str,
+    file: &str,
+    line: &str,
+) -> Vec<String> {
+    // `code.cmd` is `code`
+    let name = std::path::Path::new(cmd).file_stem().and_then(|n| n.to_str()).unwrap_or(cmd);
+    let known = include_str!("editors.txt").lines().filter(|l| !l.starts_with('#'));
+    let template = configured
+        .get(name)
+        .map(String::as_str)
+        .or_else(|| known.filter_map(|l| l.split_once(' ')).find(|(n, _)| *n == name).map(|(_, t)| t));
+    match template.filter(|_| !line.is_empty()) {
+        // split before the path goes in: one with spaces stays one argument
+        Some(t) => t.split_whitespace().map(|w| w.replace("{line}", line).replace("{file}", file)).collect(),
+        None => vec![file.to_string()],
     }
 }
 
@@ -1046,6 +1066,19 @@ mod tests {
     /// Clearing sends no cursor query (`ESC[6n`). Bug pinned: `Terminal::clear` sent it, and a
     /// terminal that never answers (a multiplexer, a serial console, a CI pty) held
     /// `compile --tui` 2 s per clear, so the board never showed.
+    #[test]
+    fn each_editor_is_told_the_line_its_way() {
+        let mut configured = std::collections::BTreeMap::new();
+        let args = |c: &std::collections::BTreeMap<_, _>, e| super::editor_args(c, e, "a b.tex", "7").join("|");
+        assert_eq!(args(&configured, "/usr/bin/vim"), "+7|a b.tex");
+        assert_eq!(args(&configured, "windsurf"), "-g|a b.tex:7");
+        assert_eq!(args(&configured, "code.cmd"), "-g|a b.tex:7");
+        // an editor satex does not know gets no flag it might take for a file
+        assert_eq!(args(&configured, "myeditor"), "a b.tex");
+        configured.insert("myeditor".to_string(), "--at={line} {file}".to_string());
+        assert_eq!(args(&configured, "myeditor"), "--at=7|a b.tex");
+    }
+
     #[test]
     fn wiping_the_screen_never_asks_for_the_cursor() {
         let mut term = Terminal::new(Mute(TestBackend::new(20, 5))).unwrap();

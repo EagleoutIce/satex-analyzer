@@ -2264,14 +2264,29 @@ pub fn brace_group(s: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Where a line's comment starts: its first `%` not escaped by a `\` (The TeXbook, ch. 2).
-/// Documents that give `%` another catcode are not covered.
+/// The bytes of `tail`, what follows a `\`, that `verb`, its delimiters and its text take: `None` where it is
+/// no `\verb`.
+fn verb_end(tail: &str) -> Option<usize> {
+    let after = tail.strip_prefix("verb")?;
+    let after = after.strip_prefix('*').unwrap_or(after);
+    let d = after.chars().next().filter(|d| !d.is_alphabetic() && !d.is_whitespace() && *d != '*')?;
+    let from = tail.len() - after.len() + d.len_utf8();
+    Some(tail[from..].find(d).map_or(tail.len(), |e| from + e + d.len_utf8()))
+}
+
+/// Where a line's comment starts: its first `%` neither escaped by a `\` (The TeXbook, ch. 2) nor in a
+/// `\verb` argument. Documents that give `%` another catcode are not covered, nor other verbatim readers
+/// ([`real_comments`] takes the run's).
 pub fn comment_start(line: &str) -> Option<usize> {
-    let mut chars = line.char_indices();
+    let mut chars = line.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         match c {
             '\\' => {
-                chars.next();
+                if let Some(end) = verb_end(&line[at + 1..]) {
+                    while chars.next_if(|(i, _)| *i < at + 1 + end).is_some() {}
+                } else {
+                    chars.next();
+                }
             }
             '%' => return Some(at),
             _ => {}
@@ -2297,45 +2312,20 @@ pub fn uncommented_text(text: &str) -> String {
     out
 }
 
-/// The comments TeX reads: `(line from 1, byte of the `%`, line)` for every `%` outside `\verb` and
-/// verbatim-like environments. The one reader of directives and magic comments.
-pub fn real_comments(text: &str) -> Vec<(usize, usize, &str)> {
-    const VERBATIM: [&str; 7] = ["verbatim", "verbatim*", "Verbatim", "lstlisting", "minted", "comment", "alltt"];
+/// The comments TeX reads: `(line from 1, byte of the `%`, line)`, the first `%` of each line that starts one
+/// and that `verbatim(line, column)`, what a run read as text, does not hold. The one reader of directives and
+/// magic comments.
+pub fn real_comments(text: &str, verbatim: impl Fn(u32, u32) -> bool) -> Vec<(usize, usize, &str)> {
     let mut out = Vec::new();
-    let mut open: Option<&str> = None;
     for (i, line) in text.lines().enumerate() {
-        let mut at = 0;
-        while at < line.len() {
-            if let Some(name) = open {
-                let end = format!("\\end{{{name}}}");
-                let Some(found) = line[at..].find(&end) else { break };
-                at += found + end.len();
-                open = None;
-                continue;
-            }
-            let rest = &line[at..];
-            let Some(j) = rest.find(['%', '\\']) else { break };
-            if rest.as_bytes()[j] == b'%' {
-                out.push((i + 1, at + j, line));
+        let mut from = 0;
+        while let Some(found) = comment_start(&line[from..]) {
+            let at = from + found;
+            if !verbatim(i as u32 + 1, crate::engine::source::col_of_byte(line, at)) {
+                out.push((i + 1, at, line));
                 break;
             }
-            let tail = &rest[j + 1..];
-            at += j + 1;
-            if let Some(after) = tail.strip_prefix("verb") {
-                let after = after.strip_prefix('*').unwrap_or(after);
-                if let Some(d) = after.chars().next().filter(|d| !d.is_alphanumeric() && !d.is_whitespace()) {
-                    let from = at + tail.len() - after.len() + d.len_utf8();
-                    at = line[from..].find(d).map_or(line.len(), |e| from + e + d.len_utf8());
-                    continue;
-                }
-            }
-            if let Some((env, _)) = tail.strip_prefix("begin{").and_then(|t| t.split_once('}'))
-                && let Some(name) = VERBATIM.iter().find(|n| **n == env)
-            {
-                open = Some(name);
-            } else if let Some(c) = tail.chars().next() {
-                at += c.len_utf8(); // `\%` and `\\` escape the next character
-            }
+            from = at + 1;
         }
     }
     out
@@ -4738,5 +4728,20 @@ mod token_texts {
         assert!(asked.digest().is_some() && digest(&asked, "x", vec![false]) == first);
         assert_eq!(digest(&asked, "y", Vec::new()), digest(&body(), "y", Vec::new()));
         assert_ne!(digest(&asked, "y", Vec::new()), first);
+    }
+}
+
+#[cfg(test)]
+mod comments {
+    use super::*;
+
+    /// A `%` in a `\verb` argument, or in text the run read verbatim, starts no comment.
+    #[test]
+    fn a_percent_in_verbatim_text_starts_no_comment() {
+        assert_eq!(uncommented("\\verb|50%| a % b"), "\\verb|50%| a ");
+        assert_eq!(uncommented("\\verb*+%+\\%%"), "\\verb*+%+\\%");
+        assert_eq!(uncommented("\\verbatiminput{a} % b"), "\\verbatiminput{a} ");
+        let found = real_comments("x%y%z\nq", |line, col| line == 1 && col == 2);
+        assert_eq!(found, [(1, 3, "x%y%z")]);
     }
 }

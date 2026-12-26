@@ -203,10 +203,11 @@ fn label(view: &View, index: usize) -> Option<u32> {
     if word.start > 0 && view.beside(word.start) && !view.char_at(word.start - 1).is_some_and(char::is_whitespace) {
         return None;
     }
-    let text = view.slice(word);
+    // as the reader sees it: OT1 measures the `e` of an `é` in a box it never places, then builds the one letter
+    let text: String = word.filter(|i| view.on_page(*i)).map(|i| view.shown(i..i + 1)).collect();
     let mut chars = text.chars();
     // apart from the numbers, so `9)` is no neighbour of a letter
-    let letter = |c: char| c.is_ascii_alphabetic().then_some(u32::MAX / 2 + u32::from(c));
+    let letter = |c: char| c.is_alphabetic().then_some(u32::MAX / 2 + u32::from(c));
     text.parse::<u32>()
         .ok()
         .filter(|n| *n < u32::MAX / 2)

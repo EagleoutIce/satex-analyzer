@@ -177,29 +177,11 @@ Each step reads the next characters, makes tokens, expands macros, executes comm
 
 The playground is the same program compiled to WebAssembly. Nothing you type there leaves the browser.
 
-### The layers of the code
-
-![The layers of the code, each using only itself and those below](img/how-layers.svg)
-
-A module may use modules of its own layer or below, never above. So the analysis never knows a lint rule, and a lint rule never knows the editor. Conventions and assumptions are named in `analysis`, so a rule or an editor feature can say where SaTeX had to choose. The test [`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs) enforces the order.
-
 ### The crates
 
-SaTeX is built as several crates, so an edit rebuilds its own crate and those above it, not the rest. The rules know neither the editor nor the commands. The commands use the editor only where the language server is built in. The program puts them together: at its start it gives every other part the list of rules.
+![The crates of SaTeX and which needs which. The linter, the editor and the comparison with TeX stand side by side](img/how-crates.svg)
 
-```mermaid
-flowchart TB
-  satex-analyzer --> satex-cli
-  satex-analyzer --> satex-rules
-  satex-cli --> satex-editor
-  satex-editor --> satex-reports
-  satex-rules --> satex-reports
-  satex-reports --> satex-core
-  satex-core --> satex-tex
-  satex-tex --> satex-base
-  satex-docs -.-> satex-analyzer
-  satex-oracle -.-> satex-reports
-```
+SaTeX is built as several crates. An arrow points at what a crate needs. The rules, the editor and the comparison with real TeX stand side by side: none needs another, so an edit to a rule rebuilds neither the editor nor the interpreter. The commands use the editor only where the language server is built in. The program puts the parts together: at its start it gives the others the list of rules.
 
 | Crate | What it is | An edit there rebuilds |
 |---|---|---|
@@ -213,6 +195,8 @@ flowchart TB
 | `satex-base` | Helpers and shared collections that know nothing of TeX | itself, `analyzer`, `cli`, `editor`, `rules`, `reports`, `core`, `tex` |
 | `satex-docs` | Writes the README and the wiki pages from their templates (for developers, not published) | only itself |
 | `satex-oracle` | Compares SaTeX with real TeX runs (for developers, not published) | only itself |
+
+Inside a crate a module may use modules of its own layer or below, never above. So the analysis never knows a lint rule. Conventions and assumptions are named in `analysis`, so a rule or an editor feature can say where SaTeX had to choose.
 
 The compiler rejects a use of a crate above. [`tests/it/interfaces.txt`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/interfaces.txt) lists every module a crate uses of those below, and [`tests/it/layering.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/it/layering.rs) which crates it may depend on. The commands also build without the language server: `cargo build --no-default-features`. `scripts/check-install.sh` installs SaTeX from its packages alone, as `cargo install` does on another machine.
 

@@ -1,0 +1,23 @@
+size 900 432
+alt The crates of SaTeX and which needs which. From the bottom: base, tex, core and reports build on each other. On reports stand rules, editor and oracle side by side. The commands need the editor and the program needs the commands and the rules.
+box analyzer work 200 12 260 44 - satex-analyzer | the program and the library
+box docs work 610 12 260 44 - satex-docs | writes the README and the wiki
+box cli data 30 92 260 44 - satex-cli | the commands and satex gui
+box editor data 30 172 260 44 - satex-editor | the language server
+box rules data 320 172 260 44 - satex-rules | the lint rules
+box oracle data 610 172 260 44 - satex-oracle | compares with real TeX
+box reports data 30 252 840 44 - satex-reports | queries, and what a rule and its fix are
+box core data 170 316 560 44 - satex-core | the interpreter: runs a document, joins its paths
+box tex data 260 376 220 44 - satex-tex | tokens, values, fonts, settings
+box base data 520 376 210 44 - satex-base | helpers without TeX
+arrow 610 34 462 34
+arrow 245 56 160 90
+arrow 420 56 450 170
+arrow 160 136 160 170
+arrow 160 216 160 250
+arrow 450 216 450 250
+arrow 740 216 740 250
+arrow 610 194 582 194
+arrow 450 296 450 314
+arrow 370 360 370 374
+arrow 480 398 518 398

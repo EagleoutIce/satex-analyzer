@@ -46,7 +46,7 @@ docker run --rm --init --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-s
         git config --global --add safe.directory "$PWD"
         kpsewhich latex.ltx
         cargo build --locked --profile ci -p satex-analyzer -p satex-docs --bin satex --bin satex-doc
-        cargo test --locked --profile ci --workspace --no-run --test it --lib --test library --test apart --message-format=json |
+        cargo test --locked --profile ci --workspace --no-run --test it --lib --bins --test library --test apart --message-format=json |
             jq -r "select(.profile.test == true and .executable != null) | \"\(if .target.name == \"it\" then \"test\" else \"lib\" end) \(.executable)\"" > target/bins.txt
         export IT_BIN=$(awk "/^test/ { print \$2 }" target/bins.txt) LIB_BINS=$PWD/target/ci/lib-bins
         rm -rf "$LIB_BINS" && mkdir -p "$LIB_BINS" && awk "/^lib/ { print \$2 }" target/bins.txt | xargs cp -t "$LIB_BINS"

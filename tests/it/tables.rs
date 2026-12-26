@@ -170,3 +170,14 @@ fn an_s_column_is_not_judged_without_the_siunitx_augmentation() {
     assert_eq!(off.len(), 1, "{off:?}");
     assert!(off[0].contains("column 3"), "{off:?}");
 }
+
+/// An object is what the run made of an environment, not its name: `wraptable` is a float too.
+#[test]
+fn a_table_in_a_wrapped_float_is_grouped_by_the_float() {
+    if !installed() || !crate::support::installed_file_has("wrapfig.sty", "") {
+        return;
+    }
+    let body = "\\begin{wraptable}{r}{5cm}\n\\begin{tabular}{|l|}\n\\hline\nName \\\\\n\\hline\na \\\\\nb \\\\\nc \\\\\n\\hline\n\\end{tabular}\n\\end{wraptable}";
+    let found = found_with("wrapped", "\\usepackage{wrapfig}\n", body);
+    assert!(!found.is_empty() && found.iter().all(|(_, g)| g.as_deref() == Some("table@4:1")), "{found:?}");
+}

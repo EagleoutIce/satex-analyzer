@@ -474,3 +474,16 @@ fn a_pale_color_is_told_once() {
     let two = "\\textcolor{pale}{One} and \\textcolor{yellow}{two} and \\textcolor{pale}{three}";
     assert_eq!(records("phrase", "low-contrast-color", &preamble, two).len(), 2);
 }
+
+/// Without xcolor the colour is what the driver's operators say (`0.8 0.8 0.8 rg …`).
+#[test]
+fn a_color_package_value_is_read() {
+    if !installed() {
+        return;
+    }
+    let preamble = "\\usepackage{color}\n\\definecolor{pale}{rgb}{0.8,0.8,0.8}\n\\definecolor{ink}{gray}{0.1}";
+    let found =
+        records("color-only", "low-contrast-color", preamble, "\\textcolor{pale}{Faint} \\textcolor{ink}{Dark}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["name"], "pale");
+}

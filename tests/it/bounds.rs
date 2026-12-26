@@ -370,6 +370,28 @@ fn a_pdf_unpacks_to_one_bound() {
     assert_eq!(size(&pdf(400, 8)), None, "past the bound nothing is known");
 }
 
+/// Intuition: a PDF's values are read where they stand. Pins: a filter named by an object whose string never ends
+/// sliced past it, and an array naming one large object over and over copied it each time.
+#[test]
+fn a_filter_of_a_pdf_is_read_in_place() {
+    let pdf = |named: &str, filter: &str| {
+        format!(
+            "%PDF-1.5\n6 0 obj {named}\nendobj\n5 0 obj << /Type /ObjStm /N 0 /First 0 /Filter {filter} >> stream\n\
+             x\nendstream endobj\ntrailer << /Root 2 0 R >>\n"
+        )
+    };
+    for open in ["(x", "[ (x", "<6", "[ <6", "(\\"] {
+        assert_eq!(satex::engine::pdfbox::page_box(pdf(open, "6 0 R").as_bytes(), "media", 1), None, "{open}");
+    }
+    let large = format!("({})", "x".repeat(1 << 20));
+    let repeated = pdf(&large, &format!("[{}]", "6 0 R ".repeat(4 << 10)));
+    let document =
+        "\\documentclass{article}\\usepackage{graphicx}\\begin{document}\\includegraphics{a.pdf}\\end{document}\n";
+    let dir = scratch("pdf-filter", &[("t.tex", document), ("a.pdf", &repeated)]);
+    let (_, said) = lint(&dir, &["limits.memory=1GB"], 120);
+    assert!(!said.contains("limits.memory") && !said.contains("satex hit a bug"), "{said}");
+}
+
 /// Intuition: an entry counts by what it writes, not by what it says of itself. Pins: 100 stored entries over one
 /// payload, each declared empty, wrote 100 MB under a limit of 50.
 #[test]

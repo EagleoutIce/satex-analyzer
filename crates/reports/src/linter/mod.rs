@@ -893,7 +893,7 @@ fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
     let of = format!(" by {}", rules.iter().copied().collect::<Vec<_>>().join(" "));
     let run = || {
         let mut left = Kept::of(analysis);
-        let run = || lint_kept(analysis, false, |rule| rules.contains(rule.code), None, &mut left);
+        let run = || lint_kept(analysis, false, (|rule: &Rule| rules.contains(rule.code), false), None, &mut left);
         let records = crate::analysis::probe::within_run(analysis.started, run);
         // which finding a raised error goes to is decided among all rules
         (!left.beside_raised).then_some(records)
@@ -967,7 +967,7 @@ pub fn lint(analysis: &Analysis) -> Vec<Record> {
 /// [`lint`] with the [`suppressed`] security findings.
 fn lint_all(analysis: &Analysis) -> Vec<Record> {
     let all = |_: &Rule| true;
-    let lint = || lint_kept(analysis, false, all, None, &mut Kept::of(analysis));
+    let lint = || lint_kept(analysis, false, (all, false), None, &mut Kept::of(analysis));
     let run = || Some(crate::analysis::probe::within_run(analysis.started, lint));
     keeping(analysis, "", run).unwrap_or_default()
 }
@@ -1220,7 +1220,7 @@ pub fn lint_document(analysis: &Analysis) -> Vec<Record> {
 /// leaving what the next needs.
 pub fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kept)>) -> (Vec<Record>, Kept) {
     let mut kept = Kept::noting(analysis);
-    let lint = || lint_kept(analysis, true, |_| true, prior, &mut kept);
+    let lint = || lint_kept(analysis, true, (|_: &Rule| true, false), prior, &mut kept);
     let records = crate::analysis::probe::within_run(analysis.started, lint);
     (standing(served(analysis, records)), kept)
 }
@@ -1278,13 +1278,21 @@ fn rules_deadline(started: Option<std::time::Instant>, now: std::time::Instant, 
 }
 
 pub(crate) fn lint_run(analysis: &Analysis, document: bool, wanted: impl Fn(&Rule) -> bool) -> Vec<Record> {
-    standing(lint_kept(analysis, document, wanted, None, &mut Kept::of(analysis)))
+    standing(lint_kept(analysis, document, (wanted, false), None, &mut Kept::of(analysis)))
+}
+
+/// The findings of the rules `codes`, also of those `lint_off` names: a question about the run, not about taste.
+pub(crate) fn lint_facts(analysis: &Analysis, codes: &[&str]) -> Vec<Record> {
+    let wanted = |r: &Rule| codes.contains(&r.code);
+    let lint = || lint_kept(analysis, false, (wanted, true), None, &mut Kept::of(analysis));
+    crate::analysis::probe::within_run(analysis.started, lint)
 }
 
 fn lint_kept(
     analysis: &Analysis,
     document: bool,
-    wanted: impl Fn(&Rule) -> bool,
+    // the rules to run, and whether those switched off run too
+    (wanted, every): (impl Fn(&Rule) -> bool, bool),
     prior: Option<(&Analysis, &Kept)>,
     kept: &mut Kept,
 ) -> Vec<Record> {
@@ -1314,7 +1322,7 @@ fn lint_kept(
     let hushed = |rule: &Rule| rule.category == Category::Security && off(rule, &analysis.settings) && !off(rule, user);
     let rules: Vec<&Rule> = all()
         .filter(|rule| !unread || rule.needs() <= Needs::Text)
-        .filter(|rule| wanted(rule) && (hushed(rule) || !off(rule, &analysis.settings)))
+        .filter(|rule| wanted(rule) && (every || hushed(rule) || !off(rule, &analysis.settings)))
         .collect();
     // The rules share the run's `limits.seconds`: those past it are not run, and said so.
     let seconds = analysis.settings.limits.seconds;

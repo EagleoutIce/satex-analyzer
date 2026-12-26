@@ -6,6 +6,7 @@ use serde_json::{Value as Json, json};
 use super::{Context, Output, parse_filter};
 use crate::project::config::Config;
 use crate::queries::debug;
+use crate::queries::graph_view::{self, Asked};
 use crate::queries::query::{self, Query, Record};
 use crate::queries::request::takes;
 pub use crate::queries::request::{answer_request, answer_traced, reads_arguments, run_request_value};
@@ -43,13 +44,15 @@ pub fn run(
     prefix: Option<&str>,
     for_: Option<&str>,
     args: &[String],
+    all: bool,
+    at: Option<&str>,
     list: bool,
     out: &mut impl Write,
 ) -> Result<Output, String> {
     if list {
-        let names = Query::ALL.iter().map(|(name, query)| {
+        let names = Query::listed().map(|(name, query)| {
             Record::from_iter([
-                ("name".to_string(), json!(*name)),
+                ("name".to_string(), json!(name)),
                 ("group".to_string(), json!(query.group())),
                 ("about".to_string(), json!(query.about())),
                 ("since".to_string(), json!(query.since())),
@@ -70,6 +73,18 @@ pub fn run(
         }
         (Query::Keys, ..) => return keep(query::all_keys(context.analysis, prefix)).map(Output::Records),
         (Query::Options, _, Some(for_)) => return keep(query::options(context.analysis, for_)).map(Output::Records),
+        (Query::DependencyGraph, ..) => {
+            use crate::cli::format::Format;
+            // a tool reads all of it, a person what can be read
+            let whole = matches!(context.format, Format::Json | Format::Csv);
+            let asked = Asked { names: args, at, all };
+            let view = graph_view::view(context.analysis, context.source, &asked, whole)?;
+            let records = keep(query::dependency_graph(context.analysis, view.as_ref()))?;
+            return Ok(match view.and_then(|view| graph_view::left_out(context.analysis, &view)) {
+                Some(said) => Output::Partial(records, said),
+                None => Output::Records(records),
+            });
+        }
         (Query::FeatureModel, ..) => {
             let records = keep(crate::queries::features::feature_model(context.analysis, args)?)?;
             use crate::cli::format::Format;

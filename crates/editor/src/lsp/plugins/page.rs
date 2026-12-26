@@ -439,6 +439,10 @@ fn header(cx: &Cx, parts: &Parts) -> Json {
     let package = HEADERS.iter().find(|(p, _)| loaded(a, p));
     let before_document = text[..parts.begin].rfind('\n').map_or(0, |n| n + 1);
     let Some((package, names)) = package else {
+        if let Some(why) = other_header_system(a) {
+            return json!({ "package": null, "refuse": why,
+                "insert": span(doc, before_document, before_document).start });
+        }
         return json!({ "package": null, "insert": span(doc, before_document, before_document).start,
             "load": { "name": "fancyhdr" } });
     };
@@ -462,6 +466,32 @@ fn header(cx: &Cx, parts: &Parts) -> Json {
         "insert": span(doc, insert, insert).start,
         "style": *package == "fancyhdr" && !fancy,
         "rules": { "head": macro_text(a, "headrulewidth"), "foot": macro_text(a, "footrulewidth") },
+    })
+}
+
+/// Why fancyhdr must not be offered: the run's page style is set by another system (titleps,
+/// memoir's own), seen where its head or foot text runs a macro a package defined.
+fn other_header_system(a: &Analysis) -> Option<String> {
+    use crate::engine::builtins::LoadKind;
+    let refuse = |who: &str| Some(format!("{who} sets the page style here: its header is not written here"));
+    if family(a) == "memoir" {
+        return refuse("memoir");
+    }
+    let loaded: std::collections::HashSet<&str> =
+        a.facts.loads.iter().filter(|l| l.kind == LoadKind::Package).map(|l| l.name.as_str()).collect();
+    let mut names = Vec::new();
+    for slot in ["@oddhead", "@evenhead", "@oddfoot", "@evenfoot"] {
+        let Some(text) = super::styles::macro_text(a, slot) else { continue };
+        names.push(slot.to_string());
+        for word in text.split('\\').skip(1) {
+            names.push(word.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect());
+        }
+    }
+    names.iter().filter_map(|n| a.interner.lookup(n)).find_map(|sym| {
+        let by = a.facts.defs.iter().rev().find(|d| d.name == sym)?.package?;
+        let by = a.interner.name(by);
+        let by = by.strip_suffix(".sty").unwrap_or(by);
+        loaded.contains(by).then(|| refuse(by))?
     })
 }
 

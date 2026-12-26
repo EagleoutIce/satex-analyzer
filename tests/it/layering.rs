@@ -138,7 +138,7 @@ const INTERFACES: &str = include_str!("interfaces.txt");
 
 /// The crates, lowest first: name, folder, the top-level modules it holds, the crates it may depend on.
 /// `tex` and `core` hold the same modules, `core` what needs the interpreter.
-/// `rules`, `editor` and `oracle` stand side by side, so that an edit in one rebuilds none of the others.
+/// `rules` and `editor` stand side by side, so that an edit in one rebuilds none of the other.
 const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
     ("base", "crates/base", &["fixed", "util"], &[]),
     (
@@ -156,7 +156,7 @@ const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
     ("reports", "crates/reports", &["linter", "queries"], &["core"]),
     ("rules", "crates/rules", &[], &["core", "reports"]),
     ("editor", "crates/editor", &["lsp"], &["core", "reports"]),
-    ("oracle", "crates/oracle", &[], &["core", "reports"]),
+    ("oracle", "crates/oracle", &[], &["core", "reports", "rules"]),
     ("cli", "crates/cli", &["cli"], &["base", "core", "editor", "reports"]),
     ("program", "", &["bin", "main"], &["base", "cli", "core", "editor", "reports", "rules"]),
 ];
@@ -171,6 +171,41 @@ fn the_crates_depend_only_as_listed() {
         let found: BTreeSet<&str> =
             of.lines().filter_map(|l| l.strip_prefix("satex-")?.split(|c: char| !c.is_alphanumeric()).next()).collect();
         assert_eq!(found, may.iter().copied().collect(), "{name}");
+    }
+}
+
+/// The wiki's picture of the crates shows their real dependencies: following its arrows from a crate reaches those it
+/// may use, no more and no fewer.
+#[test]
+fn the_picture_of_the_crates_shows_what_each_needs() {
+    let map = include_str!("../../doc/src/wiki/how/crates.map");
+    let words = |kind: &str| -> Vec<Vec<&str>> {
+        map.lines().map(|l| l.split(' ').collect::<Vec<_>>()).filter(|w| w[0] == kind).collect()
+    };
+    let numbers = |w: &[&str]| -> Vec<f32> { w.iter().map(|n| n.parse().unwrap()).collect() };
+    let boxes: Vec<(&str, Vec<f32>)> = words("box").iter().map(|w| (w[1], numbers(&w[3..7]))).collect();
+    let at = |x: f32, y: f32| {
+        let near = |v: f32, from: f32, long: f32| v >= from - 3.0 && v <= from + long + 3.0;
+        let hit = boxes.iter().find(|(_, b)| near(x, b[0], b[2]) && near(y, b[1], b[3]));
+        hit.unwrap_or_else(|| panic!("an arrow ends in no box at {x} {y}")).0
+    };
+    let arrows: Vec<(&str, &str)> =
+        words("arrow").iter().map(|w| numbers(&w[1..5])).map(|a| (at(a[0], a[1]), at(a[2], a[3]))).collect();
+    let reached = |from: &str| {
+        let (mut seen, mut open) = (BTreeSet::new(), vec![from.to_string()]);
+        while let Some(one) = open.pop() {
+            open.extend(arrows.iter().filter(|(a, b)| *a == one && seen.insert(*b)).map(|(_, b)| b.to_string()));
+        }
+        seen
+    };
+    for (name, _, _, may) in CRATES {
+        // what a crate uses, and what those use in turn
+        let mut all: BTreeSet<&str> = may.iter().copied().collect();
+        while let Some(more) = CRATES.iter().filter(|c| all.contains(c.0)).flat_map(|c| c.3).find(|d| !all.contains(*d))
+        {
+            all.insert(more);
+        }
+        assert_eq!(reached(if name == "program" { "analyzer" } else { name }), all, "{name}");
     }
 }
 
@@ -337,5 +372,23 @@ fn workflows_have_least_rights_and_run_fixed_code() {
             let build = ["cargo build", "cross build", "cargo publish"].iter().any(|b| line.contains(b));
             assert!(!build || line.contains("--locked"), "{name:?} builds without the lock file: {}", line.trim());
         }
+    }
+}
+
+/// The rules are given to the lower crates at a program's start. The oracle did not, and stopped at its first lint.
+#[test]
+fn every_program_brings_the_rules() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let crates = std::fs::read_dir(root.join("crates")).unwrap().flatten().map(|d| d.path().join("src"));
+    let mut mains = vec![];
+    for src in crates.chain([root.join("src")]) {
+        let bins = std::fs::read_dir(src.join("bin")).into_iter().flatten().flatten().map(|f| f.path());
+        mains.extend(bins.chain([src.join("main.rs")]).filter(|f| f.is_file()));
+    }
+    assert!(mains.len() > 2, "{mains:?}");
+    for file in mains {
+        let code = std::fs::read_to_string(&file).unwrap();
+        let main = code.split("\nfn main()").nth(1).unwrap_or_default().split("\n}").next().unwrap();
+        assert!(main.contains("::install()"), "{} never calls `install`", file.display());
     }
 }

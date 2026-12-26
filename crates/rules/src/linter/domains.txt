@@ -1,0 +1,3 @@
+com org net edu gov mil int info biz name
+io dev app eu asia
+at au be br ca ch cn cz de dk es fi fr gr hk hu ie il is it jp kr li lu mx no nz pt ro ru se sg si sk tr tw ua uk us za

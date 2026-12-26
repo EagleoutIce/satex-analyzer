@@ -1,0 +1,37 @@
+<!-- generated from doc/src/wiki/how/crates.map by satex-doc; do not edit -->
+
+<svg class="map" width="900" height="432" style="--w:900" viewBox="0 0 900 432" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The crates of SaTeX and which needs which. From the bottom: base, tex, core and reports build on each other. On reports stand rules, editor and oracle side by side. The commands need the editor and the program needs the commands and the rules.">
+<style>
+.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
+@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
+.map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
+.map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map .mp-tip{fill:var(--f-soft);stroke:none}
+.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
+.map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
+</style>
+<g><rect class="mp-back" width="900" height="432" rx="8"/>
+
+
+<g class="mp-box mp-work"><rect x="200" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="330" y="31">satex-analyzer</text><text class="mp-u" x="330" y="46">the program and the library</text></g>
+<g class="mp-box mp-work"><rect x="610" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="740" y="31">satex-docs</text><text class="mp-u" x="740" y="46">writes the README and the wiki</text></g>
+<g class="mp-box mp-data"><rect x="30" y="92" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="111">satex-cli</text><text class="mp-u" x="160" y="126">the commands and satex gui</text></g>
+<g class="mp-box mp-data"><rect x="30" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="191">satex-editor</text><text class="mp-u" x="160" y="206">the language server</text></g>
+<g class="mp-box mp-data"><rect x="320" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="450" y="191">satex-rules</text><text class="mp-u" x="450" y="206">the lint rules</text></g>
+<g class="mp-box mp-data"><rect x="610" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="740" y="191">satex-oracle</text><text class="mp-u" x="740" y="206">compares with real TeX</text></g>
+<g class="mp-box mp-data"><rect x="30" y="252" width="840" height="44" rx="4"/><text class="mp-t" x="450" y="271">satex-reports</text><text class="mp-u" x="450" y="286">queries, and what a rule and its fix are</text></g>
+<g class="mp-box mp-data"><rect x="170" y="316" width="560" height="44" rx="4"/><text class="mp-t" x="450" y="335">satex-core</text><text class="mp-u" x="450" y="350">the interpreter: runs a document, joins its paths</text></g>
+<g class="mp-box mp-data"><rect x="260" y="376" width="220" height="44" rx="4"/><text class="mp-t" x="370" y="395">satex-tex</text><text class="mp-u" x="370" y="410">tokens, values, fonts, settings</text></g>
+<g class="mp-box mp-data"><rect x="520" y="376" width="210" height="44" rx="4"/><text class="mp-t" x="625" y="395">satex-base</text><text class="mp-u" x="625" y="410">helpers without TeX</text></g>
+<path class="mp-arrow" d="M610 34L470 34"/><path class="mp-tip" d="M462 34 470 30 470 38z"/>
+<path class="mp-arrow" d="M245 56C245 73,160 73,160 82"/><path class="mp-tip" d="M160 90 164 82 156 82z"/>
+<path class="mp-arrow" d="M420 56C420 113,450 113,450 162"/><path class="mp-tip" d="M450 170 454 162 446 162z"/>
+<path class="mp-arrow" d="M160 136L160 162"/><path class="mp-tip" d="M160 170 164 162 156 162z"/>
+<path class="mp-arrow" d="M160 216L160 242"/><path class="mp-tip" d="M160 250 164 242 156 242z"/>
+<path class="mp-arrow" d="M450 216L450 242"/><path class="mp-tip" d="M450 250 454 242 446 242z"/>
+<path class="mp-arrow" d="M740 216L740 242"/><path class="mp-tip" d="M740 250 744 242 736 242z"/>
+<path class="mp-arrow" d="M610 194L590 194"/><path class="mp-tip" d="M582 194 590 190 590 198z"/>
+<path class="mp-arrow" d="M450 296L450 306"/><path class="mp-tip" d="M450 314 454 306 446 306z"/>
+<path class="mp-arrow" d="M370 360L370 366"/><path class="mp-tip" d="M370 374 374 366 366 366z"/>
+<path class="mp-arrow" d="M480 398L510 398"/><path class="mp-tip" d="M518 398 510 402 510 394z"/>
+</g>
+</svg>

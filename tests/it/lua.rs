@@ -229,6 +229,22 @@ fn a_file_a_program_may_have_written_is_not_surely_missing() {
 /// Intuition: pdftexcmds makes `\pdfmdfivesum` of `md5.sum` under LuaTeX, and biblatex
 /// compares the `.bbl`'s sum with the last run's. Unknown, the comparison was undecided at
 /// every `\begin{document}`. Pins the digest of `a`: 16 bytes, the first `0C`.
+/// `tex.setmathcode` and its siblings were not there, so a module that declares its math characters
+/// (lua-unicode-math) stopped in its main chunk and was reported missing.
+#[test]
+fn the_code_tables_are_written_from_lua() {
+    let analysis = primitives(
+        r"\directlua{tex.setlccode(65, 66) tex.setuccode('global', 66, 67, 68) tex.setsfcode(65, 1234)
+tex.setmathcode(65, {7, 1, 120}) tex.setdelcode(40, 0, 40, 3, 0) tex.sprint('\string\\def\string\\ran{}')}
+\ifnum\lccode65=66 \def\a{}\fi \ifnum\uccode66=67 \def\b{}\fi \ifnum\lccode66=68 \def\c{}\fi
+\ifnum\sfcode65=1234 \def\d{}\fi \ifnum\Umathcodenum65=31457400 \def\e{}\fi
+\ifnum\delcode40=164608 \def\f{}\fi",
+    );
+    for name in ["ran", "a", "b", "c", "d", "e", "f"] {
+        assert!(defined(&analysis, name), "{name}");
+    }
+}
+
 #[test]
 fn md5_sums() {
     let analysis = primitives(
@@ -589,6 +605,45 @@ fn a_run_that_stops_before_a_write_leaves_the_written_value_unknown() {
 \ifnum\directlua{tex.print(n)}=0 \def\zero{}\fi",
     );
     assert!(!defined(&analysis, "zero"), "TeX prints 1");
+}
+
+/// Intuition: a value stays unknown until a run writes it, so a second run that stops the same way changes nothing
+/// and need not look for the places again (each look walks all of Lua's memory: a tagged LuaTeX document stops some
+/// 800 runs, 75 ms each). A guard: once a run has set the value, the next stopped run makes it unknown anew.
+#[test]
+fn a_value_set_between_two_runs_that_stop_alike_is_unknown_after_both() {
+    let stop = r"\directlua{if type(os.clock()) == 'number' then bump() end}";
+    let zero = |between: &str| {
+        let analysis = primitives(&format!(
+            "\\directlua{{local c = 0 function bump() c = c + 1 end function put(n) c = n end function get() return c end}}\n\
+             {stop}{stop}{between}\n\\ifnum\\directlua{{tex.print(get())}}=0 \\def\\zero{{}}\\fi"
+        ));
+        defined(&analysis, "zero")
+    };
+    assert!(!zero(""), "TeX prints 2");
+    assert!(zero(r"\directlua{put(0)}"), "set for sure");
+    assert!(!zero(&format!(r"\directlua{{put(0)}}{stop}")), "TeX prints 1");
+}
+
+/// Intuition: making a function's local unknown looks through all of Lua's memory, and the line pays for that. Runs that
+/// stop alike look once; a run that writes in between makes the next one look again. Counts work, not seconds. Bug
+/// pinned: every stopped run looked again, unpaid, and two tagged paragraphs under LuaTeX ran over 110 s.
+#[test]
+fn runs_that_stop_alike_look_through_the_memory_once() {
+    let cut = |between: &str| {
+        let stop = r"\directlua{if type(os.clock()) == 'number' then bump() end}";
+        let source = format!(
+            "\\catcode`\\{{=1 \\catcode`\\}}=2 \\directlua{{local c = 0 function bump() c = c + 1 end function put(n) c = n end \
+             heap = {{}} for i = 1, 100000 do heap[i] = {{}} end}}\n{}\n",
+            format!("{stop}{between}").repeat(200)
+        );
+        let mut cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+        cfg.limits.line_steps = 500_000;
+        let analysis = Machine::analyze(&source, None, &cfg);
+        analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut" && d.span.line == 2)
+    };
+    assert!(!cut(""), "nothing was written between them");
+    assert!(cut(r"\directlua{put(0)}"), "each look is paid");
 }
 
 /// Intuition: what a stopped run calls writes too, and to every place of Lua's state: a global, a field, a local that a

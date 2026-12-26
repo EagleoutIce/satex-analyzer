@@ -92,9 +92,12 @@ fn finite(v: &str) -> Option<f64> {
     v.trim().parse().ok().filter(|x: &f64| x.is_finite())
 }
 
-/// The `\includegraphics` at the start of `s` and the offset past it.
+/// The figure call at the start of `s` (`\includegraphics`, or another command that reads its
+/// keys and file the same way) and the offset past it.
 pub fn parse(s: &str, natural: Option<[f64; 2]>) -> Option<(Image, usize)> {
-    let rest = s.strip_prefix("\\includegraphics")?;
+    let name = s.strip_prefix('\\')?;
+    let len = name.find(|c: char| !(c.is_ascii_alphabetic() || c == '@')).unwrap_or(name.len());
+    let rest = name.get(len..).filter(|_| len > 0)?;
     let mut i = s.len() - rest.len();
     let star = rest.starts_with('*');
     i += usize::from(star);

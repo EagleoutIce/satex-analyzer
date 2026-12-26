@@ -55,14 +55,16 @@ impl Provider {
 
     /// The installed version, asked once per installation and cached against the
     /// program's own stamp, since starting the engine costs more than the rest of a warm run.
-    pub fn version(self, cache: Option<&std::path::Path>) -> Option<String> {
+    pub fn version(self, cfg: &crate::project::config::Config) -> Option<String> {
         let program = match self {
             Provider::TexLive => "tex",
             Provider::MikTeX => "miktex",
             Provider::Tectonic => "tectonic",
         };
-        let answer = crate::caches::distribution::probed(program, "version", cache, || {
-            let Ok(output) = std::process::Command::new(program).arg("--version").output() else {
+        let program = crate::caches::programs::program(cfg, program)?.to_string_lossy().into_owned();
+        let cache = crate::caches::format::enabled_cache_dir(cfg);
+        let answer = crate::caches::distribution::probed(&program, "version", cache.as_deref(), || {
+            let Ok(output) = std::process::Command::new(&program).arg("--version").output() else {
                 return Vec::new();
             };
             let Ok(text) = String::from_utf8(output.stdout) else { return Vec::new() };

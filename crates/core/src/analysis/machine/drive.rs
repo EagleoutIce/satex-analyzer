@@ -1224,8 +1224,13 @@ impl<'a> Machine<'a> {
     /// TeX Live caps them at `max_in_open`, the main file among them. If not, the run ends here.
     pub(crate) fn input_level_free(&mut self, span: Span) -> bool {
         let pseudo = self.expanding.get(self.pseudo_file.0 as usize).copied().unwrap_or(0) as usize;
-        let most = crate::engine::exec::MAX_IN_OPEN;
-        let free = 1 + usize::from(self.file_depth) + pseudo < most;
+        let open = 1 + usize::from(self.file_depth) + pseudo;
+        // below the least `max_in_open` there is, the installation is not asked
+        if open < crate::engine::source::INF_MAX_IN_OPEN {
+            return true;
+        }
+        let most = self.out.distribution.max_in_open(self.out.plugins.engine.program());
+        let free = open < most;
         if !free && self.surely_run() {
             let msg =
                 format!("TeX capacity exceeded, sorry [text input levels={most}]: TeX stops here, and so does satex");

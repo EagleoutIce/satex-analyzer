@@ -207,6 +207,12 @@ impl Machine<'_> {
                     (kind, token.tok),
                     (TextOf::String, Tok::Cs(_)) | (TextOf::Meaning, Tok::Cs(_) | Tok::Chr(_, Catcode::Active))
                 );
+                // Each value `\escapechar` may have prints on a path of its own, which reads that value from then on: two
+                // names printed one after the other both show the escape, or neither.
+                if escaped && self.escape_state().is_none() {
+                    let escape = self.intern("escapechar");
+                    self.split_values(escape, span);
+                }
                 // `\string` and `\meaning` print category-12 characters and spaces (tex.web § 464): typed text, with the known part
                 // of a built name around it.
                 if unknown_meaning || (escaped && self.escape_state().is_none()) {

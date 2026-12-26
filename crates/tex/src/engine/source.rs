@@ -137,6 +137,9 @@ fn sequence(bytes: &[u8]) -> (char, usize) {
     (char::from_u32(c).unwrap_or(any), more + 1)
 }
 
+/// The least web2c's `max_in_open` may be: files nested less deep always open.
+pub const INF_MAX_IN_OPEN: usize = 6;
+
 /// The engine slot of `\XeTeXdefaultencoding`: 0 UTF-8, 1 [`Foreign::Bytes`], else [`Foreign::Any`].
 pub const DEFAULT_ENCODING: &str = "input.encoding";
 

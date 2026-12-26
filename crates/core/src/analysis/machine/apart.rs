@@ -1,7 +1,7 @@
 //! How a run differs from the one before it, by the parts an answer may have read ([`crate::util::seen`]).
 
-use super::Analysis;
 use super::provisional::same;
+use super::{Analysis, FormatInfo};
 use crate::analysis::facts::Facts;
 use crate::analysis::graph::DependencyGraph;
 use crate::util::seen::*;
@@ -44,8 +44,9 @@ impl Analysis {
             ((&self.wild, &self.catcodes) == (wild, catcodes), "category codes"),
             ((self.exhausted, &self.stopped, &self.limits) == (*exhausted, stopped, limits), "limits"),
             ((&self.written, &self.origins) == (written, origins), "files written"),
-            ((self.document_depth, self.preamble_cost) == (*document_depth, *preamble_cost)
-                && same(&(&self.entry, &self.format, &self.config, &self.metadata), &(entry, format, config, metadata)), "preamble"),
+            ((self.document_depth, self.preamble_cost) == (*document_depth, *preamble_cost), "steps before the document"),
+            (same(&self.format.as_ref().map(FormatInfo::read), &format.as_ref().map(FormatInfo::read)), "format"),
+            (same(&(&self.entry, &self.config, &self.metadata), &(entry, config, metadata)), "preamble"),
             (same(&(&self.literate, &self.project, &self.plugins, &self.distribution), &(literate, project, plugins, distribution)), "setup"),
             (same(&self.settings, settings) && same(self.settings.users(), settings.users()), "settings"),
             (bound(self.preamble.as_ref().map(|p| &p.0), preamble.as_ref().map(|p| &p.0))
@@ -63,7 +64,18 @@ impl Analysis {
             let name = |of: &crate::engine::tex::Interner| of.names().get(i).unwrap_or_default().to_string();
             return Err(match unlike.contains(&"names") {
                 true => format!("{} (`{}` is `{}`)", unlike.join(", "), name(interner), name(&self.interner)),
-                false => unlike.join(", "),
+                false => {
+                    let now = [self.preamble.as_ref().map(|p| &p.0), self.kernel.as_deref()];
+                    let then = [preamble.as_ref().map(|p| &p.0), kernel.as_deref()];
+                    let slots = now.into_iter().zip(then).filter_map(|(a, b)| Some(a?.differing(b?))).flatten();
+                    let names = self.interner.names();
+                    let held = slots.take(3).filter_map(|s| names.get(s as usize));
+                    let named: Vec<String> = held.map(|n| format!("`{n}`")).collect();
+                    match named.is_empty() {
+                        true => unlike.join(", "),
+                        false => format!("{} ({})", unlike.join(", "), named.join(", ")),
+                    }
+                }
             });
         }
         let parts = [

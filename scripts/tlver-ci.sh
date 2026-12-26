@@ -2,6 +2,7 @@
 # The steps of .github/workflows/tlver.yml. The release $TAG (`tlver-<extractor>`) holds:
 #   tlver-base.tlp, tlver-base.tlp.sha256   what `satex cache tlver fetch` downloads
 #   tlver-base.ids                          `YEAR DIGEST` of each image the pack was made from
+# The release `tlpdb` holds `tlpdb-YEAR.gz`, each year's package list, which the site build reads.
 # DRY=1 prints what `publish` would upload.
 set -euo pipefail
 
@@ -13,6 +14,10 @@ images() {
 }
 
 case "${1:-}" in
+releases)
+  # for a CI matrix: ["2019",…,"latest"]
+  images | awk '{ print ($2 ~ /:latest$/) ? "latest" : $1 }' | sed 's/.*/"&"/' | paste -sd, | sed 's/.*/[&]/'
+  ;;
 plan)
   tag=$(sed -n 's/^pub const EXTRACTOR: &str = "\(.*\)";/\1/p' crates/tex/src/tlver/mod.rs)
   test -n "$tag"
@@ -23,12 +28,15 @@ plan)
     published=true
     [ "${AGAIN:-}" = true ] || ids=$(gh release download "$tag" --pattern tlver-base.ids --output -)
   fi
+  lists=$(gh release view tlpdb --json assets --jq '.assets[].name' 2>/dev/null || true)
   stale="[]"
   while read -r year image; do
     # a frozen year is done once: its image is rebuilt monthly around the same tree
-    if [[ "$image" == *-historic ]] && grep -q "^$year " <<< "$ids"; then continue; fi
+    listed=false
+    ! grep -qx "tlpdb-$year.gz" <<< "$lists" || listed=true
+    if $listed && [[ "$image" == *-historic ]] && grep -q "^$year " <<< "$ids"; then continue; fi
     digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
-    if grep -qx "$year $digest" <<< "$ids"; then continue; fi
+    if $listed && grep -qx "$year $digest" <<< "$ids"; then continue; fi
     stale=$(jq -c --arg y "$year" --arg i "${image%%:*}@$digest" --arg d "$digest" '. + [{year: $y, image: $i, digest: $d}]' <<< "$stale")
   done < <(images)
   printf 'tag=%s\npublished=%s\nstale=%s\n' "$tag" "$published" "$stale"
@@ -47,6 +55,8 @@ tree)
   docker run --rm --network none "$IMAGE" sh -c \
     'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/bibtex texmf-dist/makeindex texmf-dist/fonts/tfm texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt bin/*/pdftex bin/*/xetex bin/*/luatex' \
     | tar -x -C tree
+  mkdir -p cache/tlver/local
+  gzip -n9c tree/tlpkg/texlive.tlpdb > "cache/tlver/local/tlpdb-$YEAR.gz"
   docker image rm "$IMAGE" > /dev/null
   ;;
 extract)
@@ -64,6 +74,7 @@ extract)
 pack)
   ids=$(cat published/tlver-base.ids 2>/dev/null || true)
   for layer in layers/layer-*/; do
+    cp "$layer"/tlpdb-*.gz . 2>/dev/null || true
     cp "$layer"/*.shard cache/tlver/local/
     cp "$layer"/blobs.tlb "cache/tlver/local/$(basename "$layer").tlb"
     [ -f "$layer/id" ] || continue
@@ -93,6 +104,14 @@ publish)
   else
     echo "nothing changed"
   fi
+  mkdir -p published
+  gh release view tlpdb >/dev/null 2>&1 || run gh release create tlpdb --latest=false \
+    --title "TeX Live package lists" --notes "The package list of each TeX Live release, read by the site build. Not a release of satex itself."
+  for list in tlpdb-*.gz; do
+    [ -e "$list" ] || continue
+    gh release download tlpdb --pattern "$list" --dir published --clobber 2>/dev/null || true
+    same "$list" || run gh release upload tlpdb "$list" --clobber
+  done
   ;;
 *) echo "usage: tlver-ci.sh plan|base|tree|extract|pack|publish" >&2; exit 2 ;;
 esac

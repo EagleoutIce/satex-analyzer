@@ -10,6 +10,7 @@ use super::{Category, Ref, Report, Rule, Severity, Source};
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Interner, Span};
+use crate::plugins::Provider;
 use crate::project::config::Engine;
 use crate::project::latexmkrc::{COMMANDS, Directive, Latexmkrc, Setting, directives_of, perl_code, read_all};
 
@@ -439,7 +440,11 @@ pub(super) fn restricted(analysis: &Analysis) -> Option<Vec<String>> {
         let list = ["'shell_escape_commands'", "\"shell_escape_commands\"", "shell_escape_commands"];
         list.into_iter().find_map(set).map(|s| s.value.split(',').map(|p| p.trim().to_string()).collect())
     });
-    named.or_else(|| super::correctness::restricted_commands(analysis.plugins.provider).map(<[String]>::to_vec))
+    named.or_else(|| {
+        let locator = Provider::kpsewhich_of(analysis.plugins.provider)?;
+        let locator = analysis.distribution.program(locator)?;
+        super::correctness::restricted_commands(&locator).map(<[String]>::to_vec)
+    })
 }
 
 /// What the document hands to the shell.
@@ -755,21 +760,28 @@ fn missing_custom_dependency(report: &mut Report) {
     let wanted = [
         (writes(analysis, crate::plugins::tool::Tool::Makeglossaries.consumes()), "glo", "gls", "makeglossaries"),
         (any_with(analysis.facts.absent.iter(), &["glstex"]), "aux", "glstex", "run_bib2gls"),
+        // nomencl's manual: latexmk has no rule of its own for its list
+        (writes(analysis, &["nlo"]), "nlo", "nls", "makeindex"),
     ];
-    let Some((_, from, to, by)) = wanted.into_iter().find(|w| w.0) else { return };
-    for rc in latexmkrcs(analysis) {
-        // another program may make the same file from another one
-        if rc.dependencies.iter().any(|d| d.from == from || d.to == to) {
-            continue;
+    // each tool the run needs has its own rule
+    for (_, from, to, by) in wanted.into_iter().filter(|w| w.0) {
+        for rc in latexmkrcs(analysis) {
+            // another program may make the same file from another one
+            if rc.dependencies.iter().any(|d| d.from == from || d.to == to) {
+                continue;
+            }
+            let (path, line) = rc.place();
+            report.add_in(
+                path,
+                line,
+                "add_cus_dep",
+                format!(
+                    "the document needs a `.{to}` from its `.{from}`, but {} gives latexmk no rule to make it",
+                    file_name(path)
+                ),
+                Some(format!("add_cus_dep('{from}', '{to}', 0, '{by}');")), // not prose
+            );
         }
-        let (path, line) = rc.place();
-        report.add_in(
-            path,
-            line,
-            "add_cus_dep",
-            format!("the document has a glossary, but {} gives latexmk no rule to build it", file_name(path)),
-            Some(format!("add_cus_dep('{from}', '{to}', 0, '{by}');")), // not prose
-        );
     }
 }
 

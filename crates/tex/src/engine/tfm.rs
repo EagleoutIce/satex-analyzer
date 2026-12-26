@@ -597,8 +597,9 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
             };
             let Some(bytes) = table.get(strings + offset..strings + offset + length) else { continue };
             let text: String = match platform {
-                // Macintosh Roman, read as Latin-1: names are ASCII in practice.
-                1 => bytes.iter().map(|&b| b as char).collect(),
+                // Macintosh: its Roman encoding (0) is read, its other scripts are not
+                1 if field(2) == Some(0) => mac_roman(bytes),
+                1 => continue,
                 _ => String::from_utf16_lossy(
                     &bytes.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
                 ),
@@ -617,6 +618,18 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
     names
 }
 
+/// The upper half of Mac OS Roman, from byte 0x80 (Apple's ROMAN.TXT).
+const MAC_ROMAN: &str = "\
+    ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü\
+    †°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø\
+    ¿¡¬√ƒ≈∆«»…\u{a0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ\
+    ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{f8ff}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ";
+
+fn mac_roman(bytes: &[u8]) -> String {
+    let upper = |b: u8| MAC_ROMAN.chars().nth(usize::from(b - 0x80)).unwrap_or(char::REPLACEMENT_CHARACTER);
+    bytes.iter().map(|&b| if b.is_ascii() { char::from(b) } else { upper(b) }).collect()
+}
+
 pub fn load(path: &Path) -> Option<Rc<Metrics>> {
     LOADED.with(|cache| {
         cache
@@ -625,4 +638,12 @@ pub fn load(path: &Path) -> Option<Rc<Metrics>> {
             .or_insert_with(|| crate::util::read(path).ok().and_then(|b| Metrics::parse(&b)).map(Rc::new))
             .clone()
     })
+}
+
+#[cfg(test)]
+mod roman {
+    #[test]
+    fn a_macintosh_name_is_read_as_mac_roman() {
+        assert_eq!(super::mac_roman(b"G\x9atene \xdb"), "Götene €");
+    }
 }

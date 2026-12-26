@@ -18,6 +18,7 @@
 use std::path::PathBuf;
 
 fn main() {
+    satex_rules::linter::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--slice") {
         std::process::exit(slices(&args[1..]));

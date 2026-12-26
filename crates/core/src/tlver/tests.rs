@@ -103,6 +103,24 @@ fn build_settles_absence_by_runs_and_missing_files() {
     assert_eq!(db.package("x.sty").unwrap().presence.at(0), No);
 }
 
+/// A file that moved between releases is still that file: an older release that ships it elsewhere and was
+/// never run is unknown, not "no" (`telprint.sty`, `sistyle.sty`, `aliascnt.sty` all moved).
+#[test]
+fn a_moved_file_not_run_is_unknown() {
+    let shards = vec![
+        shard(2019, "k19", &[]),
+        shard(2020, "k20", &[("tex/latex/old/x.sty", 1)]),
+        shard(2021, "k21", &[("tex/latex/old/x.sty", 2)]),
+        shard(2022, "k22", &[("tex/latex/x/x.sty", 3)]),
+    ];
+    let mut blobs = Blobs::new();
+    blobs.insert((2, "k21".into()), blob(Status::Ok, &[]));
+    blobs.insert((3, "k22".into()), blob(Status::Ok, &["new"]));
+    let db = Db::open(build(shards, &blobs, true).unwrap().encode()).unwrap();
+    use Avail::*;
+    assert_eq!((0..4).map(|i| db.name("new")[0].presence.at(i)).collect::<Vec<_>>(), [No, Unknown, No, Yes]);
+}
+
 /// A name a macro defines when it runs (`\\draw` at `tikzpicture`'s start) was not run by the probe: a
 /// release without it is unknown, never "no". An engine is settled only by its own probe: a tree
 /// copied without binaries must not make every newer primitive absent.
@@ -222,6 +240,8 @@ fn identification_lines() {
     assert_eq!(ident("\\ProvidesPackage{m}%\n  [2024/03/11 v1.30 tools]"), pair("2024/03/11", "v1.30"));
     assert_eq!(ident("\\ProvidesPackage{p}[\\pgfplotsversiondate\\space v1]"), None);
     assert_eq!(ident("no line"), None);
+    // a commented example, and one whose date a macro gives, stand before the file's own
+    assert_eq!(ident("% \\ProvidesPackage{x}\n\\ProvidesPackage{p}[2016/05/16 v3.5]"), pair("2016/05/16", "v3.5"));
 }
 
 /// A fake installation: `walk` refuses a tree without TFM files, reads the year from

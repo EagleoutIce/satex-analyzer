@@ -425,7 +425,7 @@ impl Machine<'_> {
                 self.read_equals();
                 let value = self.scan_number();
                 let global = self.prefixes.global || crate::engine::builtins::always_global(self.name(by));
-                let limit = crate::engine::builtins::limit(self.name(by), self.out.plugins.engine);
+                let limit = self.limit_of(by);
                 let stored = match limit {
                     Some(limit) => self.limited(by, by, limit, value, span),
                     None => Some(value.map_or(Value::Unknown, Value::Int)),

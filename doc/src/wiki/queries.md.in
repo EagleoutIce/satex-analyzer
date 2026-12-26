@@ -254,7 +254,7 @@ The files, packages and classes the document reads, and what loaded each. Lua mo
 
 ### dependency-graph
 
-The dependency graph as records. `--format dot` renders it as DOT.
+The dependency graph as records, `--format dot` as DOT. A graph of everything a run read is too large to look at, so text, markdown and DOT show the nodes of your own files and sum the rest into one node per package (`format` for what no package loaded), with a last line saying what that leaves out. `--all` shows every node. Name nodes or files (`satex query dependency-graph mycommand chapter.tex`), or lines with `--at [FILE:]LINE`, to see that slice: those nodes and what they touch. JSON and CSV hold the whole graph unless you name a slice.
 
 {{run(6): satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'}}
 
@@ -266,14 +266,9 @@ The first row's `kernel` is the LaTeX kernel's release the run read (`\fmtversio
 The rows below list what the project scan found, without what `.gitignore` excludes.
 `unreachable` lists the inputs, packages, classes and bibliographies no root reads.
 Without `-f`, each root document is analyzed on its own.
+The `installation` row names the detected TeX installation: release, LaTeX2e version and the searched trees (`roots`). `satex --version` shows the same.
 
 {{run(6): satex query project -f samples/paper.tex}}
-
-### distribution
-
-The detected TeX installation: provider, version, and the texmf trees searched.
-
-{{run(6): satex query distribution -f samples/paper.tex}}
 
 ## The typeset result
 

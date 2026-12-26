@@ -6,12 +6,12 @@
 
 use super::Cx;
 use super::page::{Call, calls, count};
+use super::sections::LEVELS;
 use crate::analysis::machine::Analysis;
 pub use crate::linter::shared::loaded;
 use lsp_types::Position;
 use serde_json::{Value as Json, json};
 
-const LEVELS: [&str; 4] = ["chapter", "section", "subsection", "subsubsection"];
 /// NFSS's switches by what they set (fntguide § 4.2 and § 4.3): `[field, [value, command]]`.
 const SWITCHES: [(&str, &[(&str, &str)]); 3] = [
     ("family", &[("serif", "rmfamily"), ("sans", "sffamily"), ("mono", "ttfamily")]),
@@ -140,11 +140,12 @@ pub(super) fn headings(cx: &Cx, family: &str, begin: usize, insert: Position) ->
         let why = why.or_else(|| font.is_none().then_some("the run left its font open"));
         let ragged = (scheme == "koma").then(|| match name {
             "chapter" if a.defined("raggedchapter") => "raggedchapter",
+            "part" if a.defined("raggedpart") => "raggedpart",
             _ => "raggedsection",
         });
         levels.push(json!({ "name": name, "level": num, "font": font, "call": call, "refuse": why, "ragged": ragged }));
     }
-    let ragged: serde_json::Map<String, Json> = ["raggedchapter", "raggedsection"]
+    let ragged: serde_json::Map<String, Json> = ["raggedpart", "raggedchapter", "raggedsection"]
         .into_iter()
         .filter(|n| scheme == "koma" && a.defined(n))
         .map(|n| {

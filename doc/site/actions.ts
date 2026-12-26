@@ -343,19 +343,18 @@ declare global {
     const more = [...known].filter(([n]) => !doc.some(([d]) => d === n) && !base.some(([b]) => b === n)).map(([n, c]): [string, string] => [n, hex(c)]).sort((a, b) => a[0].localeCompare(b[0]));
     return { doc, base, more };
   }
-  /** Packages that load another one: having them is having it. */
-  const LOADS: Record<string, string[]> = { amsmath: ['mathtools'], color: ['xcolor', 'tikz', 'pgf', 'pgfplots', 'tcolorbox'], xcolor: ['tikz', 'pgf', 'pgfplots', 'tcolorbox'] };
   /** `text` with its comments blanked, same length. */
   const uncommented = (text: string) => text.replace(/(?<!\\)((?:\\\\)*)%[^\n]*/g, (m, bs: string) => bs + ' '.repeat(m.length - bs.length));
   /** The one printer of loads (crates/reports/src/linter/fix.rs `Edits::load`, the Rust planner), read without comments: how to have package `name`
-   * (`lib`: TikZ library `name`) loaded. Loaded already (the run's `loaded`, a call in the files), else a library joined
+   * (`lib`: TikZ library `name`) loaded. Loaded already (the run's `loaded` or `satexRun`'s packages, which hold what
+   * other packages load; a call in the files), else a library joined
    * to this file's last `\usetikzlibrary` list in its own separator, else its line after the preamble's last load or
    * `\documentclass` (a library before `\begin{document}`); a file without `\begin{document}` (plain TeX, an `\input`
    * file) gets the line to add by hand, never a write. */
   function loadEdit(text: string, all: string, name: string, lib: boolean, loaded: string[] = []): { have: true } | { edit: PaEdit } | { line: string } {
     const cmds = lib ? 'use(?:tikz|pgf)library' : 'usepackage|RequirePackage', every = uncommented(all);
     const named = (n: string) => new RegExp(`\\\\(?:${cmds})\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*(?<![\\w.-])${n.replace(/\./g, '\\.')}(?![\\w.-])`).test(every);
-    if ((lib ? [name] : [name, ...LOADS[name] ?? []]).some((n) => loaded.includes(n) || named(n))) return { have: true };
+    if (loaded.includes(name) || !lib && self.satexRun?.()?.loaded?.includes(name) || named(name)) return { have: true };
     const line = `\\${lib ? 'usetikzlibrary' : 'usepackage'}{${name}}`, code = uncommented(text), end = code.search(/\\begin\s*\{document\}/);
     if (end < 0) return { line };
     const pre = code.slice(0, end), put = (at: number, now: string) => ({ edit: { from: at, to: at, now } });

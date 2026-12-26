@@ -587,7 +587,8 @@ fn a_special_takes_the_keyword_shipout() {
 /// LuaTeX 1.22 reads `old⟨number⟩` and typesets any other text, 1.24 ends the run.
 #[test]
 fn mathoption_ends_the_run_only_where_the_installed_luatex_does() {
-    let Some(version) = satex::plugins::lua::installed_version() else { return };
+    let engine = satex::project::config::Engine::LuaTeX;
+    let Some(version) = satex::caches::programs::on_path(engine).map(|r| r.version) else { return };
     let cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     let source =
         "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\$=3 \\setbox7=\\hbox{$\\mathoption old 1 $}\\def\\after{}";
