@@ -822,6 +822,7 @@ mod tests {
     /// belong to one frame alone. A pick's escapes are undone, else `\x` would stand there as `#92;x`.
     #[test]
     fn a_frame_keeps_the_state_and_drops_the_input() {
+        crate::at_root();
         let film = "source doc/src/wiki/how/size.tex\nalt a\nframe 1:1-4 3\nstep 7\nset S #92;x | 1\nset M a | b\nin a\nto b\n\
                     frame 2 4,6\nset S y | 2 | open\nset M c | d\nframe 3 8\ndrop S y\n";
         let frames = super::parse(film).expect("a film").frames;
@@ -847,6 +848,7 @@ mod tests {
     /// names the document's line and the file of the code it runs, else a reader cannot tell where it stands.
     #[test]
     fn the_key_frame_counts_outer_steps() {
+        crate::at_root();
         let film =
             "source doc/src/wiki/how/size.tex\nalt a\nkey 2\nframe 1 3\ninner 1 3\nfrom article.cls:9\nframe 2 4\n";
         let svg = super::svg(film, "t").expect("a picture");
@@ -860,6 +862,7 @@ mod tests {
     /// A vertex keeps its place from the first frame to the last, and stands below what it reads, a cycle or not.
     #[test]
     fn a_step_moves_at_once_and_the_graph_keeps_its_places() {
+        crate::at_root();
         let film = "source doc/src/wiki/how/size.tex\nalt a\nframe 1 3\nwhy 3 a | b\ndef a 1 \\x\nframe 2 4\nuse b 2 \\x\nedge a b\n\
                     def c 2 \\y\nedge b c if\nedge c b\ndef d 2 \\z\n";
         let svg = super::svg(film, "t").expect("a picture");
@@ -883,6 +886,7 @@ mod tests {
     /// Each token of the source carries the category code `satex query tokens` gives it, and letters in a row are one word.
     #[test]
     fn the_source_tells_its_category_codes() {
+        crate::at_root();
         let film = "source doc/src/wiki/how/size.tex\nalt a\n```text\n$ satex query tokens\nkind name\ncs    \\x      @ 1:1\nchar  a   cat 11  @ 1:3\n\
                     char  b   cat 11  @ 1:4\nchar      cat 10  @ 1:5\n```\nframe 1 1\ncells\n";
         let tokens = super::parse(film).expect("a film").tokens;
@@ -895,6 +899,7 @@ mod tests {
     /// Bug pinned: the films took 13 MB, one row of the state written anew in every step.
     #[test]
     fn a_part_the_frames_share_is_written_once() {
+        crate::at_root();
         let film =
             "source doc/src/wiki/how/size.tex\nalt a\nframe 1 3\nset S #92;kept | 1\nframe 2 4\nframe 3 5\nframe 4 6\n";
         let svg = super::svg(film, "t").expect("a picture");
@@ -918,6 +923,7 @@ mod tests {
     /// The page inlining a film styles `.cs` and `.open` itself. Only `fm-` classes are the film's own.
     #[test]
     fn a_film_takes_no_class_of_the_page() {
+        crate::at_root();
         let film = "source doc/src/wiki/how/size.tex\nalt a\nshow 1 4-5\nframe 4 3,5\nmark 1-5 old\n\
                     set S \\x | 1 | open\nin t\ndef a 4 \\x\nuse b 5 \\x | open\nedge b a if\nedge a b\n";
         let svg = super::svg(film, "t").expect("a picture");

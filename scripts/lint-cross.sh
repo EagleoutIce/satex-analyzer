@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Clippy for Windows and macOS on any machine: code one system alone compiles is seen before CI does.
-#   scripts/lint-cross.sh [target...]     default: x86_64-pc-windows-gnu aarch64-apple-darwin
+# Clippy for Windows, macOS and the playground's wasm on any machine: code one system alone compiles is seen before CI does.
+#   scripts/lint-cross.sh [target...]     default: x86_64-pc-windows-gnu aarch64-apple-darwin wasm32-unknown-emscripten
 # A lint links nothing, so a stand-in C compiler that writes empty objects does for the bundled C libraries.
 # Targets rustup does not have are left out with a note (`rustup target add <target>`).
 set -euo pipefail
@@ -23,14 +23,16 @@ cat > "$dir/cc/ar" <<'AR'
 for a in "$@"; do case $a in *.a | *.lib) : > "$a" ;; esac; done
 AR
 chmod +x "$dir/cc/cc" "$dir/cc/ar"
-[ $# -gt 0 ] || set -- x86_64-pc-windows-gnu aarch64-apple-darwin
+[ $# -gt 0 ] || set -- x86_64-pc-windows-gnu aarch64-apple-darwin wasm32-unknown-emscripten
 have=$(rustup target list --installed) jobs=()
 for target in "$@"; do
     grep -qx "$target" <<<"$have" || { echo "lint-cross: $target is not installed, skipped"; continue; }
     v=${target//-/_}
+    # of wasm only the program is built
+    what=(--workspace --all-targets --all-features); [ $target != wasm32-unknown-emscripten ] || what=(--bin satex)
     env PATH="$tools:$PATH" RUSTC_WRAPPER= SDKROOT=/nonexistent CARGO_TARGET_DIR="$dir/$target" \
         "CC_$v=$dir/cc/cc" "CXX_$v=$dir/cc/cc" "AR_$v=$dir/cc/ar" "RANLIB_$v=true" \
-        cargo clippy --locked --workspace --all-targets --all-features --target "$target" -- -D warnings >"$dir/$target.log" 2>&1 &
+        cargo clippy --locked "${what[@]}" --target "$target" -- -D warnings >"$dir/$target.log" 2>&1 &
     jobs+=("$!:$target")
 done
 rc=0

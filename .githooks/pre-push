@@ -57,7 +57,7 @@ echo "pre-push: running clippy..."
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
 # CI lints on Windows too, where code only Linux uses is unused: both other systems, from here.
-[ -z "$engine" ] || { echo "pre-push: running clippy for Windows and macOS..."; ./scripts/lint-cross.sh; }
+[ -z "$engine" ] || { echo "pre-push: running clippy for Windows, macOS and wasm..."; ./scripts/lint-cross.sh; }
 
 # CI's citation-drift job: tex.web citations against the current upstream
 # commit. Stale ones are fixed with `--refresh-citations` before pushing.

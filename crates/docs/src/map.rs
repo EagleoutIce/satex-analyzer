@@ -108,6 +108,7 @@ mod tests {
     /// Seven parts once all led to one table, and a reader who clicked M mode never reached typesetting.
     #[test]
     fn every_box_leads_to_its_own_heading() {
+        crate::at_root();
         let spec = std::fs::read_to_string("doc/src/wiki/how/arch.map").expect("the architecture");
         let page = std::fs::read_to_string("doc/src/wiki/how-satex-works.md.in").expect("the page");
         let slug = |h: &str| {

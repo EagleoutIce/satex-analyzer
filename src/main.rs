@@ -319,7 +319,6 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
 }
 
 /// What to do with `satex completions <shell>`: the line that loads the script, and where it belongs.
-#[cfg(not(target_os = "emscripten"))]
 fn completion_setup(shell: &str) -> String {
     let home = satex::project::paths::home_dir();
     let found = completion_file(home.as_deref().unwrap_or(Path::new("~")), shell);
@@ -1135,10 +1134,11 @@ fn run_on(
             Some(None) => return Ok(()),
             Some(Some(build)) => build,
             None => {
-                let transient = (screen && !linger).then(|| satex::cli::board::Screen::open(false)).flatten();
-                let built = satex::cli::compile::build_only(&context, system, *view);
-                if transient.is_some() {
-                    drop(transient);
+                let (drawn, built) = {
+                    let transient = (screen && !linger).then(|| satex::cli::board::Screen::open(false)).flatten();
+                    (transient.is_some(), satex::cli::compile::build_only(&context, system, *view))
+                };
+                if drawn {
                     satex::cli::board::replay();
                 }
                 built?

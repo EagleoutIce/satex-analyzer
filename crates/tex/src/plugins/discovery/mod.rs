@@ -577,8 +577,7 @@ mod tests {
     /// Before, the two tied and the name decided, so `satex gui` opened the figure.
     #[test]
     fn the_document_reading_the_chapters_is_the_root() {
-        let dir =
-            std::env::current_dir().unwrap().join(format!("target/scratch/satex-root-reads-{}", std::process::id()));
+        let dir = repository().join(format!("target/scratch/satex-root-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("segments")).unwrap();
         std::fs::write(
@@ -630,15 +629,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Cargo runs a crate's tests in its folder.
+    fn repository() -> PathBuf {
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).canonicalize().unwrap()
+    }
+
     #[test]
     fn finds_the_documents_of_a_project() {
-        let found = scan(Path::new("tests/fixtures/project"));
+        let project = repository().join("tests/fixtures/project");
+        let found = scan(&project);
         assert!(found.documents.iter().any(|p| p.ends_with("paper.tex")));
         assert!(found.packages.iter().any(|p| p.ends_with("mypackage.sty")));
         assert!(found.build.iter().any(|p| p.ends_with("latexmkrc")));
         // Two documents, neither named after the directory nor pointing at the
         // other: the choice is the first by name, and the caller is told so.
-        assert_eq!(found.root_document(), Some(PathBuf::from("tests/fixtures/project/options.tex")));
+        assert_eq!(found.root_document(), Some(project.join("options.tex")));
         assert_eq!(found.rival_roots().len(), 2);
     }
 
@@ -649,9 +654,10 @@ mod tests {
 
     #[test]
     fn skips_what_git_ignores() {
-        let found = scan(Path::new("."));
+        let root = repository();
+        let found = scan(&root);
         assert!(
-            !found.inputs.iter().any(|p| p.starts_with("./target")),
+            !found.inputs.iter().any(|p| p.starts_with(root.join("target"))),
             "target/ is ignored in git, so it is ignored here"
         );
     }

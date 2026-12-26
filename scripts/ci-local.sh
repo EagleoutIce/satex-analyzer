@@ -4,6 +4,7 @@
 #   scripts/ci-local.sh --passed COMMIT  whether COMMIT passed; .githooks/pre-push asks it
 # Only what is committed is tested. A pass is kept by the content of the files the Rust jobs read
 # (scripts/ci-changes.sh), so a commit that edits only a changelog needs no second run.
+# The container uses the host's network: a bridge needs a module a kernel updated without a restart lacks.
 # Env: THREADS (8) tests at once, CPUS (16), MEMORY (24g).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -19,7 +20,7 @@ if [ -n "$asked" ]; then [ -e "$passed/$content" ]; exit; fi
 image=$(sed -n '/^  quick-linux:/,/^  [a-z]/s/^ *container: *//p' .github/workflows/ci.yml)
 # CI's `stable` is the newest one: the one this machine has, or newer
 toolchain=$(rustc --version | cut -d' ' -f2)
-docker build --quiet --tag satex-ci-local - >/dev/null <<EOF
+docker build --quiet --network host --tag satex-ci-local - >/dev/null <<EOF
 FROM $image
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates python3 && rm -rf /var/lib/apt/lists
 ENV RUSTUP_HOME=/rust/rustup PATH=/rust/cargo/bin:\$PATH
@@ -35,7 +36,7 @@ git -C "$work/tree" checkout --quiet --force --detach "$commit"
 mkdir -p "$work/home" "$work/cargo"
 
 status=0
-docker run --rm --init --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-swap "${MEMORY:-24g}" \
+docker run --rm --init --network host --cpus "${CPUS:-16}" --memory "${MEMORY:-24g}" --memory-swap "${MEMORY:-24g}" \
     --volume "$work/tree:$work/tree" --workdir "$work/tree" --volume "$work/home:/github/home" \
     --volume "$work/cargo:/cargo" --tmpfs /tmp:exec,size=12g \
     --env HOME=/github/home --env CARGO_HOME=/cargo --env CARGO_INCREMENTAL=0 --env RUST_BACKTRACE=1 \

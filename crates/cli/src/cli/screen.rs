@@ -1258,7 +1258,7 @@ mod tests {
     /// or are drawn on a terminal that cannot show them.
     #[test]
     fn existing_files_are_links_where_the_terminal_has_them() {
-        let dir = std::env::current_dir().unwrap().join("target/scratch/tui-links");
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("target/scratch/tui-links");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("chap3.tex"), "x").unwrap();
         std::fs::write(dir.join("thesis.pdf"), "x").unwrap();

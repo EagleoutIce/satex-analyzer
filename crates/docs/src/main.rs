@@ -2423,6 +2423,12 @@ fn enum_list<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Result<String, 
     }
 }
 
+/// Cargo runs a crate's tests in its folder, and these read the repository's files.
+#[cfg(test)]
+fn at_root() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).expect("the repository");
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Command, label, linkify_citations, own_cache, pick, stamp_of, without_cache_state};
@@ -2432,6 +2438,7 @@ mod tests {
     /// page, so no picture keeps stale text.
     #[test]
     fn a_picked_label_is_literal_text_in_mermaid() {
+        super::at_root();
         assert_eq!(label(r#"\newcount #1 "a" <b>"#), "#92;newcount #35;1 #34;a#34; #60;b#62;");
         let example = "file doc/src/wiki/how/example.tex";
         assert_eq!(pick(r"^(\\newcount.*)$", example, true).as_deref(), Ok("#92;newcount#92;stars"));

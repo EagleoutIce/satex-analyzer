@@ -108,12 +108,11 @@ fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// The programs beside the trees are the installation's, whatever `PATH` has.
-    #[cfg(unix)]
     #[test]
     fn bin_is_found_beside_the_trees() {
         use std::os::unix::fs::PermissionsExt;
@@ -133,7 +132,6 @@ mod tests {
     }
 
     /// The engine's own primitives are its release, however its `--version` is worded.
-    #[cfg(unix)]
     #[test]
     fn a_release_is_what_the_engine_writes() {
         use std::os::unix::fs::PermissionsExt;
