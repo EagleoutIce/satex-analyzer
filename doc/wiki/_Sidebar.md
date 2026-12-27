@@ -15,6 +15,7 @@
   - [Editor plugins](Type-plugins)
   - [Write an editor plugin](Writing-type-plugins)
 - [Configuration](Configuration)
+- [What it does on your machine](What-satex-does)
 
 **⚙️ How it works**
 - [How SaTeX works](How-satex-works)

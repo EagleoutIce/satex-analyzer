@@ -11,7 +11,7 @@ repository = "https://github.com/EagleoutIce/satex-analyzer"
 homepage = "https://eagleoutice.github.io/satex-analyzer/"
 
 [workspace.lints.clippy]
-# Denied where what is read must be noted (`clippy.toml`).
+# Denied in what ships, tests may (`clippy.toml`).
 disallowed_methods = "allow"
 
 [workspace.dependencies]
@@ -35,8 +35,8 @@ globset = "0.4.20"
 ignore = "0.4.33"
 lsp-server = "0.10"
 lsp-types = "0.97"
-lzma-rs = "0.3.0"
 md-5 = "0.11"
+encoding_rs = "0.8.35"
 miniz_oxide = "0.9"
 mlua = { version = "0.12.1", features = ["lua53", "module"] }
 percent-encoding = "2"
@@ -73,7 +73,7 @@ categories = ["command-line-utilities", "development-tools", "text-processing"]
 # extensions are not needed to build the crate (the site's dev.js is, for satex-playground).
 exclude = [
   "samples/", ".github/", "scripts/", "doc/site/showcase/", "doc/site/bench/", "doc/site/e2e/", "doc/demo.gif",
-  "benches/docs/", "semantics/", "editors/", "tests/", "doc/release-notes/", "doc/wiki/",
+  "benches/docs/", "semantics/", "editors/", "packaging/", "skills/", "tests/", "doc/release-notes/", "doc/wiki/",
   "doc/site/*", "!doc/site/dev.js",
 ]
 
@@ -127,10 +127,9 @@ serde_yaml_ng.workspace = true
 time.workspace = true
 walkdir.workspace = true
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
+# the tests that drive a terminal and a signal (tests/it)
+libc = "0.2"
 lsp-types.workspace = true
 miniz_oxide.workspace = true
 postcard.workspace = true

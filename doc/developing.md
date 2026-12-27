@@ -1,10 +1,12 @@
 # Developing SaTeX
 
-Building, testing, debugging and documenting SaTeX itself.
+This page is for people who want to change SaTeX itself. It says how to build and test it, where the code lives, and how the documentation and the website are made.
 For using SaTeX, see the [README](../README.md). For contribution guidelines (hooks, commit messages), see [CONTRIBUTING](../CONTRIBUTING.md).
 For what SaTeX computes and why, see [SEMANTICS](../SEMANTICS.md) and the [domains](wiki/domains.md) page.
 
 ## Setup
+
+You need this once, before you can build and test.
 
 You need a Rust toolchain and a TeX distribution (TeX Live or MiKTeX). Most
 tests analyze real LaTeX documents and skip themselves when `latex.ltx` cannot
@@ -18,7 +20,7 @@ scripts/setup-hooks.sh
 
 ## The code
 
-This section is the map. [How SaTeX works](wiki/how-satex-works.md) explains what the run does. Here you learn where the code lives.
+This is a map of the source code, so you know where to start reading. [How SaTeX works](wiki/how-satex-works.md) explains what the run does. Here you learn where the code lives.
 
 ### The layers
 
@@ -57,6 +59,8 @@ The other directories:
 
 ### The data flow of one run
 
+Following one command through the code is the fastest way to find the file you have to change.
+
 `satex lint -f doc.tex` does this:
 
 1. `src/main.rs` parses the arguments (`crates/cli/src/cli/mod.rs` defines `Command`) and loads `Config` from every `satex.yaml` (`crates/tex/src/project/config.rs`).
@@ -74,6 +78,8 @@ As a library, `satex::analyze(source, path, &Config)` gives the `Analysis`, `sat
 
 ### Where to add a feature
 
+Most changes fall into one of these kinds, and each has a fixed place.
+
 | you want | you add | notes |
 | --- | --- | --- |
 | a lint rule | a `Rule` in a `RULES` list under `crates/rules/src/linter`, and a new list in `linter::RULES` there | the rule carries its code, category, explanation and fix. The lint table in the wiki is generated from it |
@@ -87,6 +93,8 @@ As a library, `satex::analyze(source, path, &Config)` gives the `Analysis`, `sat
 Every change to an abstract domain or a join also updates `doc/src/wiki/domains.md.in`. A bug gets an MWE test first (see Regression tests).
 
 ## Build profiles
+
+How you build decides how long you wait after an edit and how fast the program runs.
 
 | profile | command | use it for | rebuild after an edit |
 | --- | --- | --- | --- |
@@ -105,6 +113,8 @@ Give parallel work its own target directory (`--target-dir target/<name>`) so ru
 
 ## Tests
 
+The test suite is how you know that a change broke nothing.
+
 ```sh
 cargo test --workspace --profile fast                # everything
 cargo test --profile fast --test it -- semantics::    # one module
@@ -112,6 +122,8 @@ cargo test --profile fast --test it -- latex::cloud   # tests whose name contain
 ```
 
 ### Tiers
+
+The whole suite takes long, so a script runs only the part you need at each moment.
 
 `scripts/test-tier.sh` builds once and runs the suite in tiers chosen by measured seconds:
 
@@ -165,12 +177,16 @@ After a change of the cases, `SATEX_COMPLIANCE=record scripts/t.sh the_stored_an
 
 ### Regression tests
 
+A test for each fixed bug keeps it from coming back.
+
 Every bug gets a minimal example (MWE) as a test in the module that covers its area.
 Use `tests/it/latex.rs` for documents loading packages, `tests/it/semantics.rs` for primitives, `tests/it/counterexamples.rs` for soundness.
 Keep examples anonymous: generic text, the `article` class, no names or paths from the original document.
 `broken_gaps` and `document_gaps` in `tests/it/latex.rs` collect gaps a test can assert are absent.
 
 ### Older TeX Live
+
+Users have older installations too, so results must be right there as well.
 
 CI runs the suite on the current TeX Live and on TeX Live 2022 and 2019.
 `tests/texlive.yaml` lists the local installations by year, and `TEXLIVE=<year>` runs against one: `TEXLIVE=2019 scripts/t.sh xref::` puts its binaries first on `PATH`.
@@ -179,6 +195,8 @@ The same file lists tests that do not run on a TeX Live older than a given year,
 A test that SaTeX gets wrong on an old TeX Live is a bug. It stays red and is not listed there.
 
 ### Memory
+
+A mistake in the interpreter can use up all memory, and these limits protect your machine.
 
 The test binary counts its allocations like `satex` does, and every test
 config sets `limits.memory` and the hard ceiling (see `tests/it/support.rs`), so a
@@ -192,14 +210,18 @@ systemd-run --user --scope -q -p MemoryMax=10G -p MemorySwapMax=0 cargo test --p
 
 ## Caches
 
+Stored results make runs fast, but you need to know about them when you measure or debug.
+
 The first run interprets the LaTeX kernel and stores it as a format in the cache directory.
-Every package gets its own cache. Both are tied to the SaTeX build, so the first run after a rebuild takes 20–30 seconds longer.
+Every package gets its own cache. Both are tied to the SaTeX build, so the first run after a rebuild makes them again.
 SaTeX shows a progress bar to the terminal while the cache builds.
 
 `SATEX_CACHE=<dir>` points a run at another cache directory, for example an
 empty one to measure a cold start.
 
 ## Debugging an analysis
+
+Use this when SaTeX gives a wrong or vague result, or stops early.
 
 Collect evidence before changing code: which construct, path, and limit. [Debugging a document](wiki/debugging.md) lists the commands and the `-v` levels. For a run that hits a limit, start with `satex query gaps -f doc.tex --stats`, and check whether a larger limit helps with `--set limits.<name>=<value>`.
 
@@ -220,6 +242,8 @@ git worktree add target/scratch/base HEAD
 
 ## Plugins
 
+Plugins are the places where you can add behavior without touching the interpreter.
+
 SaTeX has four plugin mechanisms. None has a shared trait. Each is a list of entries in one module, so a new plugin is one more line.
 
 | Mechanism | What it does | Where | Add one by |
@@ -234,6 +258,8 @@ Editor plugins are a fifth, separate mechanism with a trait of its own: see [wri
 An environment plugin runs once per run. `Plugins::resolve` takes configuration first, then build files, then the machine. The source is read afterwards (`Machine::read_plugins`, `crates/core/src/analysis/machine/drive.rs`): build files per file, magic comments, shell escape, kernel. `Plugins::sources` records what decided each value, and `satex query plugins` prints it. A plugin switched off under `plugins:` in `satex.yaml` keeps its default and never reads the document.
 
 ## Documentation
+
+Many pages are generated, so edit their sources and not the output.
 
 Wiki pages in `doc/wiki/` and parts of the README are generated from templates in `doc/src/` and from the code (lint table, `limits` table, primitive coverage).
 
@@ -259,6 +285,8 @@ CI also checks every link in the documentation with
 Write the documentation in American English, in short sentences.
 
 ### The site and the playground
+
+SaTeX has a website with a playground that runs in the browser, and this section says how both are built and tested.
 
 `.github/workflows/pages.yml` builds the site from scratch on every push to `main`.
 `doc/site/build.py` does the work. It reads only the tree:
@@ -310,7 +338,7 @@ Uploaded files join the open project. A folder or a zip is unpacked in the page 
 The manifest gets `local`, and `worker.ts` then runs `LocalEngine` instead of the wasm. It reads and saves the project's files through the server and sends each message to a native `satex lsp --lines` (`crates/editor/src/lsp/batch.rs`, the code `satex_lsp` runs too).
 A newer text stops the run under way through `/__satex/lsp/cancel`, as the shared counter does for the wasm. `satex/analyze` names the file shown (`first`): it runs before the other documents with newer texts. A run's findings stream out when it ends, before the message's other runs. `satex gui --dev` serves `play.html`, the scripts and the styles from `doc/site`, so a page edit needs no site build.
 
-`cargo playground` does all of it and serves the result at `http://127.0.0.1:8000/play/` (`--port`, `--out`). `--build-only` builds everything, then exits with the build's status, and leaves a running server alone. It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. The last build serves at once while a new one builds. The new build replaces it in two steps. First it skips the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results (`build.py --fast`). Then it builds everything. The site's memos are keyed on their inputs: the analysis cache key, the reporting code for query output, and the language server for lint findings. A newer `cargo playground` stops the build under way and takes over the port.
+`cargo playground` does all of it and serves the result at `http://127.0.0.1:8000/play/` (`--port`, `--out`). Open the address it prints: its token, kept in `target/playground-token`, lets the page build. `--build-only` builds everything, then exits with the build's status, and leaves a running server alone. It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships. The last build serves at once while a new one builds. The new build replaces it in two steps. First it skips the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures), which keep their last results (`build.py --fast`). Then it builds everything. The site's memos are keyed on their inputs: the analysis cache key, the reporting code for query output, and the language server for lint findings. A newer `cargo playground` stops the build under way and takes over the port.
 To build and test it step by step you need the native and the wasm build, the
 [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (the version in the workflow), pandoc and pdftocairo:
 
@@ -334,11 +362,13 @@ Images in git are as small as they get without loss: run `optipng -o5 -strip all
 `build.py` copies the images and sizes each one in the page.
 
 The playground has two test suites. `node doc/site/views.test.mjs` runs the unit tests in `doc/site/tests` in seconds, with no browser.
-`scripts/e2e.sh quick` runs the browser scenarios of `doc/site/e2e` against a dev server of its own on a port of 8472–8479, in about five minutes (`full` runs every scenario, `perf` the timing bounds).
+`scripts/e2e.sh quick` runs the browser scenarios of `doc/site/e2e` against a dev server of its own on a port of 8472–8479 (`full` runs every scenario, `perf` the timing bounds).
 Run both before a push that touches `doc/site`. The Pages workflow runs `quick` on every push to main and deploys nothing while a scenario is red. A release needs `scripts/e2e.sh release` (`doc/releasing.md`).
 A fault that a user reports gets an entry in `tests/reports.yaml` with the scenario or test that acts as the user did. `tests/it/reports.rs` fails for an entry without one, and no known-red list excuses it. `doc/site/e2e/README.md` has the details and `doc/site/e2e/known-red.json` the known reds.
 
 ## Regression checks
+
+Tests check small examples, and these two checks watch speed and real documents.
 
 Two local safeguards keep fixed problems from returning.
 
@@ -354,6 +384,8 @@ scripts/regress-docs.sh            # compare with it
 The script prints every deterioration and exits non-zero. It reports a document that is newly incomplete (`budget-exhausted`, `stalled-loop`, `limit-reached`), a new diagnostic code or a higher count, a time more than 50% above the baseline, and a new lint finding or a higher count.
 
 ## Benchmarks
+
+Measure with these scripts before you claim that a change makes SaTeX faster.
 
 `scripts/bench.py` is the entry point for `satex lint` timings. `python3 scripts/bench.py --build` builds the release binary, runs the documents of `benches/docs.txt` under every kernel, and writes the entry for the current version to `doc/site/bench/data.json`. Entries of other versions stay.
 
@@ -372,6 +404,8 @@ A speedup counts only when the findings, steps, build runs and pages of both bin
 - `python3 scripts/bench_compile.py` compares `satex compile` with latexmk and the plain engine. It measures a cold build, a rebuild without changes and a rebuild after one changed word.
 
 ## Analysis internals
+
+Read this before you change the interpreter or the caches, since it lists rules that are easy to break by accident.
 
 These notes explain behavior a contributor must keep. The user-facing rules are in [SEMANTICS](../SEMANTICS.md).
 

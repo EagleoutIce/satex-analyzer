@@ -2,28 +2,25 @@
 
 # Primitive coverage
 
-The [formal model](formal-semantics.md) gives each primitive a rule. This chapter says what the interpreter does with it: exactly, approximated or not at all. It is the reference for the executing stage of [how SaTeX works](how-satex-works.md#4-execution).
+Look a command up here if you want to know whether SaTeX can be trusted with it. The page lists every command that is built into TeX and how closely SaTeX follows it.
 
-tex.web parts 24-49 define TeX82's primitives. The [eTeX manual](https://mirrors.ctan.org/systems/doc/etex/etex_man.pdf), the [pdfTeX manual](https://mirrors.ctan.org/systems/doc/pdftex/manual/pdftex-a.pdf), the [XeTeX reference](https://tug.org/xetex/) and the [LuaTeX manual](https://mirrors.ctan.org/systems/doc/luatex/luatex.pdf) add the rest.
+A **primitive** is a command built into the TeX engine, such as `\def`, `\advance` or `\pdfuniformdeviate`. The engines are TeX and its successors eTeX, pdfTeX, XeTeX and LuaTeX, and the successors add primitives of their own. Other commands, such as `\section`, are defined in TeX code by the LaTeX format and by packages. SaTeX runs macros from your installed files, but it has to imitate each primitive itself.
 
-`crates/tex/src/engine/builtins.rs` maps every one of these names to a `Primitive`, and `builtins::verdict` judges each `Primitive` from what `crates/core/src/engine/exec.rs`, `crates/core/src/engine/mode.rs` and `crates/core/src/engine/commands.rs` do with it. This page is generated from both, so it cannot drift from the interpreter. Each **modeled as** cell links to the code that decides the primitive's fidelity. See [Domains](domains.md) for the values a primitive's operands and results are tracked as, and [Lints](lints.md) and [Chktex-Coverage](../chktex-coverage.md) for what a lint rule builds on top of a primitive's real effect.
+Each primitive is marked as one of these:
 
-Each primitive is modeled with one of three fidelities:
+- **exact**: SaTeX does what the engine does.
+- **approximated**: SaTeX allows more results than the engine has, and should never miss one (the [soundness invariant](domains.md#soundness-invariant)). The **how** column says what is left open.
+- **unsupported + diagnostic**: SaTeX does not imitate it. It assumes that everything the primitive could change may have changed, and says so in a message in its output.
 
-- **exact**: satex reproduces the engine's behavior.
-- **approximated**: a sound over-approximation. The table says how.
-- **unsupported + diagnostic**: not modeled, but everything it could affect is widened, with a diagnostic.
+Some answers in the **how** column stand for many primitives:
 
-Five answers in the **how** column repeat over many rows. They are written out once here and abbreviated in the table:
+- **stored parameter table**: a setting such as `\hsize` or `\tolerance`. SaTeX stores the value you assign and returns it when it is read.
+- **scanned, not built**: SaTeX reads the arguments exactly. The effect is only on the typeset page or the PDF file, and SaTeX's analysis makes neither. `satex compile` makes the PDF with your installed LaTeX.
+- **scanned, answer unknown**: SaTeX reads the arguments, but the answer needs something it does not have, such as the number of pages of a PDF or a clock. So the answer is unknown.
+- **the font's real tables**: SaTeX reads the value from the installed font file (a TeX font metric file, TFM, or an OpenType font). It is unknown if the font or the table cannot be found.
 
-- **widens the mode**: `Machine::note_gap` plus widening the mode. The primitive is a meaning of its own for `\ifx`, nothing else.
-- **the stored parameter table**: the value is read and written from the parameter table satex stores.
-- **scanned, not built**: the operand is scanned exactly. The effect is typesetting or PDF output satex does not build, so nothing reads the result back.
-- **scanned, answer unknown**: operands are scanned per the manual. The answer needs state satex does not build (regex captures, PDF pages, the page builder's marks, a clock, an RNG), so it widens to Unknown.
-- **the font's real tables**: read from a loaded font's real TFM or OpenType tables. Unknown once the font or its tables aren't resolved.
+The small lowered number after a primitive's name counts the test cases in which SaTeX's result was compared with what the real engine does, for example inside math, in an alignment, in an expanded definition or with a missing argument. The engine's result must be one of the results SaTeX allows. Where the primitive is marked exact, the two must be equal, except in test cases that are marked as allowing a wider answer. The [tests for each primitive](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/probes.txt), the [places they are tried in](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/contexts.txt) and the [pairs of primitives that are tried together](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/combinations.txt) are in the repository.
 
-A primitive that scans its operands and drops their effect with neither of the last two is a bug, not a fourth kind. satex never leaves a construct "unsupported" without a diagnostic ([Domains § Soundness invariant](domains.md#soundness-invariant)). Such cases are fixed, not documented.
-
-The small number behind a primitive is in how many contexts its answer is compared with the engine's (modes, alignments, expansion, prefixes, copies, ends of files, missing operands, category codes, edge values). [Its probe](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/probes.txt), [the contexts](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/contexts.txt) and [what runs before what](https://github.com/EagleoutIce/satex-analyzer/blob/main/tests/compliance/combinations.txt) are data, the engines' answers are kept beside them, and an exact primitive is compared for equality.
+The primitives are defined in tex.web, TeX's own source code (parts 24-49), in the the [eTeX manual](https://mirrors.ctan.org/systems/doc/etex/etex_man.pdf), the [pdfTeX manual](https://mirrors.ctan.org/systems/doc/pdftex/manual/pdftex-a.pdf), the [XeTeX reference](https://tug.org/xetex/) and the [LuaTeX manual](https://mirrors.ctan.org/systems/doc/luatex/luatex.pdf). This page is generated from SaTeX's source code (`crates/tex/src/engine/builtins.rs`), and each word in the **fidelity** column links to the line that sets it. The [formal model](formal-semantics.md) states the rules in Lean, and [how SaTeX works](how-satex-works.md#4-execution) shows where primitives run. See [Abstract domains](domains.md) for how SaTeX stores values that it does not know, [Lints](lints.md) for the checks that use them and [ChkTeX coverage](../chktex-coverage.md) for a comparison with the LaTeX linter ChkTeX.
 
 {{primitives}}

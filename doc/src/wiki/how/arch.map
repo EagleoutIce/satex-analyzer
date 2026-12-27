@@ -35,10 +35,10 @@ box s9 work 20 468 195 28 #9-files-and-rounds 9 files it writes
 box s12 work 225 468 195 28 #12-caches-and-edits 12 kept effects
 zone 8 530 424 62 the record of the run
 box U data 20 552 195 28 #10-definitions-and-uses U uses
-box F data 225 552 195 28 #11-results F facts
+box F data 225 552 195 28 #11-lints-queries-and-editor-features F facts
 arrow 220 592 220 612
 zone 8 614 424 62 what reads it
-box s11a work 20 636 92 28 #11-results lints
-box s11b work 118 636 92 28 #11-results queries
-box s11c work 216 636 92 28 #11-results editor
-box s11d work 314 636 106 28 #11-results PDF side
+box s11a work 20 636 92 28 #11-lints-queries-and-editor-features lints
+box s11b work 118 636 92 28 #11-lints-queries-and-editor-features queries
+box s11c work 216 636 92 28 #11-lints-queries-and-editor-features editor
+box s11d work 314 636 106 28 #11-lints-queries-and-editor-features PDF side

@@ -33,6 +33,13 @@ Other	Cat.other
 Active	Cat.active
 Comment	Cat.comment
 Invalid	Cat.invalid
+Kanji	-	pTeX's kanji category, which the model has no tokens of.
+Kana	-	pTeX's kana category, which the model has no tokens of.
+Kother	-	pTeX's category of other characters read as kanji, which the model has no tokens of.
+Hangul	-	pTeX's Hangul category, which the model has no tokens of.
+Modifier	-	pTeX's category of marks that join the character before them, which the model has no tokens of.
+Bytes	-	`\kcatcode` 15 reads characters as UTF-8 bytes, which the model does not read.
+LatinUcs	-	`\kcatcode` 14 is upTeX's 16-bit Latin characters, which the model does not read.
 enum	crates/tex/src/engine/tex.rs	RegKind
 Count	RegKind.count,RegK.count
 Dimen	RegKind.dimen,RegK.dimen
@@ -91,6 +98,9 @@ FontChar	IfOp.fontchar
 InCsname	IfOp.incsname
 Primitive	IfOp.primitive
 Condition	-	LuaTeX's \ifcondition: the number of the test before it, counted only where arms are skipped
+Direction	-	pTeX's writing direction, which the model does not hold.
+BoxDirection	-	The direction a box was made in, which the model does not hold.
+JapaneseFont	-	A test of a Japanese font's kind, and the model has no rule for it.
 enum	crates/core/src/analysis/machine.rs	CondLimit
 Else	IfLimit.elseCode	
 Or	IfLimit.orCode	
@@ -101,6 +111,11 @@ Upper	CodeTable.uc
 Space	CodeTable.sf
 Math	CodeTable.math
 Delimiter	CodeTable.del
+PreBreak	-	pTeX's penalties before a character, which the model does not hold.
+PostBreak	-	pTeX's penalties after a character, which the model does not hold.
+Xsp	-	pTeX's spacing between Latin and kanji characters, which the model does not hold.
+InhibitXsp	-	pTeX's spacing per kanji, which the model does not hold.
+Kansuji	-	The kanji numerals of `\kansuji`, which the model does not hold.
 enum	crates/tex/src/engine/env.rs	GroupKind
 Simple	GroupCode.simple
 SemiSimple	GroupCode.semiSimple

@@ -4,14 +4,25 @@
 
 # Lint rules
 
-A rule reads what the run of the document recorded, not the source text ([how SaTeX works](how-satex-works.md#11-results)).
-`satex lint` checks the input file with every rule below. `--all` also checks the packages and classes it loads. `--rules` lists the codes, `--explain CODE` prints one rule's explanation. `lint_off` and `lints.⟨name⟩` in [`satex.yaml`](configuration.md) turn rules off and tune them. The [language server](lsp.md) shows the same findings. `satex query diagnostics` ([queries](queries.md#diagnostics)) lists what the run itself noticed, apart from the rules. See [ChkTeX-Coverage](../chktex-coverage.md) for the [ChkTeX](https://www.nongnu.org/chktex/) warning each rule follows, and [Primitive-coverage](primitive-coverage.md) and [Domains](domains.md) for how satex gets the facts a rule reads.
+`satex lint` checks your document and reports likely mistakes, each with a rule name. It does not only search the source text. It first runs the document: it executes the TeX code from the first line to the last, as LaTeX does, without making a PDF. Where it does not know a value, such as a random number, this one run covers every value that a compile can have. The rules then check what happened in that run, such as which commands were defined and used and which characters were put on the page ([how SaTeX works](how-satex-works.md#11-lints-queries-and-editor-features)).
 
-Every rule has a stable number: its category's letter and a count, such as `C012`. The letters are `C` correctness, `X` security, `S` style, `P` performance and `A` precision (of the analysis). Output shows it before the code: the text and GitHub formats, SARIF's rule id and the editor's diagnostic code. `--explain`, `lint_off` and the suppression comments take the number in place of the code. A number never changes meaning, so a suppression or a link that names it stays valid.
+By default the findings are about your own files. `--all` adds those in the packages and classes they load. Two rules are off unless you remove them from the setting `lint_off`, since there is mostly nothing to fix in what they report. `analysis-imprecision` lists the places where SaTeX had to approximate or stop early. `assertion-proved` lists the [assertions](#assertions) that always hold. SaTeX also chooses settings by the kind of file (its profile). For packages, classes and plain TeX files it turns further rules off, such as `unused-label` ([profiles](configuration.md#profiles)).
+
+- `satex lint --rules` lists all rules.
+- `satex lint --explain CODE` explains one rule and how to fix what it reports.
+- `lint_off` and `lints.⟨name⟩` in [`satex.yaml`](configuration.md) turn rules off and tune them.
+- The [language server](lsp.md) shows the same findings in your editor.
+- `satex query diagnostics` ([queries](queries.md#diagnostics)) lists TeX's errors and the places that SaTeX could not follow, apart from the rules.
+
+The [ChkTeX table](../chktex-coverage.md) shows which rule covers which [ChkTeX](https://www.nongnu.org/chktex/) warning. [Primitive coverage](primitive-coverage.md) and [Domains](domains.md) describe how SaTeX gets the facts that the rules check.
+
+Every rule has a number that never changes: a letter for its category and a count, such as `C012`. The letters are `C` correctness, `X` security, `S` style, `P` performance and `A` precision. A precision finding is about SaTeX itself: it could not work something out. The number appears before the rule's name in the text and GitHub output, as the rule id in SARIF and as the diagnostic code in the editor. `--explain`, `lint_off` and the suppression comments accept the number in place of the name.
 
 ## Rules
 
-Every rule, with a link to its explanation below. The shape gives the severity: ◆ error, ▲ warning, ● info. The badge gives the category. The engine column names the engines a rule is about, when not all of them. The origin names the [ChkTeX](../chktex-coverage.md) warnings a rule follows. On the site the table comes in pages, and the columns icon in its header hides columns or wraps long summaries. Hovering a rule's name anywhere on the site shows its card.
+Use this table to find a rule that a finding names, and to see how serious it is and whether SaTeX can fix it.
+
+The table links each rule to its explanation below. The shape before a name shows the severity: ◆ error, ▲ warning, ● info. The colored label shows the category. The engine column is filled when a rule applies only to some TeX programs (engines), such as pdfTeX or LuaTeX. The origin column names the [ChkTeX](../chktex-coverage.md) warnings that a rule covers. The quick fix column shows `S` for a safe fix and `U` for an unsafe one ([quick-fixes](#quick-fixes)).
 
 | no. | code | kind | engine | quick fix | summary | since | origin |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -43,10 +54,12 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C007 | [`caused-library-error`](#caused-library-error) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | package error caused by the document | 0.2.0 | — |
 | S053 | [`clones`](#clones) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | repeated block of source | 0.2.0 | — |
 | S002 | [`command-terminated-space`](#command-terminated-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | space eaten after a command | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 1">chktex 1</a> |
+| S080 | [`comment-eats-space`](#comment-eats-space) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | line end lost to a comment | 0.2.11 | — |
 | S026 | [`comment-marker`](#comment-marker) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | TODO marker in a comment | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 22">chktex 22</a> |
 | S027 | [`computer-modern-in-t1`](#computer-modern-in-t1) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | T1 text relies on cm-super | 0.1.0 | — |
 | C069 | [`conflicting-bibliography-fields`](#conflicting-bibliography-fields) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | fields that exclude each other | 0.2.6 | — |
 | C021 | [`conflicting-color-definition`](#conflicting-color-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | color name defined twice | 0.2.0 | — |
+| C094 | [`count-mismatch`](#count-mismatch) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | list has another number of items than its lead-in says | 0.2.11 | — |
 | S028 | [`csquotes-available`](#csquotes-available) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set quotes, csquotes not loaded | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18">chktex 18</a> |
 | S029 | [`dead-definition`](#dead-definition) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | definition replaced before use | 0.1.0 | — |
 | C075 | [`dead-link`](#dead-link) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | link whose target is gone | 0.2.8 | — |
@@ -72,9 +85,11 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | C028 | [`expl3-signature-mismatch`](#expl3-signature-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 argument signature mismatch | 0.1.0 | — |
 | S007 | [`expl3-type`](#expl3-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 type suffix mismatch | 0.2.0 | — |
 | C072 | [`figure-without-description`](#figure-without-description) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | figure without a description | 0.2.8 | — |
+| S081 | [`footnote-before-punctuation`](#footnote-before-punctuation) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | footnote mark before a punctuation mark | 0.2.11 | — |
 | X003 | [`foreign-read`](#foreign-read) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-security">security</span> | — | — | reads a file outside the project | 0.2.8 | — |
 | C057 | [`graphic-without-alt`](#graphic-without-alt) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | graphic without alternative text | 0.2.5 | — |
 | S008 | [`group-local-definition`](#group-local-definition) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | definition lost when its group closes | 0.1.0 | — |
+| S079 | [`hand-set-ordinal`](#hand-set-ordinal) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | ordinal ending typed by hand | 0.2.11 | — |
 | S032 | [`hand-set-quantity`](#hand-set-quantity) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | hand-set number and unit | 0.2.0 | — |
 | S052 | [`hand-written-author`](#hand-written-author) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | author name typed before a citation | 0.2.0 | — |
 | S051 | [`hand-written-reference`](#hand-written-reference) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | number typed after a reference name | 0.2.0 | — |
@@ -208,95 +223,132 @@ Every rule, with a link to its explanation below. The shape gives the severity: 
 | S021 | [`wrong-quote-character`](#wrong-quote-character) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong character used as a quote | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 18, 19">chktex 18, 19</a> |
 | S022 | [`zero-italic-correction`](#zero-italic-correction) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | useless italic correction | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 4">chktex 4</a> |
 
-An error is in every run of the document. Where the run was not certain at a finding's place, a rule's error is shown weaker and says why: a warning on a path the run could not decide or after an assumption, a note after an analysis gap. [When a finding is certain](domains.md#when-a-finding-is-certain) has the rule.
+SaTeX reports an error only when every compile of the document has it. Compiles can differ. For example, `\ifodd\pdfuniformdeviate2` takes one arm or the other by chance. If SaTeX is not sure, the finding is weaker and says why:
 
-## How a rule sees the run
+- a warning when the error is in only one arm of a test that SaTeX could not decide,
+- a warning when the error holds only under an assumption, something SaTeX had to take for granted,
+- an info note when the error comes after a place that SaTeX could not handle, such as a command it does not support or a limit it reached. The note names that place, so you can check it first.
 
-A rule is a function that gets a `Report`. The `Report` holds the finished run and nothing else. A rule never lexes the source again. It asks one of four views, from the cheapest to the most general:
+[When a finding is certain](domains.md#when-a-finding-is-certain) has the details.
 
-* The text view lists the characters the run set on the page. Each has the source position it came from, the font, and the mode it was set in (text, math, code). A prose rule searches this string with ordinary string methods and maps a match back to a position. A dash a macro produced is checked like any other. A `-` in math is a minus sign, so the view says so.
-* The index holds maps over the run's facts, such as labels, loads, definition order and which file is the user's own. It builds each map once for all rules and only when a rule asks.
-* The facts themselves are the run's definitions, calls, occurrences, loads, diagnostics and graph. See [how SaTeX works](how-satex-works.md#11-results).
-* The source files, read through the same overlay the run used, serve only to find the extent of an edit.
+## What a rule reads
 
-Every finding goes through one point, `Report::add` and its variants. That point does the same work for every rule:
+This explains why a rule can see more than a text search does, and when it stays silent.
 
-1. It drops a finding outside the document's own files when the editor asked for those only.
-2. It weakens an error where the run was not certain at the finding's place. The finding then says why and its fix becomes unsafe.
-3. It fills in code, number, category, origin and the rule's references.
-4. It keeps edits only when every edited file is one SaTeX may change.
+Rules do not parse your source again. They read what the run produced:
 
-After all rules ran, a final pass keeps one finding per source site, hides a `raised-error` that another rule explains at the same place, drops findings in files the build wrote itself and findings behind a fatal stop, and then applies the [suppression comments](#suppressing-findings). Every output format reads the result of that one pass.
+- **The typeset text.** These are the characters put on the page, each with its source position, its font and whether it was set as text, math or code. So a dash that a macro produces is checked like one you typed, and a `-` in math is known to be a minus sign.
+- **Lists of names**, such as labels, loaded packages, definitions in order and which files are yours.
+- **The details of the run**: definitions, calls, loaded files, errors and, for each use of a command, which definition it got ([definitions and uses](how-satex-works.md#10-definitions-and-uses)).
+- **The source files**, only to find the exact text that a fix replaces.
 
-A finding that says something is absent from the whole document, such as an unused label, is only sure when the run read everything. A rule says so with `Report::absent` before its first such finding. Each then becomes a precision note without a fix when a budget stopped the run, a project file was left unread, or an input, package or class was not found.
+Before a finding is shown, SaTeX does the following:
+
+- It lowers an error to a warning or note when it is not certain. Its fix then becomes unsafe.
+- It offers edits only if all of them are in files that SaTeX may change.
+- It keeps one finding per rule and source position, even if SaTeX ran that line several times, for example in a loop.
+- It hides a `raised-error` (TeX's own error message) where another rule explains the same problem.
+- It drops findings in files that the compilation writes itself, and findings after a fatal error, where TeX itself would stop.
+- It applies your [suppression comments](#suppressing-findings).
+
+Some findings say that something is missing from the whole document, such as an unused label. These are only certain if SaTeX read everything. If SaTeX stopped early at one of its [limits](configuration.md), or did not read a file, package or class, such a finding becomes a precision finding (letter `A`) without a fix, and it names what was not read.
+
+For contributors: rules report through `Report::add` and its variants, and call `Report::absent` before findings about something missing.
 
 ## Early findings
 
-Most rules need the whole run. A few need only the text of the files, or the text and the standard meaning of a few commands: which files `\input`, `\include` and `\subfile` read, which environments, such as `verbatim`, take their content as plain text, and what `\label`, `\ref`, `\cite`, `\usepackage` and `\includegraphics` name. A later pass can still change these findings. Each rule states how much it needs (`Needs`: text, names, keys or the whole run). These rules run first, on a rough copy of the document, before the run starts. `lints.early` in [`satex.yaml`](configuration.md) lists them.
+You do not have to wait for the whole run to see the first findings.
+
+Most rules need the whole run. A few can already report before it, from a quick look at your source files. That quick look finds which files `\input`, `\include` and `\subfile` read, which environments such as `verbatim` hold plain text, and what `\label`, `\ref`, `\cite`, `\usepackage` and `\includegraphics` name. It takes for granted that these commands have their standard meaning. `lints.early` in [`satex.yaml`](configuration.md) lists the commands and environments it knows.
+
+The table shows which rules run early and what they need. `text` means that the rule needs only the characters of your files and of the settings files of build tools in the same folder, such as `latexmkrc`. `names` also needs to know which files are read and which environments hold plain text. `keys` also needs the labels, citations, packages and graphics. Findings of `keys` rules can still change, because a macro can create a label or load a package, which only the run sees.
 
 | needs | rules |
 | --- | --- |
-| text | [`build-command-placeholders`](#build-command-placeholders), [`build-engine-options`](#build-engine-options), [`misspelled-magic-comment`](#misspelled-magic-comment) |
+| text | [`build-command-placeholders`](#build-command-placeholders), [`build-engine-options`](#build-engine-options), [`hidden-characters`](#hidden-characters), [`misspelled-magic-comment`](#misspelled-magic-comment) |
 | names | [`clones`](#clones), [`comment-marker`](#comment-marker), [`user-pattern`](#user-pattern) |
 | keys | [`duplicate-package`](#duplicate-package), [`missing-graphic`](#missing-graphic), [`unresolved-file`](#unresolved-file) |
 
-An early finding is provisional. `satex lint` prints it on stderr at once, marked `early`. The editor shows it before the run ends, on `satex/settled` with `data.provisional`. A file opened for the first time also gets the early set as its diagnostics, each marked provisional, so any client shows them. The run's findings then replace the early ones. A finding the run makes too is confirmed and keeps its place and message. One the run does not make is retracted: `satex lint` names it on stderr, and the editor drops it. A `% TODO` in a file that only a skipped `\iffalse` arm inputs is such a case. `lints.early.enabled: false` turns early findings off.
+An early finding is preliminary. `satex lint` prints it on stderr right away, marked `early` (not with options such as `--all`, `--filter` or `--fix`). The editor shows it before the analysis ends. When the run is done, its findings replace the early ones. An early finding that the run also makes is confirmed. One it does not make is withdrawn: `satex lint` names it on stderr, and the editor removes it. For example, `\iffalse \input{notes} \fi` never reads `notes.tex`, but the quick look follows every `\input`. A `% TODO` comment in `notes.tex` is therefore reported early and then withdrawn. `lints.early.enabled: false` turns early findings off. In the language server they arrive as `satex/settled` with `data.provisional`, and a newly opened file also gets them as diagnostics.
 
-While a run goes on, the editor and the playground show its findings for the lines read so far (`stream` in `satex.yaml`). A finding that only the rest of the document decides, such as a name never used, waits for the end of the run. Performance findings also wait for the end of the build. The findings of the last run stay on the lines not read yet, marked as provisional. On the command line, the rules that need no run report at once, and the others when the build's last run ends. `stream.command_line: true` shows the partial findings there too. `stream.enabled: false` switches all of this off.
+In a long run, the editor and the playground (SaTeX in your browser, on the project's website) also show findings for the lines read so far. A finding that depends on the rest of the document, such as a name that is never used, waits for the end. Performance findings wait until the last run of the compilation. The previous findings stay, marked as preliminary, on the lines not read yet. On the command line, only the early rules report before the end unless you set `stream.command_line: true`. `stream.enabled: false` turns this off everywhere.
 
-After an edit the editor and the playground run only the rules that read what the edit changed: the run notes which of its parts, which lines of the files and which files on disk each rule read, and the findings of the others stand. `-vv` lists the rules run again, each with what it read that changed.
+After an edit, the editor and the playground run again only the rules that looked at something the edit changed. The other findings stay. With `-vv` (very verbose output), for example `satex lint --watch -vv`, SaTeX also lists the rules that ran again and what had changed for each.
 
 ## Errors caused in package code
 
-An engine error can arise inside a package while the document's own call caused it. `satex lint` then shows it at that call, as `caused-library-error`. The message names the package line, e.g. `error in expl3-code.tex:24703: Argument has an extra }, caused here`. The call is the innermost place in the user's own files on the input stack. These are the main file, the files it reads, and other files below its directory. One row stands for each call line and error code, with a count when it repeats. An error on a path satex approximated may not be TeX's. It is a precision note, which the text output folds into a count and an editor does not show. An exact error after such a one may be its echo, so it is a warning that names the earlier one. A finding that something is absent from the whole document, such as an undefined reference or an unused label, is a precision note too when the run left a project file unread. `query diagnostics` gives the call as `origin`. A runaway over an argument the document itself leaves open is the document's error. It is a `raised-error` at the call, e.g. `File ended while scanning use of \pgfkeys@@set: the argument of \pgfkeys opened here never closes, the file ends inside it`.
+Some of the hardest LaTeX errors point into a package that you did not write. SaTeX points you back to your own line.
+
+TeX can raise an error inside a package although your own command caused it. `satex lint` then reports it at your command, as `caused-library-error`. The message also names the line in the package, for example `error in expl3-code.tex:24703: Argument has an extra }, caused here`. The place is the last line of your own files that TeX was working on when the error occurred. Your own files are the main file, the files it reads and other files in its folder. Repeated errors at one line are one finding with a count. `query diagnostics` gives this place as `origin`.
+
+SaTeX sometimes has to approximate, for example when a value is unknown. An error that comes up then may not happen in real TeX, so it is only a precision finding. The text output does not list such findings. One line says how many there are, and `--filter category=precision` shows them. Editors do not show them, because they are about SaTeX and not about your document. An error after such a finding may be its consequence, so it is a warning that names the earlier one.
+
+If your document never closes an argument, TeX runs to the end of the file looking for it. This is reported as `raised-error` at the command, for example `File ended while scanning use of \pgfkeys@@set: the argument of \pgfkeys opened here never closes, the file ends inside it`.
 
 ## Suppressing findings
 
-A comment in the document silences findings. Without codes it silences every rule, with codes (separated by commas or spaces) only those. `lint_off` in `satex.yaml` turns a rule off everywhere.
+When a finding is wrong for your document, or you do something on purpose, a comment hides it.
 
-* `% satex-disable-next-line CODE,…` silences the next line.
-* `% satex-disable-line CODE,…` at the end of a line silences that line.
-* `% satex-disable CODE,…` … `% satex-enable CODE,…` silences a region.
-* `% satex-disable-file CODE,…` silences the whole file.
+A comment in your document hides findings. Without rule names it hides all rules, with names or numbers (separated by commas or spaces) only those:
 
-They apply to every output format and to `--fix`. A finding is matched by its file, line and code, so a comment only affects findings in its own file. Only the document's own files are scanned for them. An unknown code is reported as `unknown-suppress-code`. Directives and magic comments are read only from real comments, never from verbatim text or `\verb`.
+* `% satex-disable-next-line CODE,…` hides findings on the next line.
+* `% satex-disable-line CODE,…` at the end of a line hides them on that line.
+* `% satex-disable CODE,…` … `% satex-enable CODE,…` hides them in a region.
+* `% satex-disable-file CODE,…` hides them in the whole file.
 
-`satex lint --style` lists the rules the project breaks so often that they may be its style, as an editor asks about them (`lints.style-prompt` in `satex.yaml`, see the [style prompt](lsp.md)).
+`lint_off` in `satex.yaml` turns a rule off everywhere. Suppressed findings are not listed and `--fix` does not fix them (a switched-off [security finding](#documents-from-other-people) is still mentioned at the top of the output). A comment affects only findings in its own file, and only comments in your own files count. Text inside `verbatim` or `\verb` is not a comment. A name that is not a rule is reported as `unknown-suppress-code`.
 
-## Documents of others
+`satex lint --style` lists the style rules (letter `S`) that your own files break often, at least `lints.style-prompt.min_findings` times (10 by default). You may be doing this on purpose and want such a rule off. An editor asks you about them ([style prompt](lsp.md), `lints.style-prompt` in `satex.yaml`).
 
-A document can run programs, read your files and write outside its folder, and the files beside it can do so before TeX starts. All `X` rules are on by default. `satex lint` runs none of what they report. When a document asks to run a program, reads or writes outside its project or brings a build file with code, the text output begins with a line such as `this document asks to run 2 programs and reads 1 file outside the project`.
+## Documents from other people
+
+Read this before you compile a document that someone else wrote, because compiling it can run programs on your machine.
+
+A LaTeX document can run programs, read your files and write outside its folder. A file next to it can run code as soon as you compile, for example a `latexmkrc`, the configuration file of the build tool latexmk. The security rules (letter `X`) report this, and they are all on by default. `satex lint` itself runs none of what it reports. If a document wants to run a program, reads or writes outside its project or brings a file with code for the compilation, the text output starts with a line such as `this document asks to run 2 programs and reads 1 file outside the project`.
 
 | Rule | What it reports |
 |---|---|
-| `shell-escape` | A program started by `\write18`, by a file name with a `\|` in front, or by Lua. It is an error where the build refuses the program, a warning where the build runs any program, and a note where TeX Live allows this one to every document. |
+| `shell-escape` | The document asks to start a program: with `\write18`, with a file name that begins with `\|` (as in `\input{\|ls}`), or from Lua code. It is an error if your compile settings refuse the program, a warning if they let any program run, and a note if TeX Live lets every document run this one. |
 | `foreign-read` | A file outside the project and the TeX installation. The message says when its text is on the page, as anyone who gets the PDF then has it. |
-| `runnable-write` | A file written, moved or removed outside the project, over a source of the project, as a hidden file, or under a name other programs run as code. |
-| `build-runs-code` | A `latexmkrc` that does more than set values, an arara configuration that names rules of its own, a `Tectonic.toml` that allows every program. |
-| `unread-lua` | A function given to a Lua callback, which satex does not run, and a call of the `socket` library. |
+| `runnable-write` | A file is written, moved or removed where that can do harm: outside the project folder, over one of your source files, as a hidden file, or under a name that a tool runs as code, such as `latexmkrc` or `Makefile`. |
+| `build-runs-code` | A settings file of a build tool that runs code: a `latexmkrc` that does more than set values, a configuration of the tool arara that brings its own rules, or a `Tectonic.toml` (for the engine Tectonic) that allows every program. |
+| `unread-lua` | Lua code that SaTeX does not run: a function that LuaTeX would call later, while typesetting (a callback). Also a call of Lua's `socket` library, which talks to other computers. |
 | `pdf-action` | A PDF object that starts a program, runs JavaScript, sends form fields or opens a local path. |
 | `misleading-link` | A link whose text is the address of another host. |
-| `hidden-characters` | Characters nobody sees that turn a line around in the editor or make two names look alike. |
+| `hidden-characters` | Invisible characters that make an editor show a line in another order than TeX reads it, or make two different names look the same. |
 
-Do not turn on `-shell-escape` for a document you did not read, as it allows every program. `build-shell-escape-missing` names only the programs the document runs.
+Do not turn on `-shell-escape` for a document you did not read, because it allows every program. The rule `build-shell-escape-missing` names only the programs your document needs.
 
-The rules see what the run does, not what a program does once it runs.
+These rules see what TeX does. They do not see what an external program does once it runs.
 
-A document cannot hide a security finding. Where a [comment](#suppressing-findings), or `lint_off` or `project.frozen` in the project's `satex.yaml`, switches one off, the list leaves it out, but the first lines still count it and say `2 security findings are switched off by the document itself`. JSON keeps the finding with `suppressed` set to `document` or `project`, SARIF as a suppressed result. It does not count for [`lints.fail-on`](#exit-status). What you switch off in your own config, with `--config` or with `--set` is gone without a word.
+A document cannot silently hide a security finding from you. It can try with a [comment](#suppressing-findings), or with `lint_off` or `project.frozen` (files for which only errors that stop the compile are reported) in its own `satex.yaml`. The finding is then not listed, but the lines at the top of the output still say that it exists: `2 security findings are switched off by the document itself`. JSON keeps it with `suppressed` set to `document` or `project`, and SARIF keeps it as a suppressed result. It does not count for the [exit status](#exit-status). What you switch off in your own config, with `--config` or with `--set` is gone without a note.
 
-The project's `satex.yaml` can also keep a part of the document from the run, with `load`, `stubs` or a low value in `limits`. Where one of them did, the first lines name it: ``the project sets `load.inputs`, so satex left a part of the document out``. In JSON and SARIF this is an `unread-document` note with `suppressed` set to `settings`.
+The project's `satex.yaml` can also keep parts of the document away from SaTeX: with `load` (which files SaTeX reads), `stubs` (descriptions that replace macros) or a low value in `limits` (when SaTeX stops early). If it did, the lines at the top say so: ``the project sets `load.inputs`, so satex left a part of the document out``. In JSON and SARIF this is an `unread-document` note with `suppressed` set to `settings`.
 
-A folder you trust is your own: its comments and its `satex.yaml` switch findings off without these lines. You trust one folder with `satex compile --trust` or a build in `satex gui`, and every folder with `compile.trust` in your own config.
+You can trust a folder, to say that its files may run what they ask for. In a trusted folder, `satex compile` runs the files there that tell it how to compile, and its comments and `satex.yaml` can switch security findings off without a word at the top. You trust one folder with `satex compile --trust` or by compiling it in `satex gui` (the playground on your own machine), and every folder with `compile.trust` in your own config.
 
-A Makefile, a `build.lua` or an xindy style gets no finding, because nothing runs it unasked. `satex compile` leaves such files and those `build-runs-code` reads out unless you trust the folder or name the tool, and says which.
+A `Makefile`, a `build.lua` (the script of the build tool l3build) or a style file of the index program xindy gets no finding, because nothing runs it unless you ask. `satex compile` leaves out such files, and those that `build-runs-code` reports, unless you trust the folder or name the tool. It says which files it left out.
 
 ## Exit status
 
-`satex lint` exits 1 when it found what `--fail-on LEVEL` (else `lints.fail-on`) names, after printing the findings, and 0 otherwise. The same holds for every `--format`. `error` (the default) fails on an error finding only, so warnings and an incomplete run still exit 0. A finding that a comment or a `satex.yaml` switched off never counts, so a check of documents from others should also read the first lines or the `suppressed` field. `warning` fails on a warning too. `incomplete` fails on an error finding or on a run its verdict calls `incomplete` (a fatal stop, an unread file or package, a limit that cut the run, a budget, a construct satex gave up on), because no finding from such a run proves the document clean. `\includeonly` does not count as incomplete. `never` always exits 0. `--watch` and `lsp` keep their own exit codes.
+The exit status tells a script or a CI job whether your document passed.
+
+`satex lint` prints its findings and then exits with 1 if they reach the level set by `--fail-on LEVEL` (or `lints.fail-on`), and with 0 otherwise. This is the same for every `--format`.
+
+| level | exits with 1 on |
+|---|---|
+| `error` (default) | an error. Warnings and an incomplete run still give 0. |
+| `warning` | an error or a warning |
+| `incomplete` | an error, or a run that did not check everything: TeX stopped for good, a file or package was not read, a limit cut the run short, or SaTeX gave up on a construct. Parts left out by `\includeonly` do not count. |
+| `never` | nothing |
+
+A run that did not check everything cannot show that a document is clean, so use `incomplete` if that matters. Suppressed findings never count. When you check documents from other people, also read the first lines of the output or the `suppressed` field. `--watch` does not use these levels: it exits with 1 only if it could not read the document.
 
 ## Assertions
 
-A comment can state a property for satex to check. TeX skips the comment. satex runs it where it reads it, on every path.
+You can have SaTeX check your own expectations about a document, such as a page limit.
+
+A comment can state something that should be true, and SaTeX checks it. TeX ignores the comment. SaTeX reads it at that point of the document. Where the document can take more than one arm of a test to get there, SaTeX checks all of them.
 
 ```latex
 %\satex@assert{\thepage < 5}
@@ -316,58 +368,74 @@ A comment can state a property for satex to check. TeX skips the comment. satex 
 * `⟨key⟩` is a setting of `satex.yaml`, dotted or written with `/`.
 * `⟨value⟩` is what the setting takes, as in `satex.yaml`.
 
-* `\satex@assert{cond}` checks `cond`. It is [`assertion-proved`](#assertion-proved) when it holds on every path that reads it. It is [`assertion-refuted`](#assertion-refuted), an error, when it fails on a path that approximated nothing. The message names what the operands are there. Otherwise it is [`assertion-unknown`](#assertion-unknown), with the reason: a value the run does not know, a path that approximated, or no path that reads it.
-* `\satex@assume{cond}` drops the paths where `cond` fails. On the others it narrows the registers a conjunction of comparisons reads, as an `\ifnum` arm does. It is listed as [`assumption-made`](#assumption-made).
-* `\satex@configure{key=value, …}` changes settings of `satex.yaml` until the current TeX group ends. Keys are dotted, or written with `/`. A setting the run reads only at its start keeps its value.
+The result of an assertion is one of three findings:
 
-`\thepage < 5` compares the page number whether `\pagenumbering` prints it in arabic or roman numerals. Only the document's own files are read for directives. A package's comments and text a conditional skips are not. A directive that cannot be read is [`invalid-directive`](#invalid-directive).
+* [`assertion-proved`](#assertion-proved) when the condition is true wherever the run reads it. This rule is off by default. To see it, remove `assertion-proved` from `lint_off`.
+* [`assertion-refuted`](#assertion-refuted), an error, when it is false on a way through the document where SaTeX approximated nothing. The message gives the values.
+* [`assertion-unknown`](#assertion-unknown) otherwise, with the reason: a value is unknown, SaTeX had to approximate, or the run never reaches the comment.
+
+`\satex@assume` tells SaTeX that the condition holds. Where SaTeX knows that it is false, it stops following that path. Where it does not know, and the condition is a comparison or several joined with `and`, it limits the compared counters and lengths to the values that fit, as inside an `\ifnum`. Other conditions change nothing. If your assumption is wrong, the findings can be wrong. Each use is listed as [`assumption-made`](#assumption-made).
+
+`\satex@configure` changes settings until the current TeX group ends, such as at the next `}` or `\end{…}`. Write keys with dots or with `/`. Settings that are read only at the start of the run stay as they were. A comment can lower a limit but raise it only if you trust the folder (`satex compile --trust`).
+
+`\thepage < 5` compares the page number, also when `\pagenumbering` prints it as roman numerals. Only comments in your own files are read. Comments in packages and in text that a conditional skips are not. A comment that cannot be read is reported as [`invalid-directive`](#invalid-directive).
 
 ## Quick-fixes
 
-A finding's `fix` says what to do. Where that is mechanical it carries the edits, e.g. removing a `\usepackage` line or one name in `\usepackage{a,b,c}`, a `\label{…}`, or turning `\newcommand` into `\renewcommand`. The text output marks them `fix:` or `unsafe fix:`:
+SaTeX can repair many findings for you, and it says how risky each repair is.
 
-* **safe** fixes keep what the page reads, the same words apart as before: a duplicate `\usepackage`, a definition replaced before anything reads or tests it, `\renewcommand` of an undefined name. Only a doubled space may get narrower.
-* **unsafe** fixes may change the page or what the document means, so check them before you keep them: removing a package that may have side effects, an unused label, a space before a comma, `\newcommand` turned into `\renewcommand`.
+Many findings suggest a fix. Where the change is mechanical, SaTeX can make it, for example remove a `\usepackage` line, one name from `\usepackage{a,b,c}` or a `\label{…}`, or turn `\newcommand` into `\renewcommand`. The output marks these `fix:` or `unsafe fix:`.
 
-A safe fix of an error ([`raised-error`](#raised-error), [`missing-end`](#missing-end)) writes what TeX's recovery sets, or lets a run end that had no page.
+* A **safe** fix does not change the words on the page or how they are separated. Only a doubled space may get narrower. Examples are removing a second `\usepackage`, a definition that is replaced before it is used, or changing `\renewcommand` of an undefined command.
+* An **unsafe** fix may change the page or what the document means, so check it. Examples are removing a package that may have side effects, removing an unused label or a space before a comma, or turning `\newcommand` into `\renewcommand`.
 
-A possible finding (one only some runs have) offers its fix as unsafe: it is right only where the finding holds.
+A safe fix of an error, such as [`missing-end`](#missing-end), writes what TeX itself would insert to go on, or lets a document that stops before its first page compile to the end. A fix for a finding that only some runs have is always unsafe.
 
-`--fix` applies the safe fixes, `--unsafe-fixes` adds the unsafe ones, `--diff` prints the edits instead of writing them. Only project files change, and none while one of those to change is read-only. Overlapping fixes wait for the next round. The document is re-analyzed after each round, up to eight. A round stands only if each of its fixes removed its finding, no error is added, none takes the place of the one repaired, and TeX still reaches the document's end. If one did not, SaTeX undoes the round, leaves that fix out and lists it. An error can hide others, as a `\sum` in text hides a `\frac` after it: its fix may uncover them if later rounds fix them, and is undone too if they do not. If SaTeX cannot tell which fix is at fault, or a round makes a finding that was not there before, for example by deleting a label a `\ref` still names, it applies fewer of the fixes, the gravest first.
+`--fix` applies the safe fixes, `--unsafe-fixes` adds the unsafe ones and `--diff` prints the changes instead of writing them. Only your project's files are changed, and none if one of them is read-only. SaTeX applies fixes in rounds, at most eight. In each round it applies fixes that do not overlap and then analyzes the document again. It keeps a round only if every fix removed its finding, there are no more errors than before, nothing new appeared in place of a fixed finding, and a document that reached its end still does. With safe fixes only, the words on the page must also stay the same. Otherwise SaTeX undoes the round and leaves out the fix that caused it, or applies fewer fixes at once, the most severe first, and lists what it did not apply. One error can hide another. At a `\sum` in text, TeX reports an error and switches to math mode to go on, so a `\frac` after it raises no error. It does once the `\sum` is fixed. A fix that uncovers such errors is kept only if later rounds fix them.
 
-The listing and the editor show a fix before it is tried, as a trial takes a whole analysis per fix. They leave out what the run already speaks against: a finding that follows from another error offers no fix of its own, and a package is not offered where its command fails in that place, or where the document defines one of its commands (`\unit` for siunitx). `--diff` tries every fix.
+The editor and the listing offer fixes without trying them first. A finding that follows from another error offers none. SaTeX also does not suggest loading a package whose command would fail there, or one that defines a command your document defines itself (`\unit` for siunitx).
 
-`--watch` lints, then waits for a change of a file the run read (the document, its inputs, bibliography, local packages, `satex.yaml`) and lints again until Ctrl+C. It keeps the run in memory as the language server does, so a round after a small edit resumes where the text differs. On a terminal `--format text` replaces the last round's findings and lists what is new and what is gone, with a status line (`watching 22 files, round 3: 0.2 s`). Any other format puts one complete document per round on standard output: JSON, SARIF and LSP as one line, the others ended by a line holding only a form feed (U+000C). `--output FORMAT=FILE` (repeatable, also without `--watch`) writes more formats to files, each replaced atomically and only when its content changed: `satex lint --watch --output sarif=lint.sarif --output json=lint.json`. An edit during a round ends it and starts the next, a file deleted and written again is one change, and Ctrl+C exits with the last round's code. `watch.poll_ms` and `watch.settle_ms` set how it waits.
+Some errors that stop LaTeX also get fixes:
 
-Errors that stop LaTeX get fixes too. A package a letter off an installed one is respelled (`graphix` to `graphicx`), one no installed name is near is deleted. A command only a package defines (`\toprule`, `\SI`, `\mathbb`) loads that package, an arrow tip or shape loads its TikZ library. A second load with new options moves them to the first, a load after `\begin{document}` moves into the preamble, `\DocumentMetadata` moves above `\documentclass`. A `\ref` or `\cite` key one typo off a label or entry is respelled. A duplicate label is renamed and the references to it are left as they are. Citations without any bibliography get `\bibliography` (or biblatex's `\addbibresource`) for the `.bib` files beside the document.
+- A misspelled package name is corrected (`graphix` to `graphicx`). A name that is not close to any installed package is removed.
+- A command that only a package defines (`\toprule`, `\SI`, `\mathbb`) loads that package, and a TikZ arrow tip or shape loads its library.
+- A second `\usepackage` with new options moves them to the first one. A load after `\begin{document}` moves into the preamble, and `\DocumentMetadata` moves above `\documentclass`.
+- A `\ref` or `\cite` key with a typo is corrected. A duplicate label is renamed, and the references to it stay as they are.
+- Citations without a bibliography get `\bibliography` (or biblatex's `\addbibresource`) for the `.bib` files next to the document.
 
 <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/quickfix-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-light.png" alt="Fix an error: the hover card's fix closes an unclosed \textbf and the PDF builds" width="640"></picture></a>
 
-Some findings can be repaired in more than one way: a runaway argument may end at its line or at its paragraph. The first fix is the one `--fix` applies, the others come as `alternatives`, each its own code action in an editor, never part of a fix-all.
+Some findings have more than one possible fix, for example closing an open argument at the end of its line or of its paragraph. `--fix` applies the first. An editor offers the others as separate actions, never as part of "fix all". "Fix all" applies what one round of `--fix` would, and its title gives the count.
 
-`--format json` gives each fix as `applicability` and `edits` (`path`, 1-based `start`/`end`, `replacement`), `--format sarif` as `fixes`, `--format lsp` as diagnostics with `quickfix` code actions. Every format lists findings in source order and counts a column in characters (Unicode code points, 1-based), also under pdfTeX, which counts bytes. LSP alone counts UTF-16 units from 0, as the protocol asks. A file below the document's folder is named by its path from there (`sub/part.tex`). A fix-all action holds the fixes one round of `--fix` applies, and its count says how many.
+`--format json` gives each fix as `applicability` and `edits` (`path`, `start` and `end` counted from 1, `replacement`). `--format sarif` (a JSON format that code review tools read) gives them as `fixes`. `--format lsp` (the messages of the [language server](lsp.md)) gives diagnostics with `quickfix` code actions, the entries of an editor's quick-fix menu. All formats list findings in source order and count columns in characters from 1, also for pdfTeX, which counts bytes. Only the `lsp` format counts columns from 0 in UTF-16 units, as that protocol requires. In these units a few characters, such as emoji, count twice. Files in the document's folder are named relative to it (`sub/part.tex`).
 
-In the rule list, `S` marks a rule with a safe fix and `U` one with an unsafe fix. A rule with both is safe where its fix cannot change what the document means and unsafe where it might. Each finding names its own kind.
+## Watch mode
+
+Keep the linter running while you write, so the findings follow your edits.
+
+`satex lint --watch` lints and then waits until a file it read changes (the document, its inputs, bibliography, local packages or `satex.yaml`), and lints again until Ctrl+C. An edit late in a long document only runs again what comes after it. An edit during a round stops that round and starts the next.
+
+In a terminal, text output replaces the last findings and lists what is new and what is gone, with a status line that names the number of watched files and the round. Other formats write one complete document per round: JSON, SARIF and LSP on one line each, the others ended by a line that holds only the control character form feed (U+000C), so that a program reading the output knows where a document ends. `--output FORMAT=FILE` writes more formats to files, also without `--watch`. Each file is replaced at once and only when its content changed, as in `satex lint --watch --output sarif=lint.sarif --output json=lint.json`. `watch.poll_ms` (100) sets how often, in milliseconds, the files are checked for changes. `watch.settle_ms` (120) sets how long they must stay unchanged before a round starts.
 
 ## Adding a rule
 
-A rule lives in the module of its topic under `crates/rules/src/linter/`. Follow these steps.
+This section is for people who want SaTeX to report a mistake that no rule covers yet. A rule lives in the module for its topic under `crates/rules/src/linter/`.
 
 1. Add a `Rule` to that module's `RULES`. A new module also goes into `RULES` in `crates/rules/src/linter/mod.rs`.
-2. Fill the fields. `code` is the kebab-case name. `since` is the release. `category` and `severity` place it. `summary` is one line. `explanation` is what `--explain` and the site print: the intuition first, then what the rule reads, then how to fix it. `references` names the sources it follows, such as a [ChkTeX](https://www.nongnu.org/chktex/) warning or a [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) section, and these feed the [ChkTeX table](../chktex-coverage.md). `fixes` lists the fix kinds the rule can emit. `engines` names the engines it is about, empty for all.
-3. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. The file is append only, so a number is never reused.
-4. Write `run`. Read the text view for prose, the index and facts for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper when the repair is mechanical. A fix kind not listed in `fixes` fails in a debug build.
-5. If the rule needs less than the run, add it to the `NEEDS` list in `mod.rs` so it also runs early.
-6. Add a test, and a case that the rule must stay silent on. `satex-doc` regenerates the rule table, the explanation and the [ChkTeX](https://www.nongnu.org/chktex/) table from the registry, so no page lists the rule by hand.
+2. Fill in the fields. `code` is the name in kebab case, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a [ChkTeX](https://www.nongnu.org/chktex/) warning or a [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
+3. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
+4. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
+5. If the rule needs less than the whole run, add it to the `NEEDS` list in `mod.rs` so that it also runs early.
+6. Add a test, and a case in which the rule must stay silent. `satex-doc` generates the rule table, the explanation and the [ChkTeX](https://www.nongnu.org/chktex/) table from the rules, so no page lists a rule by hand.
 
-Look for a helper before writing a scan. `crates/reports/src/linter/shared.rs` has the shared fact helpers, `text.rs` the text view and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
+Look for a helper before you write your own search. `crates/reports/src/linter/shared.rs` has helpers for the run's details, `text.rs` the typeset text and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
 
 ## Explanations
 
-One group per category, each with its first rules. A group's button shows the rest.
+Each rule is explained here: what it reports, why that matters and how to fix it. The rules are grouped by category. On the site each group shows its first rules, and a button shows the rest.
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (78 rules)</h3>
+<h3 class="fold-head"><b>style</b> (81 rules)</h3>
 
 ### abbreviation-space
 
@@ -476,6 +544,20 @@ An active character keeps the space after it, unless what it runs reads the spac
 Fix by writing `\TeX{} ok`, or `\TeX\ ok` where a space belongs. Where the joined word is meant (`\TeX book` for TeXbook), write `\TeX{}book`: no space is swallowed there, so the rule stays silent and the intent shows.
 
 See [chktex 1](https://www.nongnu.org/chktex/), [The TeXbook, chapter 3](https://ctan.org/pkg/texbook).
+
+### comment-eats-space
+
+<p class="badges"><code class="num" title="rule number">S080</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**line end lost to a comment**
+
+A line end is a space, but a `%` drops the rest of its line, the end included ([The TeXbook, chapter 8](https://ctan.org/pkg/texbook)). With `sentence.% a note` the next line begins right against the period.
+
+The rule reports it where the run set two pieces of prose against each other across the comment: a word and a word when the comment holds text, a mark (`.`, `,`, `;`, `!`, `?`) and a word also when it is empty. An empty `%` between letters joins one word on purpose and is left alone.
+
+Fix by putting a space before the `%`.
+
+See [The TeXbook, chapter 8](https://ctan.org/pkg/texbook).
 
 ### comment-marker
 
@@ -655,6 +737,18 @@ Fix by renaming the variable or using the functions of its type.
 
 See [interface3 § Naming functions and variables](https://ctan.org/pkg/l3kernel).
 
+### footnote-before-punctuation
+
+<p class="badges"><code class="num" title="rule number">S081</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**footnote mark before a punctuation mark**
+
+In English a footnote's mark stands after the punctuation (The Chicago Manual of Style, 17th ed., 14.26): `word.\footnote{…}`, not `word\footnote{…}.`, which leaves a gap below the raised mark.
+
+The rule follows the commands of `conventions.ties.footnote` and your own macros around one, in the languages of `lints.footnote-before-punctuation.languages` (by `\languagename`). Others have rules of their own: French sets the mark first, German by what the note is about.
+
+Fix by moving the punctuation in front of the command.
+
 ### group-local-definition
 
 <p class="badges"><code class="num" title="rule number">S008</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.1.0</span></p>
@@ -667,6 +761,18 @@ Fix by moving the definition out of the group, or by prefixing it with `\global`
 
 See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
+### hand-set-ordinal
+
+<p class="badges"><code class="num" title="rule number">S079</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**ordinal ending typed by hand**
+
+`2nd`, `3rd` and `21st` have the ending typed by hand, so a number that changes keeps the old one (`22th`). `\nth{2}` of [nth](https://ctan.org/pkg/nth) adds the ending that belongs to the number, and one option decides for all of them whether it is raised (`\usepackage[super]{nth}`).
+
+The rule reads the digits and the ending the run set in one word, in the languages of `lints.hand-set-ordinal.languages` (by `\languagename`). Numbers with a separator (`1,000th`), fractions, code and raised endings (`2\textsuperscript{nd}`) are left alone.
+
+Fix by loading `\usepackage{nth}` and writing `\nth{2}`.
+
 ### hand-set-quantity
 
 <p class="badges"><code class="num" title="rule number">S032</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.0</span></p>
@@ -675,7 +781,7 @@ See [The TeXbook, chapter 5](https://ctan.org/pkg/texbook).
 
 `2ms` sets the number and the unit as one word, so the line may break between them and the unit is italic in math. The [SI brochure](https://www.bipm.org/en/publications/si-brochure) (9th ed., [§ 5.4.3](https://www.bipm.org/en/publications/si-brochure)) asks for a non-breaking space and an upright unit, and [siunitx](https://ctan.org/pkg/siunitx) does both.
 
-The rule reads what the run typeset: a digit run followed by letters with no space token between them, where the unit is an SI symbol and the document set it itself. A single italic letter in a formula (`$2N$`) is a variable.
+The rule reads what the run typeset: a digit run followed by letters or unit signs (`°C`, `µm`, `m/s²`) with no space token between them, where the unit is one of `conventions.units.symbols`, with or without a prefix, and the document set it itself. A single italic letter in a formula (`$2N$`) is a variable.
 
 Fix by loading `\usepackage{siunitx}` and writing `\qty{⟨number⟩}{⟨unit⟩}`.
 
@@ -1376,7 +1482,7 @@ See [chktex 4](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (94 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (95 rules)</h3>
 
 ### already-defined
 
@@ -1607,6 +1713,18 @@ Fix by giving the second color its own name, or by removing the earlier definiti
 
 See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 
+### count-mismatch
+
+<p class="badges"><code class="num" title="rule number">C094</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**list has another number of items than its lead-in says**
+
+`There are four reasons:` before a list of three items: an item was added or dropped, and the number in the sentence stayed.
+
+The rule reads the words the run set before the colon that leads into an `itemize`, `enumerate` or `description`. They hold one number word of `lints.count-mismatch.numbers`, with at most `lints.count-mismatch.words` (2) words between it and the colon. A word of `lints.count-mismatch.loose` beside the number leaves the count open (`two of these:`, `at least two reasons:`) or counts something else (`the two methods share:`, `step two:`). Only a list whose every item stands in its source and ran as often as the list is counted.
+
+Fix by correcting the number, or the list.
+
 ### dead-link
 
 <p class="badges"><code class="num" title="rule number">C075</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.8</span></p>
@@ -1615,7 +1733,7 @@ See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 
 Asks the host of each link the document and its cited entries give, and the DOI resolver of each DOI. A link is dead where the host answers 404 or 410, or no such host exists. A DOI is dead where the resolver does not know it. A link that gives no answer in time, or one that says nothing of it (403, 503), is a note.
 
-Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache_days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host_interval_ms` bound the requests.
+Off unless `lints.links.network` is on in the user's own config: a project's config cannot turn it on. Answers are kept for `lints.links.cache_days`. `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows them at its next lint. `concurrency` and `host_interval_ms` bound the requests. Only a link written out in a file of the project is asked for, none that a macro makes, and none at all where the document reads a file outside the project that `foreign-read` reports: a request could carry what it holds.
 
 ### delimiter-not-followed
 

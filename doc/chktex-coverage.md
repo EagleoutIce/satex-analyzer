@@ -4,7 +4,7 @@
 
 # [ChkTeX](https://www.nongnu.org/chktex/) coverage
 
-[ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. SaTeX runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
+If you use [ChkTeX](https://www.nongnu.org/chktex/) today, this page shows which of its warnings SaTeX gives you too. [ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. SaTeX runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
 
 Every SaTeX rule names the warning it follows, and each row below links to the rule's own explanation on [Lints](Lints). See [Primitive-coverage](Primitive-coverage) for how SaTeX models the primitives a rule reads from, and [Domains](Domains) for the values it reads.
 
@@ -65,6 +65,8 @@ Source: [ChkTeX 1.7.9 manual, § 8](https://www.nongnu.org/chktex/).
 | 49 | Expected math mode to be in another state here. | on | [`math-mode-mismatch`](Lints#math-mode-mismatch) | yes |
 
 ## Not covered
+
+This section explains why some [ChkTeX](https://www.nongnu.org/chktex/) warnings have no SaTeX rule.
 
 * Warning 14 (`Could not find argument for command`) is off by default in [ChkTeX](https://www.nongnu.org/chktex/) and has no SaTeX rule. SaTeX reads arguments as TeX does and has no separate check for them.
 * ConTeXt warnings 47 and 48 are out of scope. SaTeX interprets LaTeX and plain TeX.

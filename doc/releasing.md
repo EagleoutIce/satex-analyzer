@@ -18,7 +18,7 @@ Before it, write the user-visible changes as one-liners under "Unreleased" in `C
 scripts/e2e.sh release
 ```
 
-It builds the playground from the clean work copy, runs every scenario of `doc/site/e2e` (one to two hours) and stamps the tree when all are green. A scenario that pins a user's report (`tests/reports.yaml`) counts as red even when `known-red.json` lists it. Without the stamp of exactly this tree the release scripts refuse. Only `CHANGELOG.md` and `doc/release-notes` may change after the run. The stamps lie in git's directory (`e2e-green/`).
+It builds the playground from the clean work copy, runs every scenario of `doc/site/e2e` and stamps the tree when all are green. A scenario that pins a user's report (`tests/reports.yaml`) counts as red even when `known-red.json` lists it. Without the stamp of exactly this tree the release scripts refuse. Only `CHANGELOG.md` and `doc/release-notes` may change after the run. The stamps lie in git's directory (`e2e-green/`).
 
 In order, the script does this:
 1. Verify the working tree is clean and its tree has the stamp

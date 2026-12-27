@@ -34,7 +34,7 @@ Every command reads the same layers: built-in defaults, the global config, each 
 - `--color auto|always|never` decides when the output is colored.
 - A note on why an answer is empty goes to stderr in every format, so stdout stays what a program reads.
 - Every command that analyzes a document says on stderr how many package caches it reused or built.
-- The first-start question about background caches comes only when stdin, stdout and stderr are terminals. `satex cache`, `lsp`, `gui` and `completions` never ask. `install`, `query` and `trace -i` read the terminal themselves, so they do not ask either.
+- The first-start question about background caches comes only when stdin, stdout and stderr are terminals. `satex cache`, `lsp`, `gui` and `completions` never ask in a terminal (the language server asks once in the editor instead). `install`, `query` and `trace -i` read the terminal themselves, so they do not ask either.
 
 ### Exit codes
 

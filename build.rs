@@ -10,18 +10,29 @@ fn main() {
     }
     // `date` is the one clock available without pulling a crate into the
     // build script; the epoch is the fallback where it is not.
-    let stamp = Command::new("date")
-        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
+    // SOURCE_DATE_EPOCH (reproducible-builds.org) stands for now: the same commit then gives the same text.
+    let epoch = std::env::var("SOURCE_DATE_EPOCH").ok().filter(|s| s.parse::<u64>().is_ok());
+    let format = "+%Y-%m-%dT%H:%M:%SZ";
+    let asked = match &epoch {
+        // GNU, then BSD
+        Some(at) => vec![
+            vec!["-u".into(), "-d".into(), format!("@{at}"), format.into()],
+            vec!["-u".into(), "-r".into(), at.clone(), format.into()],
+        ],
+        None => vec![vec!["-u".to_string(), format.into()]],
+    };
+    let stamp = asked
+        .iter()
+        .find_map(|args| Command::new("date").args(args).output().ok().filter(|out| out.status.success()))
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .or(epoch)
         .unwrap_or_else(|| {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs().to_string())
                 .unwrap_or_default()
         });
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     println!("cargo:rustc-env=SATEX_BUILD_TIME={stamp}");
     let commit = Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])

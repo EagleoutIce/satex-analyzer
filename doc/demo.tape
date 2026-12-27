@@ -88,6 +88,11 @@ Enter
 Type "satex query definitions -f paper.tex --filter 'origin=document' | head -12"
 Enter
 Sleep 3.5s
+Type "# Only the main names: no \drafttrue or \draftfalse next to \ifdraft"
+Enter
+Type `satex query definitions -f paper.tex --filter "origin=document and part_of=''" | head -12`
+Enter
+Sleep 4s
 # Type "# List all (non-@) macros a package provides"
 # Enter
 # Type "satex query definitions -f paper.tex --filter 'package=mypackage and file~mypackage and not name~@'"

@@ -2,29 +2,35 @@
 
 # SaTeX and other tools
 
-What each kind of LaTeX tool reads, what it can answer, and where SaTeX is weaker. [How SaTeX works](how-satex-works.md) shows the process itself.
+This page helps you decide whether you need SaTeX or whether another LaTeX tool fits better. It compares what each kind of tool reads, what it can tell you, and where SaTeX is weaker. [How SaTeX works](how-satex-works.md) shows how SaTeX does it.
 
-| | reads | follows macros and `\catcode` | answers for | typesets |
+| Tool | Reads | Follows your macros and category code changes | Tells you about | Typesets |
 |---|---|---|---|---|
-| Line and pattern linters ([ChkTeX](https://www.nongnu.org/chktex/), lacheck) | the source text. lacheck leaves out `.sty` files | ChkTeX: no | the text as written | no |
-| Parsers ([TexLab](https://github.com/latex-lsp/texlab), [unified-latex](https://github.com/siefkenj/unified-latex), tree-sitter grammars) | the source text, into a syntax tree | no. unified-latex: not in general | the text as written | no |
-| TeX engines (pdfTeX, XeTeX, LuaTeX) | the document, the kernel, the packages | yes, exactly | one run with one set of inputs | yes |
-| Classic abstract interpretation | a program whose syntax is fixed before the analysis | has neither | every run, by over-approximation | has no such step |
-| SaTeX | the document, the kernel, the packages | yes, by TeX's rules | every run, by over-approximation | only as far as a test reads it |
+| Line and pattern linters ([ChkTeX](https://www.nongnu.org/chktex/), lacheck) | the source text. lacheck skips `.sty` files | ChkTeX: no | the text as written | no |
+| Parsers ([TexLab](https://github.com/latex-lsp/texlab), [unified-latex](https://github.com/siefkenj/unified-latex), tree-sitter grammars) | the source text, turned into a syntax tree | no. unified-latex: not in general | the text as written | no |
+| TeX engines (pdfTeX, XeTeX, LuaTeX) | the document, the kernel, the packages | yes, exactly | one compile with one set of inputs | yes |
+| SaTeX | the document, the kernel, the packages | yes, by TeX's rules | all possible compiles at once, with some precision lost | only as far as a test asks, such as the width of a box |
 
-Three more tools cover a part each. [Featherweight TeX](https://doi.org/10.1007/978-3-642-19440-5_26) is a formal model of TeX's macro system and reads no real documents. [Tylax](https://github.com/scipenai/tylax) converts between LaTeX and Typst and expands basic macros. [unravel](https://ctan.org/pkg/unravel) steps through the expansion of one concrete run.
+A category code says what a character means to TeX, such as the start of a command or a letter. Documents and packages change these codes while they run (with `\catcode`).
 
-## The same as other tools
+Analyzers for ordinary programming languages also study all possible runs at once (the method is called abstract interpretation). They first split the whole program into its syntax and then analyze that. This does not work for TeX, because a changed category code changes how the text after it is read, which is known only while the code runs.
 
-- It follows ChkTeX's warnings where they apply. The [coverage table](../chktex-coverage.md) lists the rule for each.
-- It follows TeX's rules for reading, expanding and executing, primitive by primitive ([primitive coverage](primitive-coverage.md)). Where every value is known and the primitive is modelled exactly, the result is the engine's.
-- It uses the standard tools of abstract interpretation: a lattice per kind of value, a join where paths meet, widening where a loop does not settle ([domains](domains.md)).
-- It speaks the Language Server Protocol, like any language server.
+Three more tools cover one part each. [Featherweight TeX](https://doi.org/10.1007/978-3-642-19440-5_26) is a formal model of TeX macros and does not read real documents. [Tylax](https://github.com/scipenai/tylax) converts between LaTeX and Typst and expands simple macros. [unravel](https://ctan.org/pkg/unravel) shows the expansion of one compile step by step.
+
+## What SaTeX shares with other tools
+
+If you use another tool now, you do not give up its basics by using SaTeX.
+
+- It covers most of ChkTeX's warnings. The [coverage table](../chktex-coverage.md) lists the SaTeX rule for each, with a dash where there is none.
+- It reads and expands TeX by the same rules as TeX, built-in command (primitive) by primitive ([primitive coverage](primitive-coverage.md)). If all values are known and the primitive is implemented exactly, the result is what the engine gives.
+- It works in any editor that supports the Language Server Protocol (LSP), the common way for editors to get errors and completion from a separate program ([language server](lsp.md)).
 
 ## Where SaTeX is weaker
 
-- **Speed.** A linter that reads lines and a parser do less work per document. An engine is also faster: a plain command costs SaTeX tens of times what it costs pdfTeX.
-- **It needs the packages.** The kernel and the packages a document loads must be available to be run, from an installation or a bundle.
-- **No PDF.** Sizes, lines and pages are computed as far as a command can read them ([typesetting](how-satex-works.md#8-typesetting)). The page is the engine's job.
-- **Precision.** An answer for every run is wider than any one run. Findings at a stated limit can be false alarms.
+Running the code has a price, and for some jobs a simpler tool is the better choice.
+
+- **Speed.** SaTeX runs all your packages and keeps track of unknown values. A first run takes longer than with a linter that only reads lines, with a parser, or a compile with a TeX engine.
+- **It needs your packages.** It runs the LaTeX kernel and your packages, so these must be installed, or lie in a folder of TeX files that you point SaTeX to ([`texmf.bundle`](configuration.md)).
+- **No PDF.** It computes sizes, lines and pages only as far as a command can ask for them ([typesetting](how-satex-works.md#8-typesetting)). The page itself comes from the engine.
+- **Precision.** An answer for all compiles says less than the answer for one compile. For a random number, SaTeX may only know that it is between 0 and 3. Where SaTeX had to give up precision, findings can be false alarms.
 - **Engines.** LuaTeX's primitives are covered least ([primitive coverage](primitive-coverage.md)).

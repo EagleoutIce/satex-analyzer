@@ -2,9 +2,9 @@
 
 <svg class="map types" viewBox="0 0 919.6 762" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The types as a tree: the most general one at the left, each type right of the one above it.">
 <style>
-.types{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#59636e}
+.types{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#565c69}
 @media(prefers-color-scheme:dark){.types{--f-bg:#0d1117;--f-fg:#e6edf3;--f-line:#30363d;--f-soft:#9198a1}}
-.types .mp-back{fill:var(--f-bg)}.types text{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.types path{fill:none;stroke:var(--f-soft);stroke-opacity:.6}.types g rect{fill:var(--k);fill-opacity:.14;stroke:var(--k);stroke-opacity:.7}.types .ty-top{--k:#8a8f98}.types .ty-quantity{--k:#3b82f6}.types .ty-register{--k:#ea7a1a}.types .ty-key{--k:#8b5cf6}.types .ty-file{--k:#14b8a6}.types .ty-cs{--k:#ef4444}.types .ty-expl3{--k:#ca8a04}.types .ty-text{--k:#22a35a}
+.types .mp-back{fill:var(--f-bg)}.types text{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.types path{fill:none;stroke:var(--f-soft);stroke-opacity:.6}.types g rect{fill:var(--f-soft);fill-opacity:.08;stroke:var(--f-soft);stroke-opacity:.6}
 </style>
 <rect class="mp-back" width="100%" height="100%" rx="8"/>
 <g class="ty-expl3"><title>int variable: an expl3 variable, by the module of the function that made or set it in the run (`\tl_set:Nn`, `\seq_new:N`)</title><rect x="546.5" y="12" width="105.600006" height="24" rx="4"/><text x="555.5" y="28">int variable</text></g>

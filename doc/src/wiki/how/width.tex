@@ -1,0 +1,8 @@
+\documentclass{article}
+\newsavebox\word
+\newcommand\width[1]{\par\noindent #1: \sbox\word{#1}\the\wd\word\par}
+\begin{document}
+\noindent Font: \fontname\font
+\width{H}\width{e}\width{l}\width{o}\width{Hello}
+\noindent 1cm: \newdimen\size\size=1cm\relax\the\size
+\end{document}

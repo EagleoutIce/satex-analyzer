@@ -240,6 +240,8 @@ attributedef	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380
 automaticdiscretionary	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121; LuaTeX manual	over
 automatichyphenmode	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 automatichyphenpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+autospacing	Exec.operands	ptex-manual, \autospacing: the setting is read and ignored, so line widths stay unknown	over
+autoxspacing	Exec.operands	ptex-manual, \autoxspacing: the setting is read and ignored, so line widths stay unknown	over
 badness	Internal.unknowable,Exec.illegal	tex.web §§ 416–424	over
 baselineskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 batchmode	Exec.interaction	tex.web § 1265	exact
@@ -285,11 +287,14 @@ crcr	Exec.alignment	tex.web §§ 768–812	over
 creationdate	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over
 csname	Expand.csname	tex.web § 372	exact
 csstring	Expand.convertOther	LuaTeX manual, "\csstring"	over
+currentcjktoken	-	eptexdoc bibliography only: the mode of kanji tokens is read from a category the model does not hold	open
 currentgrouplevel	Internal.groupLevel,Exec.illegal	etex_man § 3	exact
 currentgrouptype	Internal.groupType,Exec.illegal	etex_man § 3	exact
 currentifbranch	Internal.ifBranch,Exec.illegal	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3408; SaTeX `last_item` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/commands.rs	exact
 currentiflevel	Internal.ifLevel,Exec.illegal	etex_man § 3	exact
 currentiftype	Internal.ifType,Exec.illegal	pdftex.web https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38626; SaTeX `if_type` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/conditionals.rs	exact
+currentspacingmode	Internal.unknowable,Exec.illegal	not in the installed manuals: the value is not tracked	over
+currentxspacingmode	Internal.unknowable,Exec.illegal	not in the installed manuals: the value is not tracked	over
 day	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 deadcycles	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 def	Exec.def_	tex.web § 1218	exact
@@ -305,8 +310,10 @@ dimen	Exec.register,Internal.register	tex.web §§ 413, 1224	exact
 dimendef	Exec.shorthandDef	tex.web § 1224	exact
 dimexpr	Internal.expr,ScanExpr.ok,ScanExpr.overflow	etex_man § 3.5	exact
 directlua	Expand.lua	LuaTeX manual, "Lua related primitives"	over
+disablecjktoken	-	ptex-manual, \disablecjktoken: sets the category of kanji tokens, which the model does not hold	open
 discretionary	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 discretionaryligaturemode	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+disinhibitglue	Exec.operands	ptex-manual, \disinhibitglue: read and ignored, so line widths stay unknown	over
 displayindent	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 displaylimits	Exec.operands	tex.web §§ 1151–1186	over
 displaystyle	Exec.mathStyle	tex.web § 1169	exact
@@ -317,6 +324,7 @@ divide	Exec.scale	tex.web §§ 1236–1240	exact
 doublehyphendemerits	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 dp	Exec.boxDim,Internal.boxDim	tex.web §§ 420, 1247	exact
 draftmode	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+dtou	-	ptex-manual, \dtou: sets the writing direction, which the model does not hold	open
 dump	Exec.end_,Exec.endInHorizontal	tex.web § 1054	over
 dviextension	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 dvifeedback	Expand.convertOther	LuaTeX manual	over
@@ -332,6 +340,7 @@ efcode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 elapsedtime	Internal.unknowable,Exec.illegal	pdfTeX manual	over
 else	Expand.elseOr	tex.web § 510	exact
 emergencystretch	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
+enablecjktoken	-	ptex-manual, \enablecjktoken: sets the category of kanji tokens, which the model does not hold	open
 end	Exec.end_,Exec.endEject,Exec.endInHorizontal	tex.web § 1054 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20477; SaTeX `par` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/groups.rs	over
 endL	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 endR	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
@@ -340,6 +349,8 @@ endgroup	Exec.endgroup,Exec.endgroupBottom,Exec.endgroupWrong	tex.web § 1069	ex
 endinput	Expand.endinput,Next.endFile	tex.web § 378 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7807; tex.web § 362 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7563; SaTeX `take_pending_eof` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/load.rs	exact
 endlinechar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 endlocalcontrol	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
+epTeXinputencoding	Exec.operands	eptexdoc, \epTeXinputencoding: reads its file name, the encoding of the lines read is not modelled	over
+epTeXversion	Internal.constant,Exec.illegal	eptexdoc, \epTeXversion: read from the release banner, unknown without one	over
 eqno	Exec.eqno,Exec.eqnoEnd	tex.web § 1140	over
 errhelp	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 errmessage	Exec.message	tex.web § 1279	exact
@@ -348,6 +359,7 @@ errorstopmode	Exec.interaction	tex.web § 1265	exact
 escapechar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 etoksapp	Exec.toksApp	LuaTeX manual, "Token lists"	exact
 etokspre	Exec.toksApp	LuaTeX manual, "Token lists"	exact
+euc	Expand.convertOther	ptex-manual, \euc: converts an EUC code to the internal code	over
 everycr	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 everydisplay	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 everyeof	Exec.toksPar,Internal.toksPar	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L933; SaTeX `end_input_frame` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/analysis/machine/mouth.rs	exact
@@ -383,6 +395,7 @@ fontcharwd	Internal.unknowable,Exec.illegal	etex_man § 3	over
 fontdimen	Exec.fontdimen,Internal.fontdimen	tex.web §§ 578, 1253	exact
 fontid	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over
 fontname	Expand.fontname	tex.web § 472 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9276; SaTeX `scan_font_ident` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/commands.rs	exact
+forcecjktoken	-	ptex-manual, \forcecjktoken: sets the category of kanji tokens, which the model does not hold	open
 formatname	Expand.convertOther	LuaTeX manual	over
 futurelet	Exec.futurelet	tex.web § 1221	exact
 gdef	Exec.def_	tex.web § 1218	exact
@@ -404,6 +417,7 @@ hangafter	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 hangindent	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 hbadness	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 hbox	Exec.box,BeginBox.open_	tex.web §§ 1079–1086	over
+hfi	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	eptexdoc footnote: described in Omega's manual, not implemented in TeX Live's Aleph, the fil order is unconfirmed	over
 hfil	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 hfill	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 hfilneg	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
@@ -430,6 +444,8 @@ ifcase	Expand.ifcase	tex.web § 509	exact
 ifcat	Expand.ifTrue,Expand.ifFalse,Test.cats	tex.web §§ 501–508	exact
 ifcondition	Expand.ifTrue,Expand.ifFalse,Test.condition	LuaTeX manual, "Conditions"	over
 ifcsname	Expand.ifTrue,Expand.ifFalse,Test.csname	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4771; SaTeX `scan_csname_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/texts.rs	exact
+ifdbox	-	ptex-manual, \ifdbox: tests the direction a box was made in, which the model does not hold	open
+ifddir	-	ptex-manual, \ifddir: tests the writing direction, which the model does not hold	open
 ifdefined	Expand.ifTrue,Expand.ifFalse,Test.defined	etex_man § 3.6	exact
 ifdim	Expand.ifTrue,Expand.ifFalse,Test.dim	tex.web §§ 501–508	exact
 ifeof	Expand.ifTrue,Expand.ifFalse,Test.eof	tex.web §§ 501–508	exact
@@ -439,6 +455,9 @@ ifhbox	Expand.ifTrue,Expand.ifFalse,Test.box	tex.web §§ 501–508	exact
 ifhmode	Expand.ifTrue,Expand.ifFalse,Test.hmode	tex.web §§ 501–508	exact
 ifincsname	Expand.ifTrue,Expand.ifFalse,Test.incsname	pdfTeX manual, "\ifincsname"	exact
 ifinner	Expand.ifTrue,Expand.ifFalse,Test.inner	tex.web §§ 501–508	exact
+ifjfont	-	ptex-manual, \ifjfont: tests the kind of a Japanese font, and the model has no rule for it	open
+ifmbox	-	ptex-manual, \ifmbox: tests the direction a box was made in, which the model does not hold	open
+ifmdir	-	ptex-manual, \ifmdir: tests the writing direction, which the model does not hold	open
 ifmmode	Expand.ifTrue,Expand.ifFalse,Test.mmode	tex.web §§ 501–508	exact
 ifnum	Expand.ifTrue,Expand.ifFalse,Test.num	tex.web §§ 501–508	exact
 ifodd	Expand.ifTrue,Expand.ifFalse,Test.odd	tex.web §§ 501–508	exact
@@ -446,11 +465,16 @@ ifpdfabsdim	Expand.ifTrue,Expand.ifFalse,Test.dim	pdfTeX manual, "\ifpdfabsdim"	
 ifpdfabsnum	Expand.ifTrue,Expand.ifFalse,Test.num	pdfTeX manual, "\ifpdfabsnum"	exact
 ifpdfprimitive	Expand.ifTrue,Expand.ifFalse,Test.primitive	pdfTeX manual, "\ifpdfprimitive"	exact
 ifprimitive	Expand.ifTrue,Expand.ifFalse,Test.primitive	pdfTeX manual, "\ifpdfprimitive"	exact
+iftbox	-	ptex-manual, \iftbox: tests the direction a box was made in, which the model does not hold	open
+iftdir	-	ptex-manual, \iftdir: tests the writing direction, which the model does not hold	open
+iftfont	-	ptex-manual, \iftfont: tests the kind of a Japanese font, and the model has no rule for it	open
 iftrue	Expand.ifTrue,Expand.ifFalse,Test.iftrue	tex.web §§ 501–508	exact
 ifvbox	Expand.ifTrue,Expand.ifFalse,Test.box	tex.web §§ 501–508	exact
 ifvmode	Expand.ifTrue,Expand.ifFalse,Test.vmode	tex.web §§ 501–508	exact
 ifvoid	Expand.ifTrue,Expand.ifFalse,Test.box	tex.web §§ 501–508	exact
 ifx	Expand.ifTrue,Expand.ifFalse,Test.ifx	tex.web § 507 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840; SaTeX `Primitive` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	exact
+ifybox	-	ptex-manual, \ifybox: tests the direction a box was made in, which the model does not hold	open
+ifydir	-	ptex-manual, \ifydir: tests the writing direction, which the model does not hold	open
 ignoreligaturesinfont	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 ignoreprimitiveerror	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 ignorespaces	Exec.ignorespaces	tex.web § 1045 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
@@ -458,6 +482,8 @@ immediate	Exec.immediate	tex.web § 1375	exact
 immediateassigned	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 immediateassignment	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 indent	Exec.startPar	tex.web §§ 1088–1093; pdfTeX manual	exact
+inhibitglue	Exec.operands	ptex-manual, \inhibitglue: read and ignored, so the metric space it blocks is not modelled	over
+inhibitxspcode	-	ptex-manual, \inhibitxspcode: a per-kanji spacing table the model does not hold	open
 initcatcodetable	Exec.lua	LuaTeX manual, "Lua related primitives", "Catcode tables"	over
 input	Expand.input,Expand.inputMissing,Expand.inputPrompt,FileName.braced	tex.web § 526 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10201; tex.web § 516 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10017; tex.ch (TeX Live) https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.ch#L4808; SaTeX `read_file_name_quoted` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	exact
 inputlineno	Internal.inputLineNo,Exec.illegal	tex.web §§ 416–424	exact
@@ -467,16 +493,30 @@ insertpenalties	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImprop
 interactionmode	Exec.alter,Internal.interactionMode	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3752; tex.web § 1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23255	exact
 interlinepenalties	Exec.penalties,Internal.penalties	etex_man § 3.13	exact
 interlinepenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+jcharwidowpenalty	Exec.intPar,Internal.intPar	ptex-manual, \jcharwidowpenalty: the value is stored, the penalty it sets is not modelled	over
+jfam	Exec.intPar,Internal.intPar	ptex-manual, \jfam: the value is stored, the math family it picks is not modelled	over
+jfont	Exec.fontDef,Internal.curFont	ptex-manual, \jfont and \tfont: the font is named by its slot, its JFM file is not read	over
+jis	Expand.convertOther	ptex-manual, \jis: converts a JIS code to the internal code	over
 jobname	Expand.jobname	tex.web § 470	exact
+kanjiskip	Exec.gluePar,Internal.gluePar	ptex-manual, \kanjiskip: the value is stored, the list it spaces has an unknown size	over
+kansuji	Expand.convertOther	ptex-manual, \kansuji: writes the digits as kanji numerals, by the \kansujichar table	over
+kansujichar	-	ptex-manual, \kansujichar: sets the kanji numerals, a table the model does not hold	open
+kcatcode	-	ptex-manual, \kcatcode: the category of a kanji code, which the model does not hold	open
+kchar	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	ptex-manual, \kchar (upTeX): set as \char, the kanji spacing is not modelled	over
+kchardef	Exec.shorthandDef	ptex-manual, \kchardef (upTeX): defined as \chardef, the kanji it names is not modelled	over
 kern	Exec.operands	tex.web §§ 1057–1061, 1105	over
 knaccode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 knbccode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 knbscode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
+kuten	Expand.convertOther	ptex-manual, \kuten: converts a ku-ten code to the internal code	over
 language	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 lastbox	Exec.box,BeginBox.lastbox	tex.web §§ 1079–1086	over
 lastkern	Internal.lastKern,Exec.illegal	tex.web §§ 416–424	exact
 lastlinefit	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 lastnamedcs	Expand.lastnamedcs	LuaTeX manual, "Macros"	exact
+lastnodechar	Internal.unknowable,Exec.illegal	eptexdoc, \lastnodechar: the value is not tracked	over
+lastnodefont	-	not in the installed manuals: the font of the last node is not tracked	open
+lastnodesubtype	Internal.unknowable,Exec.illegal	eptexdoc, \lastnodesubtype: the value is not tracked	over
 lastnodetype	Internal.lastNodeType,Exec.illegal	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1262; SaTeX `last_item` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/commands.rs	exact
 lastpenalty	Internal.lastPenalty,Exec.illegal	tex.web §§ 416–424	exact
 lastsavedboxresourceindex	Internal.unknowable,Exec.illegal	LuaTeX manual	over
@@ -581,6 +621,8 @@ muskipdef	Exec.shorthandDef	tex.web § 1224	exact
 mutoglue	Internal.muToGlue,Exec.illegal	etex_man § 3	exact
 newlinechar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 noalign	Exec.alignment	tex.web § 785	over
+noautospacing	Exec.operands	ptex-manual, \noautospacing: the setting is read and ignored, so line widths stay unknown	over
+noautoxspacing	Exec.operands	ptex-manual, \noautoxspacing: the setting is read and ignored, so line widths stay unknown	over
 noboundary	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 noexpand	Expand.noexpandX,Expand.noexpandN	tex.web §§ 358, 367	exact
 nohrule	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121; LuaTeX manual	over
@@ -597,10 +639,17 @@ nulldelimiterspace	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 nullfont	Exec.selectFont	tex.web § 1217	exact
 number	Expand.number	tex.web § 470	exact
 numexpr	Internal.expr,ScanExpr.ok,ScanExpr.overflow	etex_man § 3.5	exact
+odelcode	Internal.unknowable,Exec.operands	eptexdoc, \odelcode (Omega): the assignment is read and not stored, the value is unknown	over
+odelimiter	Exec.operands	eptexdoc, \odelimiter (Omega): reads its numbers, its effect is not modelled	over
+omathaccent	Exec.operands	not in the installed manuals (Omega): reads its number, its effect is not modelled	over
+omathchar	Exec.operands	eptexdoc, \omathchar (Omega): reads its number, its effect is not modelled	over
+omathchardef	Exec.lua	eptexdoc, \omathchardef (Omega): defined as \Umathcharnumdef is, its number is read	over
+omathcode	Internal.unknowable,Exec.operands	not in the installed manuals (Omega): the assignment is read and not stored, the value is unknown	over
 omit	Exec.alignment	tex.web §§ 768–812	over
 openin	Exec.openin	tex.web § 1275	exact
 openout	Exec.write,Exec.immediate,WriteCmd.openNow,WriteCmd.closeNow	tex.web §§ 1351–1374	over
 or	Expand.elseOr	tex.web § 510	exact
+oradical	Exec.operands	not in the installed manuals (Omega): reads its number, its effect is not modelled	over
 outer	Exec.prefix_,Exec.prefixLong	tex.web § 1211 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22720; tex.web § 1213 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 output	Exec.toksPar,Internal.toksPar	tex.web §§ 230, 1226	exact
 outputbox	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -618,6 +667,7 @@ pagediscards	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInR
 pagefilllstretch	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 pagefillstretch	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 pagefilstretch	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
+pagefistretch	Internal.unknowable,Exec.illegal	eptexdoc footnote: its implementation is called a misunderstanding, the value is unknown	over
 pagegoal	Exec.alter,Exec.alterIllegal,Internal.alter,Internal.alterImproper	tex.web §§ 1242–1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/builtins.rs	over
 pageheight	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 pageleftoffset	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
@@ -784,10 +834,12 @@ pdfxformname	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over
 pdfximage	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
 pdfximagebbox	Expand.convertOther	pdfTeX/XeTeX/LuaTeX manuals	over
 penalty	Exec.operands	tex.web §§ 1057–1061, 1105	over
+postbreakpenalty	-	ptex-manual, \postbreakpenalty: a per-character penalty table the model does not hold	open
 postdisplaypenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 postexhyphenchar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 posthyphenchar	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 prebinoppenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+prebreakpenalty	-	ptex-manual, \prebreakpenalty: a per-character penalty table the model does not hold	open
 predisplaydirection	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 predisplaygapfactor	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 predisplaypenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -802,6 +854,12 @@ primitive	Expand.primitive	pdfTeX manual, "\pdfprimitive"	exact
 protected	Exec.prefix_,Exec.prefixLong	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L2754; SaTeX `drop_prefixes` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
 protrudechars	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 protrusionboundary	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
+ptexfontname	Expand.convertOther	ptex-manual, \ptexfontname: the text is not known, so the value is unknown	over
+ptexlineendmode	Exec.intPar,Internal.intPar	ptex-manual, \ptexlineendmode: the value is stored only, the reader does not read it	over
+ptexminorversion	Internal.constant,Exec.illegal	ptex-manual, \ptexminorversion: read from the release banner, unknown without one	over
+ptexrevision	Expand.convertOther	ptex-manual, \ptexrevision: the revision the code assumes	over
+ptextracingfonts	Exec.intPar,Internal.intPar	ptex-manual, \ptextracingfonts: the value is stored only, no log is written	over
+ptexversion	Internal.constant,Exec.illegal	ptex-manual, \ptexversion: the release the code assumes, not read from an engine	over
 pxdimen	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
 quitvmode	Exec.startPar	tex.web §§ 1088–1093; pdfTeX manual	exact
 radical	Exec.operands	tex.web §§ 1151–1186	over
@@ -809,6 +867,7 @@ raise	Exec.shift	tex.web § 1073 https://github.com/TeX-Live/texlive-source/blob
 randomseed	Internal.unknowable,Exec.illegal	pdfTeX manual	over
 read	Exec.read,Exec.readTerminalFatal,Exec.readTerminal	tex.web §§ 482–486, 1225 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9444; SaTeX `read_line_into` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	exact
 readline	Exec.readline,Exec.readlineEof,Exec.readlineTerminalFatal,Exec.readlineTerminal	etex_man § 3.2	exact
+readpapersizespecial	Exec.intPar,Internal.intPar	not in the installed manuals: the value is stored only	over
 relax	Exec.relax	tex.web § 1045	exact
 relpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 resettimer	Exec.operands	pdfTeX/XeTeX/LuaTeX manuals; tex.web §§ 1341–1380	over
@@ -827,7 +886,9 @@ savinghyphcodes	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 savingvdiscards	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 scantextokens	Expand.scantokens	LuaTeX manual, "\scantextokens"	exact
 scantokens	Expand.scantokens	etex.ch https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613; SaTeX `execute_command` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/commands.rs	exact
+scriptbaselineshiftfactor	Exec.intPar,Internal.intPar	ptex-manual, baseline shifts: the value is stored, the shift it scales is not modelled	over
 scriptfont	Exec.famFont,Internal.famFont	tex.web §§ 415, 1234	exact
+scriptscriptbaselineshiftfactor	Exec.intPar,Internal.intPar	ptex-manual, baseline shifts: the value is stored, the shift it scales is not modelled	over
 scriptscriptfont	Exec.famFont,Internal.famFont	tex.web §§ 415, 1234	exact
 scriptscriptstyle	Exec.mathStyle	tex.web § 1169	exact
 scriptspace	Exec.dimPar,Internal.dimPar	tex.web §§ 247, 1228	exact
@@ -849,9 +910,11 @@ showboxdepth	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 showgroups	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
 showifs	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
 showlists	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
+showmode	Exec.operands	not in the installed manuals: read and ignored	over
 showstream	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 showthe	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
 showtokens	Exec.showCmd	tex.web §§ 1291–1298; etex_man § 3.11	over
+sjis	Expand.convertOther	ptex-manual, \sjis: converts a Shift-JIS code to the internal code	over
 skewchar	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
 skip	Exec.register,Internal.register	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; tex.web § 1236 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078; SaTeX `scan_register_value` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/registers.rs	exact
 skipdef	Exec.shorthandDef	tex.web § 1224	exact
@@ -878,14 +941,19 @@ suppressprimitiveerror	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 synctex	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 tabskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 tagcode	Exec.fontInt,Internal.fontInt	tex.web § 1253; pdfTeX manual	over
+tate	-	ptex-manual, \tate: sets the writing direction, which the model does not hold	open
+tbaselineshift	Exec.dimPar,Internal.dimPar	ptex-manual, \tbaselineshift: the value is stored, the shift it makes is not modelled	over
+textbaselineshiftfactor	Exec.intPar,Internal.intPar	not named in the installed manuals: the value is stored only	over
 textdir	Exec.lua	XeTeX/LuaTeX manuals: any assignment, any text read next	over
 textdirection	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 textfont	Exec.famFont,Internal.famFont	tex.web §§ 415, 1234	exact
 textstyle	Exec.mathStyle	tex.web § 1169	exact
+tfont	Exec.fontDef,Internal.curFont	ptex-manual, \jfont and \tfont: the font is named by its slot, its JFM file is not read	over
 the	Expand.the	tex.web § 465	exact
 thickmuskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 thinmuskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
 time	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+tojis	Expand.convertOther	ptex-manual, \tojis: converts the internal code to a JIS code	over
 toks	Exec.register,Internal.register,ScanInt.missing	tex.web § 413 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345; tex.web § 415 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8391; tex.web § 1224 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22902; SaTeX `scan_int_from` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/scan.rs	exact
 toksapp	Exec.toksApp	LuaTeX manual, "Token lists"	exact
 toksdef	Exec.shorthandDef	tex.web § 1224	exact
@@ -894,6 +962,7 @@ tolerance	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 topmark	Expand.marks	tex.web § 386	over
 topmarks	Expand.marksClass	etex_man § 3.12	over
 topskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
+toucs	Expand.convertOther	ptex-manual, \toucs: converts the internal code to a Unicode number	over
 tpack	Exec.box,BeginBox.open_	tex.web §§ 1079–1086; LuaTeX manual, "Boxes"	over
 tracingassigns	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 tracingcommands	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
@@ -913,6 +982,7 @@ tracingstacklevels	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 tracingstats	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 uccode	Exec.code,Internal.code	tex.web § 1232	exact
 uchyph	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+ucs	Expand.convertOther	ptex-manual, \ucs: converts a Unicode number to the internal code	over
 underline	Exec.operands	tex.web §§ 1151–1186	over
 unexpanded	Expand.the	etex_man § 3.4	exact
 unhbox	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
@@ -925,6 +995,8 @@ unskip	Exec.operands	tex.web §§ 1057–1061, 1105	over
 unvbox	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 unvcopy	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 uppercase	Exec.caseShift	tex.web § 1289 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622; SaTeX `case_shift` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/codes.rs	exact
+uptexrevision	Expand.convertOther	ptex-manual, \uptexrevision: read from the release banner, unknown without one	over
+uptexversion	Internal.constant,Exec.illegal	ptex-manual, \uptexversion: read from the release banner, unknown without one	over
 useboxresource	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 useimageresource	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 vadjust	Exec.vadjust	tex.web §§ 1097–1100	exact
@@ -933,6 +1005,7 @@ variablefam	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 vbadness	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 vbox	Exec.box,BeginBox.open_	tex.web §§ 1079–1086	over
 vcenter	Exec.vcenter,Exec.egroupList	tex.web § 1167 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22111; SaTeX `begin_box` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/mode/align.rs	exact
+vfi	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	eptexdoc footnote: described in Omega's manual, not implemented in TeX Live's Aleph, the fil order is unconfirmed	over
 vfil	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 vfill	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
 vfilneg	Exec.material,Exec.hmaterialInV,Exec.vmaterialInH,Exec.vmaterialInRestricted	tex.web §§ 1056–1121	over
@@ -951,8 +1024,12 @@ widowpenalty	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
 wordboundary	Exec.operands	LuaTeX manual; tex.web §§ 1151–1186, 1341–1380	over
 write	Exec.write,Exec.immediate,WriteCmd.writeNow,WriteCmd.writeLater	tex.web §§ 1350–1374 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L24682; SaTeX `write_text` https://github.com/EagleoutIce/satex-analyzer/blob/main/src/engine/exec/io.rs	over
 xdef	Exec.edef	tex.web § 1218	exact
+xkanjiskip	Exec.gluePar,Internal.gluePar	ptex-manual, \xkanjiskip: the value is stored, the list it spaces has an unknown size	over
 xleaders	Exec.leaders,ScanBox.rule,BoxEnd.leaders	tex.web § 1078	over
 xspaceskip	Exec.gluePar,Internal.gluePar	tex.web §§ 224, 1228	exact
+xspcode	-	ptex-manual, \xspcode: a per-character spacing table the model does not hold	open
 xtoksapp	Exec.toksApp	LuaTeX manual, "Token lists"	exact
 xtokspre	Exec.toksApp	LuaTeX manual, "Token lists"	exact
+ybaselineshift	Exec.dimPar,Internal.dimPar	ptex-manual, \ybaselineshift: the value is stored, the shift it makes is not modelled	over
 year	Exec.intPar,Internal.intPar	tex.web §§ 236, 1228	exact
+yoko	-	ptex-manual, \yoko: sets the writing direction, which the model does not hold	open

@@ -2,437 +2,596 @@
 
 # Queries
 
-This page is the reference for the queries. A query prints facts one run of the document left. It does not run the document again ([how SaTeX works](how-satex-works.md#11-results)).
+Queries answer questions about your document, such as where a command comes from or which files it reads. A query lists one kind of thing that SaTeX found while it ran your document: the definitions, the files read, the keys and so on. SaTeX stores the run, so a further query on an unchanged document does not run it again ([how SaTeX works](how-satex-works.md#11-lints-queries-and-editor-features)). This page is the reference for all queries.
 
-`satex query NAME -f FILE` runs a query and prints its records. `satex query --list` names them all. A query answers with records: rows of named fields. Every query takes `--filter EXPR` over those fields, such as `'tag=macro and arity>0'`, and `--format json`/`csv`. An unknown field in a filter is an error, as is comparing a field that is not a number with `<`, `<=`, `>` or `>=`, or giving a name to a query that takes none. Three queries take one more flag: `produces` needs `--text TEXT`, `options` needs `--for NAME` and `keys` takes `--prefix PATH`. The other flags are refused for any other query. Input, configuration, output and exit codes work as for every command, see the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+`satex query NAME -f FILE` runs a query, and `satex query --list` names them all. The result is a list of records, that is, rows of named fields. `--filter EXPR` keeps the rows that match, as in `'tag=macro and arity>0'` (only macros that take arguments). `--format json` or `csv` changes the output. A filter that names an unknown field is an error, and so is `<`, `<=`, `>` or `>=` on a field that is not a number.
 
-A value the run does not know shows as what it may be, alike in every query: `⟨0 to 9⟩` is a number in that range, `{a|b}` one of these texts, `⟨?⟩` or `…` any text.
+Some queries need more input. `produces` needs `--text TEXT`, `options` needs `--for NAME`, and `keys` accepts `--prefix PATH`. The other queries reject these three flags. The general options are on the [command line page](cli.md). The examples analyze `samples/paper.tex`.
+
+SaTeX does not always know a value, for example one the user types at a prompt. It then shows what the value may be: `⟨0 to 9⟩` is a number in that range, `{a|b}` is one of these two texts, `⟨?⟩` or `…` is any text.
+
+The same holds for a conditional (`\if…`) that SaTeX cannot decide, for example one that tests such a value. SaTeX then follows both arms. Each way through the document is called a path.
 
 {{queries}}
 
 ## Names
 
+These queries tell you which commands, keys and options exist, where they come from and what they mean.
+
 ### definitions
 
-Every name the document or its packages define. `origin` is `document` for files in the main file's directory tree, `library` otherwise. A file the run or a program it ran wrote is `library` wherever it lies. `package` names the package or class.
+Use it to see what your document and packages define.
+
+Every name the document or its packages define. `origin` is `document` for files in the folder of the main file or below it, and `library` for all others. A file that the run itself wrote, such as an `.aux` file, is always `library`. `package` names the package or class.
 
 {{run(6): satex query definitions -f samples/paper.tex --filter 'tag=macro and arity>0'}}
 
+One call can define several names: `\newif\ifdraft` also defines `\drafttrue` and `\draftfalse`. In the rows of such further names, `part_of` holds the main one, and `--filter "part_of=''"` leaves them out. The main names are those the call wrote itself. Where it wrote none, as in `\newenvironment{note}`, it is the shortest new name built from the call's arguments (`\note`, not `\endnote`). `\newcounter{x}` so leads with `\c@x`.
+
+{{run(6): satex query definitions -f samples/paper.tex --filter "origin=document and part_of=''"}}
+
 ### letters
 
-Where a punctuation character becomes a letter (catcode 11) or stops being one, per file of the project, at the user's line that caused it (`\makeatletter`, `\ExplSyntaxOn`). Line 0 holds the letters a file opened with (`@` in a package). Replayed up to a place, the records give the characters a command's name may hold there. Completion uses them to end the name typed (after `\sum_` in a body none is typed) and to offer only names typeable there, and the playground's editor colors command names by them.
+Use it to see where characters such as `@` can be part of a command name.
+
+TeX gives every character a category code (catcode) that says what it is: a letter, a brace, the math `$` and so on. This query lists the places where a punctuation character becomes a letter (catcode 11) or stops being one, such as `\makeatletter` or `\ExplSyntaxOn`. Only a letter can be part of a command name, so completion uses these rows to decide which names you can type at a place. Each row points to your line that caused the change. Line 0 lists the characters that are letters when a file is opened, such as `@` in a package.
 
 ### scope
 
-The control sequences visible at `--at [FILE:]LINE:COL`, for completion. `--all` adds internals.
+It answers which commands you can write at one place.
+
+The command names you can use at `--at [FILE:]LINE:COL`, as completion offers them. `--all` adds internal names.
 
 ### explain
 
-What each named control sequence means and where it comes from: see [Explain](#explain).
+It answers what a command is and where it comes from.
+
+The meaning and origin of each named command. See [Explain](#explain).
 
 ### controls
 
-What a switch, option or conditional governs: see [Controls](#controls).
+It answers what you change when you set an option or a switch.
+
+The effects of a switch, option or conditional. See [Controls](#controls).
 
 ### tokens
 
-The token stream the mouth produces under the LaTeX category codes, before anything is expanded.
+Use it when TeX seems to read your text differently from how you wrote it. It lists the pieces TeX reads from your file before it expands anything: each command name, and each character with its category code.
 
 ### options
 
-`--for NAME` lists the keys an environment's or command's optional argument accepts. SaTeX follows what the command's code calls until it reaches a key-setting call (keyval, xkeyval, pgfkeys, l3keys, or a package's own copy such as enumitem's) and lists the keys of the family it used, with their `choices` where the code picks among values. Where the document calls the command with keys, the families its calls looked those keys up in decide, so a setter that dispatches through a scratch macro (`\KOMAoptions`, beamer's `frame`, `\chemsetup`) lists its keys too. Internal keys (with `@`) are left out. An optional argument that takes no keys (enumerate's label template) is reported as `positional`.
+It answers which options you can write in the brackets of a command.
 
-This needs call arguments recorded (`record_arguments`). `satex query options`, `controls` and `keys` and such entries in a [request](#json-requests) turn that on. So does a `trace` entry.
+`--for NAME` lists the keys that the optional argument of an environment or command accepts, such as the keys of `\includegraphics[...]`. SaTeX follows the code of the command until it reaches the package that reads the `key=value` list: keyval or xkeyval, pgfkeys (used by TikZ), l3keys (from LaTeX3), or a package's own copy such as the one in enumitem. It then lists the keys of that group (a key family), with their `choices` where only some values are allowed. It also finds keys that only your own calls reveal, as with `\KOMAoptions`, beamer's `frame` or `\chemsetup`. Internal keys, with `@` in the name, are left out. To do this, SaTeX has to record the arguments of calls, which this query switches on (setting `record_arguments`), as `controls` and `keys` do.
 
-`mybanner` in `samples/mypackage.sty` takes an optional argument but reads it directly (`[plain]`, no keys), so it comes back `positional`:
+An optional argument without keys comes back as `positional`. `mybanner` in `samples/mypackage.sty` is one: you write `[plain]`, not `[key=value]`.
 
 {{run(6): satex query options --for mybanner -f samples/mypackage.sty}}
 
 ### keys
 
-Every key defined at the end of the run, whichever system stores it (`dialect`: `pgfkeys`, `l3keys`, or `keyval` for `\define@key`, kvoptions and xkeyval, as `family/key`), and what each does (`initial`, `code`, `code args`, `style`, `style args` (`.style n args`, where `.append style` leaves a `style`), `is family`, `is choice`, `is if`, `store in`, `estore in`, `forward to`, `link`, `search also`, l3keys' `choice`). `target` names what a handler points at: the macro `.store in` sets, the key `.forward to` and `.link` reach, the paths `.search also` tries. `initial` is the value the key held before the document set it (pgf's `.initial`, l3keys' `.initial:n`, a package's own setting at load). A choice lists its values in `choices` (the values' own rows carry `value_of`), `argument` says when a key needs a value (`required`) or takes none (`forbidden`, also for a kvoptions void option, whose stored `\KVO@VOID@` is no default), `defined` is the line that declared it, `package` the package whose load did, `may` that it was defined on undecided paths only, and `internal` that no key list can set it (a part with `@` or `__`, a handler such as `.unknown`). `--prefix PATH` narrows to one path, e.g. `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
+Use it to find a setting of the form `key=value` and see what it does.
+
+Every key that exists at the end of the run. The column `dialect` names the key system: `pgfkeys`, `l3keys`, or `keyval` (keys made with `\define@key`, kvoptions or xkeyval, written `family/key`). `--prefix PATH` keeps the keys below one path, such as `/tikz/pingu`, `siunitx/round-mode` or `Hyp/`.
+
+The other columns are:
+
+| Field | Meaning |
+| --- | --- |
+| `kind` | what the key does, see the next table |
+| `target` | the macro that `.store in` sets, the key that `.forward to` or `.link` passes on to, or the paths that `.search also` tries |
+| `initial` | the value the key had before your document set it, for example from pgf's `.initial` or from the package |
+| `choices` | the allowed values. Each value also has its own row, with `value_of` naming the key |
+| `argument` | `required` if the key needs a value, `forbidden` if it takes none |
+| `defined`, `package` | the line that declared the key, and the package that was loading then |
+| `may` | the key is defined only on some paths, for example inside a conditional SaTeX could not decide |
+| `internal` | you cannot set this key in a key list: a part of its name starts with a dot, as `.unknown` (the code that runs for a key that does not exist), is named `unknown`, or carries `@` or `__`, the usual marks of a package's private names |
+
+The values of `kind`:
+
+| `kind` | The key |
+| --- | --- |
+| `initial` | only holds a value |
+| `code`, `code args` | runs code with its value, or with several arguments |
+| `style`, `style args` | sets other keys, without or with several arguments |
+| `is family` | is a group of keys |
+| `is choice`, `choice` | accepts only the listed values (pgfkeys, l3keys) |
+| `is if` | accepts `true` or `false` and sets a TeX switch |
+| `store in`, `estore in` | saves the value in a macro, `estore in` after expanding it |
+| `forward to` | passes the value on to another key |
+| `link` | reads the value of another key |
+| `search also` | names other places where a family looks for keys it lacks |
 
 {{run(6): satex query keys -f samples/keys.tex}}
 
 ### exports
 
-The names the installed packages define, read off their text, each with the file to load for it: the package most files use that defines the name itself, or the TikZ library that declares an arrow tip, shape or key. Names with `@` or `_` are internals and left out. `=name` is a further package or class that defines the name. A row without a name says what a file loads whatever its options (`always`).
+It answers which package you need to load to get a command.
+
+Every command, environment, TikZ arrow tip, shape and key that the installed packages define, each with the package or library to load for it. SaTeX reads the names from the package files without running them. Where several files define a name, the row names the one that most other files load. A further row `+name` is another package to try when the first one rejects a call, and `=name` is another package or class that defines the name too. Some rows have an empty `name`: their `file` is a package or class, `always` lists what it loads whatever options you give, and `loads` says how many files load it. Names with `@` or `_` are internal and left out.
 
 ### library
 
-Every name a document or a package author writes that the installation defines (no `@` internals, no expl3 `__` privates), and the run's pgfkeys and l3keys, each with its kind (`command`, `environment`, `key`), the files that define it and what its package's documentation says: the first sentence (`text`), the usage line (`usage`) and the manual (`link`). The first file is the one to load, or the one the run itself read the name from: the kernel's `\textbf`, the class's `\section`. The site's [library search](https://eagleoutice.github.io/satex-analyzer/search/) ranks these rows as you type.
+It is the list to search when you do not know the name of the command you need.
+
+Every command, environment and key that you can write and that your TeX installation or your document provides. Each row has its `kind`, the files that define it and, where the package documentation has them, the first sentence (`text`), the usage line (`usage`) and a link to the manual (`link`). If your document already has the name, the first file is where it got it from: for `\textbf` the LaTeX kernel (`latex.ltx`, the code every LaTeX document starts from), for `\section` the class (such as `article.cls`). Otherwise it is the package to load. The [library search](https://eagleoutice.github.io/satex-analyzer/search/) on the website searches these rows as you type.
 
 ### feature-model
 
-A package's options and keys as a feature model. `satex query feature-model PKG…` covers each named package or class, loaded by the document or not. Without a name it covers the packages the document loads, and a `.sty` or `.cls` analyzed alone covers itself. Features are `\DeclareOption`s, keyval, kvoptions and xkeyval keys, pgfkeys and l3keys, each with its `type` (`flag`, `bool`, `choice`, `value`, `style`) and default. A choice's values stand under it as alternatives. So do `true` and `false` under a switch whose `false` does more than undo `true`. `*` is the package's `\DeclareOption*`: any other option. A default is what the package stored for the key. It is `unknown` where the stored default is code SaTeX cannot read as a value.
+Use it to learn which options of a package work together and which clash.
 
-**The model is the package's.** SaTeX loads the package alone, without options, under the class `load.alone` names (`article`), and reads the model off that run. A package that needs others first, as a beamer theme needs beamer, is loaded after them. So every document gets the same model. Only two fields are the document's. `value` is the state a feature writes as the document leaves it, `?` where paths differ. `applied` lists the places the document set the feature.
+All options and keys of a package and the rules between them: which one switches on another, which two cannot be used together. Software engineers call such a description a feature model. `satex query feature-model PKG…` covers the named packages or classes, whether your document loads them or not. Without a name it covers the packages your document loads. A `.sty` or `.cls` analyzed on its own covers itself.
 
-**What one feature does.** SaTeX sets each feature alone, with an unknown value where it takes one, and records what the code read and wrote. Then it runs those statements of the package again that read what the feature changed, and the code left to `\begin{document}`. The fields are:
+Each feature is one option or key: from `\DeclareOption`, keyval, kvoptions, xkeyval, pgfkeys or l3keys. It has a `type` (`flag`, `bool`, `choice`, `value` or `style`) and a default. The values of a choice are listed below it. A switch also gets `true` and `false` entries when `false` does more than undo `true`. `*` stands for any other option, which the package handles with `\DeclareOption*`. A default is `unknown` if the package sets it with code that does not give a fixed value SaTeX can read.
+
+The model describes the package, not your document. SaTeX loads the package alone, without options, in the class that `load.alone` names (`article` by default). Packages that need others, such as a beamer theme, are loaded after them. Only two fields come from your document: `value` is what your document leaves a feature at (`?` if it depends on a condition SaTeX cannot decide), and `applied` lists where your document sets it.
+
+To find out what a feature does, SaTeX sets it alone and records what the code changes. It then runs again the parts of the package that read what was changed, including `\begin{document}` code. The columns are:
 
 | Field | What it says |
 | --- | --- |
-| `implies` | the features whose code it ran or whose value it stored |
-| `applies` | the values it gave them: `a5paper` shows `paper=a5` |
+| `implies` | the other features it switches on |
+| `applies` | the values it gives them: `a5paper` shows `paper=a5` |
 | `sets` | the switches it sets, as `\ifpkg@draft=true` |
-| `loads` | the packages it asks for, itself or by the code that reads what it stored |
-| `passes` | the options it hands to another package, as `babel: ngerman` |
-| `governs` | the names the package's load defines differently once it is given |
-| `errors` | the errors it raises whatever else is set |
-| `overrides` | the features that replace what it writes, as it replaces what they write: the later one holds |
-| `group`, `alternatives` | the names several features write, each its own value, and the other features of these groups |
-| `excludes` | the features it raises an error with that neither raises alone |
-| `may_exclude` | the same where the error hangs on a value SaTeX does not know |
-| `initial` | true for the options the package's own `\ExecuteOptions` runs before the document's |
-| `usage` | `load` for a key that may only be set while its package loads (l3keys' `.usage = load`): its effects are those of the code it had at load |
-| `may` | true when the feature is not defined on every path |
-| `effects` | how sure this is: `exact`, `may` where the run passed unknown values, `unknown` where it was cut short or met code it could not follow, `none` for a feature without code of its own |
-| `note` | how many features it was not tried with |
+| `loads` | the packages it loads |
+| `passes` | the options it passes to another package, as `babel: ngerman` |
+| `governs` | the commands that are defined differently when the feature is set |
+| `errors` | the errors it always raises |
+| `overrides` | the features it replaces and is replaced by: the later one wins |
+| `group`, `alternatives` | features that write the same setting, such as `10pt`, `11pt`, `12pt`, and the other members |
+| `excludes` | the features that raise an error together with this one, though neither does alone |
+| `may_exclude` | the same, where the error depends on a value SaTeX does not know |
+| `initial` | true for options the package sets itself with `\ExecuteOptions` |
+| `usage` | `load` for a key that may only be set while the package loads |
+| `may` | true if the feature exists only on some ways through the package |
+| `effects` | how sure the row is: `exact`, `may` (SaTeX had to guess values), `unknown` (SaTeX could not follow the code), `none` (the feature has no code) |
+| `note` | what was not tried |
 
-Groups come from what features write, not from their names: article's `10pt`, `11pt` and `12pt` (`\@ptsize`) or amsart's `leqno` and `reqno` (`\iftagsleft@`). The document may give several, and the last that runs holds. `\ProcessOptions` runs options in the order the package declared them, `\ProcessOptions*` and key setters in the order given, and SaTeX tries them in that order. Names that hold nothing from one use to the next tie no features: those defined over and over (`\reserved@a`, `\@gtempa`) and those every macro defines before it reads them.
+If you give several options of one `group` (see the table), the one that LaTeX runs last wins. `\ProcessOptions` runs options in the order the package declared them. `\ProcessOptions*` and key setters run them in the order you give them.
 
-To find what features exclude each other, SaTeX sets two together where the second reads what the first wrote. Any other pair does what each does alone. A `\DeclareOption{x}` beside a key `x` is one feature, the one the load ran. `limits.feature_steps` bounds the trial runs of one query, shared by its packages. A feature whose run was cut short, or that was not tried with others, says so in `note`. To have more tried, name one package and raise the limit.
+SaTeX does not try every pair of features. It tries two together only where one reads what the other wrote. The setting `limits.feature_steps` bounds how much work these tries may take. A feature that was not tried completely says so in `note`. Name a single package and raise the limit to try more.
 
-`--format uvl` writes the model in the [Universal Variability Language](https://universal-variability-language.github.io/), and `--format dot` as a Graphviz graph. Constraints that only may hold are UVL comments and dashed edges, so are overrides and groups: a configurator may select both, the later one wins. A feature that always raises an error is ruled out. UVL names hold no dot, so `_` stands for it and the attribute `name` has the name as the package spells it.
+`--format uvl` writes the model in the [Universal Variability Language](https://universal-variability-language.github.io/), and `--format dot` as a Graphviz graph. Restrictions that only hold sometimes, overrides and groups are UVL comments or dashed edges, so a tool that lets you pick options from the UVL file still lets you select both. UVL names cannot contain a dot, so `_` replaces it, and the attribute `name` keeps the original.
 
 {{run(12): satex query feature-model -f samples/mypackage.sty --format uvl}}
 
 ## What the run did
 
+These queries show what happened while SaTeX ran your document, for when you want to know why something came out as it did.
+
 ### trace
 
-Every step: which macro expanded, which primitive ran, what changed. Use `satex trace`. [Debugging](debugging.md) shows how to use it to find a fault. `satex query trace` is empty unless `trace: true` is set.
+Use it to follow the run step by step.
 
-**Where the steps come from.** The machine logs one event per step while it runs the document. The `trace` query turns those events into records (`crates/reports/src/queries/query.rs`, `trace`). Every front end asks this one query. The command line prints the records. The language server answers the same query through `satex/query`. The playground sends `satex/query` with `trace: true` and shows the records as a tree. The VS Code command runs `satex trace --inject TEXT --at PLACE --format json`. `--inject` reads TEXT at PLACE as if it stood in the file, so you see what a command does in the state there.
+Every step of the run: which macro expanded, which TeX command ran, what changed. Use `satex trace`, since `satex query trace` returns nothing unless `trace: true` is set. [Debugging](debugging.md) shows how to find a fault with it.
 
-A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-group`, `close-group`, `branch`, ...), the `name`, the place, and the `depth` of the call it ran in. A step one level deeper ran inside the call before it. When a conditional could not be decided, the paths each log their steps and a `fork` field names the path, for example `1.0`.
+A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-group`, `close-group`, `branch` and others), the `name`, the place and the `depth`. A step with a higher `depth` runs inside the call above it. The field `fork` names the path the step is on: one number for each undecided conditional above it, saying which arm was taken, counted from 0. So `1.0` is the second arm of the first and the first arm of the second.
 
 {{run(6): satex trace -f samples/paper.tex}}
 
-Range options:
+To see only a part, use these range options:
 
-- `--lines FROM:TO` records only those lines of the main file and what their calls do.
-- `--steps FROM:TO` records only the steps whose `index` lies in the range. Either end may be left out (`40:`, `:60`). Nothing outside the range is recorded. It is the `index` the whole trace shows: `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so its numbers differ.
-- `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is a trailing part of a path, for a subfile. `--to` and `--lines` take it too.
-- `--to [FILE:]LINE[:COL]` ends at a position.
+- `--lines FROM:TO` records only these lines of the main file and everything their commands do.
+- `--steps FROM:TO` records only the steps whose `index` is in the range. Either end may be left out (`40:`, `:60`). The `index` is the one of the full trace, which `--lines`, `--from` and `--to` do not change. `--include-internal` adds steps and so changes it.
+- `--from [FILE:]LINE[:COL]` starts at a position and runs to the end. `FILE` is the end of a path, such as the name of a subfile.
+- `--to [FILE:]LINE[:COL]` stops at a position.
 
 Other options:
 
 - `--interactive` (`-i`) opens the [stepper](#the-stepper).
-- `--state` adds the state each step ran in, for `--format json` and `csv`.
-- `--include-internal` adds packages, classes and the kernel. Only the document's own files are shown by default.
-- `--format compact` prints at most 8 text lines: what each top-level call of the main file (or of `FILE:`) expands to, each conditional's outcome and each undefined command. `--filter` and the ranges pick the steps, as in the other formats.
+- `--state` adds what SaTeX knew at each step. Use it with `--format json` or `csv`.
+- `--include-internal` also shows the steps inside packages, classes and the LaTeX kernel. Without it you see only your own files.
+- `--format compact` prints at most 8 lines: what each top-level command in the main file (or in `FILE:`) expands to, how each conditional came out and which commands are undefined. `--filter` and the ranges work here too.
+- `--inject TEXT --at PLACE` reads TEXT at PLACE as if it stood in the file, so you see what a command does there. The file is not changed.
 
 {{run(6): satex trace -f samples/paper.tex --lines 10:11}}
 
 #### The stepper
 
-`satex trace -i` steps through the document on the terminal. It shows the line with the current token lit, what the step does, and the state it ran in. A dot marks what changed since the step before. A step is one event of the run. A call is a step that expanded a macro, and the steps it caused stand one level deeper.
+The stepper is for walking through a run by hand, when the full list of steps is too long to read.
+
+`satex trace -i` walks through your document in the terminal, one step at a time. It shows the line with the current token highlighted, what the step does and what is defined at that moment. A dot marks what changed since the step before.
 
 | Key | Goes to |
 |---|---|
-| Right, Enter, Space, `n`, `e` | the next step, into a call |
+| Right, Enter, Space, `n`, `e` | the next step, going into a macro call |
 | Left, Backspace, `p`, `b` | the step before |
-| `o` | over the call: the next step at the same depth or higher |
-| `u` | out of the call it is in |
-| `i` | into the kernel and package steps a step stands for, and back |
+| `o` | the next step after the current call |
+| `u` | the next step outside the call you are in |
+| `i` | into the skipped kernel and package steps, and back |
 | Down, `l`, `j` | the next line |
 | Up, `k` | the line before |
-| PageDown, PageUp, Home, End | 20 steps, the first and the last step |
+| PageDown, PageUp, Home, End | 20 steps forward or back, the first or the last step |
 | `g` or `s`, then a number | the first step at that line of the current file |
 | `/`, then a name | the next step that names it |
-| `f`, `F` | the next and the previous step of that name |
+| `f`, `F` | the next or previous step of that name |
 | `?` or `h` | all keys |
 | `q`, Esc | quit |
 
-The mouse wheel steps too. `--lines`, `--from` and `--to` set the part to step through. A step of the document that runs kernel or package code, such as `\begin{document}`, says how many steps it skipped. `--include-internal` steps into packages, classes and the kernel everywhere.
+The mouse wheel also moves by steps. `--lines`, `--from` and `--to` set the part to walk through. A command such as `\begin{document}` runs much package and kernel code, and the stepper says how many steps it skipped. `--include-internal` always goes into that code.
 
-Without a terminal, or on a terminal that cannot draw the screen, `-i` falls back to a line mode. It prints one step at a time with the macro, its arguments and what it inserts, then reads one line: Enter (or `e`) takes the next step, `o` over the call, `l` the next line of the main file, `s N` up to line N, `c` runs on to the end, `q` quits. `?` lists the keys, and an unknown key says so and steps nowhere. Keys from a pipe work, and the end of the input runs on.
+If the terminal cannot draw this screen, or the keys come from a pipe, `-i` prints one step at a time with the macro, its arguments and its replacement. It then reads one line: Enter (or `e`) takes the next step, `o` skips over a call, `l` goes to the next line of the main file, `s N` to line N, `c` runs to the end and `q` quits. `?` lists these keys.
 
-In the playground, right-click a command and choose **Trace expansion**. The dialog shows the call's steps as a tree by `depth`. Steps of packages and the kernel fold into one row per call until *show package and kernel steps* is on, as `--include-internal` does. When the run forked, a menu picks one path or the joined view, which holds the steps all paths share and then those after the last choice. Right steps to the next step, Shift+Right over a call, Up out of it and Left back. The steps export as JSON or CSV.
+In the playground, right-click a command and choose **Trace expansion** to see the steps as a tree. Steps inside packages and the kernel are folded into one row per call until you switch on *show package and kernel steps*. If SaTeX followed several paths, a menu picks one of them, or the joined view: the steps all paths share and then the steps after the last choice. Right goes to the next step, Shift+Right skips a call, Up leaves it and Left goes back. You can export the steps as JSON or CSV.
 
-A run records at most `limits.trace` steps (200000). Past that it stops recording and reports `trace-truncated`. Narrow the range with `--lines` or `--steps` instead of raising it.
+A run records at most `limits.trace` steps (200000). After that it stops recording and reports `trace-truncated`. Narrow the range with `--lines` or `--steps` rather than raising the limit.
 
 #### The state at each step
 
-`--state` (or `trace_state: true`) gives each step the analysis state it ran in, to track down where a result lost precision. It costs nothing while off. With `--format json` each record has a `state` object. With `--format csv` it is one JSON cell in the `state` column. A text table leaves it out.
+The state tells you what was defined and known at the moment of a step, not only what the step did.
+
+`--state` (or `trace_state: true`) records with every step what SaTeX knew at that moment. Use it to find the step where a value becomes vague. With `--format json` each record has a `state` object, with `csv` a `state` column. The text table does not show it.
 
 | Key | What it contains |
 | --- | --- |
-| `paths` | `live` paths, `forks` made so far, the `peak`, and `apart`: why the waiting paths do not join (progress, stacks, tags), as `SATEX_WHY_APART` prints it |
-| `choices` | the undecided choices this path took: the command, its place, `arm` of `arms`, and `joined` when the choice splits a joined meaning set |
-| `mode` | the modes the path may be in |
-| `conditionals`, `groups` | the conditional and group stacks, innermost first. `many` marks a widened entry |
-| `input` | the input stack, top first: a file and position, a token list and the macro it expands, a `\scantokens` text |
-| `bindings` | the step's own name and the names ahead, then the paired ones: `meaning`, the meaning set `may` a join left (`maybe_undefined` when one member is undefined), `certain`, `global`, and a register's `value` |
-| `paired` | the names a join kept paired across its arms, and how many arms |
-| `catcodes` | the catcode of each non-alphanumeric character in the file text ahead |
+| `paths` | how many paths are being followed (`live`), how often SaTeX split one (`forks`) and the most at once (`peak`). Paths are joined into one again where they reach the same state. `apart` says why the waiting ones have not |
+| `choices` | the conditionals SaTeX could not decide on this path: the command, its place, which `arm` of `arms` was taken, and `joined` if the split is between several meanings of a command |
+| `mode` | the TeX modes (horizontal, vertical, math) the path may be in |
+| `conditionals`, `groups` | the open conditionals and groups, innermost first. `many` marks an entry that stands for any number of them, even none, as after a loop that opens them |
+| `input` | what TeX will read next: a file and position, or the text of a macro or `\scantokens` |
+| `bindings` | for the current name and the names ahead: `meaning`, `global`, `certain` and the `value` of a register. If joined paths gave a name different meanings, `may` lists them and `maybe_undefined` says whether one is undefined |
+| `paired` | names whose values go together, and the number of combinations (`arms`). If one arm of a conditional sets `\a` to 1 and `\b` to x, and the other 2 and y, then 1 never comes with y |
+| `catcodes` | the category code of each punctuation character in the file text ahead |
 
-A `value` names its type in the [`Ty` lattice](domains.md#argument-types) (`number`, `dimen`, `glue`, `muglue`, `quantity`, `text`, `any`) and what is known about its value: `exact`, an `interval` `[lo, hi]`, a `set`, or `unknown`. Typed unknown text appears as its own names (`unknown digits:0..1439`). `limits.trace_state` caps each list. In the playground, *dev mode* in the settings turns this on: the trace shows the domains of the selected step, the editor menu offers *Inspect state here*, and the trace exports as JSON or CSV.
+A `value` has a type: `number`, `dimen` (a length), `glue` (a length that can stretch or shrink), `muglue` (the same in math units), `quantity` (one of these four), `text` or `any` (see [argument types](domains.md#argument-types)) and what is known about it: `exact`, a range `[lo, hi]`, a `set`, or `unknown`. The setting `limits.trace_state` cuts each list short. In the playground, switch on *dev mode* in the settings to get the state for the selected step, the menu entry *Inspect state here*, and the state in the JSON or CSV export.
 
 ### expansions
 
-Every macro call, with how many times it was expanded.
+It answers which macros the run used, and how often.
+
+Every macro call, with how often the macro was expanded.
 
 {{run(6): satex query expansions -f samples/paper.tex --filter 'name=\newcommand'}}
 
 ### calls
 
-The call graph: which control sequences a macro's replacement text invokes.
+It answers what a macro does in terms of other commands.
+
+Which commands the body of each macro uses.
 
 {{run(6): satex query calls -f samples/paper.tex --filter 'name=\maketitle'}}
 
 ### recursion
 
-Macros that call themselves, directly or through another macro.
+It helps you find loops.
 
-`doc/src/wiki/queries/demo.tex` defines `\countdown`, which calls itself:
+Macros that call themselves, directly or through another macro. Recursion is listed even when it stops. In `doc/src/wiki/queries/demo.tex`, `\countdown` calls itself until the number reaches 0:
 
 {{run(6): satex query recursion -f doc/src/wiki/queries/demo.tex --filter 'name=\countdown'}}
 
 ### side-effects
 
-Definitions and assignments a macro makes as a side effect of being called. A direct `\def` or `\newcommand` at that point does not count.
+Use it to find commands that appear although you never defined them.
+
+Definitions and assignments that happen because a command is used, such as the switch that `\newif` creates, together with the calls that make them. A `\def` or `\newcommand` that you write directly is not listed as a side effect.
 
 {{run(6): satex query side-effects -f samples/paper.tex --filter 'file=paper.tex'}}
 
 ### catcodes
 
-Explicit category code assignments (`\catcode`) the document makes. `doc/src/wiki/queries/demo.tex` makes `!` active:
+Use it when a character behaves strangely after some line.
+
+The places where the document itself changes a category code with `\catcode`. `doc/src/wiki/queries/demo.tex` makes `!` active:
 
 {{run: satex query catcodes -f doc/src/wiki/queries/demo.tex}}
 
 ### occurrences
 
-Package and class identification banners, passed options, and other one-off events.
+It answers when things happened, for example where each figure begins.
+
+Notable events, such as a package identifying itself, an option passed to it, a heading or an environment that opens.
 
 {{run(6): satex query occurrences -f samples/paper.tex --filter 'kind=identification'}}
 
 ### produces
 
-Where a piece of text can come from, with or without expansion. `--text` is a literal, case-sensitive substring. `kind` says how: `source` (a literal in a file, with the `tag` `comment` when it is commented out), `macro body` (at the definition), `value` (a register, counter or length, dimensions in points), `occurrence` (a label, section title, …), `metadata` (`\title`, `\author`, `\date`), or `expansion` (a call the run expanded).
+Use it when you see a text in the PDF and do not know which line wrote it.
+
+Where a piece of text can come from. `--text` is a literal, case-sensitive part of the text. The column `kind` says how the text arises:
+
+- `source`: written in a file, with `tag` set to `comment` if the line is commented out
+- `macro body`: inside a macro, listed where the macro is defined
+- `value`: in a register, counter or length (lengths in pt)
+- `occurrence`: a label, section title and the like
+- `metadata`: `\title`, `\author` or `\date`
+- `expansion`: the result of a macro call
 
 {{run(8): satex query produces -f samples/paper.tex --text 1.5em}}
 
-Text the document never writes out appears only through an expansion. These rows show where it comes from:
+Some text never stands in a file and appears only when a macro runs. These rows show where it comes from:
 
 {{run(6): satex query produces -f samples/paper.tex --text Introduction --filter 'kind!=source'}}
 
 ## Files and setup
 
+These queries tell you what your document is made of: the files and packages it reads, and the engine and settings SaTeX chose.
+
 ### files
 
-Every file read while analyzing the document, in the order it was opened.
+It answers which files your document depends on.
+
+Every file read while SaTeX analyzed the document, in the order opened.
 
 {{run(6): satex query files -f samples/paper.tex}}
 
 ### summary
 
-What the document and every file it loads contribute. `--all` lists every file and the names each one defines, `--depth N` limits the load tree.
+It gives an overview of how much each file adds to your document.
+
+The contribution of the document and of each file it loads. `--all` lists every file and the names it defines, `--depth N` limits how deep the load tree goes.
 
 ### updates
 
-Whether each package the document loads is its newest release (`updates.index`), and with `updates.changes` what the newest defines differently. See the [command line](cli.md).
+It tells you whether your packages are old.
+
+Whether each loaded package is its newest release. SaTeX asks CTAN only if you set `updates.fetch: true` (address: `updates.index`). Otherwise it knows only what an earlier fetch stored. With `updates.changes`, also which commands the newest release defines differently. See the [command line](cli.md).
 
 ### clones
 
-Code that stands in more than one package. Its paths are arguments: `satex query clones --installed`, `satex query clones mypackage/ --installed`. See the [command line](cli.md).
+It helps package authors find code that was copied.
+
+Code that appears in more than one package. You give the packages as arguments: `satex query clones --installed` or `satex query clones mypackage/ --installed`. See the [command line](cli.md).
 
 ### compat
 
-One row per use the document makes of a command, package, option or package date, with one field per TeX Live release: `ok`, `no`, or `?` where the [version database](tlver.md) cannot say. The releases are `texlive: {min, max, years}` of `satex.yaml` or `--texlive 2019..2026`. Narrow the rows with the filter: `--filter '2019=no'` lists what TeX Live 2019 lacks. The query needs the database (`satex cache tlver fetch`) and fails without one. It does not set an exit status: the `texlive-compat` lint rule fails a build.
+It answers whether your document would work with another TeX Live.
+
+One row for each command, package, option or package date your document uses, and one column per TeX Live release: `ok`, `no`, or `?` if the [version database](tlver.md) does not know. Choose the releases with `texlive: {min, max, years}` in `satex.yaml` or with `--texlive 2019..2026`. `--filter '2019=no'` lists what TeX Live 2019 is missing. The query needs the database (`satex cache tlver fetch`). It does not change the exit status. To make a build fail, use the lint rule `texlive-compat`.
 
 ### tlver
 
-Which TeX Live releases ship each name given: a control sequence (`\NewDocumentCommand`), a package or a file (`tikz.sty`). One row per name and file that defines it, with one field per release of the [version database](tlver.md): `ok`, `no`, or `?` where it cannot say. Its names are arguments: `satex query tlver '\NewDocumentCommand' tikz.sty`. The query needs the database (`satex cache tlver fetch`) and fails without one.
+Use it to look up a single command or file across TeX Live releases.
+
+Which TeX Live releases contain each name you give: a command (`\NewDocumentCommand`), a package or a file (`tikz.sty`). There is one row per name and defining file, and one column per release with `ok`, `no` or `?`. Example: `satex query tlver '\NewDocumentCommand' tikz.sty`. The query needs the [version database](tlver.md) (`satex cache tlver fetch`).
 
 ### dependencies
 
-The files, packages and classes the document reads, and what loaded each. Lua modules loaded by `\directlua` chunks appear with kind `lua`. `texlive` names each file's TeX Live package (see [configuration](configuration.md#plugins)).
+It answers which packages you need to install to compile the document.
+
+The files, packages and classes your document reads, and which of them loaded each one. Lua modules loaded with `\directlua` have the kind `lua`. The column `texlive` names the TeX Live package of each file (see [configuration](configuration.md#plugins)).
 
 {{run(6): satex query dependencies -f samples/paper.tex --filter 'kind=package'}}
 
 ### dependency-graph
 
-The dependency graph as records, `--format dot` as DOT. A graph of everything a run read is too large to look at, so text, markdown and DOT show the nodes of your own files and sum the rest into one node per package (`format` for what no package loaded), with a last line saying what that leaves out. `--all` shows every node. Name nodes or files (`satex query dependency-graph mycommand chapter.tex`), or lines with `--at [FILE:]LINE`, to see that slice: those nodes and what they touch. JSON and CSV hold the whole graph unless you name a slice.
+It answers what else is affected when you change a definition.
+
+Which calls and definitions use which others. `--format dot` writes a Graphviz graph. A graph of everything is too large to read, so the text, markdown and DOT output show your own files in detail and one node per package (`format` stands for the code that is there before any package, that is, the LaTeX kernel), plus a line saying what was left out. `--all` shows every node. To see only part, give names or files (`satex query dependency-graph mycommand chapter.tex`) or lines with `--at [FILE:]LINE`. You then get those nodes and what they are connected to. JSON and CSV contain the whole graph unless you select a part.
 
 {{run(6): satex query dependency-graph -f samples/paper.tex --filter 'file=paper.tex'}}
 
 ### project
 
-The document class, engine, and build configuration SaTeX detected or was told to assume (see [profiles](configuration.md#profiles)).
-The first row's `kernel` is the LaTeX kernel's release the run read (`\fmtversion`). The playground uses it to decide whether `\mathcolor` exists (LaTeX 2022-06 and later).
+Use it to check that SaTeX understood your project.
 
-The rows below list what the project scan found, without what `.gitignore` excludes.
-`unreachable` lists the inputs, packages, classes and bibliographies no root reads.
-Without `-f`, each root document is analyzed on its own.
-The `installation` row names the detected TeX installation: release, LaTeX2e version and the searched trees (`roots`). `satex --version` shows the same.
+The document class, engine and build settings that SaTeX detected or was told to assume (see [profiles](configuration.md#profiles)). The first row also has the date of the LaTeX release that ran, in the field `kernel`. The `installation` row describes your TeX installation: its release, the LaTeX2e version and the folders searched (`roots`). `satex --version` shows the same.
+
+The other rows summarize the project folder, without what `.gitignore` excludes. `unreachable` lists the input files, packages, classes and bibliographies that no main document reads. Without `-f`, each main document is analyzed on its own.
 
 {{run(6): satex query project -f samples/paper.tex}}
 
 ## The typeset result
 
+These queries show what ends up in the output, without making a PDF.
+
+### outline
+
+Use it to see the plan of a long document without opening its files.
+
+It lists headings, captions and the lines `\addcontentsline` and `\addtocontents` add, in reading order, each with the number, page and label of the build. `kind` is the level, such as `section` or `figure`. A line you added yourself has the kind `added`, and `list` names the file it goes to. A heading that stands in no list, such as `\section*`, has the kind `unlisted`. SaTeX breaks pages only where a command forces it, so a page like `3+` is the least it can be.
+
+{{run(8): satex query outline -f samples/paper.tex}}
+
 ### typeset
 
-The text satex computes for the typeset document, one row per paragraph, then the named assumptions it rests on. `{a|b}` is a choice between the arms of an undecided conditional, `{a|b|c}` of an `\ifcase`. `⟦x⟧` is text set in a box: it reaches the page only if the box is used. `⟨?⟩` is a character the run could not know. `│` is a table's `|`, `―` an `\hline` or other `\hrule`, `▬` a `\rule` bar. Rules of no width (struts) are left out. The [challenges](challenges.md) compare it with what pdflatex sets.
+Use it to read what your document says without compiling it.
+
+The text your document produces, one row per paragraph. SaTeX compares it with pdfLaTeX output on the [challenges](challenges.md) page.
+
+Special marks in the text:
+
+- `{a|b}`: SaTeX could not decide a conditional, so the text is one of these. `{a|b|c}` comes from `\ifcase`.
+- `⟦x⟧`: text set into a box. It reaches the page only if the box is used.
+- `⟨?⟩`: a character SaTeX could not know.
+- `│` a vertical table line, `―` an `\hline` or other `\hrule`, `▬` a `\rule` bar. Invisible rules are left out.
+
+In the example below, `⟦f⟧wide` means: an italic f was put into a box to measure it, and the text `wide` followed. `{empty page|page started}` is a conditional SaTeX could not decide. Rows of kind `assumption` name what SaTeX assumed. `page-one-arm`: LaTeX was building a page, and after `limits.output_forks` conditionals that SaTeX could not decide there, it follows only one arm of further ones. The text then shows one possible page layout. `clock-assumed`: SaTeX assumed a date of compilation.
 
 {{run(6): satex query typeset -f doc/src/wiki/challenges/04-typesetting.tex}}
 
-In JSON each row also says where its characters came from. `sites` gives where each was set. `origins` gives where a character was read, when that is elsewhere. Its `source` names who wrote that text: `document`, `class`, `package` or `kernel`. `def` and `def_line` name the macro whose replacement text held it. `generated` marks text made by expanding a primitive there, such as `\number\year` in `\today` or the digits of `\thepage`. `math` marks where the math mode changes: `inline`, `display`, `math` when either may hold, and an empty mode where math ends. The playground's origins and math layers draw these.
+In JSON, each row also says where its characters come from. `sites` gives where each was set, and `origins` where it was read, if elsewhere: `source` is `document`, `class`, `package` or `kernel`, and `def` and `def_line` name the macro that contained it. `generated` marks text made by a primitive, such as the digits of `\thepage`. `math` lists the places where the text enters or leaves math. Each has a kind: `inline`, `display`, `math` if it may be either, and an empty kind where math ends.
 
 ### previews
 
-The arrow tips and fill patterns the run declared, each drawn by TeX (`latex` and `dvisvgm`) as SVG. The names are `arrow:SPEC` and `pattern:NAME`. The pictures are kept in `previews.json` in the cache directory, where completion reads them. `doc/src/wiki/queries/demo.tex` loads the `arrows.meta` and `patterns` libraries:
+It shows what the arrow tips and patterns of your document look like.
+
+Small SVG pictures of the arrow tips and fill patterns your document declares. They are drawn with `latex` and `dvisvgm`, saved as `previews.json` in the cache folder and shown by completion. The names are `arrow:SPEC` and `pattern:NAME`. `doc/src/wiki/queries/demo.tex` loads the TikZ libraries `arrows.meta` and `patterns`:
 
 {{run(6): satex query previews -f doc/src/wiki/queries/demo.tex}}
 
 ### tagging
 
-PDF tagging as `\DocumentMetadata` set it up, read from the run with the kernel's own `\GetDocumentProperties`: whether tagging is on and under which engine, the PDF standards claimed (`UA-2`, `A-4F`), the language (and, under `set`, the one the preamble wrote, before LaTeX guesses one), the title the XMP gets, and the PDF version. `running` is the tagging code's own answer at `\begin{document}` (`\tag_if_active:TF`), which `\tagpdfsetup` can turn against the declaration. `modules` are the tagging code's files the run read, `marked` the marked-content sequences it wrote by tag (pdfTeX). Then each loaded package and class with its status in TeX Live's `latex-tagging-status.ltx`, which satex runs as TeX: `unlisted` where the list has no entry. Without `\DocumentMetadata` the query gives only these statuses, which show what turning tagging on would meet. An installation without the list gives none. The tagging lints read the same facts.
+It answers whether your PDF will be accessible to screen readers, as far as its tagging goes.
+
+A tagged PDF records its structure (headings, lists, tables) for screen readers. This query reports what `\DocumentMetadata` set up:
+
+- whether tagging is on, and with which engine
+- the PDF standards the document claims to follow, such as `UA-2` (PDF/UA, for accessibility) or `A-4F` (PDF/A, for archiving), the language (`set` shows what the preamble wrote), the title stored in the PDF and the PDF version
+- `running`: whether tagging is actually active at `\begin{document}`, which `\tagpdfsetup` can change
+- `modules`: the tagging files read, and `marked`: the tagged content written (pdfTeX only)
+- each loaded package and class with its status in the list `latex-tagging-status.ltx` that TeX Live ships: `compatible`, `partially compatible`, `currently incompatible`, `not supported`, `unchecked`, or `unlisted` if the list has no entry
+
+Without `\DocumentMetadata` you get only the package statuses, which show what turning tagging on would mean. An installation without that list gives none. The tagging lint rules use the same data.
 
 ## What SaTeX itself decided
 
+Check these when you want to know how far you can trust an answer: what SaTeX assumed, what it could not run and which helpers it chose.
+
 ### diagnostics
 
-Everything SaTeX noticed while interpreting the document: widened conditionals, extra `\else`, and other internal diagnostics that are not [lint rules](lints.md). `satex lint` and the editor show the findings that matter.
+It shows where the run had to guess or ran into an error.
+
+Notes that SaTeX made while it ran your document, such as assumptions it used or an extra `\else`. These are not [lint rules](lints.md). `satex lint` and the editor show the findings that matter to you.
 
 {{run(6): satex query diagnostics -f samples/paper.tex}}
 
 ### gaps
 
-Lists the places the run could not interpret, grouped by cause. Widened recursion and undecided conditionals are not gaps: both stay sound. `satex --stats` and `gaps.log` use the same list. Most documents have none, and the answer is empty.
+It answers how complete the analysis of your document is.
+
+The places SaTeX could not run, grouped by cause. An empty answer means it ran everything it met. A conditional that SaTeX could not decide is not listed, since both arms were followed. A recursion it cut short is not listed either, since SaTeX then assumes the recursion may have done anything its code allows. By default the same list is also appended to `gaps.ndjson` in the cache folder (see the `gaps` settings on the [configuration page](configuration.md)).
 
 ### plugins
 
-The provider, platform, engine, output target, and build system plugins chose for this run, and why. The values and what they are detected from are in [configuration](configuration.md#plugins).
+Use it when SaTeX picked the wrong engine or build tool.
+
+SaTeX has plugins that detect the TeX installation, the platform, the engine, the output format and the build system. This query shows what each chose for your document and why. See [configuration](configuration.md#plugins) for the possible values.
 
 {{run(6): satex query plugins -f samples/paper.tex}}
 
 ### type-plugins
 
-The editor plugins this run would offer: each plugin, its category, the types it triggers on and its features. See [editor plugins](type-plugins.md) for what each does.
+It tells you which editor helpers to expect for this document.
+
+The editor helpers, such as color swatches or a table dialog, that this document would offer, with the kind of argument that triggers each. See [editor plugins](type-plugins.md).
 
 {{run(6): satex query type-plugins -f samples/paper.tex}}
 
 # Explain
 
-`satex query explain NAME…` shows what a control sequence means: where it is defined, what it takes, what it does. Without `-f` it explains against the smallest LaTeX document.
+Use `explain` when you meet a command and want to know what it is. `satex query explain NAME…` says what a command means: where it is defined, which arguments it takes and what it does. Without `-f`, SaTeX uses the document in the current folder. If there is none or several, it answers for an empty LaTeX document.
 
 {{run(10): satex query explain '\itshape'}}
 
 ## Several definitions
 
-If the preamble meaning differs from the one at the end of the run, both are shown. `--all` lists every definition with its place.
+A command can be defined more than once, so `explain` shows which meaning you get.
 
-Where paths of an undecided conditional left a name several meanings, `body` shows all of them (`Alice | Bob`), `one_of` holds each with its line, and `defined` says `on some paths` if one path left the name undefined.
+If a command is redefined in the document body, you see both the meaning at `\begin{document}` and the one at the end. `--all` lists every definition with its place.
 
-## Contexts
+Sometimes SaTeX cannot decide a conditional that defines a command differently in each arm. If `\name` is `Alice` in one arm and `Bob` in the other, `body` shows `Alice | Bob`, `one_of` lists each with its line, and `defined` says `on some paths` if one arm leaves the command undefined.
 
-A name can mean different things in different places: `\item` outside a list is the kernel's error, inside `enumerate` it starts an item. Each definition records the environments open where it was made, and `explain` shows one record per distinct meaning. `context` says where it applies (`"outside environments"`, `"in enumerate, itemize"`, …).
+## Meanings that depend on the environment
 
-A name without its own redefinitions can still behave differently by context. `error` is the error a real use raised there, or, without a real use, what running the command in that context raises.
+The same command can work in one environment and fail in another.
 
-## Signatures
+A command can mean different things in different places. `\item` outside a list raises an error, inside `enumerate` it starts an item. `explain` shows one record per meaning, and `context` says where it applies (`"outside environments"`, `"in enumerate, itemize"` and so on). `error` is the error that using the command there raised, or would raise.
 
-`signature` spells what a command reads, one letter per argument, in the notation of LaTeX's `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)):
+## Which arguments a command takes
 
-| key | reads |
+Use this to learn how to call a command without reading its source.
+
+`usage` shows how to call a command, for `\section`: `\section*?[⟨arg1⟩]{⟨arg2⟩}`. A default value appears as `[⟨arg1⟩ = plain]`. `signature` writes the same as one letter per argument, in the notation of `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)): `\section` is `som`, an optional star, an optional argument and a mandatory one. `takes` is the smallest and largest number of arguments.
+
+| Letter | The command reads |
 |---|---|
 | `m` | a mandatory argument: a braced group or one token |
-| `o` | an optional `[…]` argument, absent when no `[` follows |
-| `O{default}` | an optional `[…]` argument with the default it takes when left out |
+| `o` | an optional `[…]` argument |
+| `O{default}` | an optional `[…]` argument with a default value |
 | `s` | an optional star `*` |
 | `t⟨c⟩` | an optional token `⟨c⟩` |
-| `r⟨a⟩⟨b⟩`, `R⟨a⟩⟨b⟩{default}` | a mandatory argument delimited by `⟨a⟩…⟨b⟩` |
-| `d⟨a⟩⟨b⟩`, `D⟨a⟩⟨b⟩{default}` | an optional argument delimited by `⟨a⟩…⟨b⟩` |
+| `r⟨a⟩⟨b⟩`, `R⟨a⟩⟨b⟩{default}` | a mandatory argument between `⟨a⟩` and `⟨b⟩` |
+| `d⟨a⟩⟨b⟩`, `D⟨a⟩⟨b⟩{default}` | an optional argument between `⟨a⟩` and `⟨b⟩` |
 | `u⟨tokens⟩` | everything up to `⟨tokens⟩` |
 | `v` | verbatim text |
 | `e{…}`, `E{…}{…}` | embellishments such as `^` and `_` |
-| `+`, `!`, `>{…}` | before a letter: may contain `\par`, no spaces before it, a processor applied to it |
-| `…` | the probe could not decide the rest |
+| `+`, `!`, `>{…}` | written before a letter: `+` the argument may contain `\par`, `!` no space may come before it, `>{…}` LaTeX first applies a function to the argument, such as `\ReverseBoolean` |
+| `…` | SaTeX could not work out the rest |
 
-`effective` writes the call in the signature notation: `\section*?[1]{2}` is `som` (optional star, optional argument, mandatory argument). `[default]` shows a default. `takes` is the least and most arguments a call reads.
+To find the arguments, SaTeX runs the command on made-up input, such as `*`, `[P]` and a row of `X`s, in a separate copy of the analysis, and sees how much of it the command takes. Your document is not affected.
 
-SaTeX finds a signature by running the command on probe input and watching what it reads (SEMANTICS § 13, "What a command takes").
+## The meaning at one place
 
-## Locations
+A meaning can change along the document, so you can ask about one place.
 
-`--at WHERE` asks for the meaning at one place instead of the default preamble/document view (a suffix on the name would be ambiguous, since `@` is a letter in LaTeX's internal names):
+By default `explain` shows the meaning at `\begin{document}` and at the end of the run. `--at WHERE` asks for another place:
 
-* `--at preamble`: the meaning right before `\begin{document}`.
-* `--at document`: the meaning at the end of the run.
-* `--at 302`: the meaning at line 302 of the main file.
-* `--at somefile.tex:302`: the meaning at line 302 of `somefile.tex`, a file the run read.
-* `--at after:enumitem`: the meaning right after the `enumitem` package finished contributing what it defines.
+* `--at preamble`: right before `\begin{document}`.
+* `--at document`: at the end of the run.
+* `--at 302`: line 302 of the main file.
+* `--at somefile.tex:302`: line 302 of a file that was read.
+* `--at after:enumitem`: right after the `enumitem` package is loaded.
 
-In a [request](#json-requests), an `explain` entry takes the same place as `"at"`.
+In a [request](#json-requests), an `explain` entry takes the same value as `"at"`.
 
 {{run(8): satex query explain '\itshape' --at preamble}}
 
 # Slice
 
-`satex slice NAME…` keeps what a name, environment or label depends on (`--forward`: what depends on it) and prints it as a compilable LaTeX document. `--list` or `--format json`/`csv`/`markdown` prints the records instead.
+Use a slice when one figure or command of a large document causes trouble and you want to work on it alone. A slice is a small document that contains only what one command, environment or label needs. `satex slice NAME…` keeps those lines and prints a document that compiles. It helps to debug one figure or to write a minimal example. `--forward` keeps what depends on the name instead. `--list` or `--format json`, `csv` or `markdown` print the records instead of a document.
 
-The criterion is a name, `--at [FILE:]LINE:COL[-LINE[:COL]]` (a range, to the end of the last line without a column), or `--where EXPR` over the `occurrences`/`definitions` records, e.g. `--where 'kind=begin-environment and key=figure'` for every figure.
+You choose what to slice by a name, by `--at [FILE:]LINE:COL[-LINE[:COL]]` (a range, to the end of the last line if you give no column), or by `--where EXPR` over the `occurrences` or `definitions` records. For example `--where 'kind=begin-environment and key=figure'` selects every figure.
 
-**What a slice keeps.** The slice holds the document's lines that SaTeX cannot show to be unneeded, so that the criterion comes out the same, its number included:
+SaTeX keeps every line it cannot show to be unnecessary, so that your target comes out the same, numbers included. The slice has:
 
-- The lines the criterion stands on, for a label the command that sets it, and all of the environment around them. A `\ref` to the label depends on the label, not the other way round, so it is part of the forward slice only.
-- What these lines read: definitions, registers, counters, options and packages, with everything those read in turn. A name a group gave back when it ended is traced to the call before the group.
-- What they read from the `.aux` file: the commands that wrote those lines, wherever they stand.
-- What makes a kept line stand in the same place: the environment and the group around it, and the rest of its paragraph. A float or a footnote is no part of the paragraph it stands in. Of a conditional all of `\if`, `\else` and `\fi` stays, or none.
+- The lines of the target and the environment around them. For a label, this is the command that sets it. A `\ref` to the label is kept only with `--forward`.
+- What these lines use: definitions, registers, counters, options and packages, and what those use in turn.
+- The commands that wrote what these lines read from the `.aux` file.
+- What keeps a kept line in place: the environment and group around it and the rest of its paragraph. A float or footnote does not count as part of the paragraph it stands in. A conditional keeps `\if`, `\else` and `\fi` together.
 - The class, `\begin{document}` and `\end{document}`.
 
-A number counts what stood before it, so the commands that stepped the counter stay, and so does what these read. A heading leaves settings behind that the next block reads (whether a page may break there, for one), so a float or heading often keeps the heading before it.
+Because counters depend on what came before, the commands that advanced them stay, often also an earlier heading.
 
-A forward slice starts from the commands the criterion can reach, through the `.aux` file too, and adds what those need to compile.
+A forward slice starts from the commands your target can reach, also through the `.aux` file, and adds what they need to compile.
 
 {{run(6): satex slice -f samples/paper.tex '\ifdraft'}}
 
 {{run(6): satex slice -f samples/paper.tex --where 'kind=begin-environment and key=figure'}}
 
-`--out DIR` writes the slice as a standalone project: the main file plus the local packages, classes, graphics and bibliographies it needs, paths preserved.
+`--out DIR` writes the slice into DIR as a new project. By default DIR gets one main file, which contains the local packages it needs as `filecontents` blocks. With `slice.standalone: false` your local packages, classes, graphics and bibliographies are copied next to it instead, keeping their paths.
 
 ## Scratch documents in the playground
 
-*Work on this in a scratch document* slices some lines into a document of their own, for a faster cycle on one figure, table, equation or paragraph. The playground offers it in three places:
+A scratch document lets you work on one figure or table without waiting for the whole document.
 
-- the editor's context menu: the selected lines, else the block around the cursor,
-- the bubble beside a selection of a line or more,
-- a right click on the PDF or the Typeset view: the paragraph, figure, table or equation there. The page action `slice` switches it in the playground's settings.
+*Work on this in a scratch document* copies part of your document into a small document of its own. You can then compile and check one figure, table, equation or paragraph quickly. You find it:
 
-The scratch document is the root's preamble as written, the body definitions the chosen lines need (from the slice of the run the page already has), and the chosen lines between two marker comments, `%\satex@scratch{begin chapter.tex:17-27}` and `%\satex@scratch{end}`. They are a satex directive, so the editor shows them as one and the run reads past them. Without a finished run it falls back to the whole `satex slice`. It opens as a tab and is the root while it is open, so checks and builds run on the small document. The banner names where it came from, `Scratch slice of chapter.tex:17–27`, and offers *Merge back* and *Discard*.
+- in the editor's context menu, for the selected lines or the block around the cursor,
+- in the bubble next to a selection of a line or more,
+- with a right click on the PDF or the Typeset view, on a paragraph, figure, table or equation there. The `slice` switch in the playground settings turns this one on and off.
 
-*Merge back* shows the region's changes as a diff, then writes the lines between the markers where they came from, as one undo step. Lines added or removed above them meanwhile are followed. When the original lines changed too, the preview shows both sides: *Merge* writes the scratch version over them, *Keep the original* drops it. *Discard* closes the scratch document and writes nothing. Either way the root before comes back.
+The scratch document has your preamble, the definitions in the body that the chosen lines need, and the chosen lines between two marker comments, `%\satex@scratch{begin chapter.tex:17-27}` and `%\satex@scratch{end}`. TeX skips these comments. If the page has not finished analyzing yet, the scratch document is the whole `satex slice` instead. It opens in a new tab and is the main document while open. The banner says where it came from, `Scratch slice of chapter.tex:17–27`, and offers *Merge back* and *Discard*.
+
+*Merge back* shows your changes as a diff and then writes the lines between the markers back where they came from, as one undo step. It finds them even if you added or removed lines above them in the meantime. If the original lines changed too, you see both versions: *Merge* writes the scratch version over them, *Keep the original* drops it. *Discard* closes the scratch document and changes nothing. Afterwards the previous main document is back.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/merge-diff-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/merge-diff-light.png" alt="Merge back: the scratch document's new row as a diff, written as one undo step" width="560"></picture>
 
 # Controls
 
-`satex query controls NAME…` shows what a switch, package option or conditional governs. With several names, the `for` column says which. It shows what stands in the project's files (`--all` adds the kernel's and packages' code). Without a name it lists the switches in effect, the options each load passed (`given at load`), the options a setter called later changes (`set later`, as `\KOMAoptions{paper=letter}` does, with the call in `by`) and the options each package offers, `(default)` on those its `\ExecuteOptions` runs (`--all` includes the kernel's and packages'). That analyzes the document's own switches as undecided and is slower. The kernel's and the packages' switches keep their values.
+Before you set an option or a switch, you may want to know what it will change. `satex query controls NAME…` shows what a switch, package option or conditional changes. With several names, the column `for` says which one a row belongs to. It searches your project files, and `--all` adds the kernel and packages.
+
+Without a name you get an overview:
+
+- the switches in effect,
+- the options given when each package was loaded (`given at load`),
+- the options changed later by a setter such as `\KOMAoptions{paper=letter}` (`set later`, with the call in `by`),
+- the options each package offers, marked `(default)` if the package sets them with `\ExecuteOptions`.
+
+`--all` includes those of the kernel and the packages.
 
 {{run(8): satex query controls my@draft my@wide -f samples/mypackage.sty}}
 
 # JSON requests
 
-`satex query --request FILE` (`-` for stdin) runs several queries on one analysis and prints one JSON answer per query. The request is a JSON object:
+Scripts and tools often need several answers about the same document, and a JSON request gets them all from one run. `satex query --request FILE` (`-` reads standard input) runs several queries on one analysis and prints one JSON answer per query. The request is a JSON object:
 
-* `file`: the document to analyze. Falls back to `-f` when omitted.
-* `config`: optional overrides, the same dotted paths `--set` takes (the keys are on the [configuration page](configuration.md)): `{"limits.memory": "1GiB", "load.packages": false}`.
-* `inject`: optional `{"text": …, "at": "LINE[:COL]"}`. The text is read there as if it stood in the main file, as `--inject` does, and the trace covers just it. Cannot be combined with a cached analysis in the language server, so it runs a fresh one.
-* `queries`: an array of query objects, each with a `type`: any name from the query list above (`definitions`, `keys`, `gaps`, …), or `explain`, `controls`, `scope`, `slice`, `providers` or `docs`. Every entry may carry a `filter`. The ones that need an argument take it as a field:
+* `file`: the document to analyze. If omitted, `-f` is used.
+* `config`: optional settings, with the same dotted names as `--set` (see [configuration](configuration.md)): `{"limits.memory": "1GiB", "load.packages": false}`.
+* `inject`: optional `{"text": …, "at": "LINE[:COL]"}`. SaTeX reads the text there as if it stood in the main file, and the trace covers just that text. The language server runs the document again for such a request.
+* `queries`: a list of query objects, each with a `type`: any query name from the list above, or `explain`, `controls`, `scope`, `slice`, `providers` or `docs`. Every entry may have a `filter`. Some need more fields:
   * `produces`: `text` (required).
   * `keys`: `prefix`.
   * `options`: `name` (required).
-  * `explain`: `names` (array), `all` (bool), `at` (a place as in [Locations](#locations)). Its answer also holds `hints`, the notes the CLI prints as a footer.
-  * `controls`: `names` (array), `all` (bool).
-  * `feature-model`: `names` (array).
-  * `scope`: `all` (bool), `lean` (bool), `at` (a place as in [Locations](#locations)). Every name in force there, else at the document's end, as `satex query scope` lists them. `lean` gives the short form completion uses, without `at`.
-  * `slice`: `names` (array), `at` (a range as for `--at`), `forward` (bool). One of `names` and `at` is required.
-  * `providers`: `names` (array). For each name, the installed package or class that defines it while loading the fewest files.
-  * `docs`: no arguments. What the manuals of the packages and classes the run read say about their commands, one record per command with the directory it was mined from.
+  * `explain`: `names` (list), `all` (true or false), `at` (a place as in [The meaning at one place](#the-meaning-at-one-place)). The answer also has `hints`, the notes that the command line prints below the result.
+  * `controls`: `names` (list), `all`.
+  * `feature-model`, `clones`, `tlver`: `names` (list).
+  * `scope`: `all`, `at` and `lean`. The answer lists the names in force at `at`, or at the end of the document without it. `lean: true` without `at` gives for each name only its kind, the shape of its arguments and its package, which is what completion lists.
+  * `dependency-graph`: `names` (list), `all`, `at`.
+  * `slice`: `names` (list), `at` (a range as for `--at`), `forward`. Give `names` or `at`.
+  * `providers`: `names` (list). For each name, the installed package or class that defines it and loads the fewest files.
+  * `docs`: no fields. One record per command that the manuals of the loaded packages and classes describe, with the folder it was read from.
 
-Each answer is `{"type": …, "records": […]}`, or `{"type": …, "error": …}` for a query that named something wrong. One bad query in the batch does not stop the rest of it. A field the type does not take, or of the wrong JSON type, is such an error. A request of the wrong shape ends the run with exit code 1.
+Each answer is `{"type": …, "records": […]}`, or `{"type": …, "error": …}` if something is wrong, for example a field that the query does not take. One bad query does not stop the others. A request with the wrong shape ends with exit code 1.
 
 {{file: doc/src/wiki/request-example.json}}
 

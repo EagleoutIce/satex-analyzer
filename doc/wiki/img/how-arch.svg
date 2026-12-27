@@ -2,11 +2,11 @@
 
 <svg class="map" data-side="" width="440" height="684" style="--w:440" viewBox="0 0 440 684" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The architecture of SaTeX. The files on disk feed the stages of one step: characters, tokens, expansion, execution, typesetting. Each step reads and changes the state of the path: input, store, groups, conditionals and mode. Undecided tests, unknown values and loops copy and join states. The files a round writes and the effects kept between runs come next. Every step adds to the record, the uses and the facts, and lints, queries, the editor and the PDF side read that record.">
 <style>
-.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
-@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
+.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#565c69;--f-line:#d0d7de;--f-new:#0b3d91}
+@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-new:#8fb3ff}}
 .map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
 .map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map .mp-tip{fill:var(--f-soft);stroke:none}
-.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
+.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{stroke:var(--f-soft)}
 .map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
 </style>
 <g><rect class="mp-back" width="440" height="684" rx="8"/>
@@ -47,12 +47,12 @@
 <a href="#12-caches-and-edits"><g class="mp-box mp-work"><rect x="225" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="322.5" y="486.5">12 kept effects</text></g></a>
 <rect class="mp-zone" x="8" y="530" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="546">the record of the run</text>
 <a href="#10-definitions-and-uses"><g class="mp-box mp-data"><rect x="20" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="117.5" y="570.5">U uses</text></g></a>
-<a href="#11-results"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
+<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
 <path class="mp-arrow" d="M220 592L220 604"/><path class="mp-tip" d="M220 612 224 604 216 604z"/>
 <rect class="mp-zone" x="8" y="614" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="630">what reads it</text>
-<a href="#11-results"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
-<a href="#11-results"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
-<a href="#11-results"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
-<a href="#11-results"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
+<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
+<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
+<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
+<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
 </g>
 </svg>

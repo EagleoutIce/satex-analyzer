@@ -2,92 +2,107 @@
 
 # Debugging a document
 
-SaTeX runs your document the way TeX would, step by step. When a result looks wrong, you can watch that run. Each step is one thing TeX does: a macro expands, a primitive runs, a name gets a meaning, a conditional picks an arm. SaTeX can record every step and show it to you, on the terminal, in the editor or in the playground.
-
-This page shows how to ask for the steps, how to read them, and how the debugger is built inside SaTeX.
+SaTeX runs your document step by step, as TeX would. If a command does something you did not expect, you can watch those steps: a macro expands, a command gets a new meaning, a conditional picks an arm. You can look at them in the terminal, in the editor or in the playground.
 
 ## Start with a question
 
-Pick the tool by the question you have.
+Pick the row that matches what you want to know, then run its command with your own file and line.
 
 | Question | Command |
 | --- | --- |
-| What does `\foo` mean here, and who defined it? | `satex query explain foo --at 42` |
-| Which names are visible at this place? | `satex query scope --at 42:7` |
-| What does line 12 do, step by step? | `satex trace --lines 12:12` |
-| I want to walk through it myself. | `satex trace -i --from 12` |
-| What did each top-level command do, in a few lines? | `satex trace --format compact` |
-| Why did SaTeX lose track of a value? | `satex trace --state --format json --lines 12:12` |
-| Where does the run spend its time? | `satex lint -vvvv` |
-| Which gaps and limits did a run hit? | `satex query gaps -f doc.tex --stats` |
-| Does a larger limit help? | `--set limits.<name>=<value>` |
+| What does `\foo` mean at line 42, and where was it defined? | `satex query explain foo --at 42 -f main.tex` |
+| Which commands can I use at line 42? | `satex query scope --at 42:7 -f main.tex` |
+| What does line 12 do, step by step? | `satex trace -f main.tex --lines 12:12` |
+| I want to walk through it myself. | `satex trace -f main.tex -i --from 12` |
+| What did each command do, in a few lines? | `satex trace -f main.tex --format compact` |
+| Why does SaTeX not know a value here? | `satex trace -f main.tex --state --format json --lines 12:12` |
+| Which parts could SaTeX not run? | `satex query gaps -f main.tex` |
+| Why is the run slow? | `satex lint -f main.tex -vvvv --set cache.document=false` |
+| Would a larger limit help? | `satex lint -f main.tex --set limits.<name>=<value>` |
 
-`explain`, `scope` and `slice` answer from the finished run, so they cost no extra work. `trace` records each step while the run goes, so it reads the document again with recording on.
+`lint` runs the document as the editor does, and `-vvvv` reports where the work went ([verbosity](#verbosity)). The limits are listed in [configuration](configuration.md).
+
+[`explain` and `scope`](queries.md#explain) look up what SaTeX already found. `trace` records every step, so it reads the document again.
 
 ## The trace
 
-`satex trace -f main.tex` prints one row per step of your own files. Packages, classes and the kernel stay hidden. `--include-internal` shows them too.
+A trace shows what your document did, one step after another. Use it when a command does something you cannot explain from the source.
 
-A row has these fields:
+`satex trace -f main.tex` prints one row per step in your own files. It hides what packages, classes and the LaTeX kernel do. `--include-internal` shows that too.
 
-- `step` says what kind of step it is: `expand`, `execute`, `define`, `assign`, `condition`, `branch`, `open-group`, `open-file` and so on.
-- `name` is the command, `file`, `line` and `col` its place.
-- `depth` is how many macro calls the step runs inside. A step at depth 0 stands in your file. A step at depth 2 runs inside a call inside a call.
-- `inserts` is the text a macro call puts back into the input.
-- `detail` is the rest: the arm a test took, the meaning a name got.
-- `sets` is the text the step typeset at its own place. `set_so_far` is the paragraph up to that step.
-- `ahead` is the input that comes next.
-- `fork` names the arms of undecided conditionals this path took, as `0.1`.
+Here is the trace of a `\newcommand` line. The first step expands `\newcommand`, the second is the new definition of `\highlight`:
 
-`index` numbers the steps of the whole trace. `--steps 120:120` records only the step that has the number 120 without it, and `--lines`, `--from` and `--to` number none anew. `--include-internal` adds steps, so it numbers them differently. The trace the editor opens on a line starts from a state kept near it, which numbered no step, so its `index` is empty there. `event` counts the rows recorded, wherever the run began.
+```text
+$ satex trace -f samples/paper.tex --lines 10:11
+index  step    name         detail                        file       
+34     expand  \newcommand                                paper.tex  @ paper.tex:11:1
+35     define  \highlight   \long macro:#1->\textbf {#1}  paper.tex  @ paper.tex:11:13
+```
 
-A trace of a whole thesis has millions of steps, so narrow it down. `--lines FROM:TO` records only those lines and what their calls do. `--from` and `--to` take a position, `--steps` a range of step numbers. `--filter` keeps the rows a [query filter](queries.md) accepts. The [trace query](queries.md#trace) lists every option.
+A row has these fields. The table shows only some of them, and `--format json` has all:
+
+| Field | Meaning |
+| --- | --- |
+| `step` | the kind of step: `expand`, `execute`, `define`, `assign`, `condition`, `branch`, `open-group`, `open-file` and so on |
+| `name`, `file`, `line`, `col` | the command and where it stands |
+| `depth` | how many macro calls the step is inside: 0 is your file, 1 is inside one call |
+| `inserts` | the text that a macro call puts back into the input |
+| `detail` | the rest, such as how a test came out or what meaning a name got |
+| `sets` | the text the step typeset, and `set_so_far` the paragraph up to here |
+| `ahead` | the input that comes next |
+| `fork` | SaTeX cannot decide every conditional (`\if…`), for example one that tests a value typed at a prompt. It then follows both arms, and each way through the document is a path. This field names the path of the step: the arm taken at each such conditional, counted from 0, so `0.1` is the first arm of the first and the second arm of the second |
+
+`--format json` also has `index` and `event`. `index` numbers the step within the whole trace, so it stays the same when you keep only some lines. `--include-internal` adds steps and therefore changes it. `event` numbers only the rows that were kept. When the editor traces a single line, it starts from a saved state near that line and not from the beginning, so it leaves `index` empty.
+
+A whole document takes many steps, and a trace keeps at most `limits.trace` (200000) of them, so narrow it down:
 
 ```text
 satex trace -f main.tex --lines 10:11
 satex trace -f main.tex --filter 'step=define'
-satex trace -f main.tex --format json --include-internal --lines 10:10
+satex trace -f main.tex --include-internal --lines 10:10
 ```
 
-To try a snippet without editing the file, `--inject TEXT --at LINE` reads the text there as if it stood in the file. It sees the definitions in force at that place.
+`--lines FROM:TO` records only those lines and what their commands do. `--from`, `--to` and `--steps` set other limits, and `--filter` keeps the matching rows. The [trace query](queries.md#trace) lists all options. To try a command without editing the file, use `--inject TEXT --at LINE`: SaTeX reads TEXT at that line as if you had typed it there.
 
 ## The stepper
 
-`satex trace -i` opens the stepper. It shows three panes. The document pane lights the current token. The step pane shows the arguments the call took, what it becomes, and the calls it runs inside. The state pane shows the mode, the open groups and conditionals, and the meanings of the names ahead. A dot marks what changed since the step before.
+The stepper lets you walk through the run by hand, like a debugger, when a long trace is too much to read at once.
 
-Right steps forward and into a call. `o` steps over a call, `u` out of it. Down goes to the next line. A command such as `\begin{document}` runs thousands of kernel steps. The stepper says how many it skipped, and `i` opens them. The [stepper keys](queries.md#the-stepper) are listed with the trace query.
+`satex trace -i` opens the stepper. One pane shows your document with the current token highlighted. One shows the step: the arguments of a macro, what it becomes and which calls it is inside. One shows the state: whether TeX is inside a paragraph, between paragraphs or in math (its mode), which groups (`{…}`, environments) and conditionals (`\if…`) are open, and what the next commands mean. A dot marks what changed since the step before.
 
-When the keys come from a pipe, as in a script, the stepper prints the steps one by one instead. Each line of input is one key: Enter for the next step, `o`, `l`, `s LINE`, `c` to run on and `q` to quit. `?` lists the keys.
+Right goes forward and into a macro call, `o` skips the call, `u` leaves it and Down goes to the next line. A command such as `\begin{document}` runs thousands of kernel steps. The stepper says how many it skipped, and `i` opens them. See [all keys](queries.md#the-stepper).
+
+If the keys come from a pipe, as in a script, the stepper prints the steps one by one. Each input line is one command: Enter for the next step, `o`, `l`, `s LINE`, `c` to run to the end, `q` to quit and `?` for help.
 
 ## The state at each step
 
-`--state` (or `trace_state: true`) gives each step the abstract state it ran in. This is the tool for a result that is too vague. Find the first step where a value turns unknown or where paths stop joining, and you have found the cause. The state lists the live paths and why the waiting ones stay apart, the choices this path took, the mode, the stacks, and every name ahead with its meaning or value. A value shows its type and what is known: exact, an interval, a set, or unknown. [The state at each step](queries.md#the-state-at-each-step) lists every key.
+Sometimes you need to know what SaTeX knew at a step, not only what it did.
+
+`--state` (or `trace_state: true`) records with every step what SaTeX knew at that moment. Use it when a result is vague, for example when the typeset text says `⟨?⟩`: find the first step where the value becomes unknown. The state also lists the paths SaTeX is following, the conditionals it could not decide, and the meaning or value of every command ahead. A value is exact, a range, a set of possibilities or unknown. [The state at each step](queries.md#the-state-at-each-step) lists every field.
 
 ## Verbosity
 
-`-v` to `-vvvv` show the run itself, on stderr, without a trace.
+These switches show how the run itself went: which files it read, how far it got and why it was slow.
 
-- `-v` names the files read, why a package cache was not used, and one line per build round.
-- `-vv` adds a line every 100k tokens, so you see where a long run is.
-- `-vvv` adds every expansion, and the checkpoints a build resumes from.
-- `-vvvv` adds the hotspots, the source lines that cost the most steps. It also names each call SaTeX summarized or cut, why waiting paths stay apart, and why the run ended. Start here when a document runs slowly.
+`-v` to `-vvvv` report on the run itself, on standard error. No trace is needed.
 
-`--stats` prints one line of resource use, and `--timings` the time of each phase. `SATEX_WHY_APART=1` prints, each time the number of waiting paths reaches a new peak, what keeps those paths from joining.
+- `-v` names the files read and prints one line per round. A round is one pass over the document, like one LaTeX run that you repeat until references are stable. SaTeX also saves what each package did, so that later runs need not run it again, and `-v` says why such a saved result was not used.
+- `-vv` adds a line every 100k tokens, so you see how far a long run is.
+- `-vvv` adds every macro expansion.
+- `-vvvv` adds the source lines that cost the most work, the macro calls that SaTeX did not run in full (it summarized them or cut them short), why paths stay apart and why the run ended. Start here if a document is slow. If SaTeX takes the whole result from its cache, it does not run the document and has nothing to report, so add `--set cache.document=false`.
+
+`--stats` prints one line about files, tokens, memory and time. `--timings` prints the time of each phase.
 
 ## In the editor and the playground
 
-In the playground, right-click a command and choose **Trace expansion**. The trace opens as a tree of calls. Right steps forward, Shift+Right steps over a call, Up goes out of it and Left back. A switch shows the package and kernel steps too. With *dev mode* on in the settings, each step shows its domains, the menu offers **Inspect state here**, and the trace exports as JSON or CSV. In VS Code, **Trace Expansion Here** asks for a text, runs `satex trace --inject` at the cursor, and steps through the result with **Trace: Next Step** and **Trace: Previous Step**.
+You can trace a command without a terminal, from the right-click menu.
 
-## How it works inside
+In the playground, right-click a command and choose **Trace expansion**. The steps open as a tree of macro calls. Right goes to the next step, Shift+Right skips a call, Up leaves it and Left goes back. A switch also shows the steps inside packages and the kernel. With *dev mode* on in the settings, each step shows what SaTeX knew there, the right-click menu offers **Inspect state here**, and the JSON and CSV export include the state.
 
-Debugging is kept out of the analysis on purpose. The core has one hook. Each time the machine takes a step, it calls `Machine::record_with` in `crates/core/src/analysis/machine/record.rs`. With `trace: true` this appends one event to the run's trace: the kind of step, the name, the place, the depth, the input ahead and, in dev mode, the state. With `trace: false` the hook returns at once, so a normal run pays one test per step. The range options decide in the same hook which steps to keep.
+In VS Code, **Trace Expansion Here** asks for a piece of LaTeX, traces it as if it stood at the cursor and opens the steps in a table. **Trace: Next Step** and **Trace: Previous Step** walk through them.
 
-Everything else lives in the debugger plugin, `crates/reports/src/queries/debug.rs`. It turns events into records and offers the walks every front end needs.
+## For contributors
 
-- `steps` builds the records of the steps you keep, and `Steps::record` builds one. A record joins its event with what the run found out: the text a call inserts, the text a step set, and the registers a name stands for.
-- `Fields` reads a record's fields the same way everywhere. A missing field reads empty.
-- `calls` lists the calls a step runs inside, `within` the steps one call runs. Both read only `depth`.
-- `user_code` says whether a step belongs to your own files.
-- `compact` writes the short summary of `--format compact`.
+This is for people who change SaTeX and want to add to what a trace shows.
 
-The front ends read only records. `satex trace` prints them. The stepper and the line stepper walk them. `query --request` and the language server's `satex/query` send them to the playground. `satex-doc` turns them into the step-by-step films of [how SaTeX works](how-satex-works.md). So a new front end needs no access to the analysis, and a field added to the record shows up everywhere.
+The machine records one event per step in `Machine::record_with` (`crates/core/src/analysis/machine/record.rs`). With tracing off, it returns at once. `crates/reports/src/queries/debug.rs` turns the events into records. `satex trace`, the stepper, the language server's `satex/query` (used by the playground) and `satex-doc` (the program that builds these wiki pages) read only these records, so a field added to a record is available to all of them. `SATEX_WHY_APART=1` prints, each time more paths wait than ever before, what keeps them from joining.

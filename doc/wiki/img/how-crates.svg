@@ -2,11 +2,11 @@
 
 <svg class="map" width="900" height="432" style="--w:900" viewBox="0 0 900 432" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The crates of SaTeX and which needs which. From the bottom: base, tex, core and reports build on each other. On reports stand rules, editor and oracle side by side. The commands need the editor and the program needs the commands and the rules.">
 <style>
-.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#59636e;--f-line:#d0d7de;--f-data:#0f766e;--f-new:#3b82f6}
-@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-data:#2dd4bf}}
+.map{--f-bg:#fff;--f-fg:#1f2328;--f-soft:#565c69;--f-line:#d0d7de;--f-new:#0b3d91}
+@media(prefers-color-scheme:dark){.map{--f-bg:#0d1117;--f-fg:#e6edf3;--f-soft:#9198a1;--f-line:#30363d;--f-new:#8fb3ff}}
 .map text{fill:var(--f-fg);font:13px system-ui,sans-serif}.map .mp-t,.map .mp-u{text-anchor:middle}.map .mp-t{font-weight:600}.map .mp-u,.map .mp-h,.map .mp-l{fill:var(--f-soft);font-size:11px}
 .map .mp-back{fill:var(--f-bg)}.map .mp-zone{fill:none;stroke:var(--f-line)}.map path{fill:none;stroke:var(--f-soft);stroke-width:1.4}.map .mp-tip{fill:var(--f-soft);stroke:none}
-.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{--k:var(--f-data);stroke:var(--k);stroke-opacity:.7}
+.map .mp-box rect{--k:var(--f-soft);fill:var(--k);fill-opacity:.1;stroke:var(--f-line)}.map .mp-data rect{stroke:var(--f-soft)}
 .map .mp-chip .mp-t{font-weight:400;font-size:11px}.map .on .mp-box rect{fill:var(--f-new);fill-opacity:.25;stroke:var(--f-new);stroke-width:2}
 </style>
 <g><rect class="mp-back" width="900" height="432" rx="8"/>

@@ -4,7 +4,7 @@
 
 SaTeX is a static analyzer for (La)TeX. It runs the macros of a document as TeX does, without typesetting it. On top of that run it lints, explains macros, slices documents, answers queries and serves your editor.
 
-<p align="center"><b><a href="https://eagleoutice.github.io/satex-analyzer/">Website</a> · <a href="https://eagleoutice.github.io/satex-analyzer/play/">Try it in the browser</a> · <a href="CHANGELOG.md">Changelog</a></b></p>
+<p align="center"><b><a href="https://eagleoutice.github.io/satex-analyzer/">Website</a> · <a href="https://eagleoutice.github.io/satex-analyzer/play/">Try it in the browser</a> · <a href="https://eagleoutice.github.io/satex-analyzer/changelog.html">Changelog</a></b></p>
 
 <p align="center"><img src="doc/demo.gif" alt="SaTeX demo: version, summary, lint, explain, slice, query, kernel timings and the Vim language server" width="900"></p>
 
@@ -15,6 +15,8 @@ _SaTeX_ is developed by [Florian Sihler](https://eagleoutice.github.io/portfolio
 ----
 
 ## Install
+
+SaTeX is a single program, `satex`, which you install once and use on all your documents. It reads LaTeX and your packages from the TeX installation on your machine.
 
 ```sh
 cargo install satex-analyzer      # installs the `satex` command
@@ -27,7 +29,11 @@ Binaries for Linux, macOS and Windows are attached to every [release](../../rele
 docker run --rm -v "$PWD:/work" ghcr.io/eagleoutice/satex lint -f main.tex
 ```
 
+On Arch Linux, `makepkg -si` in [`packaging/arch`](packaging/arch) builds and installs a package. For coding agents, copy [`skills/satex`](skills/satex) into `.claude/skills/` of your project: it tells them when and how to ask SaTeX.
+
 ## Usage
+
+These commands cover the everyday jobs: finding mistakes, asking what a command does, and building the PDF.
 
 ```sh
 satex lint -f main.tex                         # find problems, --fix repairs them
@@ -41,9 +47,13 @@ The first run is slow because it interprets and caches the LaTeX kernel and the 
 
 ## Editor integration
 
+You can see the findings and help while you write, in the editor you already use.
+
 SaTeX is on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=eagleoutice.satex) and on [Open VSX](https://open-vsx.org/extension/eagleoutice/satex). `satex lsp` serves [any other editor](doc/wiki/lsp.md), such as [IntelliJ](doc/wiki/intellij.md) or Vim. The [GitHub Action](doc/wiki/ci.md) lints pull requests.
 
 ## Documentation
+
+Start with these pages if you want to look up a rule or a setting, or to understand how far you can trust a result.
 
 - [Lint rules](doc/wiki/lints.md), [queries](doc/wiki/queries.md), [command line](doc/wiki/cli.md) and [configuration](doc/wiki/configuration.md)
 - [How SaTeX works](doc/wiki/how-satex-works.md) and the [TeX semantics](SEMANTICS.md) it assumes

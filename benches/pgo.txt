@@ -1,0 +1,17 @@
+# What a release is trained on (release.yml, job `profile`): public documents of docs.txt, one cold and one warm
+# lint each, about 15 minutes in CI. scripts/pgo-smoke.sh compares the released binary's findings on the same.
+samples/paper.tex
+doc/site/examples/chapter.tex
+tests/fixtures/documents/call_summary_cells/main.tex
+benches/docs/macro_loop.tex
+benches/docs/pgfmath_loop.tex
+benches/docs/plain_tex_doc.tex
+benches/docs/article_basic.tex
+benches/docs/amsmath_amsthm.tex
+benches/docs/expl3_doc.tex
+benches/docs/booktabs_siunitx.tex
+benches/docs/biblatex_biber.tex
+benches/docs/beamer_overlays.tex
+benches/docs/tikz_diagrams.tex
+benches/docs/big_article.tex
+benches/docs/fontspec_xetex.tex
