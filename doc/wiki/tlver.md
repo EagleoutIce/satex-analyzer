@@ -6,7 +6,7 @@ SaTeX can tell you whether your document will also work with an older or newer T
 
 A typical case: you write a paper with the newest TeX Live, and the journal or arXiv compiles it with an older one. `\NewDocumentCommand`, for example, is in the LaTeX kernel only since 2020. You name the releases that matter, and SaTeX lists what your document uses that some of them lack. Then you can fix it before you submit. The same check helps the author of a package or class who wants to support several releases.
 
-SaTeX does not compile your document with each release. It looks up a database that was built in advance from real TeX Live installations. The site's [Database](https://eagleoutice.github.io/satex-analyzer/texlive/) lets you browse the releases, and every package of CTAN with its versions, commands and documentation.
+SaTeX does not compile your document with each release. It looks up a database that was built in advance from real TeX Live installations. The site's [Database](https://eagleoutice.github.io/satex-analyzer/db/) lets you browse the releases, and every package of CTAN with its versions, commands and documentation.
 
 ## Checking your document
 

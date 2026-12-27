@@ -57,7 +57,13 @@
         },
         "assume_package_random": {
           "default": true,
-          "type": "boolean"
+          "description": "assume a random number a package draws while it loads is the middle of its range: such a number is an id",
+          "type": "boolean",
+          "x-affects": [
+            "precision",
+            "soundness"
+          ],
+          "x-example": "off: the namespace number tagpdf draws is any number of its range"
         },
         "assume_packages_close_groups": {
           "default": true,
@@ -884,44 +890,9 @@
               "x-example": "`common+: [SI]`"
             },
             "environment_arguments": {
-              "description": "environments whose \\begin reads its arguments through an inner macro, with how many",
+              "description": "mandatory arguments of environments whose \\begin reads them with its body",
               "properties": {
-                "array": {
-                  "default": 1,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "minipage": {
-                  "default": 1,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "multicols": {
-                  "default": 1,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "tabular": {
-                  "default": 1,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "tabular*": {
-                  "default": 2,
-                  "minimum": 0,
-                  "type": "integer"
-                },
                 "tabularx": {
-                  "default": 2,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "thebibliography": {
-                  "default": 1,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "wrapfigure": {
                   "default": 2,
                   "minimum": 0,
                   "type": "integer"
@@ -931,7 +902,7 @@
               "x-affects": [
                 "output"
               ],
-              "x-example": "`environment_arguments: {tabular: 1, tblr: 1}`"
+              "x-example": "`environment_arguments: {tabularx: 2, tblr: 1}`"
             },
             "identified": {
               "default": 400,
@@ -5182,37 +5153,37 @@
     "engine": {
       "description": "the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex, or a program that runs on one: pdflatex, lualatex, xelatex, platex, uplatex, …",
       "enum": [
+        "tex",
         "pdflatex",
-        "lualatex",
-        "xelatex",
         "latex",
         "pdftex",
-        "luatex",
-        "xetex",
-        "tex",
         "etex",
         "amstex",
+        "latex-dev",
+        "pdflatex-dev",
+        "lualatex",
+        "luatex",
         "lualatex-dev",
         "dvilualatex",
         "dviluatex",
-        "latex-dev",
-        "pdflatex-dev",
-        "xelatex-dev",
         "dvilualatex-dev",
         "context",
         "contextjit",
         "luametatex",
         "mtxrun",
+        "xelatex",
+        "xetex",
+        "xelatex-dev",
         "luahbtex",
         "luajittex",
         "luajithbtex",
-        "platex",
-        "uplatex",
-        "platex-dev",
-        "uplatex-dev",
         "ptex",
+        "platex",
+        "platex-dev",
         "eptex",
         "uptex",
+        "uplatex",
+        "uplatex-dev",
         "euptex"
       ],
       "type": "string",
@@ -8324,7 +8295,8 @@
             "ltx",
             "latex",
             "tikz",
-            "pgf"
+            "pgf",
+            "rnw"
           ],
           "items": {
             "type": "string"
@@ -9922,6 +9894,51 @@
             "speed"
           ],
           "x-example": "off: only roots and well-known install paths are searched"
+        },
+        "missing": {
+          "default": "ask",
+          "description": "packages the installation lacks: ask before downloading them, yes or no. Only your own config sets it. Unset: ask once",
+          "enum": [
+            "ask",
+            "yes",
+            "no"
+          ],
+          "enumDescriptions": [
+            "ask once, after a run in a terminal or in the editor that lacked a package",
+            "download them into satex's own cache folder and run again",
+            "never download a package"
+          ],
+          "type": "string",
+          "x-affects": [
+            "precision"
+          ],
+          "x-example": "`missing: yes` analyzes a document on a machine without TeX Live"
+        },
+        "packages": {
+          "default": "installed",
+          "description": "which packages a run reads: installed ones first, or downloaded ones alone. Only your own config sets it",
+          "enum": [
+            "installed",
+            "downloaded"
+          ],
+          "enumDescriptions": [
+            "the installation's, then the downloaded ones",
+            "only the downloaded ones, as if no TeX were installed"
+          ],
+          "type": "string",
+          "x-affects": [
+            "precision"
+          ],
+          "x-example": "`packages: downloaded` gives the same answer on every machine"
+        },
+        "repository": {
+          "default": "https://mirrors.ctan.org/systems/texlive/tlnet",
+          "description": "the TeX Live repository packages come from. Only your own config sets it",
+          "type": "string",
+          "x-affects": [
+            "precision"
+          ],
+          "x-example": "`repository: file:///srv/tlnet` takes them from a local mirror"
         },
         "roots": {
           "default": [],

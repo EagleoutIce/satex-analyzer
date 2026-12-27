@@ -14,7 +14,7 @@
 //!   {{version}}             Crate version from `satex --version`.
 //!   {{crates}}              The crates satex is built from and what an edit in each rebuilds, from the manifests.
 //!   {{type-table}}          Types from `Ty::all` and `Ty::about`.
-//!   {{primitives}}          Every primitive `crates/tex/src/engine/builtins.rs` registers, by engine, with its verdict
+//!   {{primitives}}          Every primitive `crates/tex/src/engine/engines` declares, by engine, with its verdict
 //!                           and the deciding arm.
 //!   {{fields: STRUCT key}}  One paragraph per field of `config::STRUCT`: key, default, doc comment.
 //!   {{limits}}              Table of `config::Limits`' fields, defaults and docs.
@@ -54,8 +54,10 @@ use std::time::Instant;
 
 use regex::Regex;
 use satex::engine::builtins::{self, Primitive, Site, Verdict};
+use satex::engine::engines::{ETEX, Program, primitives_json};
 use satex::engine::tex::{Interner, Meaning};
 use satex::linter::cite::{anchor, linkify_citations};
+use satex::plugins::Kernel;
 use satex::project::config::{Engine, Limits};
 
 use pages::TEMPLATES;
@@ -63,7 +65,11 @@ use pages::TEMPLATES;
 fn main() {
     satex::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = if args.iter().any(|a| a == "--refresh-citations") {
+    let result = if let [flag, path] = &args[..]
+        && flag == "--primitives"
+    {
+        write_primitives(Path::new(path))
+    } else if args.iter().any(|a| a == "--refresh-citations") {
         refresh_citations(false)
     } else if args.iter().any(|a| a == "--check-citations") {
         refresh_citations(true)
@@ -74,6 +80,35 @@ fn main() {
         eprintln!("satex-doc: {message}");
         std::process::exit(1);
     }
+}
+
+/// What the site's build reads of the primitives ([`primitives_json`]).
+fn write_primitives(path: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder).map_err(failed)?;
+    }
+    fs::write(path, primitives_json().to_string()).map_err(failed)
+}
+
+/// Each engine with its programs and the format bundle they run on. ConTeXt's programs drive LuaTeX on a bundle of
+/// their own.
+fn engines_json() -> serde_json::Value {
+    let mut rows = Vec::new();
+    let mut context = Vec::new();
+    for &engine in Engine::ALL {
+        let (theirs, ours): (Vec<_>, Vec<_>) =
+            engine.def().programs.iter().partition(|program| program.format == Kernel::Context);
+        rows.push(engines_row(engine, engine.props().format.bundle, &ours));
+        context.extend((!theirs.is_empty()).then(|| engines_row(engine, "context", &theirs)));
+    }
+    rows.extend(context);
+    rows.into()
+}
+
+fn engines_row(engine: Engine, kernel: &str, programs: &[&Program]) -> serde_json::Value {
+    let names: Vec<&str> = programs.iter().map(|program| program.name).collect();
+    serde_json::json!({ "engine": engine.as_str(), "kernel": kernel, "programs": names })
 }
 
 /// The binary to run: `SATEX_DOC_BIN`, else the `satex` beside this one. `cargo run -p satex-docs`
@@ -129,6 +164,9 @@ fn current(bin: &str) -> Result<(), String> {
 }
 
 const SCHEMA: &str = "satex.schema.json";
+/// Each program's engine and format bundle, as the playground reads them ([`engines_json`]).
+/// Committed, as the site's unit tests read it without a build; `primitives.json` has line numbers and is made by one.
+const ENGINES: &str = "doc/site/engines.json";
 const REGISTRY: &str = satex::lsp::registry::FILE;
 /// Records the installation the checked-in output came from.
 const STAMP: &str = "doc/src/.installation";
@@ -446,7 +484,11 @@ fn run(check: bool) -> Result<(), String> {
     // The schema the `# yaml-language-server: $schema=` line of a satex.yaml names.
     let documented = fs::read_to_string("satex.yaml").map_err(|e| format!("satex.yaml: {e}"))?;
     // the program's own tables the clients' tests import: no client test reads the Rust source
-    let jsons = [(SCHEMA, satex::project::config::schema(&documented)), (REGISTRY, satex::lsp::registry::registry())];
+    let jsons = [
+        (SCHEMA, satex::project::config::schema(&documented)),
+        (REGISTRY, satex::lsp::registry::registry()),
+        (ENGINES, engines_json()),
+    ];
     for (dst, json) in jsons {
         let text = serde_json::to_string_pretty(&json).map_err(|e| e.to_string())? + "\n";
         if fs::read_to_string(dst).unwrap_or_default() == text {
@@ -2007,18 +2049,18 @@ fn rule_defaults() -> Result<std::collections::HashMap<&'static str, RuleDefault
 
     let mut result = std::collections::HashMap::new();
     for rule in satex::linter::all() {
-        let off_by_default = document_off.contains(rule.code);
+        let off_by_default = document_off.contains(rule.code.as_str());
         let mut disagreeing_profiles = Vec::new();
         for (profile, off) in &off_by_profile {
             if *profile == Profile::Document {
                 continue;
             }
-            let off_here = off.iter().any(|c| c == rule.code);
+            let off_here = off.iter().any(|c| *c == rule.code);
             if off_here != off_by_default {
                 disagreeing_profiles.push(profile.as_str());
             }
         }
-        result.insert(rule.code, RuleDefault { off_by_default, disagreeing_profiles });
+        result.insert(rule.code.as_str(), RuleDefault { off_by_default, disagreeing_profiles });
     }
     Ok(result)
 }
@@ -2108,7 +2150,7 @@ fn display_primitive(name: &str) -> String {
     }
 }
 
-/// Every primitive `crates/tex/src/engine/builtins.rs` registers, by the engine that adds it, with `builtins::verdict`'s
+/// Every primitive `crates/tex/src/engine/engines` declares, by the engine that adds it, with `builtins::verdict`'s
 /// judgment. Runs `initial_meanings` in-process, so it never goes stale.
 /// In how many contexts `tests/compliance` holds an engine's answer for each primitive.
 fn tested_contexts() -> std::collections::HashMap<String, String> {
@@ -2140,7 +2182,7 @@ fn primitives_table() -> Result<String, String> {
     core.extend(
         pdftex_all
             .iter()
-            .filter(|(n, _)| builtins::ETEX_PRIMITIVES.contains(&n.as_str()))
+            .filter(|(n, _)| ETEX.primitives.iter().any(|entry| entry.name == n.as_str()))
             .map(|(n, p)| (n.clone(), *p)),
     );
     let xetex_all = prim_map(&xetex_table);

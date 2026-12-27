@@ -1,4 +1,4 @@
-**[<img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wordmark.svg" alt="SaTeX" height="20"> Overview](Home)**
+**[<img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wordmark.svg" alt="SaTeX" height="20"> Docs](Home)**
 
 **🚀 Use SaTeX**
 - [Command line](Cli)

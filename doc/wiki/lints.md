@@ -422,10 +422,10 @@ In a terminal, text output replaces the last findings and lists what is new and 
 This section is for people who want SaTeX to report a mistake that no rule covers yet. A rule lives in the module for its topic under `crates/rules/src/linter/`.
 
 1. Add a `Rule` to that module's `RULES`. A new module also goes into `RULES` in `crates/rules/src/linter/mod.rs`.
-2. Fill in the fields. `code` is the name in kebab case, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a [ChkTeX](https://www.nongnu.org/chktex/) warning or a [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
-3. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
-4. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
-5. If the rule needs less than the whole run, add it to the `NEEDS` list in `mod.rs` so that it also runs early.
+2. Add its code to the list in `crates/tex/src/code.rs`, in kebab case. If the rule needs less than the whole run, say so there with `needs`, and it also runs early.
+3. Fill in the fields. `code` names that entry, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a [ChkTeX](https://www.nongnu.org/chktex/) warning or a [tex.web](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web) section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
+4. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
+5. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
 6. Add a test, and a case in which the rule must stay silent. `satex-doc` generates the rule table, the explanation and the [ChkTeX](https://www.nongnu.org/chktex/) table from the rules, so no page lists a rule by hand.
 
 Look for a helper before you write your own search. `crates/reports/src/linter/shared.rs` has helpers for the run's details, `text.rs` the typeset text and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
@@ -1239,7 +1239,7 @@ See [chktex 26](https://www.nongnu.org/chktex/), [tex.web § 1043](https://githu
 
 A name the document keeps in one place, `\newcommand\model{TinyNet}` or a glossary entry `name={cellR}`, should be written through it everywhere. A copy typed out by hand stays behind when the name changes, and a glossary misses the use.
 
-The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. "The same" is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min_length` (3) are left alone.
+The rule reads the characters the run set. A word whose characters come from the replacement text of one of the document's own macros is that macro's word, when the macro sets that one word and nothing else. The same word typed in the document's prose is reported, once per place, when it looks like a name (`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. What counts as the same word is a level of the one equivalence ladder every comparison of text uses (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a ligature is its letters, any spaces one space), `case` or `letters`. Words shorter than `min_length` (3) are left alone.
 
 Fix by writing the command there: `\model{}` or `\gls{cellr}`. It is unsafe: the command may set more than its word in another context.
 
@@ -2562,7 +2562,7 @@ Fix by adding the test that stops it, or by removing the self-reference.
 
 The file was not found in any tree the run searched, and the distribution's package manager names a package that ships it. The load is therefore no typo: the package is only missing from this machine, where LaTeX stops at it (an error wherever the whole installation is known). A LaTeX package and the package that carries it often differ in name, so the finding names both.
 
-Fix by running the command the finding gives, or `satex install`, which never runs as part of `lint --fix`. The question is off by default because it reads the package repository: turn on `plugins.packages` in `satex.yaml`.
+Fix by running the command the finding gives, or `satex install`, which never runs as part of `lint --fix`. The question is off by default because it reads the package repository: turn on `plugins.packages` in `satex.yaml`. A package that SaTeX downloaded for itself (`texmf.missing`) is always reported, as LaTeX does not see it.
 
 See [TeX Live manual § tlmgr](https://tug.org/texlive/doc.html), [MiKTeX manual § miktex packages](https://docs.miktex.org/manual/).
 

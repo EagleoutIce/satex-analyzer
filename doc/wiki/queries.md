@@ -245,7 +245,7 @@ features
         optional
             "mypackage/*"
             "mypackage/draft"
-            "mypackage/final"
+            "mypackage/final" {initial true}
             "mypackage/wide"
     // one holds, the last set (mypackage/\ifmy@draft): "mypackage/draft" | "mypackage/final"
     // overrides: "mypackage/draft" "mypackage/final"
@@ -638,7 +638,7 @@ arrow:-<
 arrow:->
 arrow:->|
 arrow:-Bar
-… 349 more lines omitted
+… 353 more lines omitted
 ```
 
 ### tagging

@@ -321,9 +321,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
     pick: [begin, end, usepackage, documentclass, ref, cref, cite]  # commands whose argument is picked from a list, so completion opens again inside the braces
       #! affects: output
       #! example: `pick+: [autoref]`
-    environment_arguments: {array: 1, minipage: 1, multicols: 1, tabular: 1, tabular*: 2, tabularx: 2, thebibliography: 1, wrapfigure: 2}  # environments whose \begin reads its arguments through an inner macro, with how many
+    environment_arguments: {tabularx: 2}  # mandatory arguments of environments whose \begin reads them with its body
       #! affects: output
-      #! example: `environment_arguments: {tabular: 1, tblr: 1}`
+      #! example: `environment_arguments: {tabularx: 2, tblr: 1}`
     tiers:  # the rank of each kind of command, lowest listed first
       document: 0  # the project's own commands
         #! affects: output
@@ -653,6 +653,20 @@ texmf:  # where a run looks for the installation besides texlive
   fallback: true  # may look in well-known install paths when nothing else finds TeX
     #! affects: precision
     #! example: off: with no kpsewhich and no roots, no package is found
+  # missing: ask  # packages the installation lacks: ask before downloading them, yes or no. Only your own config sets it. Unset: ask once
+    #! affects: precision
+    #! option: ask: ask once, after a run in a terminal or in the editor that lacked a package
+    #! option: yes: download them into satex's own cache folder and run again
+    #! option: no: never download a package
+    #! example: `missing: yes` analyzes a document on a machine without TeX Live
+  # packages: installed  # which packages a run reads: installed ones first, or downloaded ones alone. Only your own config sets it
+    #! affects: precision
+    #! option: installed: the installation's, then the downloaded ones
+    #! option: downloaded: only the downloaded ones, as if no TeX were installed
+    #! example: `packages: downloaded` gives the same answer on every machine
+  # repository: https://mirrors.ctan.org/systems/texlive/tlnet  # the TeX Live repository packages come from. Only your own config sets it
+    #! affects: precision
+    #! example: `repository: file:///srv/tlnet` takes them from a local mirror
 
 archive:  # what a package given as an archive may unpack to (`satex lint pkg.zip`). A project you do not trust only lowers it
   max_size: 512MiB  # most bytes all files of an archive may have together once unpacked. A larger one is refused
@@ -797,6 +811,9 @@ analysis:  # where paths join, and what the run assumes
   assume_positions: true  # assume every position \pdfsavepos saves is the page's middle: marks compare as one point, where they land is not followed
     #! affects: precision, soundness, speed
     #! example: off: soulpos parts a path at every pair of marks it compares
+  assume_package_random: true  # assume a random number a package draws while it loads is the middle of its range: such a number is an id
+    #! affects: precision, soundness
+    #! example: off: the namespace number tagpdf draws is any number of its range
   assume_messages_output_only: true  # assume wrapping a message for the terminal or log changes nothing but the text written
     #! affects: precision, soundness
     #! example: off: a message over unknown text is wrapped a path per way it may break into lines

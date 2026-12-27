@@ -150,7 +150,7 @@ The language server also keeps the `.aux`, `.toc` and `.bbl` files of the last b
 - With `clock: now`, a stored result keeps the date it was made on (`clock-assumed`).
 - It is not used by `satex trace`, or when SaTeX analyzes texts other than the ones on disk (`lint --fix`, unsaved files in the editor). `-v` says why.
 
-To find [which arguments a command takes](domains.md#which-arguments-a-command-takes), SaTeX calls it on made-up arguments in a copy of the run, so your document is not affected. With `cache.answers: true` (off by default) it stores what such a trial found. The stored result is only used while everything the trial read is unchanged, so a redefined `\caption` or another class gets a new trial.
+To find [which arguments a command takes](domains.md#which-arguments-a-command-takes), SaTeX calls it on made-up arguments in a copy of the run, so your document is not affected. With `cache.answers: true` (off by default) it stores what such a trial found. The stored result is only used while everything the trial read is unchanged, so a redefined `\caption` or another class gets a new trial. It is also used with another TeX Live, unless the trial looked up a file or asked the engine for its version.
 
 To prepare caches for chosen packages and engines:
 
@@ -222,6 +222,15 @@ You can check a package before you install it, straight from its download.
 `lint` checks each `.dtx` (with the files docstrip makes of it and its documentation), each `.sty` or `.cls` that no `.ins` writes, and each document in the package. Other commands, such as `satex query compat -f pkg.tar.gz` (a query takes its input only with `-f`), work on one file only. That is a `.dtx` named like a `.ins`, else another `.dtx`, else a `.sty` or `.cls`, else a document. SaTeX runs the `.ins` files itself (`load.unpack`), so a package without a `.sty` yet gets the one docstrip writes. The package's folders are searched before the installed TeX, so `\usepackage{pkg}` loads this version. Anything SaTeX cannot determine about a generated file stays unknown.
 
 `archive:` limits what is unpacked: `max_size` (all files together, which also stops an archive built to fill your disk), `max_files` (folders count too) and `max_file`.
+
+## Packages that are not installed
+
+When a document loads a package your installation lacks, `satex` asks once, in the terminal and in the editor, whether it may download it. The answer goes into your own config as `texmf.missing` (`yes`, `no` or `ask`), and a project's `satex.yaml` cannot set it.
+
+- The packages come from the TeX Live repository that `texmf.repository` names, with the packages they need. Each is checked against the SHA-512 in the repository's package list.
+- They go into SaTeX's cache folder (`packages/texmf-dist`), never into your TeX installation, so pdfLaTeX does not see them.
+- Your installation's files are read first. With `texmf.packages: downloaded` SaTeX reads the downloaded ones alone, as if nothing were installed.
+- Without a terminal, as on a build server, nothing is asked and nothing downloaded unless the config says `yes`.
 
 ## Search paths
 

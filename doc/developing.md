@@ -84,7 +84,7 @@ Most changes fall into one of these kinds, and each has a fixed place.
 | --- | --- | --- |
 | a lint rule | a `Rule` in a `RULES` list under `crates/rules/src/linter`, and a new list in `linter::RULES` there | the rule carries its code, category, explanation and fix. The lint table in the wiki is generated from it |
 | a query | a variant of `Query` and an arm in `queries::query::run` (`crates/reports/src/queries/query.rs`), and an entry in `Query::ALL` | it returns `Record`s, so every output format works |
-| a primitive | its `Primitive` in `crates/tex/src/engine/builtins.rs`, its effect in `exec.rs` or `commands.rs` | read exactly the operands TeX reads. `doc/primitive-facts.md` lists what the real engines register |
+| a primitive | its entry in `crates/tex/src/engine/engines` and its `Primitive` in `engine/builtins`, its effect in `exec.rs` or `commands.rs` | read exactly the operands TeX reads. `doc/primitive-facts.md` lists what the real engines register |
 | an editor feature for a type | a `TypePlugin` in `crates/editor/src/lsp/plugins`, added to `PLUGINS` | one plugin, all editors |
 | an environment default | a module in `crates/core/src/plugins`, a field in `Plugins` and a setting in `Config` | detection first, `satex.yaml` overrides |
 | a setting | a field in `Config` (`crates/tex/src/project/config.rs`) | its doc comment feeds the configuration page, and `satex-doc` writes `satex.schema.json` |
@@ -343,12 +343,14 @@ To build and test it step by step you need the native and the wasm build, the
 [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html) (the version in the workflow), pandoc and pdftocairo:
 
 ```sh
-cargo build --release
+cargo build --release -p satex-analyzer -p satex-docs
 cargo build --release --target wasm32-unknown-emscripten --bin satex
 python3 doc/site/build.py --satex target/release/satex --wasm target/wasm32-unknown-emscripten/release --out site-out
 python3 -m http.server -d site-out 8000 &
 node doc/site/test.mjs http://localhost:8000/   # lints every sample through the served playground, then asks the language server
 ```
+
+The site needs a web server. `doc/site/build.py --from-disk` also writes what a copy opened straight from disk loads.
 
 Both builds must use the same profile: a cache is keyed on the build that wrote it.
 

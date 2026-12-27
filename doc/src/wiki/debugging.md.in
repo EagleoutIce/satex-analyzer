@@ -99,3 +99,10 @@ In VS Code, **Trace Expansion Here** asks for a piece of LaTeX, traces it as if 
 This is for people who change SaTeX and want to add to what a trace shows.
 
 The machine records one event per step in `Machine::record_with` (`crates/core/src/analysis/machine/record.rs`). With tracing off, it returns at once. `crates/reports/src/queries/debug.rs` turns the events into records. `satex trace`, the stepper, the language server's `satex/query` (used by the playground) and `satex-doc` (the program that builds these wiki pages) read only these records, so a field added to a record is available to all of them. `SATEX_WHY_APART=1` prints, each time more paths wait than ever before, what keeps them from joining.
+
+### Adding a diagnostic
+
+1. Add one line to `codes!` in `crates/tex/src/code.rs`: variant, code, and how far the run got (`Followed`, `Skipped`, `NotRun` or `Lacks`, each with a severity, or `LintOnly` for a rule).
+2. Name in `{ … }` only the `Meaning` fields that differ from the defaults. Each field's comment says what it changes.
+3. Raise it with `diagnose(Code::…, span, message)` (`diagnose_as` where one site differs in severity), or give it to a lint `Rule` as its `code`.
+4. A lint rule also needs its number in `crates/reports/src/data/lint-numbers.txt`.

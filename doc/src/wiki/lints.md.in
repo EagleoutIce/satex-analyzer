@@ -209,10 +209,10 @@ In a terminal, text output replaces the last findings and lists what is new and 
 This section is for people who want SaTeX to report a mistake that no rule covers yet. A rule lives in the module for its topic under `crates/rules/src/linter/`.
 
 1. Add a `Rule` to that module's `RULES`. A new module also goes into `RULES` in `crates/rules/src/linter/mod.rs`.
-2. Fill in the fields. `code` is the name in kebab case, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a ChkTeX warning or a tex.web section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
-3. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
-4. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
-5. If the rule needs less than the whole run, add it to the `NEEDS` list in `mod.rs` so that it also runs early.
+2. Add its code to the list in `crates/tex/src/code.rs`, in kebab case. If the rule needs less than the whole run, say so there with `needs`, and it also runs early.
+3. Fill in the fields. `code` names that entry, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a ChkTeX warning or a tex.web section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
+4. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
+5. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
 6. Add a test, and a case in which the rule must stay silent. `satex-doc` generates the rule table, the explanation and the ChkTeX table from the rules, so no page lists a rule by hand.
 
 Look for a helper before you write your own search. `crates/reports/src/linter/shared.rs` has helpers for the run's details, `text.rs` the typeset text and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.

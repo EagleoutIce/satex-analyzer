@@ -1,14 +1,14 @@
-# Render: SATEX_LSP_PLUGIN=$HOME/.vim/pack/downloads/opt/lsp vhs doc/demo.tape (repo root, after cargo build --release), then shrink:
-#   ffmpeg -i doc/demo.gif -vf "fps=20,scale=1000:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=48:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" /tmp/s.gif
-#   gifsicle -O3 --lossy=150 --colors 35 /tmp/s.gif -o doc/demo.gif
-# The Vim scene needs https://github.com/yegappan/lsp
+# Recorded by scripts/record-demo.sh, which gives it a neutral folder ($SATEX_DEMO) and the satex to show.
 Output doc/demo.gif
+# the text of every screen, which record-demo.sh checks
+Output doc/demo.txt
 
 Require satex
 Require vim
 
 Set Shell "bash"
-Set FontSize 24
+# 119 columns by 36 rows: every table fits
+Set FontSize 22
 Set Width 1700
 Set Height 1000
 Set Padding 16
@@ -18,11 +18,11 @@ Set WaitTimeout 600s
 
 # Prewarm: the first run fills the package cache, so every shown run is warm
 Hide
-Type "export PATH=$PWD/target/release:$PATH && cd samples"
+Type "export HOME=$SATEX_DEMO PATH=$SATEX_BIN:$PATH && cd samples && satex completions install >/dev/null"
 Enter
 Type `satex() { local c=$1; shift; command satex $c --color always "$@"; }`
 Enter
-Type `for c in summary lint; do satex $c -f paper.tex >/dev/null 2>&1; done; satex query definitions -f paper.tex >/dev/null 2>&1; echo DO''NE`
+Type `for c in summary lint; do satex $c -f paper.tex >/dev/null 2>&1; done; satex query definitions -f paper.tex >/dev/null 2>&1; satex query controls -f paper.tex '\ifdraft' >/dev/null 2>&1; satex trace -f paper.tex --lines 77:77 >/dev/null 2>&1; echo DO''NE`
 Enter
 Wait+Screen /DONE/
 Type "clear"
@@ -31,7 +31,7 @@ Show
 
 Type "# SaTeX supports various build systems, engines, and more!"
 Enter
-Type "satex --version"
+Type "satex --version | head -28"
 Enter
 Sleep 5s
 
@@ -47,7 +47,7 @@ Type "clear"
 Enter
 Type "# Expansion-Sensitive Linting"
 Enter
-Type "satex lint -f paper.tex"
+Type "satex lint -f paper.tex --filter 'code~unused'"
 Enter
 Sleep 5.5s
 
@@ -60,7 +60,7 @@ Enter
 Sleep 1.5s
 Type "# These are also sensitive to the document position"
 Enter
-Type "satex query explain -f paper.tex '\usepackage'"
+Type "satex query explain -f paper.tex '\usepackage' --at document"
 Enter
 Sleep 6s
 
@@ -69,28 +69,30 @@ Sleep 6s
 # Type "satex slice -f paper.tex '\ifdraft' --forward | head -24"
 # Enter
 # Sleep 3.5s
+Type "clear"
+Enter
 Type "# Extract a figure/table/... with everything it requires to compile standalone"
 Enter
-Type "satex slice --at 45-48 -f paper.tex"
+Type "satex slice --at 45-48 -f paper.tex | tail -n 30"
 Enter
 Sleep 5.5s
 
 Type "clear"
 Enter
-Type "# See the switches and options in effect, and what they govern"
+Type "# See what a switch governs"
 Enter
-Type "satex query controls -f paper.tex | head -9"
+Type "satex query controls -f paper.tex '\ifdraft'"
 Enter
 Sleep 4.5s
 
-Type "# List all user-defined macros"
+Type "# List the switches the project defines"
 Enter
-Type "satex query definitions -f paper.tex --filter 'origin=document' | head -12"
+Type "satex query definitions -f paper.tex --filter 'tag=switch and origin=document'"
 Enter
 Sleep 3.5s
 Type "# Only the main names: no \drafttrue or \draftfalse next to \ifdraft"
 Enter
-Type `satex query definitions -f paper.tex --filter "origin=document and part_of=''" | head -12`
+Type `satex query definitions -f paper.tex --filter "tag=switch and origin=document and part_of=''"`
 Enter
 Sleep 4s
 # Type "# List all (non-@) macros a package provides"
@@ -105,11 +107,14 @@ Type "# Trace macro expansions interactively"
 Enter
 Type "satex trace -f paper.tex --lines 77:77 --interactive"
 Enter
+Wait+Screen /q quit/
 Sleep 1.5s
 Enter
 Sleep .75s
 Enter
 Sleep 2.5s
+Type "q"
+Sleep .5s
 
 Type "clear"
 Enter
@@ -118,6 +123,8 @@ Enter
 Sleep 1s
 Type "vim -n -u ../doc/demo/vimrc paper.tex"
 Enter
+# the server has analyzed once its signs stand in the margin
+Wait+Screen /I>/
 Sleep 2.5s
 Type "/norm"
 Enter
