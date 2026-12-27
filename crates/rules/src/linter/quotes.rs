@@ -2,6 +2,7 @@
 //! source: which mark opens, which closes, whether the two agree, and what
 //! the encoding and the document language make of them.
 
+use crate::analysis::facts::Code;
 use crate::linter::fix::{Applicability, Fix};
 use crate::linter::shared::loaded;
 use crate::linter::text::{PUNCTUATION, Rewrite, View};
@@ -9,7 +10,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "wrong-quote-character",
+        code: Code::WrongQuoteCharacter,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -41,7 +42,7 @@ Fix by opening with two backticks and closing with two apostrophes, or with
         run: wrong_quote_character,
     },
     Rule {
-        code: "quote-direction",
+        code: Code::QuoteDirection,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -68,7 +69,7 @@ Fix by turning the mark the right way round.",
         run: quote_direction,
     },
     Rule {
-        code: "quote-ligature",
+        code: Code::QuoteLigature,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -89,7 +90,7 @@ with the double mark on the outside.",
         run: quote_ligature,
     },
     Rule {
-        code: "quote-punctuation",
+        code: Code::QuotePunctuation,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -109,7 +110,7 @@ Fix by moving the punctuation after the closing mark.",
         run: quote_punctuation,
     },
     Rule {
-        code: "csquotes-available",
+        code: Code::CsquotesAvailable,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,

@@ -1,9 +1,9 @@
 //! Citations against the entries that declare them: `\bibitem`s the run
 //! observed, and the `.bib` databases `\bibliography` names.
 
+use crate::analysis::facts::Code;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix};
@@ -12,7 +12,7 @@ use crate::plugins::bib::{DATASOURCE, opened, resolve};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "undefined-citation",
+        code: Code::UndefinedCitation,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -40,7 +40,7 @@ fill in.",
         run: undefined_citation,
     },
     Rule {
-        code: "missing-bibliography",
+        code: Code::MissingBibliography,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -63,7 +63,7 @@ package chooses one (`bib.style` in `satex.yaml`).",
         run: missing_bibliography,
     },
     Rule {
-        code: "missing-database",
+        code: Code::MissingDatabase,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -83,7 +83,7 @@ Fix by correcting the name, or by adding the file.",
         run: missing_database,
     },
     Rule {
-        code: "missing-bibliography-style",
+        code: Code::MissingBibliographyStyle,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -101,7 +101,7 @@ default `plain`) before `\\bibliography`.",
         run: missing_bibliography_style,
     },
     Rule {
-        code: "duplicate-bibliography-entry",
+        code: Code::DuplicateBibliographyEntry,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -118,7 +118,7 @@ Fix by renaming or deleting one of them.",
         run: duplicate_bibliography_entry,
     },
     Rule {
-        code: "unused-bibitem",
+        code: Code::UnusedBibitem,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -135,7 +135,7 @@ Fix by citing the entry, or by deleting it.",
         run: unused_bibitem,
     },
     Rule {
-        code: "bibtex-command-under-biblatex",
+        code: Code::BibtexCommandUnderBiblatex,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -367,27 +367,32 @@ fn missing_bibliography(report: &mut Report) {
 }
 
 /// biblatex reads its databases in the preamble and lists them where `\printbibliography` stands: nothing prints the
-/// list. Quiet for a style that cites a work in full (`verbose` and its kind have the macro `cite:full`).
+/// list. Quiet where the run printed a whole entry without one, as `\fullcite` and the `verbose` styles do.
 fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     report.absent("printed");
     let analysis = report.analysis;
     if !crate::linter::shared::loaded(analysis, "biblatex") || report.bib().loads.is_empty() {
         return;
     }
-    // whatever command prints a list, biblatex notes it for the `.bcf` file, or sets it, or finds it empty
-    let set = ["blx@bibliography", "blx@warn@bibempty"].map(|name| analysis.interner.lookup(name));
-    let listed = crate::analysis::machine::macro_text(analysis, "blx@dlistnames").is_none_or(|t| !t.is_empty())
-        || analysis.facts.expansions.iter().any(|x| set.contains(&Some(x.name)));
+    // a list prints nothing of works the databases lack, which have their own finding
+    let bib = report.bib();
+    if !bib.dbs.iter().flat_map(|db| &db.entries).any(|entry| bib.cites(entry)) {
+        return;
+    }
+    // Stopgap, internal names: every biblatex command that prints a list sets it with the one or says with the other
+    // that it is empty. The names are the same for both backends.
+    let list = ["blx@bibliography", "blx@warn@bibempty"].map(|name| analysis.interner.lookup(name));
+    if analysis.facts.expansions.iter().any(|x| list.contains(&Some(x.name))) {
+        return;
+    }
     // `bibtex-command-under-biblatex` names a `\bibliography` in the body: the list is missing for that reason
     let refused = |x: &crate::analysis::facts::Expansion| {
         analysis.interner.name(x.name) == "bibliography" && refused_by_biblatex(report, x)
     };
-    let whole = analysis.interner.lookup("abx@macro@cite:full");
-    if listed
-        || whole.is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
-        || cited_whole(analysis)
-        || analysis.facts.expansions.iter().any(refused)
-    {
+    // `\usedriver` sets a whole entry; a package's own calls as it loads print nothing
+    let whole =
+        |x: &crate::analysis::facts::Expansion| x.package.is_none() && analysis.interner.name(x.name) == "usedriver";
+    if analysis.facts.expansions.iter().any(|x| whole(x) || refused(x)) {
         return;
     }
     let message = format!("`{key}` is cited, but no `\\printbibliography` lists it");
@@ -396,29 +401,6 @@ fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     let end = analysis.facts.occurrences.iter().find(end).map(|o| o.span);
     let changes = end.and_then(|end| report.edits().insert_before(end, "\\printbibliography"));
     report.add_fix(span, key, message, Fix::new(advice, Applicability::Unsafe, changes));
-}
-
-/// Whether the document calls a citation command that prints a work's whole entry, as `\fullcite` does: one whose code
-/// runs the entry type's driver.
-fn cited_whole(analysis: &Analysis) -> bool {
-    let of = |name: &str| analysis.interner.lookup(name).map(|sym| analysis.env.meaning(sym));
-    let driver = analysis.interner.lookup("usedriver");
-    let codes = analysis.facts.defs.iter().filter_map(|d| {
-        let name = analysis.interner.name(d.name).strip_prefix("blx@citei@")?;
-        let runs = analysis
-            .env
-            .meaning(d.name)
-            .as_macro()?
-            .replacement_text
-            .iter()
-            .any(|t| t.cs().is_some_and(|c| Some(c) == driver));
-        runs.then(|| of(name)).flatten()
-    });
-    let codes: Vec<crate::engine::tex::Meaning> = codes.collect();
-    // a package that loads calls its own commands and prints nothing
-    let called = analysis.facts.expansions.iter().filter(|x| x.package.is_none());
-    let called: BTreeSet<crate::engine::tex::Sym> = called.map(|x| x.name).collect();
-    called.into_iter().any(|name| codes.contains(&analysis.env.meaning(name)))
 }
 
 fn missing_database(report: &mut Report) {

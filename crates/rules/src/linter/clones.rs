@@ -3,6 +3,8 @@
 //! tokens are hashed. Pairs sharing a window are extended, chained across small gaps, cut to balanced blocks and
 //! grouped. Aligning a group's places gives the holes a macro takes as parameters.
 
+use crate::analysis::facts::Code;
+use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span, Tok};
 use crate::fixed::{HashMap, HashSet};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
@@ -13,7 +15,7 @@ pub use satex_reports::linter::clones::*;
 use std::rc::Rc;
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "clones",
+    code: Code::Clones,
     since: "0.2.0",
     category: Category::Style,
     severity: Severity::Info,
@@ -66,23 +68,20 @@ fn clones(report: &mut Report) {
     let mut texts = Texts::default();
     // A file that sets no text only defines (`stats.tex`, a script's output): its lines repeat by nature.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
+    // TeX source is what a load read, whatever its name: `\openin` and graphics register files too
+    let loads = analysis.facts.loads.iter().filter(|l| !matches!(l.kind, LoadKind::Lua | LoadKind::Font));
+    let loaded: HashSet<FileId> = loads.filter_map(|l| l.file).collect();
     for file in verbatim::files(analysis, sources) {
         let path = analysis.file_name(file.id);
-        let file_path = std::path::Path::new(path);
-        let package_file = matches!(
-            analysis.files.get(file.id as usize).map(|f| f.kind),
-            Some(crate::engine::builtins::LoadKind::Package | crate::engine::builtins::LoadKind::Class)
-        );
-        if (!package_file && data_files.contains(&file.id))
+        let kind = analysis.files.get(file.id as usize).map(|f| f.kind);
+        let package = matches!(kind, Some(LoadKind::Package | LoadKind::Class));
+        if (!package && data_files.contains(&file.id))
             || crate::linter::written_by_run(path)
-            || !crate::engine::loader::tex_source(file_path)
-            || frozen.holds(file_path)
+            || file.id != analysis.main_file && !loaded.contains(&file.id)
+            || frozen.holds(std::path::Path::new(path))
         {
             continue;
         }
-        let kind = analysis.files.get(file.id as usize).map(|f| f.kind);
-        let package =
-            matches!(kind, Some(crate::engine::builtins::LoadKind::Package | crate::engine::builtins::LoadKind::Class));
         let from = start.filter(|s| s.file == file.id).map(|s| Pos::new(s.line, s.col));
         let cats = report.edits().cats(file.id);
         lexer.file(file.id, &file.text, cats, &bodies, |p| !package && from.is_none_or(|f| p >= f));
@@ -174,7 +173,7 @@ fn finding(
         true => "nothing".to_string(),
         false => crate::util::elide(&v.replace('\n', " "), SHOWN),
     };
-    // places and values the message names: a block may repeat hundreds of times
+    // how many places and values the message lists: a block may repeat hundreds of times
     const LISTED: usize = 9;
     let listed = |mut all: Vec<String>, by: &str| {
         let more = all.len().saturating_sub(LISTED);

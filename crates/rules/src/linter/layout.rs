@@ -2,6 +2,7 @@
 //! than they may be. Reported only where the run knew every width, on
 //! every visit ([`crate::analysis::facts::Overfull`]); never guessed.
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::Wide;
 use crate::engine::value::render_dimen;
 use crate::linter::fix::{Applicability, Fix};
@@ -9,7 +10,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "overfull-line",
+        code: Code::OverfullLine,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Warning,
@@ -44,7 +45,7 @@ never rewrites the text itself.",
         run: overfull_line,
     },
     Rule {
-        code: "overfull-box",
+        code: Code::OverfullBox,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Warning,
@@ -65,7 +66,7 @@ shrinkable glue (`\\hss`) where sticking out is meant.",
         run: overfull_box,
     },
     Rule {
-        code: "wider-than-line",
+        code: Code::WiderThanLine,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Warning,
@@ -113,7 +114,7 @@ fn overfull_line(report: &mut Report) {
             }
         };
         let hint = "allow a hyphenation point (`\\-`), set the paragraph in `sloppypar`, or rephrase it";
-        report.add(span, "overfull-line", message, Some(hint.to_string()));
+        report.add(span, Code::OverfullLine.as_str(), message, Some(hint.to_string()));
     }
     for (span, o) in sure(report, Wide::Part) {
         let message = format!(
@@ -123,7 +124,7 @@ fn overfull_line(report: &mut Report) {
             render_dimen(o.target)
         );
         let hint = "allow a break in the long part (`\\-`, `\\allowbreak`, `\\url`), or rephrase it";
-        report.add(span, "overfull-line", message, Some(hint.to_string()));
+        report.add(span, Code::OverfullLine.as_str(), message, Some(hint.to_string()));
     }
 }
 
@@ -134,7 +135,7 @@ fn overfull_box(report: &mut Report) {
             render_dimen(o.excess),
             render_dimen(o.target)
         );
-        report.add(span, "overfull-box", message, None);
+        report.add(span, Code::OverfullBox.as_str(), message, None);
     }
 }
 
@@ -173,9 +174,11 @@ fn wider_than_line(report: &mut Report) {
         match edits {
             Some(edits) => {
                 let fix = Fix::new("set its `width=\\linewidth`", Applicability::Unsafe, Some(edits));
-                report.add_fix(span, "wider-than-line", message, fix);
+                report.add_fix(span, Code::WiderThanLine.as_str(), message, fix);
             }
-            None => report.add(span, "wider-than-line", message, Some("scale it to `\\linewidth`".to_string())),
+            None => {
+                report.add(span, Code::WiderThanLine.as_str(), message, Some("scale it to `\\linewidth`".to_string()))
+            }
         }
     }
 }

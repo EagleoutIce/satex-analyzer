@@ -1,18 +1,19 @@
 //! Hyphen, en-dash and em-dash, read off the characters the run set, not the
 //! source: a dash a macro produced is checked like any other.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;
 use crate::fixed::HashSet;
+use crate::text::Encoding;
 
 use crate::linter::fix::Applicability;
 use crate::linter::text::{Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::augment::{Draft, Subject};
-use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "wrong-dash",
+    code: Code::WrongDash,
     since: "0.2.0",
     category: Category::Style,
     severity: Severity::Warning,
@@ -87,7 +88,7 @@ fn dash(n: usize) -> &'static str {
 fn wrong_dash(report: &mut Report) {
     let analysis = report.analysis;
     let engine = analysis.plugins.engine;
-    let unicode = matches!(engine, Engine::XeTeX | Engine::LuaTeX) || engine.has_ptex();
+    let unicode = engine.encoding() != Encoding::Bytes;
     let view = report.text();
     // Where a number with a unit stands, so a lone hyphen beside one can
     // be named for what it is.

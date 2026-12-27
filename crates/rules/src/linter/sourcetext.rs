@@ -2,6 +2,7 @@
 //! Each rule checks itself against the run: a bracket in math is not structure,
 //! a pattern in a comment is not text, and a verbatim tail is reported only where the run set none of it.
 
+use crate::analysis::facts::Code;
 use crate::engine::source::{byte_of_col, col_of_byte};
 use crate::fixed::{HashMap, HashSet};
 
@@ -17,7 +18,7 @@ use crate::project::config::{CommentMarker, UserPattern};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "unbalanced-brackets",
+        code: Code::UnbalancedBrackets,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -40,7 +41,7 @@ Fix by adding the bracket that is missing.",
         run: unbalanced_brackets,
     },
     Rule {
-        code: "user-pattern",
+        code: Code::UserPattern,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -64,7 +65,7 @@ pattern from `satex.yaml`.",
         run: user_pattern,
     },
     Rule {
-        code: "unintended-escape",
+        code: Code::UnintendedEscape,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
@@ -85,7 +86,7 @@ Fix by removing the backslash.",
         run: unintended_escape,
     },
     Rule {
-        code: "misspelled-magic-comment",
+        code: Code::MisspelledMagicComment,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -104,7 +105,7 @@ The rule reports a comment that is one or two letters away from a known head
         run: misspelled_magic_comment,
     },
     Rule {
-        code: "unescaped-percent",
+        code: Code::UnescapedPercent,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -126,7 +127,7 @@ Fix by writing `\\%`.",
         run: unescaped_percent,
     },
     Rule {
-        code: "comment-marker",
+        code: Code::CommentMarker,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -148,7 +149,7 @@ Fix by doing what the note asks and deleting it.",
         run: comment_marker,
     },
     Rule {
-        code: "ignored-verbatim-tail",
+        code: Code::IgnoredVerbatimTail,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -191,8 +192,6 @@ fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
     }
     out
 }
-
-// ---- chktex 17 -------------------------------------------------------------
 
 /// Pairs TeX gives no meaning to, but a document uses for structure (chktex warning 17).
 const PAIRS: [(char, char); 2] = [('(', ')'), ('[', ']')];
@@ -303,8 +302,6 @@ fn unbalanced_brackets(report: &mut Report) {
     }
 }
 
-// ---- chktex 20 and 44 ------------------------------------------------------
-
 /// What a match came from: a literal string or a regular expression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -398,8 +395,6 @@ fn user_pattern(report: &mut Report) {
         report.add(span, &found.entry, message, Some("write what the project's own rule asks for".into()));
     }
 }
-
-// ---- chktex 21 -------------------------------------------------------------
 
 fn unintended_escape(report: &mut Report) {
     let view = report.text();
@@ -553,7 +548,7 @@ fn unescaped_percent(report: &mut Report) {
     // A `%` that takes the `}` of an argument leaves the argument open: TeX sets nothing of it and stops at the end of
     // the file or paragraph. It stands behind the call, in its paragraph.
     let open: Vec<Span> = (report.analysis.facts.diagnostics.iter())
-        .filter(|d| d.code == "runaway-argument")
+        .filter(|d| d.code == Code::RunawayArgument)
         .map(|d| d.origin.unwrap_or(d.span))
         .collect();
     let swallowed = |file: FileId, line: u32, col: u32, lost: &str| {
@@ -595,8 +590,6 @@ fn unescaped_percent(report: &mut Report) {
         );
     }
 }
-
-// ---- chktex 22 -------------------------------------------------------------
 
 fn comment_marker(report: &mut Report) {
     let markers = comment_marker_settings(report.analysis).markers;
@@ -672,8 +665,6 @@ fn whole_word(text: &str, word: &str) -> Option<usize> {
         .map(|(at, _)| at)
         .find(|at| edge(text[..*at].chars().next_back()) && edge(text[at + word.len()..].chars().next()))
 }
-
-// ---- chktex 31 -------------------------------------------------------------
 
 fn ignored_verbatim_tail(report: &mut Report) {
     let view = report.text();

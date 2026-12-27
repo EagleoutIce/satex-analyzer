@@ -1,5 +1,6 @@
 //! `\label`s whose number is not the one of the thing they stand at: none at all, or another counter's.
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::Occurrence;
 use crate::analysis::graph::VertexTag;
 use crate::analysis::machine::Analysis;
@@ -17,7 +18,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "unnumbered-label",
+    code: Code::UnnumberedLabel,
     since: "0.2.11",
     category: Category::Correctness,
     severity: Severity::Warning,
@@ -144,7 +145,7 @@ fn steps(report: &Report) -> BTreeMap<Span, String> {
             continue;
         }
         let Some(counter) = analysis.interner.name(v.name).strip_prefix("c@") else { continue };
-        // `\count0` to `\count9` number the page (tex.web § 1), which the output routine steps wherever it runs.
+        // `\count0` to `\count9` number the page (tex.web § 1), which the output routine advances on every page.
         let page = matches!(analysis.env.meaning(v.name), Meaning::Register(RegKind::Count, 0..=9));
         let shown = || {
             let printer = analysis.interner.lookup(&format!("the{counter}"));

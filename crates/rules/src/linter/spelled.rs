@@ -2,6 +2,7 @@
 //! knows which characters a macro's body set, so the word is found wherever the
 //! author wrote it again instead of the command.
 
+use crate::analysis::facts::Code;
 use crate::engine::tex::{Span, Tok};
 use crate::fixed::HashMap;
 use crate::linter::fix::Applicability;
@@ -10,7 +11,7 @@ use crate::linter::{Category, Report, Rule, Severity};
 use crate::util::equiv;
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "spelled-out-macro",
+    code: Code::SpelledOutMacro,
     since: "0.2.6",
     category: Category::Style,
     severity: Severity::Info,
@@ -25,7 +26,7 @@ The rule reads the characters the run set. A word whose characters come from
 the replacement text of one of the document's own macros is that macro's
 word, when the macro sets that one word and nothing else. The same word typed
 in the document's prose is reported, once per place, when it looks like a name
-(`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. \"The same\" is a level of
+(`TinyNet`, `cellR`, `CI`): an everyday word a macro holds (`main`) is not. What counts as the same word is a level of
 the one equivalence ladder every comparison of text uses
 (`lints.spelled-out-macro.equivalence`): `exact`, `glyphs` (the default: a
 ligature is its letters, any spaces one space), `case` or `letters`. Words

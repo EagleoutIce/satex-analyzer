@@ -2,6 +2,7 @@
 //! `facts.spaces` and the document's characters, so a space that never reached
 //! the page is never reported.
 
+use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -15,7 +16,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "command-terminated-space",
+        code: Code::CommandTerminatedSpace,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -43,7 +44,7 @@ is swallowed there, so the rule stays silent and the intent shows.",
         run: command_terminated_space,
     },
     Rule {
-        code: "missing-nonbreaking-space",
+        code: Code::MissingNonbreakingSpace,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -67,7 +68,7 @@ Fix by writing `Figure~\\ref{fig:one}`.",
         run: missing_nonbreaking_space,
     },
     Rule {
-        code: "sentence-spacing",
+        code: Code::SentenceSpacing,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -97,7 +98,7 @@ Fix by writing `etc.\\ and`, or `the ABC\\@. Next`.",
         run: sentence_spacing,
     },
     Rule {
-        code: "sentence-capital",
+        code: Code::SentenceCapital,
         since: "0.2.4",
         category: Category::Style,
         severity: Severity::Warning,
@@ -118,7 +119,7 @@ Fix by writing the capital, or `\\Cref` for a `\\cref`.",
         run: sentence_capital,
     },
     Rule {
-        code: "space-before-command",
+        code: Code::SpaceBeforeCommand,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -144,7 +145,7 @@ Fix by deleting the space, so the command touches the word.",
         run: space_before_command,
     },
     Rule {
-        code: "space-before-punctuation",
+        code: Code::SpaceBeforePunctuation,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -168,7 +169,7 @@ Fix by deleting the space.",
         run: space_before_punctuation,
     },
     Rule {
-        code: "double-space",
+        code: Code::DoubleSpace,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -193,7 +194,7 @@ Fix by deleting the ordinary space.",
         run: double_space,
     },
     Rule {
-        code: "abbreviation-space",
+        code: Code::AbbreviationSpace,
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Info,
@@ -213,7 +214,7 @@ Fix by writing `\\,` after the first period.",
         run: abbreviation_space,
     },
     Rule {
-        code: "parenthesis-spacing",
+        code: Code::ParenthesisSpacing,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -244,7 +245,7 @@ Fix by moving the space to the other side of the parenthesis.",
         run: parenthesis_spacing,
     },
     Rule {
-        code: "comment-eats-space",
+        code: Code::CommentEatsSpace,
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Warning,
@@ -266,7 +267,7 @@ Fix by putting a space before the `%`.",
         run: comment_eats_space,
     },
     Rule {
-        code: "footnote-before-punctuation",
+        code: Code::FootnoteBeforePunctuation,
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Info,

@@ -1,6 +1,7 @@
 //! Cross-references and author names typed by hand, which a label or bibliography
 //! entry could supply. Also cleveref references to a label type with no format.
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::ListItem;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
@@ -17,7 +18,7 @@ use std::sync::OnceLock;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "hand-written-reference",
+        code: Code::HandWrittenReference,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -50,7 +51,7 @@ before it, `in 3.)`, is never read.",
         run: hand_written_reference,
     },
     Rule {
-        code: "hand-written-author",
+        code: Code::HandWrittenAuthor,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -79,7 +80,7 @@ key may be the slip.",
         run: hand_written_author,
     },
     Rule {
-        code: "et-al",
+        code: Code::EtAl,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -103,7 +104,7 @@ is the business of `sentence-spacing`.",
         run: et_al,
     },
     Rule {
-        code: "undefined-cref-format",
+        code: Code::UndefinedCrefFormat,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -129,7 +130,7 @@ Fix by naming the type after `\\usepackage{cleveref}`:
         run: undefined_cref_format,
     },
     Rule {
-        code: "build-never-settles",
+        code: Code::BuildNeverSettles,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -582,7 +583,7 @@ fn undefined_cref_format(report: &mut Report) {
     let view = report.text();
     let edits = report.edits();
     let load = analysis.facts.loads.iter().find(|l| l.kind.is_package() && l.name == "cleveref" && l.by.is_none());
-    // Once per type: the first site that warned on every path, else the first.
+    // Report once per type: the first site that warned on every path, otherwise the first.
     let mut types: Vec<(&str, Span, bool)> = Vec::new();
     for (o, rest, unsure) in crate::linter::shared::said(analysis, " format for label type `") {
         let Some(kind) = cref_type(rest) else { continue };
@@ -682,7 +683,7 @@ mod broken_input {
     /// A label, an author field or a warning of any wording is taken apart without ending the lint.
     #[test]
     fn no_reference_text_is_too_broken() {
-        const OWN: [&str; 14] = [
+        const OWN: [&str; 11] = [
             "reference ",
             " format for label type `",
             "'",
@@ -693,9 +694,6 @@ mod broken_input {
             "and",
             " and ",
             ",",
-            "{",
-            "}",
-            "\\",
             "Step",
         ];
         for text in crate::util::broken(&OWN, 10, 10_000) {

@@ -4,6 +4,7 @@
 //! name: a `\write18` the run reached, a primitive another engine has, a `\pdfoutput`
 //! assignment, a bibliography, glossary or index the document writes.
 
+use crate::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
@@ -16,7 +17,7 @@ use crate::project::latexmkrc::{COMMANDS, Directive, Latexmkrc, Setting, directi
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "build-shell-escape-missing",
+        code: Code::BuildShellEscapeMissing,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -47,7 +48,7 @@ manual, \"The official rules\").",
         run: shell_escape_missing,
     },
     Rule {
-        code: "build-shell-escape-unneeded",
+        code: Code::BuildShellEscapeUnneeded,
         since: "0.1.0",
         category: Category::Security,
         severity: Severity::Warning,
@@ -66,7 +67,7 @@ the arara directive).",
         run: shell_escape_unneeded,
     },
     Rule {
-        code: "build-engine-mismatch",
+        code: Code::BuildEngineMismatch,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -86,7 +87,7 @@ Fix by setting `$pdf_mode` to the engine the document is written for.",
         run: engine_mismatch,
     },
     Rule {
-        code: "build-bibliography-disabled",
+        code: Code::BuildBibliographyDisabled,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -104,7 +105,7 @@ Fix by removing the setting.  latexmk's default, 1, runs them whenever the
         run: bibliography_disabled,
     },
     Rule {
-        code: "build-bibliography-unneeded",
+        code: Code::BuildBibliographyUnneeded,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -121,7 +122,7 @@ Fix by removing the setting.",
         run: bibliography_unneeded,
     },
     Rule {
-        code: "build-missing-custom-dependency",
+        code: Code::BuildMissingCustomDependency,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -144,7 +145,7 @@ The glossaries manual gives the rule, e.g.
         run: missing_custom_dependency,
     },
     Rule {
-        code: "build-unused-custom-dependency",
+        code: Code::BuildUnusedCustomDependency,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -162,7 +163,7 @@ Fix by removing the rule, or keep it if another document of the project needs it
         run: unused_custom_dependency,
     },
     Rule {
-        code: "build-command-placeholders",
+        code: Code::BuildCommandPlaceholders,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -180,7 +181,7 @@ Fix by ending the command with `%O %S`.",
         run: command_placeholders,
     },
     Rule {
-        code: "build-engine-options",
+        code: Code::BuildEngineOptions,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -201,7 +202,7 @@ Fix by adding them to the command, e.g.
         run: engine_options,
     },
     Rule {
-        code: "build-runs-code",
+        code: Code::BuildRunsCode,
         since: "0.2.11",
         category: Category::Security,
         severity: Severity::Warning,
@@ -589,8 +590,7 @@ fn shell_escape_unneeded(report: &mut Report) {
 fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
     let mut it = Interner::default();
     let tables: Vec<(Engine, crate::fixed::HashMap<crate::engine::tex::Sym, crate::engine::tex::Meaning>)> =
-        [Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX]
-            .into_iter()
+        Engine::latex_choices()
             .map(|engine| (engine, crate::engine::builtins::initial_meanings(&mut it, engine)))
             .collect();
     let mut out: Vec<(Engine, String)> = Vec::new();
@@ -654,7 +654,7 @@ fn engine_mismatch(report: &mut Report) {
         }
     }
     for directive in &arara {
-        let engine = directive.engine().unwrap_or(Engine::PdfTeX);
+        let engine = directive.engine().unwrap_or(Engine::DEFAULT);
         builds.push((
             PathBuf::from(&main),
             directive.line,
@@ -688,7 +688,7 @@ fn engine_mismatch(report: &mut Report) {
                 None,
             );
         }
-        if engine == Engine::PdfTeX
+        if engine.includes(&crate::engine::engines::PDFTEX)
             && let Some((value, at)) = pdfoutput
             && (value > 0) != pdf
         {
@@ -753,15 +753,17 @@ fn bibliography_unneeded(report: &mut Report) {
 
 fn missing_custom_dependency(report: &mut Report) {
     let analysis = report.analysis();
-    // bib2gls writes the file the run looks for from the `.aux` (bib2gls manual, "Build Process")
-    let wanted = [
-        (writes(analysis, crate::plugins::tool::Tool::Makeglossaries.consumes()), "glo", "gls", "makeglossaries"),
-        (any_with(analysis.facts.absent.iter(), &["glstex"]), "aux", "glstex", "run_bib2gls"),
-        // nomencl's manual: latexmk has no rule of its own for its list
-        (writes(analysis, &["nlo"]), "nlo", "nls", "makeindex"),
-    ];
     // each tool the run needs has its own rule
-    for (_, from, to, by) in wanted.into_iter().filter(|w| w.0) {
+    for (tool, from, to) in crate::plugins::tool::Tool::unknown_to_latexmk() {
+        // every run writes the `.aux`: only asking for the tool's file says it is needed
+        let needed = match from {
+            "aux" => any_with(analysis.facts.absent.iter(), &[to]),
+            _ => writes(analysis, &[from]),
+        };
+        if !needed {
+            continue;
+        }
+        let by = tool.rule();
         for rc in latexmkrcs(analysis) {
             // another program may make the same file from another one
             if rc.dependencies.iter().any(|d| d.from == from || d.to == to) {
@@ -903,8 +905,7 @@ mod tests {
 
     #[test]
     fn a_latexmkrc_is_read_without_perl() {
-        let dir = std::env::temp_dir().join("satex-lint-build-rc");
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("lint-build-rc");
         let path = dir.join("latexmkrc");
         std::fs::write(
             &path,
@@ -919,7 +920,6 @@ mod tests {
         assert_eq!(rc.dependencies.len(), 1);
         assert_eq!((rc.dependencies[0].from.as_str(), rc.dependencies[0].to.as_str()), ("glo", "gls"));
         assert_eq!(rc.tex_cmds.as_ref().map(|s| s.value.as_str()), Some("-synctex=1 %O %S"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

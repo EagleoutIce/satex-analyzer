@@ -2,6 +2,7 @@
 //! `\pdfobj`, `\pdfpageresources` and `pdf:` specials, as the run observed
 //! them.
 
+use crate::analysis::facts::Code;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::machine::Analysis;
@@ -15,7 +16,7 @@ use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "unbalanced-pdf-content",
+        code: Code::UnbalancedPdfContent,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -40,7 +41,7 @@ that open and close it in one environment.",
         run: unbalanced_pdf_content,
     },
     Rule {
-        code: "undefined-optional-content",
+        code: Code::UndefinedOptionalContent,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -59,7 +60,7 @@ Fix by declaring the group, or by correcting the name.",
         run: undefined_optional_content,
     },
     Rule {
-        code: "pdf-string-drops",
+        code: Code::PdfStringDrops,
         since: "0.2.10",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -83,7 +84,7 @@ argument, the bookmark gets the second, e.g.
         run: pdf_string_drops,
     },
     Rule {
-        code: "pdf-action",
+        code: Code::PdfAction,
         since: "0.2.11",
         category: Category::Security,
         severity: Severity::Warning,
@@ -105,7 +106,7 @@ viewers ask before they open it, and many refuse.",
         run: pdf_action,
     },
     Rule {
-        code: "missing-anchor",
+        code: Code::MissingAnchor,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,

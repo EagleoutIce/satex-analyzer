@@ -2,6 +2,7 @@
 //! the run and no language file of listings declares.
 
 use super::{Category, Report, Rule, Severity};
+use crate::analysis::facts::Code;
 use crate::analysis::roles::{KeyKind, Ty, value_key};
 use crate::engine::source::{byte_of_col, col_of_byte};
 use crate::engine::tex::Span;
@@ -9,7 +10,7 @@ use crate::fixed::HashSet;
 use crate::queries::languages::{listings, listings_key};
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "unknown-code-language",
+    code: Code::UnknownCodeLanguage,
     since: "0.2.0",
     category: Category::Correctness,
     severity: Severity::Warning,

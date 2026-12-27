@@ -1,6 +1,7 @@
 //! What a run reads outside its project and writes for another program to run. Both follow the files the run
 //! opened, whatever command, macro or package named them: a text search finds a spelling only.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::{OccKind, Primitive};
 use crate::engine::tex::{Meaning, RegKind, Span, Token};
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "foreign-read",
+        code: Code::ForeignRead,
         since: "0.2.8",
         category: Category::Security,
         severity: Severity::Warning,
@@ -37,7 +38,7 @@ documents you do not trust with `openin_any=p`, which keeps TeX in the project."
         run: foreign_read,
     },
     Rule {
-        code: "runnable-write",
+        code: Code::RunnableWrite,
         since: "0.2.8",
         category: Category::Security,
         severity: Severity::Warning,
@@ -68,7 +69,7 @@ Fix by removing the command, or by shipping the script as a file of the project.
         run: runnable_write,
     },
     Rule {
-        code: "hidden-characters",
+        code: Code::HiddenCharacters,
         since: "0.2.11",
         category: Category::Security,
         severity: Severity::Warning,
@@ -88,7 +89,7 @@ Fix by deleting the character.",
         run: hidden_characters,
     },
     Rule {
-        code: "write-without-open",
+        code: Code::WriteWithoutOpen,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -109,7 +110,7 @@ Fix by opening the stream first, or by writing with `\\typeout`.",
         run: write_without_open,
     },
     Rule {
-        code: "unread-lua",
+        code: Code::UnreadLua,
         since: "0.2.11",
         category: Category::Security,
         severity: Severity::Info,
@@ -127,7 +128,7 @@ Fix by reading the function if you did not write the document.",
         run: unread_lua,
     },
     Rule {
-        code: "lua-comment-eats-code",
+        code: Code::LuaCommentEatsCode,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,

@@ -3,17 +3,21 @@
 //! tagging-status list, never a table of names here.
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
+use crate::analysis::facts::Code;
 use crate::analysis::tagging::{self, Val};
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
-use crate::linter::shared::{Unsure, said};
+use crate::linter::shared::{Unsure, said, said_message};
 use crate::project::config::Engine;
 pub use satex_reports::linter::tagging::*;
 
+/// latex-lab's list of the packages that work with `\DocumentMetadata`.
+const METADATA_SUPPORT: &str = "documentmetadata-support";
+
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "metadata-after-class",
+        code: Code::MetadataAfterClass,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -26,13 +30,13 @@ no tagging, no PDF standard, no language.  A second call after a first one
 before the class is fine: it only sets more keys.
 
 Fix by moving the call above `\\documentclass`.",
-        references: &[Ref { source: Source::LatexLab, at: "documentmetadata-support" }],
+        references: &[Ref { source: Source::LatexLab, at: METADATA_SUPPORT }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: metadata_after_class,
     },
     Rule {
-        code: "tagging-incompatible-package",
+        code: Code::TaggingIncompatiblePackage,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -54,7 +58,7 @@ switching tagging off until it is supported.",
         run: incompatible_packages,
     },
     Rule {
-        code: "graphic-without-alt",
+        code: Code::GraphicWithoutAlt,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -88,7 +92,7 @@ tagged PDF.  In a figure with a `\\Description`, the fix copies its text into
         run: graphics_without_alt,
     },
     Rule {
-        code: "figure-without-description",
+        code: Code::FigureWithoutDescription,
         since: "0.2.8",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -108,7 +112,7 @@ tagged PDF.",
         run: figures_without_description,
     },
     Rule {
-        code: "pdfua-without-title",
+        code: Code::PdfuaWithoutTitle,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -128,7 +132,7 @@ where the document defines a `\\title` of its own.",
         run: pdfua_without_title,
     },
     Rule {
-        code: "tagging-without-language",
+        code: Code::TaggingWithoutLanguage,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -143,16 +147,13 @@ language that does not load babel.
 
 The fix writes the language LaTeX guessed, which changes nothing in the PDF
 and silences the warning: check that it is the right one.",
-        references: &[
-            Ref { source: Source::PdfUa, at: "11" },
-            Ref { source: Source::LatexLab, at: "documentmetadata-support" },
-        ],
+        references: &[Ref { source: Source::PdfUa, at: "11" }, Ref { source: Source::LatexLab, at: METADATA_SUPPORT }],
         fixes: &[Applicability::Safe],
         engines: &[],
         run: tagging_without_language,
     },
     Rule {
-        code: "tagging-testphase",
+        code: Code::TaggingTestphase,
         since: "0.2.8",
         category: Category::Style,
         severity: Severity::Warning,
@@ -169,13 +170,13 @@ module of its own (`testphase={phase-III,tikz}`) stays.
 
 The fix writes `tagging=on`, with the same effect. It is left out where the
 call sets `tagging` itself.",
-        references: &[Ref { source: Source::LatexLab, at: "documentmetadata-support" }],
+        references: &[Ref { source: Source::LatexLab, at: METADATA_SUPPORT }],
         fixes: &[Applicability::Safe],
         engines: &[],
         run: deprecated_testphase,
     },
     Rule {
-        code: "tagging-unsupported-engine",
+        code: Code::TaggingUnsupportedEngine,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -193,7 +194,7 @@ Fix by compiling with LuaLaTeX, which the tagging project recommends, or pdfLaTe
         run: unsupported_engine,
     },
     Rule {
-        code: "tagged-math-without-mathml",
+        code: Code::TaggedMathWithoutMathml,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Info,
@@ -291,15 +292,12 @@ fn incompatible_packages(report: &mut Report) {
     }
 }
 
-/// latex-lab's warning `tag/alt-text-missing` as the run prints it. Raised by the graphic's own
-/// tagging code, so only where the graphic is tagged (not suspended, no artifact) without `alt`.
-const ALT_MISSING: &str = "Alternative text for graphic is missing";
-
 fn graphics_without_alt(report: &mut Report) {
     let a = report.analysis();
     let described = descriptions(a);
     let mut seen: Vec<Span> = Vec::new();
-    for (o, _, unsure) in said(a, ALT_MISSING) {
+    // latex-lab raises it in the graphic's own tagging code, so only where the graphic is tagged without `alt`
+    for (o, unsure) in said_message(a, "tag/alt-text-missing") {
         if seen.contains(&o.span) || !report.wanted(o.span) {
             continue;
         }
@@ -345,7 +343,8 @@ fn silent_figures(report: &mut Report) {
     }
 }
 
-/// acmart's warning at the end of a figure without `\Description`.
+/// acmart's warning at the end of a figure without `\Description`. A `\ClassWarning` has no name: only its words say
+/// which one it is.
 const UNDESCRIBED: &str = "A possible image without description";
 
 fn figures_without_description(report: &mut Report) {
@@ -493,15 +492,14 @@ fn deprecated_testphase(report: &mut Report) {
     }
 }
 
-/// LaTeX's warning `meta/lang-missing`, where the catalog has no `/Lang` as it looks for one at `\begin{document}`.
-const NO_LANG: &str = "The language has not been set";
-
 fn tagging_without_language(report: &mut Report) {
     report.absent("set");
     let Some((t, on)) = active(report) else { return };
     let Some(at) = metadata_call(report) else { return };
-    let (message, fix, unsure) = match said(report.analysis(), NO_LANG).next() {
-        Some((_, _, unsure)) => {
+    // LaTeX's warning where the catalog has no `/Lang` as it looks for one at `\begin{document}`
+    let missing = said_message(report.analysis(), "meta/lang-missing");
+    let (message, fix, unsure) = match missing.into_iter().next() {
+        Some((_, unsure)) => {
             // LaTeX put it into the catalog
             let guessed = t.lang.text().filter(|l| !l.contains(['{', '}', ',', '=']));
             let guess = guessed.map_or("the PDF's language".into(), |l| format!("`{l}` for the PDF's language"));
@@ -551,7 +549,7 @@ fn append(path: String, text: &crate::text::Text, group: &crate::linter::fix::Gr
 fn unsupported_engine(report: &mut Report) {
     let a = report.analysis();
     let Some((_, unsure)) = active(report) else { return };
-    if matches!(a.plugins.engine, Engine::PdfTeX | Engine::LuaTeX) {
+    if a.plugins.engine.props().pdf.marks_spaces {
         return;
     }
     let Some(at) = metadata_call(report) else { return };
@@ -574,9 +572,10 @@ fn math_without_mathml(report: &mut Report) {
     let Some(missing) = a.facts.absent.iter().find(mathml) else { return };
     let Some(at) = metadata_call(report) else { return };
     let message = format!("formulas are tagged without MathML: `{missing}` does not exist and this run writes none");
-    let fix = match a.plugins.engine {
-        Engine::LuaTeX => "load `unicode-math`, then luamml writes the MathML file",
-        _ => "compile with LuaLaTeX and `unicode-math`, or make the MathML file with one such run",
+    let fix = if a.plugins.engine.props().lua.is_some() {
+        "load `unicode-math`, then luamml writes the MathML file"
+    } else {
+        "compile with LuaLaTeX and `unicode-math`, or make the MathML file with one such run"
     };
     add(report, at, "DocumentMetadata", message, unsure, Fix::advice(fix));
 }

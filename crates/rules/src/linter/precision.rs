@@ -1,10 +1,11 @@
+use crate::analysis::facts::Code;
 use crate::fixed::HashMap;
 
 use crate::linter::{Category, Report, Rule, Severity};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "expected-load",
+        code: Code::ExpectedLoad,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
@@ -27,7 +28,7 @@ it with `\\RequirePackage` in the file itself.",
         run: expected_load,
     },
     Rule {
-        code: "unread-document",
+        code: Code::UnreadDocument,
         since: "0.2.1",
         category: Category::Precision,
         severity: Severity::Error,
@@ -50,7 +51,7 @@ There is nothing to fix in the document: this is a gap of the analysis.  Raising
         run: unread_document,
     },
     Rule {
-        code: "preamble-unknown",
+        code: Code::PreambleUnknown,
         since: "0.2.11",
         category: Category::Precision,
         severity: Severity::Info,
@@ -73,7 +74,7 @@ Fix by naming the document in the first lines, as in `% !TeX root = ../main.tex`
         run: preamble_unknown,
     },
     Rule {
-        code: "analysis-imprecision",
+        code: Code::AnalysisImprecision,
         since: "0.1.0",
         category: Category::Precision,
         severity: Severity::Info,
@@ -94,39 +95,39 @@ narrowing the analysis with `load.packages: false` can reduce it.",
 ];
 
 /// Each diagnostic of the run with one of the codes `from`, as a finding of `code`.
-fn relay(report: &mut Report, from: &[&str], code: &str) {
+fn relay(report: &mut Report, from: &[Code], code: Code) {
     let found: Vec<_> = (report.analysis.facts.diagnostics.iter())
         .filter(|d| from.contains(&d.code))
         .map(|d| (d.span, d.message.clone()))
         .collect();
     for (span, message) in found {
-        report.add(span, code, message, None);
+        report.add(span, code.as_str(), message, None);
     }
 }
 
 fn expected_load(report: &mut Report) {
-    relay(report, &["expected-load"], "expected-load");
+    relay(report, &[Code::ExpectedLoad], Code::ExpectedLoad);
 }
 
 fn preamble_unknown(report: &mut Report) {
-    use crate::analysis::facts::PREAMBLE;
-    relay(report, &[PREAMBLE], PREAMBLE);
+    relay(report, &[Code::PreambleUnknown], Code::PreambleUnknown);
 }
 
 /// Each part of the document the run did not read, at the place that names it or where the run stopped.
 fn unread_document(report: &mut Report) {
-    relay(report, &["file-not-read", "analysis-ended-early", "budget-exhausted", "internal-error"], "unread-document");
+    relay(
+        report,
+        &[Code::FileNotRead, Code::AnalysisEndedEarly, Code::BudgetExhausted, Code::InternalError],
+        Code::UnreadDocument,
+    );
 }
 
 fn imprecision(report: &mut Report) {
-    let mut order: Vec<(crate::engine::tex::Span, &'static str, String)> = Vec::new();
-    let mut counts: HashMap<(&'static str, String), usize> = HashMap::default();
+    let mut order: Vec<(crate::engine::tex::Span, Code, String)> = Vec::new();
+    let mut counts: HashMap<(Code, String), usize> = HashMap::default();
     for diagnostic in &report.analysis.facts.diagnostics {
-        // what the run takes for granted (where pages break, what a skipped text writes) is neither widened nor cut
-        if diagnostic.severity == crate::analysis::facts::Severity::Assumption
-            || matches!(diagnostic.code, "undefined-environment" | "already-defined" | "environment-mismatch")
-            || crate::analysis::machine::directive::CODES.contains(&diagnostic.code)
-        {
+        // an assumption (where pages break, what a skipped text writes) costs no precision
+        if diagnostic.severity == crate::analysis::facts::Severity::Assumption || diagnostic.code.meaning().own_rule {
             continue;
         }
         let key = (diagnostic.code, diagnostic.message.clone());
@@ -139,6 +140,6 @@ fn imprecision(report: &mut Report) {
     for (span, code, message) in order {
         let count = counts.get(&(code, message.clone())).copied().unwrap_or(1);
         let message = if count > 1 { format!("{message} ({count} sites)") } else { message };
-        report.add(span, code, message, None);
+        report.add(span, code.as_str(), message, None);
     }
 }

@@ -1,12 +1,13 @@
 //! What the document asks for and TeX's log says it does not get: warnings that end in no error, read
 //! off the messages the run writes.
 
+use crate::analysis::facts::Code;
 use crate::engine::builtins::LoadKind;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use regex::Regex;
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "ignored-request",
+    code: Code::IgnoredRequest,
     since: "0.2.11",
     category: Category::Correctness,
     severity: Severity::Warning,
@@ -63,13 +64,26 @@ fn quoted(text: &str) -> Vec<&str> {
     text.split('`').skip(1).filter_map(|t| t.split_once('\'')).map(|(name, _)| name).collect()
 }
 
-/// The font asked for and the one set instead (`ltfssbas.dtx`, `\wrong@fontshape`), `None` where they look alike.
-fn font<'a>(names: &[&'a str]) -> Option<(&'a str, &'a str)> {
+/// A font's four parts, `encoding/family/series/shape`.
+type Shape<'a> = [&'a str; 4];
+
+/// The two shapes a warning about a substituted font quotes (`ltfssbas.dtx`, `\wrong@fontshape`).
+fn substitution<'a>(names: &[&'a str]) -> Option<(Shape<'a>, Shape<'a>)> {
+    let shape = |font: &'a str| Shape::try_from(font.split('/').collect::<Vec<_>>()).ok();
     let &[asked, set] = names else { return None };
-    let parts = |font: &'a str| <[&str; 4]>::try_from(font.split('/').collect::<Vec<_>>()).ok();
-    let ([_, family, series, shape], [_, family_set, series_set, shape_set]) = (parts(asked)?, parts(set)?);
-    let bold = series.starts_with('b') && series_set.starts_with('b');
-    (family != family_set || shape != shape_set || series != series_set && !bold).then_some((asked, set))
+    Some((shape(asked)?, shape(set)?))
+}
+
+/// Whether nothing changes to see: another code for the same bold (`b` for `bx`), or only another encoding.
+fn look_alike([_, family, series, shape]: Shape, [_, family_set, series_set, shape_set]: Shape) -> bool {
+    let same_weight = series == series_set || series.starts_with('b') && series_set.starts_with('b');
+    family == family_set && shape == shape_set && same_weight
+}
+
+/// Whether `text` holds `option` in a bracketed list, as `[a4,twocolum]`.
+fn lists(text: &str, option: &str) -> bool {
+    let inside = text.split('[').skip(1).filter_map(|t| t.split_once(']'));
+    !option.is_empty() && inside.flat_map(|(list, _)| list.split(',')).any(|word| word.trim() == option)
 }
 
 fn ignored_request(report: &mut Report) {
@@ -84,25 +98,28 @@ fn ignored_request(report: &mut Report) {
     let mut seen = crate::fixed::HashSet::default();
     for (i, at, text) in warnings {
         let names = quoted(&text);
-        let message = match text.starts_with("LaTeX Font Warning: Font shape `") {
-            true => match font(&names) {
-                Some((asked, set)) => format!("the font `{asked}` does not exist: `{set}` is set in its place"),
-                None => continue,
-            },
-            false if listed.iter().any(|regex| regex.is_match(&text)) => text.clone(),
-            false => continue,
+        // a substitution quotes two shapes: the one asked for and the one set
+        let message = match substitution(&names) {
+            Some((asked, set)) if look_alike(asked, set) => continue,
+            Some(_) => format!("the font `{}` does not exist: `{}` is set in its place", names[0], names[1]),
+            None if listed.iter().any(|regex| regex.is_match(&text)) => text.clone(),
+            None => continue,
         };
+        // At the load the warning quotes, or for one that lists the class's options at the class, else where the
+        // document asked for the code that wrote it.
+        let of_class = |l: &&crate::analysis::facts::Load| {
+            l.kind == LoadKind::Class && l.by.is_none() && l.options.iter().any(|option| lists(&text, option))
+        };
+        let quoted_load =
+            |l: &&crate::analysis::facts::Load| l.kind.is_package() && names.first() == Some(&l.name.as_str());
+        let loads = &analysis.facts.loads;
+        let quoted = loads.iter().find(quoted_load);
         // `\usepackage{styles/own}` of a file that calls itself `own` is the same package.
-        let provides = text.contains("You have requested");
-        if provides && matches!(names[..], [asked, own] if asked.rsplit('/').next() == Some(own)) {
+        let under_path = |asked: &str, own: &str| asked.rsplit_once('/').is_some_and(|(_, file)| file == own);
+        if quoted.is_some() && matches!(names[..], [asked, own] if under_path(asked, own)) {
             continue;
         }
-        // At the load the warning is about, else where the document asked for the code that wrote it.
-        let class = text.contains("global option");
-        let load = analysis.facts.loads.iter().find(|l| match class {
-            true => l.kind == LoadKind::Class && l.by.is_none(),
-            false => provides && l.kind.is_package() && names.first() == Some(&l.name.as_str()),
-        });
+        let load = quoted.or_else(|| loads.iter().find(of_class));
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), load.map_or(at, |l| l.span));
         if !seen.insert(message.clone()) || !report.text().document(span.file) {
             continue;
@@ -132,9 +149,10 @@ mod tests {
     /// `\textbf` in cmss asks for `b` and gets `bx`, the same bold. `sc` lost to `n` shows.
     #[test]
     fn a_font_that_looks_the_same_is_no_loss() {
-        assert!(font(&["T1/cmss/b/n", "T1/cmss/bx/n"]).is_none());
-        assert!(font(&["OT1/cmr/bx/sc", "OT1/cmr/bx/n"]).is_some());
-        assert!(font(&["OT1/pallatino/m/n", "OT1/cmr/m/n"]).is_some());
-        assert!(font(&["OMS/cmtt/m/n", "OMS/cmsy/m/n", "textbraceleft"]).is_none());
+        let shows = |names: &[&str]| substitution(names).is_some_and(|(asked, set)| !look_alike(asked, set));
+        assert!(!shows(&["T1/cmss/b/n", "T1/cmss/bx/n"]));
+        assert!(shows(&["OT1/cmr/bx/sc", "OT1/cmr/bx/n"]));
+        assert!(shows(&["OT1/pallatino/m/n", "OT1/cmr/m/n"]));
+        assert!(!shows(&["OMS/cmtt/m/n", "OMS/cmsy/m/n", "textbraceleft"]));
     }
 }

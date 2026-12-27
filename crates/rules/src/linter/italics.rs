@@ -1,6 +1,7 @@
 //! Italic correction and accented letters, from what the run set: the font
 //! state of each character, its TFM correction, and the letter `\accent` took.
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::{Expansion, MeaningKind};
 use crate::analysis::machine::Analysis;
 use crate::engine::mode::Modes;
@@ -14,7 +15,7 @@ use crate::plugins::typeset::Fonts;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "stray-italic-correction",
+        code: Code::StrayItalicCorrection,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -40,7 +41,7 @@ Fix by deleting the `\\/`.",
         run: stray_italic_correction,
     },
     Rule {
-        code: "zero-italic-correction",
+        code: Code::ZeroItalicCorrection,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -67,7 +68,7 @@ characters the font joins or kerns (`shelf\\/ful` keeps `ff` apart).",
         run: zero_italic_correction,
     },
     Rule {
-        code: "missing-italic-correction",
+        code: Code::MissingItalicCorrection,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -93,7 +94,7 @@ Fix by writing `\\/` after the last slanted character.",
         run: missing_italic_correction,
     },
     Rule {
-        code: "accent-on-dotted-letter",
+        code: Code::AccentOnDottedLetter,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,

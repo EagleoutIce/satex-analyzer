@@ -2,6 +2,7 @@
 //! and the `\pdfcolorstack`s the run executed (pdfTeX manual § 4.19), as
 //! [`crate::analysis::observe`] recorded them.
 
+use crate::analysis::facts::Code;
 use crate::fixed::HashMap;
 
 use crate::analysis::facts::{ColorDef, CsnameRole, StackOp};
@@ -15,7 +16,7 @@ use crate::util::color::{Rgb, driver_rgb, hex, specs};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "undefined-color",
+        code: Code::UndefinedColor,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -34,7 +35,7 @@ Fix by defining the color first, or by correcting its name.",
         run: undefined_color,
     },
     Rule {
-        code: "unused-color",
+        code: Code::UnusedColor,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -53,7 +54,7 @@ document text wrote, and xcolor's `.` for the current color.",
         run: unused_color,
     },
     Rule {
-        code: "conflicting-color-definition",
+        code: Code::ConflictingColorDefinition,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -71,7 +72,7 @@ definition.",
         run: conflicting_color_definition,
     },
     Rule {
-        code: "duplicate-color-value",
+        code: Code::DuplicateColorValue,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -90,7 +91,7 @@ named after the color it takes.",
         run: duplicate_color_value,
     },
     Rule {
-        code: "unbalanced-color-stack",
+        code: Code::UnbalancedColorStack,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -109,7 +110,7 @@ Fix by balancing every push with a pop in the same group.",
         run: unbalanced_color_stack,
     },
     Rule {
-        code: "low-contrast-color",
+        code: Code::LowContrastColor,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Warning,
@@ -133,7 +134,7 @@ ratio.  It rewrites the document's own `\\definecolor` where there is one.
         run: low_contrast_color,
     },
     Rule {
-        code: "indistinct-colors",
+        code: Code::IndistinctColors,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Info,

@@ -1,6 +1,7 @@
 //! Recommendations for the typeset result, from what the run observed: the font
 //! encoding, the accents it built, the engine and the output target.
 
+use crate::analysis::facts::Code;
 use crate::fixed::HashSet;
 
 use crate::engine::builtins::OccKind;
@@ -14,7 +15,7 @@ use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "ot1-font-encoding",
+        code: Code::Ot1FontEncoding,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -40,7 +41,7 @@ Fix by loading `\\usepackage[T1]{fontenc}`.",
         run: ot1_font_encoding,
     },
     Rule {
-        code: "computer-modern-in-t1",
+        code: Code::ComputerModernInT1,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -62,7 +63,7 @@ installed.",
         run: computer_modern_in_t1,
     },
     Rule {
-        code: "microtype-available",
+        code: Code::MicrotypeAvailable,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -200,14 +201,11 @@ fn computer_modern_in_t1(report: &mut Report) {
 fn microtype_available(report: &mut Report) {
     let analysis = report.analysis;
     let plugins = &analysis.plugins;
-    if plugins.output != Output::Pdf || !matches!(plugins.engine, Engine::PdfTeX | Engine::LuaTeX) {
+    let Some([protrude, adjust]) = plugins.engine.props().pdf.microtype.filter(|_| plugins.output == Output::Pdf)
+    else {
         return;
-    }
-    // Either feature on (microtype or by hand) is enough, and so is an undecided value.
-    let [protrude, adjust] = match plugins.engine {
-        Engine::LuaTeX => ["protrudechars", "adjustspacing"],
-        _ => ["pdfprotrudechars", "pdfadjustspacing"],
     };
+    // Either feature on (microtype or by hand) is enough, and so is an undecided value.
     let off = |name: &str| analysis.interner.lookup(name).is_none_or(|sym| analysis.env.value(sym).as_int() == Some(0));
     let justified = analysis.facts.text.justified(|i| !report.text().code(i)) as u64;
     if !(off(protrude) && off(adjust)) || justified < analysis.settings.lints.microtype_available.characters {

@@ -2,6 +2,7 @@
 //! so a formula opened by a macro or environment counts like a `$` one.
 //! The source is read only where the spelling is the finding.
 
+use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
 
 use crate::analysis::machine::Analysis;
@@ -14,7 +15,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "math-shift-dollars",
+        code: Code::MathShiftDollars,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -42,7 +43,7 @@ first line than `$$`, so the text below moves and the fix needs a review.",
         run: math_shift_dollars,
     },
     Rule {
-        code: "math-script-braces",
+        code: Code::MathScriptBraces,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -70,7 +71,7 @@ the fix is an unsafe one.",
         run: math_script_braces,
     },
     Rule {
-        code: "delimiter-not-followed",
+        code: Code::DelimiterNotFollowed,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -92,7 +93,7 @@ delimiter is wanted.",
         run: delimiter_not_followed,
     },
     Rule {
-        code: "math-still-open",
+        code: Code::MathStillOpen,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -114,7 +115,7 @@ Fix by closing the formula.",
         run: math_still_open,
     },
     Rule {
-        code: "math-mode-mismatch",
+        code: Code::MathModeMismatch,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
@@ -136,7 +137,7 @@ Fix by pairing each delimiter with its own partner.",
         run: math_mode_mismatch,
     },
     Rule {
-        code: "math-operator-name",
+        code: Code::MathOperatorName,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -158,7 +159,7 @@ Fix by writing the command.",
         run: math_operator_name,
     },
     Rule {
-        code: "ellipsis-dots",
+        code: Code::EllipsisDots,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -179,7 +180,7 @@ Fix by writing the command.",
         run: ellipsis_dots,
     },
     Rule {
-        code: "doubled-punctuation",
+        code: Code::DoubledPunctuation,
         since: "0.2.4",
         category: Category::Style,
         severity: Severity::Warning,
@@ -195,7 +196,7 @@ Fix by deleting the extra mark.",
         run: doubled_punctuation,
     },
     Rule {
-        code: "dimension-times",
+        code: Code::DimensionTimes,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -215,7 +216,7 @@ Fix by writing the operator.",
         run: dimension_times,
     },
     Rule {
-        code: "math-punctuation",
+        code: Code::MathPunctuation,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -361,9 +362,6 @@ fn meaning_of(analysis: &Analysis, name: &str) -> Meaning {
     analysis.interner.lookup(name).map_or(Meaning::Undefined, |sym| analysis.env.meaning(sym))
 }
 
-// chktex warnings 45 and 46: `Use \[ ... \] instead of $$ ... $$.` and
-// `Use \( ... \) instead of $ ... $.`
-
 fn math_shift_dollars(report: &mut Report) {
     let view = report.text();
     let edits = report.edits();
@@ -381,7 +379,7 @@ fn math_shift_dollars(report: &mut Report) {
         if !seen.insert((region.first.file, lexed.tokens[open.start].start)) {
             continue;
         }
-        // A script's group is inner math under `$$`, so the math shift count, not the mode, tells the display.
+        // Inside `$$` a script's group is inner math: count the math shifts, not the mode, to tell display math.
         // Inline `$ … $` sets the same as `\( … \)`. Only `$$`, which ignores `fleqn` and `leqno`, is noted.
         if open.len() != 2 {
             continue;
@@ -468,9 +466,6 @@ fn closing(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
     }
     Some(start..end)
 }
-
-// chktex warnings 3 and 25: `You should enclose the previous parenthesis
-// with '{}'.` and `You might wish to put this between a pair of '{}'`.
 
 /// A script the source spells in a way TeX does not read as written.
 struct Script {
@@ -581,8 +576,6 @@ fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
     start..end
 }
 
-// chktex warning 43: `'%s' is normally not followed by '%c'.`
-
 /// The brace that closes the group the one at `at` opens, or opens the one it closes.
 fn partner(lexed: &Lexed, at: usize) -> Option<usize> {
     let step = |k: usize| match lexed.tokens[k].tok {
@@ -650,14 +643,13 @@ fn delimiter_not_followed(report: &mut Report) {
     }
 }
 
-// chktex warning 16: `Mathmode still on at end of LaTeX file.`
-
 fn math_still_open(report: &mut Report) {
     use crate::analysis::facts::Severity as Seen;
     let analysis = report.analysis();
     let fix = Some("close the formula".to_string());
-    // The `\par` that turned math mode on. On an approximated path it may not be TeX's: the first of those, if no other.
-    let raised = || analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-dollar");
+    // The `\par` that turned math mode on. One from a path satex approximated may differ from TeX's: the first such is
+    // taken only if there is no other.
+    let raised = || analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MissingDollar);
     let mut raised: Vec<_> = match raised().any(|d| d.severity == Seen::Warning) {
         true => raised().filter(|d| d.severity == Seen::Warning).collect(),
         false => raised().take(1).collect(),
@@ -692,8 +684,8 @@ fn math_still_open(report: &mut Report) {
     }
     // A run stopped by a limit did not reach the end of the text, and an argument that swallowed the end is the fault.
     let swallowed =
-        |d: &crate::analysis::facts::Diagnostic| d.code == "runaway-argument" && d.message.starts_with("File ended");
-    let cut = analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted" || swallowed(d));
+        |d: &crate::analysis::facts::Diagnostic| d.code == Code::RunawayArgument && d.message.starts_with("File ended");
+    let cut = analysis.facts.diagnostics.iter().any(|d| d.code == Code::BudgetExhausted || swallowed(d));
     if !analysis.coverage().ended() || cut {
         return;
     }
@@ -737,8 +729,6 @@ fn inserted_dollar_before(report: &Report, at: Span, end: Span) -> bool {
             && crate::linter::shared::is_error(analysis, o)
     })
 }
-
-// chktex warning 49: `Expected math mode to be %s here.`
 
 /// LaTeX's four math delimiters, the mode each needs and whether it must be in it (source2e, ltmath.dtx).
 const DELIMITERS: [(&str, Modes, bool); 4] = [
@@ -798,8 +788,6 @@ fn math_mode_mismatch(report: &mut Report) {
         report.add_as(severity, span, "delimiter", message, Some(fix.into()));
     }
 }
-
-// chktex warning 35: `You should perhaps use 'cmd' instead.`
 
 fn math_operator_name(report: &mut Report) {
     let analysis = report.analysis();
@@ -908,8 +896,6 @@ fn body_sets(body: &[Token], word: &str) -> bool {
     run == word
 }
 
-// chktex warning 11: `You should use '%s' to achieve an ellipsis.`
-
 fn ellipsis_dots(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
@@ -999,8 +985,6 @@ fn beside_operator(view: &View, at: usize, center: &str) -> bool {
     sides.into_iter().flatten().any(|(_, c)| center.contains(c))
 }
 
-// chktex warning 29: `$\times$ may look prettier here.`
-
 fn dimension_times(report: &mut Report) {
     let view = report.text();
     let mut findings = Vec::new();
@@ -1063,9 +1047,6 @@ fn between_numbers(view: &View, at: usize) -> Option<String> {
     let end = right + view.word_after(right).chars().count();
     Some(view.shown(start..end))
 }
-
-// chktex warning 40: `You should put punctuation outside inner/inside
-// display math mode.`
 
 fn math_punctuation(report: &mut Report) {
     let view = report.text();

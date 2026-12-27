@@ -1,5 +1,6 @@
 //! Numbers set next to their unit by hand, which siunitx does properly.
 
+use crate::analysis::facts::Code;
 use crate::fixed::HashSet;
 
 use crate::analysis::facts::Quantity;
@@ -11,7 +12,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "hand-set-quantity",
+        code: Code::HandSetQuantity,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -35,7 +36,7 @@ Fix by loading `\\usepackage{siunitx}` and writing `\\qty{⟨number⟩}{⟨unit�
         run: hand_set_quantity,
     },
     Rule {
-        code: "hand-set-ordinal",
+        code: Code::HandSetOrdinal,
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Info,
@@ -248,7 +249,7 @@ fn ending(digits: &str) -> &'static str {
 }
 
 fn hand_set_ordinal(report: &mut Report) {
-    // `\number` of a longer one overflows (tex.web § 445)
+    // a longer number may exceed TeX's largest, 2147483647 (tex.web § 445)
     const DIGITS: usize = 9;
     let (analysis, view) = (report.analysis(), report.text());
     let languages = &analysis.settings.lints.hand_set_ordinal.languages;

@@ -4,6 +4,7 @@
 //! no warns, and unknown is one info, never "ok".
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Span, Sym};
 use crate::linter::bibdb::file_name as base;
@@ -14,7 +15,7 @@ use std::collections::HashSet;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "texlive-compat",
+        code: Code::TexliveCompat,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -51,7 +52,7 @@ guarding the use with `\\IfFormatAtLeastTF`, or raising `texlive.min`.",
         run: compat,
     },
     Rule {
-        code: "texlive-name-clash",
+        code: Code::TexliveNameClash,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -179,8 +180,6 @@ pub struct Clash {
 
 /// The names the analyzed package or class introduces on its own path, first definition each:
 /// spelled in its main file, certain, new to the run, no option.
-// TODO(footprint): once `analysis::footprint` lands, take these from `Footprint::file(main).writes`
-// (certain, guard not `Later`, not read before) and the other side's guard from its `Test` flag.
 fn introduced(analysis: &Analysis) -> Vec<&crate::analysis::facts::Definition> {
     let mut seen = HashSet::new();
     let first = analysis

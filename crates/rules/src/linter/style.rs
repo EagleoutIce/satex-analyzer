@@ -1,3 +1,4 @@
+use crate::analysis::facts::Code;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::facts::CsnameRole;
@@ -10,7 +11,7 @@ use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "dead-definition",
+        code: Code::DeadDefinition,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -32,7 +33,7 @@ Fix by deleting the first definition, or by checking which one was meant.",
         run: dead_definition,
     },
     Rule {
-        code: "unused-label",
+        code: Code::UnusedLabel,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -47,7 +48,7 @@ Fix by deleting the `\\label`, or by checking the `\\ref` that was meant to use 
         run: unused_label,
     },
     Rule {
-        code: "group-local-definition",
+        code: Code::GroupLocalDefinition,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -66,7 +67,7 @@ Fix by moving the definition out of the group, or by prefixing it with
         run: group_local_definition,
     },
     Rule {
-        code: "primitive-tex-command",
+        code: Code::PrimitiveTexCommand,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -89,7 +90,7 @@ Fix by using LaTeX's interface for the same job.",
         run: primitive_tex_command,
     },
     Rule {
-        code: "old-font-command",
+        code: Code::OldFontCommand,
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Info,
@@ -110,7 +111,7 @@ Fix by writing `\\textbf{…}`, or `\\mathbf{…}` in math.",
         run: old_font_command,
     },
     Rule {
-        code: "unused-definition",
+        code: Code::UnusedDefinition,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -127,7 +128,7 @@ Fix by deleting it, or by checking why nothing calls it yet.",
         run: unused_definition,
     },
     Rule {
-        code: "stray-space",
+        code: Code::StraySpace,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -158,7 +159,7 @@ one between two words (`See\\spc here`), so the fix needs a review.",
         run: stray_space,
     },
     Rule {
-        code: "long-without-arguments",
+        code: Code::LongWithoutArguments,
         since: "0.2.8",
         category: Category::Style,
         severity: Severity::Info,
@@ -236,7 +237,7 @@ fn long_without_arguments(report: &mut Report) {
         // expl3's definers say it in their names: `\cs_new_nopar:Npn` is the one that is not `\long`.
         let by = report.analysis.interner.name(def.by);
         let nopar = by.split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
-        // Whatever read the meaning may have seen the `\long`.
+        // Any read of the old meaning may have seen the `\long`.
         let applicability = if index.looked_at(def) { Applicability::Unsafe } else { Applicability::Safe };
         let fix = match nopar.filter(|n| report.analysis.defined(n)) {
             Some(nopar) => Fix::new(
@@ -604,7 +605,7 @@ fn looks_private(private: &[regex::Regex], name: &str) -> bool {
     private.iter().any(|pattern| pattern.is_match(name))
 }
 
-/// pgfkeys stores a key as `\pgfk@/path/key/.@body` etc.: the user sets it.
+/// A key the document sets: pgfkeys stores it as `\pgfk@/path/key/.@body` and the like.
 fn is_pgf_key(name: &str) -> bool {
     name.starts_with("\\pgfk@")
 }
@@ -648,7 +649,7 @@ impl NamedByText {
         let known = wanted[..graph.base().names().len()].contains(&true);
         let holders = (0..graph.len()).filter(|&i| known || graph.changed(i));
         let mut work: Vec<usize> = holders.filter(|&i| !wanted[i] || outside(&graph.name(i))).collect();
-        // A copy is used as its source is (`\cs_new_eq:NN \mod_public:n \__mod_private:n`): the copy reads the meaning.
+        // A copy (`\cs_new_eq:NN \mod_public:n \__mod_private:n`) is used where its source is.
         use crate::analysis::graph::{EdgeKind, VertexTag};
         for def in analysis.facts.defs.iter().filter(|def| outside(&def.name)) {
             let copied =
@@ -755,13 +756,11 @@ fn unused_definition(report: &mut Report) {
             continue;
         }
         let name = report.cs(def.name);
-        // An internal `@` name of a package, class or config file is that file's implementation, often built with `\csname`.
+        // An internal `@` name of a package or class is its implementation, often built with `\csname`.
+        let file = analysis.files.get(usize::from(def.span.file));
         if name.contains('@')
             && report.edits().text(def.span.file).is_some()
-            && std::path::Path::new(analysis.read_as(def.span.file))
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| matches!(e, "sty" | "cls" | "cfg" | "def" | "clo"))
+            && (def.package.is_some() || file.is_some_and(|f| f.kind.is_package()))
         {
             continue;
         }
@@ -784,14 +783,14 @@ fn unused_definition(report: &mut Report) {
         candidates.push((def, name));
     }
     report.absent("used");
-    // Every other name is there to be used by the document, a hook or a library: what its text names is used too.
+    // The document, a hook or a library may use every other name, so the names in its text count as used.
     if candidates.is_empty() {
         return;
     }
     let reportable: crate::fixed::LookupSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
     let own = || analysis.facts.defs.iter().filter(|def| index.own_definition(def));
     let named = NamedByText::of(analysis, &reportable, own());
-    // A file that sets no text and only defines (`stats.tex`, numbers a script writes) gives one finding: its names are data.
+    // A file that only defines and sets no text (`stats.tex`, numbers a script writes) gives one finding for its names.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     let mut data: BTreeMap<crate::engine::tex::FileId, Vec<(&crate::analysis::facts::Definition, String)>> =
         BTreeMap::new();

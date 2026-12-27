@@ -5,6 +5,7 @@
 //! rule's number (`C012`) names it too. [`apply`] runs once, after every rule has produced its
 //! findings, so every output format and `--fix` (which relints after each round) see the same set.
 
+use crate::analysis::facts::Code;
 use crate::linter::{Category, Rule, Severity};
 use satex_reports::linter::suppress as given;
 pub use satex_reports::linter::suppress::*;
@@ -15,7 +16,7 @@ with_rules! { given:
 }
 
 pub static RULES: &[Rule] = &[Rule {
-    code: "unknown-suppress-code",
+    code: Code::UnknownSuppressCode,
     since: "0.1.0",
     category: Category::Style,
     severity: Severity::Warning,

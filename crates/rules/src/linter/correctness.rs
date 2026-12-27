@@ -1,3 +1,5 @@
+use crate::analysis::facts::{Code, Fault};
+use crate::util::ends::Ends as _;
 use std::path::{Path, PathBuf};
 
 use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
@@ -13,7 +15,7 @@ pub use satex_reports::linter::correctness::*;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "package-call-error",
+        code: Code::PackageCallError,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -34,7 +36,7 @@ argument: check what the command does with it.",
         run: package_call_error,
     },
     Rule {
-        code: "undefined-glossary-entry",
+        code: Code::UndefinedGlossaryEntry,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -51,7 +53,7 @@ Fix by declaring the entry, or by correcting the key.",
         run: undefined_glossary_entry,
     },
     Rule {
-        code: "shell-escape",
+        code: Code::ShellEscape,
         since: "0.1.0",
         category: Category::Security,
         severity: Severity::Warning,
@@ -79,7 +81,7 @@ document.",
         run: shell_escape,
     },
     Rule {
-        code: "missing-graphic",
+        code: Code::MissingGraphic,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -97,7 +99,7 @@ Fix by adding the file, or by producing the format the driver reads.",
         run: missing_graphic,
     },
     Rule {
-        code: "expl3-signature-mismatch",
+        code: Code::Expl3SignatureMismatch,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -120,7 +122,7 @@ text.",
         run: expl3_signature_mismatch,
     },
     Rule {
-        code: "unguarded-recursion",
+        code: Code::UnguardedRecursion,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -147,7 +149,7 @@ Fix by adding the test that stops it, or by removing the self-reference.",
         run: unguarded_recursion,
     },
     Rule {
-        code: "undefined-control-sequence",
+        code: Code::UndefinedControlSequence,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -165,7 +167,7 @@ correcting the spelling.",
         run: undefined_control_sequences,
     },
     Rule {
-        code: "raised-error",
+        code: Code::RaisedError,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -198,7 +200,7 @@ is closed right before it (safe), at `\\end` too (a review).",
         run: raised_errors,
     },
     Rule {
-        code: "utf8-read-as-bytes",
+        code: Code::Utf8ReadAsBytes,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -225,7 +227,7 @@ give each such character with the key `literate`.",
         run: utf8_read_as_bytes,
     },
     Rule {
-        code: "printed-no-value",
+        code: Code::PrintedNoValue,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -245,7 +247,7 @@ Fix by testing the argument with `\\IfNoValueTF{#1}{…}{…}` or by giving it a
         run: printed_no_value,
     },
     Rule {
-        code: "at-outside-makeatletter",
+        code: Code::AtOutsideMakeatletter,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -265,7 +267,7 @@ package.",
         run: at_outside_makeatletter,
     },
     Rule {
-        code: "missing-character",
+        code: Code::MissingCharacter,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -298,7 +300,7 @@ Fix by choosing a font encoding or an input encoding that has the character
         run: missing_character,
     },
     Rule {
-        code: "missing-end",
+        code: Code::MissingEnd,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -317,7 +319,7 @@ Fix by ending the document with `\\bye` (plain TeX) or `\\end{document}` (LaTeX)
         run: missing_end,
     },
     Rule {
-        code: "open-at-end",
+        code: Code::OpenAtEnd,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -338,7 +340,7 @@ Fix by closing the group or the conditional before the end.",
         run: open_at_end,
     },
     Rule {
-        code: "caused-library-error",
+        code: Code::CausedLibraryError,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -362,7 +364,7 @@ then a warning that names the earlier error.",
         run: caused_library_errors,
     },
     Rule {
-        code: "undefined-environment",
+        code: Code::UndefinedEnvironment,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -379,7 +381,7 @@ Fix by loading the package that provides the environment or by defining it with
         run: undefined_environments,
     },
     Rule {
-        code: "unresolved-file",
+        code: Code::UnresolvedFile,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -403,7 +405,7 @@ quick fix deletes the load of a package not installed.",
         run: unresolved_files,
     },
     Rule {
-        code: "option-clash",
+        code: Code::OptionClash,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -420,7 +422,7 @@ Fix by giving all the options to the first load, or by using
         run: option_clash,
     },
     Rule {
-        code: "already-defined",
+        code: Code::AlreadyDefined,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -441,7 +443,7 @@ the redefinition is intended, or pick another name.",
         run: already_defined,
     },
     Rule {
-        code: "new-redefines",
+        code: Code::NewRedefines,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -463,7 +465,7 @@ name begins with `if`), or by declaring the argument it lacks.",
         run: new_redefines,
     },
     Rule {
-        code: "not-defined",
+        code: Code::NotDefined,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -480,7 +482,7 @@ Fix with `\\newcommand`, or load the package that was supposed to define it.
         run: not_defined,
     },
     Rule {
-        code: "undefined-reference",
+        code: Code::UndefinedReference,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -501,7 +503,7 @@ label's is offered respelled.",
         run: undefined_reference,
     },
     Rule {
-        code: "duplicate-label",
+        code: Code::DuplicateLabel,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -522,7 +524,7 @@ those that resolved to it then resolve to the first, so it needs a check.",
         run: duplicate_label,
     },
     Rule {
-        code: "catcode-escapes-group",
+        code: Code::CatcodeEscapesGroup,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -542,7 +544,7 @@ the old value explicitly.  `satex query catcodes` shows the current table.",
         run: catcode_escapes_group,
     },
     Rule {
-        code: "text-after-end",
+        code: Code::TextAfterEnd,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Info,
@@ -558,7 +560,7 @@ Fix by moving the text above `\\end{document}`, or by removing it.",
         run: text_after_end,
     },
     Rule {
-        code: "environment-mismatch",
+        code: Code::EnvironmentMismatch,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -591,7 +593,7 @@ environments first.",
         run: environment_mismatch,
     },
     Rule {
-        code: "expl-syntax-left-on",
+        code: Code::ExplSyntaxLeftOn,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -617,12 +619,12 @@ fn unguarded_recursion(report: &mut Report) {
     let prim = |token: &crate::engine::tex::Token| token.cs().and_then(|cs| analysis.env.meaning(cs).prim());
     // Where the run cut a recursion, met a loop that never ends, or stopped at a limit, per name.
     let cut = |d: &&crate::analysis::facts::Diagnostic| {
-        matches!(d.code, "recursion-widened" | "endless-loop" | "limit-reached")
+        matches!(d.code, Code::RecursionWidened | Code::EndlessLoop | Code::LimitReached)
     };
     let sites: crate::fixed::HashSet<crate::engine::tex::Span> =
         analysis.facts.diagnostics.iter().filter(cut).map(|d| d.span).collect();
     let limits: crate::fixed::HashSet<crate::engine::tex::Span> =
-        analysis.facts.diagnostics.iter().filter(|d| d.code == "limit-reached").map(|d| d.span).collect();
+        analysis.facts.diagnostics.iter().filter(|d| d.code == Code::LimitReached).map(|d| d.span).collect();
     let widened: crate::fixed::HashMap<Sym, Span> =
         analysis.facts.expansions.iter().filter(|e| sites.contains(&e.span)).map(|e| (e.name, e.span)).collect();
     let mut testing = crate::fixed::HashMap::default();
@@ -692,7 +694,7 @@ fn unguarded_recursion(report: &mut Report) {
         }
     }
     // Any other loop the run met in the state it was in before: an error where TeX surely runs it.
-    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "endless-loop" && !told.contains(&d.span)) {
+    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == Code::EndlessLoop && !told.contains(&d.span)) {
         let severity = match d.severity {
             crate::analysis::facts::Severity::Warning => Severity::Error,
             crate::analysis::facts::Severity::Info => Severity::Warning,
@@ -783,7 +785,10 @@ fn undefined_control_sequences(report: &mut Report) {
     // A file that never loaded may define any name, so a name undefined behind it is only maybe undefined.
     let uses = &report.analysis.facts.expansions;
     let unread = (report.analysis.facts.diagnostics.iter())
-        .find(|d| d.severity == crate::analysis::facts::Severity::Unsupported && d.code.starts_with("unresolved-"))
+        .find(|d| {
+            d.severity == crate::analysis::facts::Severity::Unsupported
+                && matches!(d.code, Code::UnresolvedInput | Code::UnresolvedPackage | Code::UnresolvedClass)
+        })
         .map(|d| (d.uses, report.place(d.origin.unwrap_or(d.span))));
     let fragment = report.analysis.preamble_unknown().is_some();
     let mut known: Option<Vec<String>> = None;
@@ -1119,13 +1124,13 @@ fn open_at_end(report: &mut Report) {
                 .any(|o| o.key.starts_with("Extra }, or forgotten") && o.span.file == at.file && o.span > at)
     };
     // A runaway that took the rest of the file took what closes the levels around it.
-    let runaway = !facts.job_ended && facts.diagnostics.iter().any(|d| d.code == "runaway-argument");
+    let runaway = !facts.job_ended && facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument);
     let end = report.edits().text(analysis.main_file).and_then(|(_, text)| {
         let (_, line) = text.body().lines().zip(1u32..).filter(|(l, _)| !l.trim().is_empty()).last()?;
         Some(Span::new(analysis.main_file, line, 1))
     });
     let mut seen = crate::fixed::HashSet::default();
-    for d in facts.diagnostics.iter().filter(|d| d.code == "open-at-end" && exact(d)) {
+    for d in facts.diagnostics.iter().filter(|d| d.code == Code::OpenAtEnd && exact(d)) {
         // The levels one command opened are one fault.
         if !seen.insert(d.span) || told(d.span) || runaway && begun(d.span).next().is_some() {
             continue;
@@ -1148,9 +1153,9 @@ fn open_at_end(report: &mut Report) {
 
 /// The marker of a left-out argument (ltcmd's `\c_novalue_tl`) among the set characters.
 fn printed_no_value(report: &mut Report) {
-    const MARKER: &str = "-NoValue-";
     // A required argument left out (`r()`, `R()`) prints the marker too: TeX's error says so, and comes first.
     let analysis = report.analysis;
+    let Some(marker) = crate::linter::shared::macro_text(analysis, "c_novalue_tl") else { return };
     let required = |o: &crate::analysis::facts::Occurrence| {
         o.key.contains("Required argument missing") && crate::linter::shared::is_error(analysis, o)
     };
@@ -1161,9 +1166,9 @@ fn printed_no_value(report: &mut Report) {
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::new();
     // a command may set it in capitals
-    let (chars, marker) = (view.chars().to_ascii_lowercase(), MARKER.to_ascii_lowercase());
-    for (byte, _) in chars.match_indices(&marker) {
-        let (start, end) = (view.at(byte), view.at(byte) + MARKER.len());
+    let (chars, folded) = (view.chars().to_ascii_lowercase(), marker.to_ascii_lowercase());
+    for (byte, _) in chars.match_indices(&folded) {
+        let (start, end) = (view.at(byte), view.at(byte) + marker.len());
         let column = |i: usize| view.span(i).map(|s| (s.file, s.line, s.col));
         let typed = view.is_ours(start) && column(start) != column(start + 1);
         if typed || view.code(start) || !view.on_page(start) || !view.certain(start) {
@@ -1185,9 +1190,9 @@ fn printed_no_value(report: &mut Report) {
     }
     for span in places {
         let message =
-            format!("the page shows `{MARKER}`: an optional argument was left out and printed without a test");
+            format!("the page shows `{marker}`: an optional argument was left out and printed without a test");
         let help = "test it with `\\IfNoValueTF`, or give it a default (`O{…}` in place of `o`)".to_string();
-        report.add(span, MARKER, message, Some(help));
+        report.add(span, &marker, message, Some(help));
     }
 }
 
@@ -1372,7 +1377,7 @@ fn missing_end(report: &mut Report) {
     // A row the run gave on a path it approximated (not a warning) is no
     // certain end: noted, its fix left to the author.
     let found: Vec<(Span, String, bool)> = (analysis.facts.diagnostics.iter())
-        .filter(|d| d.code == "missing-end")
+        .filter(|d| d.code == Code::MissingEnd)
         .map(|d| (d.span, d.message.clone(), d.severity == crate::analysis::facts::Severity::Warning))
         .collect();
     let batch = analysis.literate == Some(crate::project::literate::Literate::Ins);
@@ -1399,7 +1404,7 @@ fn missing_end(report: &mut Report) {
             text.is_some_and(|t| crate::linter::shared::uncommented(t.body()).contains(ending))
         };
         // A runaway argument swallowed it: its own finding says which brace to close.
-        let swallowed = analysis.facts.diagnostics.iter().any(|d| d.code == "runaway-argument")
+        let swallowed = analysis.facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument)
             || analysis.facts.occurrences.iter().any(|o| o.key.contains("File ended while scanning"));
         if (!exact || taken || swallowed) && written() {
             continue;
@@ -1536,7 +1541,7 @@ fn raised_errors(report: &mut Report) {
         }
     }
     // XeTeX goes on with U+FFFD and says so in the log only
-    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == "invalid-utf8" && exact(d)) {
+    for d in analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InvalidUtf8 && exact(d)) {
         report.add_as(Severity::Warning, d.span, "", d.message.clone(), None);
     }
     for (span, message) in own {
@@ -1633,7 +1638,7 @@ fn caused_library_errors(report: &mut Report) {
         if d.severity == crate::analysis::facts::Severity::Unsupported {
             doubt = doubt.or(Some(d.origin.unwrap_or(d.span)));
         }
-        if !crate::analysis::machine::TEX_ERRORS.iter().any(|(c, _)| *c == d.code) {
+        if !matches!(d.code.meaning().fault, Fault::Tex(_)) {
             continue;
         }
         let Some(origin) = d.origin else { continue };
@@ -1642,7 +1647,10 @@ fn caused_library_errors(report: &mut Report) {
             continue;
         }
         // TeX's message printed for it on that line: `raised-error` reports it once.
-        let printed = crate::analysis::machine::TEX_ERRORS.iter().find(|(c, _)| *c == d.code).and_then(|(_, m)| *m);
+        let printed = match d.code.meaning().fault {
+            Fault::Tex(text) => text,
+            _ => None,
+        };
         let printed = printed.unwrap_or(&d.message);
         let raised = |o: &crate::analysis::facts::Occurrence| {
             o.certain && o.span.file == origin.file && o.span.line == origin.line && o.key.starts_with(printed)
@@ -1671,9 +1679,9 @@ fn caused_library_errors(report: &mut Report) {
         // An error only an approximated path raised is the analysis's, not
         // a defect to fix: a precision note.
         match before {
-            _ if !exact => report.add_imprecision(origin, d.code, message),
-            None => report.add_as(Severity::Error, origin, d.code, message, None),
-            Some(_) => report.add_as(Severity::Warning, origin, d.code, message, None),
+            _ if !exact => report.add_imprecision(origin, d.code.as_str(), message),
+            None => report.add_as(Severity::Error, origin, d.code.as_str(), message, None),
+            Some(_) => report.add_as(Severity::Warning, origin, d.code.as_str(), message, None),
         }
     }
 }
@@ -1782,9 +1790,8 @@ fn unresolved_files(report: &mut Report) {
         let severity = if load.status == LoadStatus::NotFound && stops { absent } else { report.rule.severity };
         missing_file(report, severity, load.span, &load.name, message, fix);
     }
-    // The kernel's own error when `\IfFileExists` finds nothing (latex.ltx
-    // `\@missingfileerror`): `LaTeX Error: File `⟨name⟩' not found.`
-    // only `\@missingfileerror`'s (its prompt names a default extension): graphics' own is `missing-graphic`'s
+    // The kernel's own error when `\IfFileExists` finds nothing (latex.ltx `\@missingfileerror`): `LaTeX Error: File
+    // `⟨name⟩' not found.` Its prompt names a default extension. Graphics has its own error, see `missing-graphic`.
     let missing = kernel_errors(report, |text| {
         text.contains("Default extension").then_some(())?;
         between(text, "LaTeX Error: File `", "' not found").map(str::to_string)
@@ -1799,7 +1806,7 @@ fn unresolved_files(report: &mut Report) {
         {
             continue;
         }
-        let package = [".sty", ".cls"].iter().any(|e| name.ends_with(e));
+        let package = name.is_load_file();
         let (message, hint) = not_found(&name, package, &distribution);
         missing_file(report, absent, span, &name, message, Some(hint));
     }
@@ -1860,7 +1867,7 @@ fn missing_file(
     let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), span);
     let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}"));
     // the request stands at `span` even where the run recorded no load: `\usepackage`, not `\input`
-    let package = name.ends_with(".sty") || !name.contains('.');
+    let package = name.is_package_file() || !name.contains('.');
     let edits = report.edits();
     let loads = |(_, _, scan, cs): (_, _, crate::linter::fix::Scan, _)| {
         let name = scan.name(&cs).and_then(|n| analysis.interner.lookup(n));
@@ -1957,7 +1964,7 @@ fn already_defined(report: &mut Report) {
     // A name built from unknown text says nothing about the document.
     let kernel = refused.into_iter().filter(|(_, name, _)| !name.contains('\u{2}'));
     let kernel = kernel.map(|(span, name, doubt)| (span, name.clone(), format!("{name} is already defined"), doubt));
-    let diagnosed = (analysis.facts.diagnostics.iter().filter(|d| d.code == "already-defined")).map(|d| {
+    let diagnosed = (analysis.facts.diagnostics.iter().filter(|d| d.code == Code::AlreadyDefined)).map(|d| {
         let name = d.message.split('`').nth(1).unwrap_or_default().to_string();
         (d.span, name, d.message.clone(), crate::linter::shared::doubt(analysis, d.after))
     });
@@ -2557,7 +2564,7 @@ fn environment_mismatch(report: &mut Report) {
             .map(|(i, o, (open, found))| (o.span, open, found, o.key.clone(), o.certain, i))
             .collect();
     // Every other error the run raised, where the document led to it, with its place in run order: the occurrences before it.
-    let engine = |code: &str| crate::analysis::machine::TEX_ERRORS.iter().any(|(c, _)| *c == code);
+    let engine = |code: Code| matches!(code.meaning().fault, Fault::Tex(_));
     let raised = |o: &crate::analysis::facts::Occurrence| {
         crate::linter::shared::is_error(report.analysis, o) && !o.key.contains(" ended by ")
     };

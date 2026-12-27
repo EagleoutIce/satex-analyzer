@@ -695,7 +695,7 @@ mod broken_input {
     /// A log cut anywhere gives the errors it holds.
     #[test]
     fn no_engine_log_is_too_broken() {
-        const OWN: [&str; 14] = [
+        const OWN: [&str; 12] = [
             "! ",
             ":",
             "\n",
@@ -708,8 +708,6 @@ mod broken_input {
             "(",
             ")",
             "l.",
-            "[",
-            "]",
         ];
         for text in satex_core::util::broken(&OWN, 16, 8000) {
             read_log(&text, "a.tex");

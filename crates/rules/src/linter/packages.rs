@@ -9,6 +9,8 @@
 //! The other rules here read how loads relate: a name one package made that a later one makes
 //! again, a load the class or a package already made, a name close to an installed package's.
 
+use crate::analysis::facts::Code;
+use crate::util::ends::{LOADED, package_file};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{Category, Ref, Report, Rule, Severity, Source};
@@ -17,10 +19,11 @@ use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{CatcodeTable, Sym};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan};
 use crate::plugins::packages::{Manager, Provided, installable, shell, tree_writable, unresolved};
+use crate::project::config::PackageSource;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "uninstalled-package",
+        code: Code::UninstalledPackage,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -34,7 +37,9 @@ the package that carries it often differ in name, so the finding names both.
 
 Fix by running the command the finding gives, or `satex install`, which never
 runs as part of `lint --fix`.  The question is off by default because it reads
-the package repository: turn on `plugins.packages` in `satex.yaml`.",
+the package repository: turn on `plugins.packages` in `satex.yaml`.  A package
+that SaTeX downloaded for itself (`texmf.missing`) is always reported, as LaTeX
+does not see it.",
         references: &[
             Ref { source: Source::TexLive, at: "tlmgr" },
             Ref { source: Source::MikTeX, at: "miktex packages" },
@@ -44,7 +49,7 @@ the package repository: turn on `plugins.packages` in `satex.yaml`.",
         run: uninstalled_packages,
     },
     Rule {
-        code: "package-successor",
+        code: Code::PackageSuccessor,
         since: "0.2.1",
         category: Category::Style,
         severity: Severity::Info,
@@ -71,7 +76,7 @@ clears the list.",
         run: package_successors,
     },
     Rule {
-        code: "package-load-order",
+        code: Code::PackageLoadOrder,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -94,7 +99,7 @@ adapts it on purpose, often after `\\@ifpackageloaded`.",
         run: package_load_order,
     },
     Rule {
-        code: "redundant-package-load",
+        code: Code::RedundantPackageLoad,
         since: "0.2.5",
         category: Category::Style,
         severity: Severity::Info,
@@ -113,7 +118,7 @@ another class that does not load the package.",
         run: redundant_package_load,
     },
     Rule {
-        code: "unknown-package-name",
+        code: Code::UnknownPackageName,
         since: "0.2.5",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -143,9 +148,8 @@ fn package_successors(report: &mut Report) {
         let own = |l: &Load| !requesters(loads, &analysis.interner, l).any(|r| r.name == but);
         loads.iter().filter(|l| l.kind.is_package() && l.name == name).any(own)
     };
-    let installed = |name: &str| {
-        crate::caches::distribution::tex_file(&analysis.distribution.roots, &format!("{name}.sty")).is_some()
-    };
+    let installed =
+        |name: &str| crate::caches::distribution::tex_file(&analysis.distribution.roots, &package_file(name)).is_some();
     for entry in &analysis.settings.lints.package_successor.successors {
         let (from, to) = (entry.package.as_str(), entry.successor.as_str());
         let mut own = loads.iter().filter(|l| l.kind.is_package() && l.name == from);
@@ -211,6 +215,7 @@ fn rename_load(
 }
 
 fn uninstalled_packages(report: &mut Report) {
+    downloaded_packages(report);
     let analysis = report.analysis();
     let Ok(manager) = Manager::enabled(&analysis.settings, analysis.plugins.provider) else { return };
     if analysis.distribution.indexed == 0 {
@@ -223,6 +228,23 @@ fn uninstalled_packages(report: &mut Report) {
         let message = format!("`{}` is not installed here, and `{package}` ships {}", missing.name, missing.file);
         let fix = Some(format!("run `{command}`, or `satex install`"));
         report.add_as(absent(report), missing.span, &missing.name, message, fix);
+    }
+}
+
+/// The packages the document loads from satex's own downloads: LaTeX does not find them.
+fn downloaded_packages(report: &mut Report) {
+    let analysis = report.analysis();
+    let settings = &analysis.settings;
+    let Some(tree) = crate::caches::distribution::downloads(settings.cache.dir.as_deref()) else { return };
+    if settings.texmf.packages == PackageSource::Downloaded {
+        return;
+    }
+    for load in analysis.facts.loads.iter().filter(|load| analysis.project_file(load.span.file)) {
+        if load.path.as_ref().is_some_and(|path| std::path::Path::new(path).starts_with(&tree)) {
+            let message = format!("`{}` is not installed here: SaTeX reads the copy it downloaded", load.name);
+            let fix = Some("install it, or LaTeX stops at this line".to_string());
+            report.add_as(Severity::Error, load.span, &load.name, message, fix);
+        }
     }
 }
 
@@ -239,7 +261,7 @@ pub(crate) fn absent(report: &Report) -> Severity {
 pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &str) -> Option<String> {
     let (stem, extension) = file.rsplit_once('.')?;
     // only a load by name is renamed: another file is written as a path of the document's own
-    if !matches!(extension, "sty" | "cls") {
+    if !LOADED.contains(&extension) {
         return None;
     }
     if analysis.distribution.indexed == 0 || installable(analysis, file).is_some() {

@@ -35,7 +35,7 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         // The end state says it for the body, and this copy is made of the same bindings.
         preamble: _,
         // Answers made of the rest, on demand.
-        probes: _, faults: _, sandboxes: _, context_probes: _, takes: _, role_sources: _, tagging: _, probed_roles: _,
+        probes: _, faults: _, sandboxes: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _,
         bib: _, defined: _, scope_rows: _, explained: _, said: _,
     } = analysis;
     let mut add = |name: &str, value: &dyn Fn(&mut Text) -> Result<(), Never>, parts: usize| {
@@ -89,7 +89,7 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
     }
     // Not what it read, which only `analysis::footprint` asks: served, a load lacks some of its reads and has others more
     // (tikz: `xcolor.sty` lacks its test of `\reset@color`), cause not known.
-    for (file, crate::engine::env::Touched { reads: _, writes, kept }) in &analysis.facts.touched {
+    for (file, crate::engine::env::Touched { writes, kept, .. }) in &analysis.facts.touched {
         let file = analysis.file_name(*file);
         for (what, names) in [("writes", writes), ("keeps", kept)] {
             out.extend(names.iter().map(|(sym, bits)| format!("touched|{file}|{what}|{}|{bits:b}", name(*sym))));

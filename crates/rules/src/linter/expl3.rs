@@ -2,12 +2,13 @@
 //! the run: the function that made or set each variable ([`crate::analysis::facts::Facts::vars`])
 //! and whether its assignment was global. A name says what the author meant; the run says what happened.
 
+use crate::analysis::facts::Code;
 use crate::analysis::roles::VarKind;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "expl3-scope",
+        code: Code::Expl3Scope,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -25,7 +26,7 @@ Fix by renaming the variable or using the function of the other scope.",
         run: scope,
     },
     Rule {
-        code: "expl3-type",
+        code: Code::Expl3Type,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Warning,
@@ -43,7 +44,7 @@ Fix by renaming the variable or using the functions of its type.",
         run: types,
     },
     Rule {
-        code: "expl3-constant-set",
+        code: Code::Expl3ConstantSet,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,

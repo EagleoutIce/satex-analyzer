@@ -2,6 +2,7 @@
 //! `%\satex@configure` ([`crate::analysis::machine::directive`]), joined over every
 //! path that read them.
 
+use crate::analysis::facts::Code;
 use crate::linter::{Category, Report, Rule, Severity};
 pub use satex_reports::linter::assertions::*;
 
@@ -19,7 +20,7 @@ See [Assertions](#assertions).";
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "assertion-refuted",
+        code: Code::AssertionRefuted,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -36,7 +37,7 @@ See [Assertions](#assertions).",
         run: report,
     },
     Rule {
-        code: "assertion-unknown",
+        code: Code::AssertionUnknown,
         since: "0.2.0",
         category: Category::Precision,
         severity: Severity::Info,
@@ -53,7 +54,7 @@ See [Assertions](#assertions).",
         run: report,
     },
     Rule {
-        code: "assertion-proved",
+        code: Code::AssertionProved,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Hint,
@@ -70,7 +71,7 @@ See [Assertions](#assertions).",
         run: report,
     },
     Rule {
-        code: "assumption-made",
+        code: Code::AssumptionMade,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
@@ -87,7 +88,7 @@ See [Assertions](#assertions).",
         run: report,
     },
     Rule {
-        code: "invalid-directive",
+        code: Code::InvalidDirective,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -103,6 +104,6 @@ See [Assertions](#assertions).",
 fn report(report: &mut Report) {
     let code = report.rule.code;
     for (span, _, message) in verdicts(report.analysis).into_iter().filter(|(_, c, _)| *c == code) {
-        report.add(span, code, message, None);
+        report.add(span, code.as_str(), message, None);
     }
 }

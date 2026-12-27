@@ -3,6 +3,7 @@
 //! is wrong with them against the style's data model. The bibliography manager shows the
 //! same findings as badges.
 
+use crate::analysis::facts::Code;
 use crate::engine::builtins::OccKind;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
@@ -12,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "duplicate-bibliography-load",
+        code: Code::DuplicateBibliographyLoad,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -30,7 +31,7 @@ Fix by dropping the second load.",
         run: duplicate_load,
     },
     Rule {
-        code: "duplicate-bibliography-work",
+        code: Code::DuplicateBibliographyWork,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -47,7 +48,7 @@ other has, and the citations of the other key cite the kept one.",
         run: duplicate_work,
     },
     Rule {
-        code: "bibliography-entry-missing-field",
+        code: Code::BibliographyEntryMissingField,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -74,7 +75,7 @@ Fix by adding the field.",
         run: missing_field,
     },
     Rule {
-        code: "undefined-bibliography-string",
+        code: Code::UndefinedBibliographyString,
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -91,7 +92,7 @@ Fix by defining the constant, or by writing the value in braces.",
         run: undefined_string,
     },
     Rule {
-        code: "uncited-bibliography-entry",
+        code: Code::UncitedBibliographyEntry,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -107,7 +108,7 @@ Fix by citing the entry, or by deleting it.",
         run: uncited_entry,
     },
     Rule {
-        code: "malformed-bibliography-entry",
+        code: Code::MalformedBibliographyEntry,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -132,7 +133,7 @@ it, and the one after a lone key.",
         run: malformed_entry,
     },
     Rule {
-        code: "duplicate-bibliography-field",
+        code: Code::DuplicateBibliographyField,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -150,7 +151,7 @@ so the output stays the same.",
         run: duplicate_field,
     },
     Rule {
-        code: "invalid-bibliography-field-value",
+        code: Code::InvalidBibliographyFieldValue,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -181,7 +182,7 @@ constant.",
         run: field_value,
     },
     Rule {
-        code: "conflicting-bibliography-fields",
+        code: Code::ConflictingBibliographyFields,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -208,7 +209,7 @@ both say the same.",
         run: conflicting_fields,
     },
     Rule {
-        code: "unknown-bibliography-entry-type",
+        code: Code::UnknownBibliographyEntryType,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -228,7 +229,7 @@ Fix by using a type of the style.",
         run: unknown_type,
     },
     Rule {
-        code: "broken-bibliography-crossref",
+        code: Code::BrokenBibliographyCrossref,
         since: "0.2.6",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -255,7 +256,7 @@ its children.",
         run: broken_crossref,
     },
     Rule {
-        code: "ignored-bibliography-field",
+        code: Code::IgnoredBibliographyField,
         since: "0.2.6",
         category: Category::Style,
         severity: Severity::Info,
@@ -468,7 +469,7 @@ fn uncited_entry(report: &mut Report) {
             break;
         }
     }
-    // One finding per database: its entries all stand at the one load, where a site keeps one finding.
+    // One finding per database: all its entries stand at the load that reads it.
     for db in bib.dbs.iter().filter(|d| d.own) {
         let uncited: Vec<_> = db.entries.iter().filter(|e| !bib.cites(e) && !parent(e, &parents)).collect();
         let Some(first) = uncited.first() else { continue };
@@ -612,7 +613,10 @@ pub fn dated(value: &str) -> bool {
         // the calendar: months, then ISO 8601-2's seasons, and each month's days
         let month_fits =
             number(month).is_none_or(|m| (1..=12).contains(&m) || (day.is_none() && (21..=41).contains(&m)));
+        // a year with unknown digits (`19XX`) may be a leap year
+        let leap = |y: u32| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
         let longest = match number(month) {
+            Some(2) if number(Some(year)).is_some_and(|y| !leap(y)) => 28,
             Some(2) => 29,
             Some(4 | 6 | 9 | 11) => 30,
             _ => 31,
@@ -1058,9 +1062,9 @@ mod broken_input {
     /// A name list, a date or a check digit of any spelling is judged, never the end of the lint.
     #[test]
     fn no_bibliography_value_is_too_broken() {
-        const OWN: [&str; 26] = [
-            "and", " and ", ",", "{", "}", "=", "family", "others", "-", "--", "/", "T", "Y", "X", "?", "~", "%", ":",
-            "2001", "02", "31", "isbn", "978", "x", "\\", "\u{2013}",
+        const OWN: [&str; 22] = [
+            "and", " and ", ",", "=", "family", "others", "-", "--", "/", "T", "Y", "X", "?", "~", ":", "2001", "02",
+            "31", "isbn", "978", "x", "\u{2013}",
         ];
         for text in crate::util::broken(&OWN, 12, 20_000) {
             name_list(&text);

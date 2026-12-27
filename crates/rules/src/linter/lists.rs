@@ -1,6 +1,7 @@
 //! Lists whose labels name their kind: counted labels (`1.`, `(b)`, `iii)`) mean an
 //! `enumerate`, labels of words a `description`. Read from each list's source.
 
+use crate::analysis::facts::Code;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Tok, Token};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
@@ -9,7 +10,7 @@ use crate::linter::{Category, Report, Rule, Severity};
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "itemize-numbered",
+        code: Code::ItemizeNumbered,
         since: "0.2.1",
         category: Category::Style,
         severity: Severity::Info,
@@ -31,7 +32,7 @@ items than `lints.itemize-numbered.items` (2) is left alone.",
         run: numbered,
     },
     Rule {
-        code: "itemize-described",
+        code: Code::ItemizeDescribed,
         since: "0.2.1",
         category: Category::Style,
         severity: Severity::Info,
@@ -48,7 +49,7 @@ letters, set or not by a command, and no digit.",
         run: described,
     },
     Rule {
-        code: "count-mismatch",
+        code: Code::CountMismatch,
         since: "0.2.11",
         category: Category::Correctness,
         severity: Severity::Info,

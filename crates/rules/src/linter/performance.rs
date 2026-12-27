@@ -1,3 +1,4 @@
+use crate::analysis::facts::Code;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::facts::LoadStatus;
@@ -8,7 +9,7 @@ use crate::project::config::Engine;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "duplicate-package",
+        code: Code::DuplicatePackage,
         since: "0.1.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -25,7 +26,7 @@ Fix by deleting the later `\\usepackage`.",
         run: duplicate_package,
     },
     Rule {
-        code: "unused-package",
+        code: Code::UnusedPackage,
         since: "0.1.0",
         category: Category::Performance,
         severity: Severity::Info,
@@ -43,7 +44,7 @@ on every build.",
         run: unused_package,
     },
     Rule {
-        code: "recursive-macro",
+        code: Code::RecursiveMacro,
         since: "0.1.0",
         category: Category::Performance,
         severity: Severity::Info,
@@ -61,7 +62,7 @@ a conditional terminates it.",
         run: recursive_macro,
     },
     Rule {
-        code: "package-after-preamble",
+        code: Code::PackageAfterPreamble,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Error,
@@ -77,7 +78,7 @@ Fix by moving the load into the preamble.",
         run: package_after_preamble,
     },
     Rule {
-        code: "missing-dependency",
+        code: Code::MissingDependency,
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -96,7 +97,7 @@ Fix by adding the package to the dependency file, or by rerunning depp.",
         run: missing_dependency,
     },
     Rule {
-        code: "unused-dependency",
+        code: Code::UnusedDependency,
         since: "0.1.0",
         category: Category::Performance,
         severity: Severity::Info,
@@ -114,7 +115,7 @@ Fix, if the package really is unused, by deleting its line.",
         run: unused_dependency,
     },
     Rule {
-        code: "preamble-cost",
+        code: Code::PreambleCost,
         since: "0.1.0",
         category: Category::Performance,
         severity: Severity::Info,
@@ -137,7 +138,7 @@ or with `%&⟨name⟩` as the document's first line.  A changed preamble needs a
         run: preamble_cost,
     },
     Rule {
-        code: "includeonly-available",
+        code: Code::IncludeonlyAvailable,
         since: "0.2.0",
         category: Category::Performance,
         severity: Severity::Info,
@@ -158,7 +159,7 @@ Fix by listing the parts being written in `\\includeonly` while drafting.",
         run: includeonly_available,
     },
     Rule {
-        code: "transparent-image",
+        code: Code::TransparentImage,
         since: "0.2.11",
         category: Category::Performance,
         severity: Severity::Info,
@@ -177,7 +178,7 @@ the page.",
         run: transparent_image,
     },
     Rule {
-        code: "repeated-test",
+        code: Code::RepeatedTest,
         since: "0.2.11",
         category: Category::Performance,
         severity: Severity::Info,
@@ -688,16 +689,7 @@ fn unused_dependency(report: &mut Report) {
 /// it: the `ini` engine, the LaTeX format it starts from, then `mylatexformat.ltx` and the document.
 /// A name with a space reaches TeX in quotes of its own, which it needs around a file's name.
 fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -> String {
-    use crate::project::config::Engine;
-    let (ini, format) = match engine {
-        Engine::LuaTeX => ("luatex", "lualatex"),
-        Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => (engine.as_str(), "lualatex"),
-        Engine::PTeX | Engine::EPTeX => ("eptex", "platex"),
-        Engine::UpTeX | Engine::EUpTeX => ("euptex", "uplatex"),
-        Engine::XeTeX => ("xetex", "xelatex"),
-        // LaTeX needs ε-TeX, so a dump is always pdfTeX's.
-        Engine::Tex | Engine::PdfTeX => ("pdftex", "pdflatex"),
-    };
+    let crate::engine::engines::Dump { ini, format } = engine.props().format.dump;
     let file = if file.contains(' ') { format!("\"{file}\"") } else { file.to_string() };
     let [job, format, file] = [format!("-jobname={job}"), format!("&{format}"), file];
     crate::plugins::packages::shell(&[ini.into(), "-ini".into(), job, format, "mylatexformat.ltx".into(), file])

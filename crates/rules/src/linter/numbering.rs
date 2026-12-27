@@ -1,6 +1,7 @@
 //! A numbered display nothing refers to: the star form sets the same
 //! mathematics without spending a number.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::{CatcodeTable, FileId, Span};
@@ -11,11 +12,12 @@ use crate::linter::text::View;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::queries::xref::number_refs;
 pub use satex_reports::linter::numbering::*;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub static RULES: &[Rule] = &[
     Rule {
-        code: "prefer-cleveref",
+        code: Code::PreferCleveref,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -44,7 +46,7 @@ Fix by writing `\\Cref{sec:x}` and loading cleveref.",
         run: prefer_cleveref,
     },
     Rule {
-        code: "bare-reference",
+        code: Code::BareReference,
         since: "0.2.4",
         category: Category::Style,
         severity: Severity::Info,
@@ -67,7 +69,7 @@ itself would change the typeset text.",
         run: bare_reference,
     },
     Rule {
-        code: "reference-name-mismatch",
+        code: Code::ReferenceNameMismatch,
         since: "0.2.4",
         category: Category::Correctness,
         severity: Severity::Warning,
@@ -86,7 +88,7 @@ Fix by writing the label's own name, or `\\Cref`.",
         run: reference_name_mismatch,
     },
     Rule {
-        code: "unreferenced-numbered-display",
+        code: Code::UnreferencedNumberedDisplay,
         since: "0.2.0",
         category: Category::Style,
         severity: Severity::Info,
@@ -190,7 +192,7 @@ fn unreferenced_numbered_display(report: &mut Report) {
     }
     report.absent("referenced");
     for (span, name, message, edit, labels) in findings {
-        // Its labels stand with it: `unused-label` does not say them again (`COVERS`).
+        // Its labels stand with it: `unused-label` does not say them again ([`Meaning::covered_by`](crate::analysis::facts::Meaning)).
         let fix = Fix::new(format!("write the starred {name}"), Applicability::Unsafe, Some(edit));
         report.add_fix_related(span, &name, message, fix, &labels);
     }
@@ -480,6 +482,12 @@ fn prefer_cleveref(report: &mut Report) {
     }
 }
 
+/// The float kinds the class and packages declared (`figure`, a `\newfloat`'s `algorithm`): `\@float{kind}` reads
+/// `\ftype@kind`.
+fn float_kinds(analysis: &Analysis) -> BTreeSet<&str> {
+    analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("ftype@")).collect()
+}
+
 /// The counters the run stepped for a heading, and for an `\item`, whatever they are called.
 struct Stepped<'a> {
     headings: HashSet<&'a str>,
@@ -498,8 +506,8 @@ impl<'a> Stepped<'a> {
 /// an item or a footnote.
 fn has_name(analysis: &Analysis, stepped: &Stepped<'_>, cleveref: bool, kind: &str) -> bool {
     use crate::linter::shared::macro_text;
+    // these stand as a number by convention; an item's counter is what the run stepped for one
     let quiet = matches!(kind, "equation" | "subequation" | "footnote" | "mpfootnote" | "page" | "line")
-        || matches!(kind, "enumi" | "enumii" | "enumiii" | "enumiv")
         || stepped.items.contains(kind);
     heads_its_name(analysis, kind)
         || !quiet
@@ -601,6 +609,7 @@ fn bare_reference(report: &mut Report) {
     kinds.dedup();
     let own = own_ref_commands(analysis, cleveref, &kinds);
     let stepped = Stepped::of(analysis);
+    let floats = float_kinds(analysis);
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
     let sites = sound_ref_sites(report);
@@ -626,7 +635,7 @@ fn bare_reference(report: &mut Report) {
             continue;
         }
         if site.name(&edits).is_some_and(|(_, _, w)| {
-            let mut named = kinds.iter().copied().chain(["figure", "table"]);
+            let mut named = kinds.iter().copied().chain(floats.iter().copied());
             named.any(|c| counters.names(analysis, cleveref, c, &site.label, &w))
                 || learned.names(&w)
                 || label_envs.get(site.label.as_str()).is_some_and(|e| e.contains(&w.to_lowercase()))
@@ -692,7 +701,8 @@ fn reference_name_mismatch(report: &mut Report) {
     let (analysis, edits) = (report.analysis(), report.edits());
     let counters = report.index().label_counters();
     let cleveref = loaded(analysis, "cleveref");
-    let comparable: Vec<&str> = SECTIONING.iter().copied().chain(["figure", "table"]).collect();
+    let floats = float_kinds(analysis);
+    let comparable: Vec<&str> = SECTIONING.iter().copied().chain(floats.iter().copied()).collect();
     let rank = |c: &str| SECTIONING.iter().position(|s| *s == c);
     let appendix = macro_text(analysis, "appendixname");
     let mut found = Vec::new();

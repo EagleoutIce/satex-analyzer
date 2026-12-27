@@ -1,5 +1,6 @@
 //! The lint rules, a file per subject. What a rule is and how it runs is `satex_reports::linter`.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::queries::query::{Filter, Record};
 use satex_reports::linter as given;
@@ -91,46 +92,14 @@ static RULES: &[&[Rule]] = &[
     texlive::RULES,
 ];
 
-/// The rules that need less than the run, under the assumption that no build file decides what is
-/// verbatim or which files are read. Every other rule needs the run.
-// No labels or citations: `label=` keys and macros make them, the text scan misses those.
-const NEEDS: [(&str, Needs); 10] = [
-    ("build-command-placeholders", Needs::Text),
-    ("misspelled-magic-comment", Needs::Text),
-    ("build-engine-options", Needs::Text),
-    ("hidden-characters", Needs::Text),
-    ("comment-marker", Needs::Names),
-    ("user-pattern", Needs::Names),
-    ("clones", Needs::Names),
-    ("missing-graphic", Needs::Keys),
-    ("unresolved-file", Needs::Keys),
-    ("duplicate-package", Needs::Keys),
-];
-
-/// Rules of the run whose finding is made of its own place: no later text and no further build run takes it back.
-const PLACED: [&str; 12] = [
-    "abbreviation-space",
-    "command-terminated-space",
-    "double-space",
-    "doubled-punctuation",
-    "ellipsis-dots",
-    "math-shift-dollars",
-    "old-font-command",
-    "primitive-tex-command",
-    "sentence-spacing",
-    "space-before-punctuation",
-    "wrong-dash",
-    "wrong-quote-character",
-];
-
 /// Whether a prefix's finding of `code` may be shown to who is never told it was taken back.
-pub fn certain(code: &str) -> bool {
-    settled(code) || PLACED.contains(&code)
+pub fn certain(code: Code) -> bool {
+    settled(code) || code.meaning().placed
 }
 
 /// Gives this process its rules.
 pub fn install() {
-    satex_reports::linter::install(Rules { lists: RULES, needs: &NEEDS });
+    satex_reports::linter::install(Rules { lists: RULES });
 }
 
 with_rules! { given:
@@ -144,7 +113,7 @@ with_rules! { given:
     fn lint_document(analysis: &Analysis) -> Vec<Record>;
     fn lint_document_keeping(analysis: &Analysis, prior: Option<(&Analysis, &Kept)>) -> (Vec<Record>, Kept);
     fn lint_prefix(prefix: &Analysis) -> Vec<Record>;
-    fn settled(code: &str) -> bool;
+    fn settled(code: Code) -> bool;
     fn rules() -> Vec<Record>;
 }
 
@@ -187,6 +156,7 @@ pub mod chktex {
 
 #[cfg(test)]
 mod tests {
+    use crate::analysis::facts::Code;
     /// A bug in one rule must not cost the user every other finding. The rule's findings up to the
     /// panic stand, and one finding of the gap rule names the rule and the place of the bug.
     #[test]
@@ -228,16 +198,15 @@ mod tests {
         assert!(said[1].1.contains(file!()), "the bug's place is named: {said:?}");
     }
 
-    /// [`super::NEEDS`] is the early tier, so a typo there would silently put a rule
-    /// back into the run's tier. Every code it names is a rule's.
+    /// What only a rule can mean is declared on rules' codes alone.
     #[test]
     fn early_tier_names_rules() {
         super::install();
-        for code in super::PLACED {
-            assert!(super::explanation(code).is_some(), "PLACED names `{code}`, which is no rule");
-        }
-        for (code, _) in super::NEEDS {
-            assert!(super::explanation(code).is_some(), "NEEDS names `{code}`, which is no rule");
+        for &code in Code::ALL {
+            let m = code.meaning();
+            if m.placed || m.needs != satex_reports::linter::Needs::Run {
+                assert!(super::explanation(code.as_str()).is_some(), "`{code}` is no rule's code");
+            }
         }
     }
 
@@ -263,10 +232,14 @@ mod tests {
             assert_eq!(words[0], format!("{letter}{:03}", count), "numbers.txt counts up by one per letter: {line}");
             assert!(codes.insert(words[1]), "numbers.txt names `{}` twice", words[1]);
             let retired = words.get(2) == Some(&"retired");
-            assert_eq!(super::all().any(|r| r.code == words[1]), !retired, "a rule's line is not retired: {line}");
+            assert_eq!(super::all().any(|r| words[1] == r.code), !retired, "a rule's line is not retired: {line}");
         }
         for rule in super::all() {
-            assert!(codes.contains(rule.code), "`{}` needs a number: append it to src/lint/numbers.txt", rule.code);
+            assert!(
+                codes.contains(rule.code.as_str()),
+                "`{}` needs a number: append it to src/lint/numbers.txt",
+                rule.code
+            );
         }
         // A release's mark holds the hash of the numbered lines before it: a released line never changes.
         let numbered = |n: usize| lines.iter().take(n).copied().collect::<Vec<_>>().join("\n");
@@ -322,7 +295,7 @@ mod tests {
         };
         let (major, minor, patch) = version(env!("CARGO_PKG_VERSION")).unwrap();
         let next = (major, minor, patch + 1);
-        let rules = super::all().map(|r| (r.code, r.since));
+        let rules = super::all().map(|r| (r.code.as_str(), r.since));
         let queries = crate::queries::query::Query::ALL.iter().map(|(n, q)| (*n, q.since()));
         for (name, since) in rules.chain(queries) {
             let parsed = version(since).unwrap_or_else(|| panic!("`{name}` has no valid since: `{since}`"));
