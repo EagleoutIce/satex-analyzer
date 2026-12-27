@@ -7,10 +7,12 @@ interface Position { line: number; character: number }
 export interface Range { start: Position; end: Position }
 
 /** Whether a newer analysis runs once `work` is heard. Only idle ends one. A hover's trial run
- * (`probe`) and a reused result (no phase) start none and end none. */
+ * (`probe`), a code action's trial document (`<input>`) and its lint, and a reused result (no phase)
+ * start none and end none: hiding findings for a code action makes VS Code ask for it again, forever. */
 export function analyzingAfter(work: Heard, was: boolean): boolean {
     if (!work.text) { return false; }
-    return work.phase && work.phase !== 'probe' ? true : was;
+    const trial = !work.phase || ['probe', 'lint'].includes(work.phase) || work.text.startsWith('analyzing <input>');
+    return trial ? was : true;
 }
 
 /** `at` in the text after `change`: inside what it replaced, at its start. */

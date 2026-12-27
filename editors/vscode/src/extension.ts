@@ -15,7 +15,7 @@ import { Findings, Mode, moved, Range } from './findings';
 import { STALE, Status, Work } from './status';
 import { Steps, TraceEvent } from './steps';
 import { library } from './library';
-import { BuildFile, parseBuild, within } from './project';
+import { BuildFile, cacheRows, parseBuild, within } from './project';
 import { settings } from './settings';
 import { lightBulb, manage, openView } from './views';
 import { adopt, applyLink, offline, trust } from './web';
@@ -119,7 +119,9 @@ async function traceAtCursor(): Promise<void> {
     if (!text) { return; }
     const { root, dir } = rootFile(editor);
     await saveProject(dir);
-    const at = `${path.relative(dir, document.uri.fsPath)}:${selection.start.line + 1}:${codePointColumn(document.lineAt(selection.start.line).text, selection.start.character)}`;
+    // before the whole word: injected at a cursor inside `\hallo`, the text would split it into two undefined names
+    const start = (range ?? selection).start;
+    const at = `${path.relative(dir, document.uri.fsPath)}:${start.line + 1}:${codePointColumn(document.lineAt(start.line).text, start.character)}`;
     try {
         const events = await runTrace(['trace', '-f', root, '--inject', text, '--at', at, '--format', 'json']);
         const rows = events.map(e => `| ${e.index} | ${e.step} | \`${e.name}\` | ${e.file}:${e.line} |`);
@@ -220,12 +222,15 @@ async function startServer(binary: string): Promise<StreamInfo> {
  * gives up, `Revive` takes over, so its "will not be restarted" stays unsaid.
  */
 let standardHandler: ErrorHandler | undefined;
+/** The client restarts the server that just closed by itself: `Revive` must not count that as its own attempt. */
+let restarting = false;
 const standard = () => standardHandler ??= client!.createDefaultErrorHandler(4);
 const errorHandler: ErrorHandler = {
     error: (error, message, count) => standard().error(error, message, count),
     closed: async () => {
         if (launcher.takeDropped()) { return { action: CloseAction.Restart, handled: true }; }
         const result = await standard().closed();
+        restarting = result.action === CloseAction.Restart;
         return result.action === CloseAction.DoNotRestart ? { action: CloseAction.DoNotRestart, handled: true } : result;
     },
 };
@@ -278,7 +283,7 @@ async function showCaches(): Promise<void> {
     Object.assign(qp, { title: `satex caches: ${path.basename(editor.document.uri.fsPath)}`, placeholder: 'reused caches load in milliseconds; rebuilt ones are kept for the next run', busy: true });
     qp.show();
     const lines = await client.sendRequest<string[]>('satex/caches', { textDocument: { uri: editor.document.uri.toString() } })
-        .then(l => l.length ? l : ['No analysis of this document yet.'], (e: Error) => [`The server did not answer: ${e.message}`]);
+        .then(l => l.length ? cacheRows(l) : ['No analysis of this document yet.'], (e: Error) => [`The server did not answer: ${e.message}`]);
     Object.assign(qp, { items: lines.map(label => ({ label })), busy: false });
     await new Promise<void>(done => qp.onDidHide(() => done()));
     qp.dispose();
@@ -420,6 +425,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             bar.down(stopped, launcher.problem);
             // a failed initialize stops the client without `closed`: a dropped cap starts again at once
             if (stopped && launcher.takeDropped()) { void client?.start().catch(error => log(`satex: ${String(error)}`)); return; }
+            if (stopped && restarting) { restarting = false; return; }
             revive.stopped(stopped);
             if (stopped && revive.exhausted) {
                 once('off', 'error', `SaTeX stopped and stays off after several failed starts: ${launcher.problem ?? 'see the output'}.`, 'output', 'restart', 'memory');

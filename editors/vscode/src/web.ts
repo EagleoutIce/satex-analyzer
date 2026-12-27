@@ -15,7 +15,10 @@ export function page(context: vscode.ExtensionContext, web: vscode.Webview, scri
     const src = scripts.map(s => `<script nonce="${nonce}" src="${web.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'media', s))}"></script>`).join('');
     return `<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${web.cspSource} data: blob:; style-src ${web.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">
-<style>body { padding: 1rem; font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); } ${style}</style>
+<style>:root { --error: var(--vscode-errorForeground); }
+:where(button) { background: var(--vscode-button-secondaryBackground, transparent); color: var(--vscode-button-secondaryForeground, inherit); border: 1px solid var(--vscode-button-border, var(--vscode-panel-border, transparent)); border-radius: 4px; padding: .2rem .5rem; cursor: pointer; }
+:where(button:hover) { background: var(--vscode-button-secondaryHoverBackground, transparent); }
+body { padding: 1rem; font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); } ${style}</style>
 </head><body>${src}<script nonce="${nonce}">const vscode = acquireVsCodeApi();\n${inline}</script></body></html>`;
 }
 

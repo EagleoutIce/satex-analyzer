@@ -8,7 +8,7 @@ const here = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(here, '..', '..');
 const run = (cmd, args, cwd = here) => execFileSync(cmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
 
-run('cargo', ['build', '--release'], repo);
+run('cargo', ['build', '--release', '--locked'], repo);
 const exe = process.platform === 'win32' ? 'satex.exe' : 'satex';
 const bin = join(here, 'bin', `${process.platform}-${process.arch}`);
 mkdirSync(bin, { recursive: true });

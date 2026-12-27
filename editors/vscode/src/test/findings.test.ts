@@ -26,6 +26,20 @@ test('a probe or a reused result neither starts nor ends an analysis', () => {
     assert.equal(analyzingAfter({ text: '' }, true), false);
 });
 
+/** Intuition: a code action tries documents of its own out, which changes no finding.
+ * Bug pinned: each hid the findings, VS Code asked for the code actions of the changed line again, and so on for ever
+ * at a full core. */
+test('a code action’s trial leaves the findings alone', () => {
+    const { shows, findings } = client('hide');
+    findings.publish('a', [stable, ref]);
+    for (const trial of [{ text: 'lint package-call-error', phase: 'lint' }, { text: 'analyzing <input> (document)', phase: 'document' }]) {
+        findings.status(trial);
+        findings.status({ text: '' });
+    }
+    assert.deepEqual(shows, [['marker', 'ref']]);
+    assert.equal(analyzingAfter({ text: 'lint raised-error', phase: 'lint' }, true), true);
+});
+
 /** Intuition: while a run goes only what no pass can change is shown, and its end swaps once.
  * Bug pinned: findings came back with each status, and a stable one left during a run. */
 test('hide: one hide, settled findings stay, one swap at the end', () => {

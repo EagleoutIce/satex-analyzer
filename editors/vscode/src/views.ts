@@ -12,7 +12,8 @@ const VERB: Record<string, string> = { color: 'Pick', units: 'Convert', environm
 /** The views at a position, from the server; without a position, `plugin`'s manager. Rejects when the server does not answer. */
 export async function views(client: LanguageClient, doc: vscode.TextDocument, at?: vscode.Position, plugin?: string, token?: vscode.CancellationToken): Promise<View[]> {
     const params = at ? { textDocument: { uri: doc.uri.toString() }, position: { line: at.line, character: at.character } } : { textDocument: { uri: doc.uri.toString() }, plugin };
-    return (await client.sendRequest<View[]>('satex/view', params, token)) ?? [];
+    // an `undefined` token would go to the server as a second parameter
+    return (await (token ? client.sendRequest<View[]>('satex/view', params, token) : client.sendRequest<View[]>('satex/view', params))) ?? [];
 }
 
 /** A view's entry title: "Convert 2cm…"; a title that names its action ("Edit colour brand", "New tree") stands as it is. */
@@ -101,7 +102,11 @@ export async function openView(context: vscode.ExtensionContext, client: Languag
         void vscode.window.showInformationMessage('SaTeX: the server did not answer; try again once the analysis ends.');
         return;
     }
-    if (!view) { void vscode.window.showInformationMessage('SaTeX: no view here.'); return; }
+    if (!view) {
+        const what = manage && managers().find(([name]) => name === plugin)?.[1];
+        void vscode.window.showInformationMessage(what ? `SaTeX: this document has no ${what} to manage.` : 'SaTeX: no view here.');
+        return;
+    }
     const p = panel(context, 'view', view.title);
     p.webview.html = page(context, p.webview, ['escape.js', 'lengths.js', 'snapshot.js', 'sketch.js', 'strokes.js', 'views.js', 'dialogs.js', 'bib.js'], `
 const view = ${inlineJson(view)}, md = ${inlineJson(await rendered(view))}, text = ${inlineJson(doc.getText())}, lines = ${inlineJson(await lines(doc.uri, view))};

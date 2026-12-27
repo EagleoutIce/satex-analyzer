@@ -49,6 +49,17 @@ test('a view renders its markdown through the editor and applies its edits', asy
 });
 
 /**
+ * Intuition: `satex/view` takes one parameter object. Bug pinned: an absent cancellation token was passed on as `undefined`,
+ * the client sent `[params, null]`, the server refused it, and no view, manager or lens of one opened.
+ */
+test('a view is asked for with its parameters alone', async () => {
+    const sent: unknown[][] = [];
+    const asks = { sendRequest: async (...all: unknown[]) => { sent.push(all); return []; } } as any;
+    await openView(context, asks, 'file:///p/main.tex', { line: 0, character: 0 }, 'color');
+    assert.deepEqual(sent.map(all => all.length), [2, 2]);
+});
+
+/**
  * Intuition: a widget's edits are ranges of the text it opened over. Bug pinned: typing above an
  * open widget and pressing Apply wrote at the old ranges and corrupted the document.
  */

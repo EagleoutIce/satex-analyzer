@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { parseBuild, within } from '../project';
+import { cacheRows, parseBuild, within } from '../project';
 
 /**
  * Intuition: an empty list means "no findings", so output that is no list must not become one.
@@ -20,4 +20,10 @@ test('build output that is no findings list is told apart from an empty list', (
 test('only files of the project directory count as its files', () => {
     assert.ok(within('/p', '/p/main.tex') && within('/p', '/p/sec/a.tex') && within('/p', '/p'));
     assert.ok(!within('/p', '/q/a.tex') && !within('/p', '/p/../q/a.tex') && !within('/p', '/pp/a.tex'));
+});
+
+/** Bug pinned: "Show Caches" listed `slow 535 82 /p/main.tex` and a token count per source line. */
+test('the cache list is for a reader', () => {
+    assert.deepEqual(cacheRows(['run 9 steps', 'slow 535 82 /p/main.tex', 'limit limits.steps 10 (1×)', 'heat /p/main.tex', 'line 1 105885', 'rule S001 12 0', 'cache package xcolor: reused']),
+        ['cache package xcolor: reused', 'run 9 steps', 'slow file main.tex: 0.54 s, 82 % of the time', 'limit reached: limits.steps 10 (1×)']);
 });
