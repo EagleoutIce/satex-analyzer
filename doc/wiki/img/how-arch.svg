@@ -43,16 +43,16 @@
 <a href="#6-unknown-values"><g class="mp-box mp-work"><rect x="157" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="220" y="402.5">6 unknowns</text></g></a>
 <a href="#7-loops-and-recursion"><g class="mp-box mp-work"><rect x="294" y="384" width="126" height="28" rx="14"/><text class="mp-t" x="357" y="402.5">7 loops</text></g></a>
 <rect class="mp-zone" x="8" y="446" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="462">between rounds</text>
-<a href="#9-files-and-rounds"><g class="mp-box mp-work"><rect x="20" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="117.5" y="486.5">9 files it writes</text></g></a>
+<a href="#9-files-and-reruns"><g class="mp-box mp-work"><rect x="20" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="117.5" y="486.5">9 files it writes</text></g></a>
 <a href="#12-caches-and-edits"><g class="mp-box mp-work"><rect x="225" y="468" width="195" height="28" rx="14"/><text class="mp-t" x="322.5" y="486.5">12 kept effects</text></g></a>
 <rect class="mp-zone" x="8" y="530" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="546">the record of the run</text>
 <a href="#10-definitions-and-uses"><g class="mp-box mp-data"><rect x="20" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="117.5" y="570.5">U uses</text></g></a>
-<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
+<a href="#11-results"><g class="mp-box mp-data"><rect x="225" y="552" width="195" height="28" rx="4"/><text class="mp-t" x="322.5" y="570.5">F facts</text></g></a>
 <path class="mp-arrow" d="M220 592L220 604"/><path class="mp-tip" d="M220 612 224 604 216 604z"/>
 <rect class="mp-zone" x="8" y="614" width="424" height="62" rx="8"/><text class="mp-h" x="18" y="630">what reads it</text>
-<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
-<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
-<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
-<a href="#11-lints-queries-and-editor-features"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="20" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="66" y="654.5">lints</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="118" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="164" y="654.5">queries</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="216" y="636" width="92" height="28" rx="14"/><text class="mp-t" x="262" y="654.5">editor</text></g></a>
+<a href="#11-results"><g class="mp-box mp-work"><rect x="314" y="636" width="106" height="28" rx="14"/><text class="mp-t" x="367" y="654.5">PDF side</text></g></a>
 </g>
 </svg>

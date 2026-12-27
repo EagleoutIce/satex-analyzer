@@ -56,7 +56,7 @@ The same holds for a conditional (`\if…`) that SaTeX cannot decide, for exampl
 
 - [outline](#outline): headings, captions and what \addcontentsline and \addtocontents add, with number, page and label (since 0.2.11)
 - [typeset](#typeset): the text the document typesets, one row per paragraph (since 0.2.0)
-- [previews](#previews): every arrow tip, shape, pattern and font sample completion can show, drawn by TeX (since 0.2.0)
+- [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
 - [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
 
 **[What SaTeX itself decided](#what-satex-itself-decided)**
@@ -139,7 +139,7 @@ An optional argument without keys comes back as `positional`. `mybanner` in `sam
 ```text
 $ satex query options --for mybanner -f samples/mypackage.sty
 kind        name       detail                                                                                           
-positional  \mybanner  takes an optional argument (\begin{mybanner}[⟨arg1⟩ = plain] … \end{mybanner}) not read throug…
+positional  \mybanner  takes an optional argument (\begin{mybanner}[⟨arg1⟩ = plain] … \end{mybanner}) not read throug…  
 ```
 
 ### keys
@@ -265,7 +265,7 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 $ satex trace -f samples/paper.tex
 index  step         name                        detail          arguments           file           
 0      expand       \documentclass                                                  paper.tex      @ paper.tex:1:1
-2      open-file    article                     /usr…ticle.cls                      paper.tex      @ paper.tex:1:1
+2      open-file    article                     /usr/local/te…                      paper.tex      @ paper.tex:1:1
 3      expand       \par                                                            paper.tex      @ paper.tex:2:1
 4      expand       \newif                                      \ifdraft            paper.tex      @ paper.tex:3:1
 6      define       \ifdraft                    iffalse                             paper.tex      @ paper.tex:3:7
@@ -369,11 +369,11 @@ Which commands the body of each macro uses.
 ```text
 $ satex query calls -f samples/paper.tex --filter 'name=\maketitle'
 name        callee                  
-\maketitle  \@ifnextchar
-\maketitle  \let
-\maketitle  \@footnotetext
-\maketitle  \@footnotemark
-\maketitle  \H@@footnotetext
+\maketitle  \@ifnextchar            
+\maketitle  \let                    
+\maketitle  \@footnotetext          
+\maketitle  \@footnotemark          
+\maketitle  \H@@footnotetext        
 … 6 more lines omitted
 ```
 
@@ -415,7 +415,7 @@ The places where the document itself changes a category code with `\catcode`. `d
 ```text
 $ satex query catcodes -f doc/src/wiki/queries/demo.tex
 code  kind    key  detail     
-13    Active  !    was Other
+13    Active  !    was Other  
 ```
 
 ### occurrences
@@ -485,11 +485,11 @@ Every file read while SaTeX analyzed the document, in the order opened.
 ```text
 $ satex query files -f samples/paper.tex
 id   kind     file                                      
-0    input    paper.tex
-1    input    pdflatex.ini
-2    input    pdftexconfig.tex
-3    input    latex.ltx
-4    input    texsys.cfg
+0    input    paper.tex                                 
+1    input    pdflatex.ini                              
+2    input    pdftexconfig.tex                          
+3    input    latex.ltx                                 
+4    input    texsys.cfg                                
 … 302 more lines omitted
 ```
 
@@ -568,11 +568,11 @@ The other rows summarize the project folder, without what `.gitignore` excludes.
 ```text
 $ satex query project -f samples/paper.tex
 kind          name                                                      count  detail    message                        
-document      article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build confi…
-installation                                                                   TeX Liv…
-latexmk       samples/latexmkrc                                                pdf_mod…
-documents                                                               3      samples…
-inputs                                                                  1      sa…e.tex
+document      article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build confi…  
+installation                                                                   TeX Liv…                                 
+latexmk       samples/latexmkrc                                                pdf_mod…                                 
+documents                                                               3      samples…                                 
+inputs                                                                  1      samples…                                 
 … 2 more lines omitted
 ```
 
@@ -584,7 +584,7 @@ These queries show what ends up in the output, without making a PDF.
 
 Use it to see the plan of a long document without opening its files.
 
-It lists headings, captions and the lines `\addcontentsline` and `\addtocontents` add, in reading order, each with the number, page and label of the build. `kind` is the level, such as `section` or `figure`. A line you added yourself has the kind `added`, and `list` names the file it goes to. A heading that stands in no list, such as `\section*`, has the kind `unlisted`. SaTeX breaks pages only where a command forces it, so a page like `3+` is the least it can be.
+It lists headings, captions and the lines `\addcontentsline` and `\addtocontents` add, in reading order, each with the number, page and label of the build. `kind` is the level, such as `section` or `figure`. A line you added yourself has the kind `added`, and `list` names the file it goes to. A heading that stands in no list, such as `\section*`, has the kind `unlisted`.
 
 ```text
 $ satex query outline -f samples/paper.tex
@@ -631,11 +631,11 @@ Small SVG pictures of the arrow tips and fill patterns your document declares. T
 ```text
 $ satex query previews -f doc/src/wiki/queries/demo.tex
 name                                      
-arrow:-.
-arrow:-<
-arrow:->
-arrow:->|
-arrow:-Bar
+arrow:-.                                  
+arrow:-<                                  
+arrow:->                                  
+arrow:->|                                 
+arrow:-Bar                                
 … 349 more lines omitted
 ```
 
@@ -688,11 +688,11 @@ SaTeX has plugins that detect the TeX installation, the platform, the engine, th
 ```text
 $ satex query plugins -f samples/paper.tex
 kind              name                                                                               detail             
-provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected
-platform          linux                                                                              this machine
-engine            pdflatex (pdftex primitives)                                                       build configurat…
-kernel            latex2e                                                                            read from the so…
-output            pdf                                                                                build configurat…
+provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected           
+platform          linux                                                                              this machine       
+engine            pdflatex (pdftex primitives)                                                       build configurat…  
+kernel            latex2e                                                                            read from the so…  
+output            pdf                                                                                build configurat…  
 … 4 more lines omitted
 ```
 
@@ -705,11 +705,11 @@ The editor helpers, such as color swatches or a table dialog, that this document
 ```text
 $ satex query type-plugins -f samples/paper.tex
 category     name             types                                       about                                         
-widget       color            color name                                  swatches, colors defined at the position, c…
-widget       environment      environment name                            change one environment to another, both end…
-widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…
-widget       image            graphic file                                a crop, rotate and size dialog for each fig…
-widget       float            environment the run met                     a float's placement: what each letter lets …
+widget       color            color name                                  swatches, colors defined at the position, c…  
+widget       environment      environment name                            change one environment to another, both end…  
+widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
+widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
+widget       float            environment the run met                     a float's placement: what each letter lets …  
 … 25 more lines omitted
 ```
 

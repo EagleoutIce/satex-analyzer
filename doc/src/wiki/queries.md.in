@@ -28,6 +28,8 @@ Every name the document or its packages define. `origin` is `document` for files
 
 One call can define several names: `\newif\ifdraft` also defines `\drafttrue` and `\draftfalse`. In the rows of such further names, `part_of` holds the main one, and `--filter "part_of=''"` leaves them out. The main names are those the call wrote itself. Where it wrote none, as in `\newenvironment{note}`, it is the shortest new name built from the call's arguments (`\note`, not `\endnote`). `\newcounter{x}` so leads with `\c@x`.
 
+Two names can stand for one counter: `\newcounteralias`, the package `aliascnt` and `\let\c@lemma\c@theorem` make a second name for the same register, so a step of one steps the other. `same_counter` lists the other names of a counter, in `query definitions` and in `explain '\c@lemma'`. In the editor, hover and completion name them too, and the references of a counter include those of its other names.
+
 {{run(6): satex query definitions -f samples/paper.tex --filter "origin=document and part_of=''"}}
 
 ### letters
@@ -417,6 +419,7 @@ A tagged PDF records its structure (headings, lists, tables) for screen readers.
 
 - whether tagging is on, and with which engine
 - the PDF standards the document claims to follow, such as `UA-2` (PDF/UA, for accessibility) or `A-4F` (PDF/A, for archiving), the language (`set` shows what the preamble wrote), the title stored in the PDF and the PDF version
+- the language is the one in the PDF catalog, whichever code wrote it. A property that differs between paths is an array of its possible values. `null` stands for an empty one and `⟨?⟩` for an unknown one
 - `running`: whether tagging is actually active at `\begin{document}`, which `\tagpdfsetup` can change
 - `modules`: the tagging files read, and `marked`: the tagged content written (pdfTeX only)
 - each loaded package and class with its status in the list `latex-tagging-status.ltx` that TeX Live ships: `compatible`, `partially compatible`, `currently incompatible`, `not supported`, `unchecked`, or `unlisted` if the list has no entry
@@ -481,22 +484,23 @@ A command can mean different things in different places. `\item` outside a list 
 
 Use this to learn how to call a command without reading its source.
 
-`usage` shows how to call a command, for `\section`: `\section*?[⟨arg1⟩]{⟨arg2⟩}`. A default value appears as `[⟨arg1⟩ = plain]`. `signature` writes the same as one letter per argument, in the notation of `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)): `\section` is `som`, an optional star, an optional argument and a mandatory one. `takes` is the smallest and largest number of arguments.
+`usage` shows how to call a command, for `\section`: `\section*?[⟨arg1⟩]{⟨arg2⟩}`. A default value appears as `[⟨arg1⟩ = plain]`. `signature` writes the same as one letter per argument, in the notation of `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)): `\section` is `som`: an optional star, an optional argument and a mandatory one. `takes` is the smallest and largest number of arguments.
 
 | Letter | The command reads |
 |---|---|
 | `m` | a mandatory argument: a braced group or one token |
-| `o` | an optional `[…]` argument |
-| `O{default}` | an optional `[…]` argument with a default value |
+| `o` | an optional `[…]` argument. `left_out` says what the command gets without it |
+| `O{default}` | an optional `[…]` argument that is `default` when you leave it out |
 | `s` | an optional star `*` |
 | `t⟨c⟩` | an optional token `⟨c⟩` |
 | `r⟨a⟩⟨b⟩`, `R⟨a⟩⟨b⟩{default}` | a mandatory argument between `⟨a⟩` and `⟨b⟩` |
 | `d⟨a⟩⟨b⟩`, `D⟨a⟩⟨b⟩{default}` | an optional argument between `⟨a⟩` and `⟨b⟩` |
 | `u⟨tokens⟩` | everything up to `⟨tokens⟩` |
 | `v` | verbatim text |
-| `e{…}`, `E{…}{…}` | embellishments such as `^` and `_` |
-| `+`, `!`, `>{…}` | written before a letter: `+` the argument may contain `\par`, `!` no space may come before it, `>{…}` LaTeX first applies a function to the argument, such as `\ReverseBoolean` |
+| `e{⟨c⟩}` | an embellishment: an argument after `⟨c⟩`, such as `^` or `_` |
 | `…` | SaTeX could not work out the rest |
+
+An argument can be missing, empty or have text: `\foo`, `\foo[]` and `\foo[x]` are three different calls. A missing argument can have *no value*, which the command can test with `\IfNoValueTF`. An empty one has a value, and `\IfBlankTF` is true for it. If the command is defined with `O{}`, a missing argument and an empty one are the same. The letters do not show this. `left_out` says for each optional argument what the command gets without it: `#1 no value`, `#1 {}` for an empty text `#1 {plain}` for a default, or `#1 {#2}` for the text of argument 2. After it, `(!)` means that no space may come before the argument, and `(={key})` that LaTeX reads it as the value of `key` unless it is a key list. Commands made with `\newcommand` always have a default, so they never see *no value*.
 
 To find the arguments, SaTeX runs the command on made-up input, such as `*`, `[P]` and a row of `X`s, in a separate copy of the analysis, and sees how much of it the command takes. Your document is not affected.
 

@@ -109,7 +109,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
 | --- | --- | --- |
 | `bib.backend` | `"biber"` | what makes a biblatex document's .bbl when neither its backend= option nor % !BIB program names one: biber or bibtex |
 | `bib.corporate` | `["Collaboration", "Consortium", "Group", "Team"]` | words that make an imported author an organisation, kept whole |
-| `bib.early` | `true` | make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only |
+| `bib.early` | `true` | make the .bbl and the .ind in a build run from what it cited or indexed so far, so a bibliography or index after them settles sooner. Off, the tools run between runs only |
 | `bib.style` | `"plain"` | the \bibliographystyle quick fixes write where the document names none and no class or package chooses one |
 
 </details>

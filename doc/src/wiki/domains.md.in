@@ -351,7 +351,7 @@ pTeX and upTeX typeset Japanese. SaTeX reads their input and keeps the kanji as 
 
 - **Kanji tokens** ([`crates/tex/src/engine/kanji.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/kanji.rs)) have the category that `\kcatcode` gives their Unicode block (upTeX) or JIS X 0208 row (pTeX). `\number` of one is its Unicode number in upTeX and its EUC-JP code in pTeX. A line ending in one ends without a space.
 - **Input.** Files are read as UTF-8, and ISO-2022-JP is recognized anywhere. pTeX also reads EUC-JP and Shift_JIS. upTeX does not.
-- **Directions.** `\tate`, `\yoko` and `\dtou` are tracked for each list. A box built in another writing direction (vertical instead of horizontal) swaps width and height, so once one list has changed direction, every box size is unknown.
+- **Directions.** `\tate`, `\yoko` and `\dtou` are tracked for each list. A box keeps the direction it was built in, and `\wd`, `\ht` and `\dp` give its size as seen from the list that asks, so a vertical box in horizontal text has its width and height swapped. If a test SaTeX cannot decide may have turned a list, the sizes of its boxes are unknown.
 - **Widths.** One kanji is as wide as its font metric file (JFM) says. Several together have an unknown width, because `\kanjiskip` and the metric file's glue stand between them.
 - **Line breaking** at kanji (`\prebreakpenalty`, `\postbreakpenalty`, `\inhibitglue`) is not followed. The lines of such a paragraph are unknown.
 
@@ -459,7 +459,7 @@ After a conditional that SaTeX cannot decide, `\def\x{a}` on one side and `\def\
 - **`\the\toks`** of such a register gives one one-of token on one path. Copying it, `\edef` or typesetting takes it whole.
 - **Delimited arguments.** A known text without the delimiter cannot end the argument (tex.web § 392). SaTeX therefore splits the choices into texts with unknown parts, texts without the delimiter and texts with it. Each text with the delimiter ends the argument at the delimiter it contains.
 - **`\csname`.** There is a path per name it can spell, each with the text that spells it. `\ifcsname` parts only where it answers the names differently. The meaning is looked up when the token is read, not when it was made.
-- **`\csname` without splitting.** Where no more paths may split, it gives one of the possible names. That name holds one of their meanings. TeX makes an undefined one `\relax` (tex.web § 372). SaTeX notes each undefined name as a family that may be `\relax`, with any number at its end, so a loop that counts by names adds no family per pass. A later `\ifcsname`, `\ifdefined` or `\ifx` of such a name reads either.
+- **`\csname` without splitting.** Where no more paths may split, it gives one of the possible names. That name holds one of their meanings. TeX makes an undefined one `\relax` (tex.web § 372). SaTeX notes that each undefined one of them may be `\relax`, and no other name. Past `limits.choices` names that differ in a number, it notes the interval of that number. Past `limits.meaning_set` numbers in one place it notes any digits, so a loop that counts by names adds no name per pass. A later `\ifcsname`, `\ifdefined` or `\ifx` of such a name reads either, and a use of it is reported as undefined on an undecided path.
 - **Impossible arms.** A join does not tie two names together, so an arm over joined text may be one that no real run takes. An error there, in package or kernel code, drops the arm if another path goes on (`assume_compiles`). The same holds for texts that could not match a package macro's parameter text, which would stop TeX with "doesn't match its definition".
 - **Arguments used twice.** A macro that uses its argument twice makes one choice: reading a text narrows the other copy too.
 
@@ -492,6 +492,29 @@ Documents build command names out of text, and part of that text may be unknown.
 - **Extra parameters.** A call through such a name may reach a macro with more parameters than the call wrote. The parameters without an argument are unknown text, and the code that follows them in the macro is still run (pgf's `\pgf@colmarshal` needs this).
 - **Numbers in names.** A name that contains one unknown number is kept as a name of its own for that number. For example, expl3 numbers its helper commands, and `\tl_map_inline:nn` defines and then calls the same `__tl_map_⟨n⟩:w`. Another definition that may hit this name is joined into it. A small range of numbers gives a path per value. The count register the digits came from is narrowed with it. `\ifcsname` over such names is decided without a split if all are defined or none is.
 - **Definitions.** A definition of a partly unknown name may redefine every existing name that fits (known parts, kinds of characters, length). Each such name then may have the old or the new meaning. Past `limits.text_names` names, SaTeX assumes it redefines none of them. A name of entirely unknown text is assumed to be new, because otherwise every `\ifcsname` would be undecided. Both assumptions are reported as `unknown-name-defines-fresh`. After such an assumption, errors found later are reported as warnings ([When a finding is certain](#when-a-finding-is-certain)).
+## Properties of the document
+
+Tagging, the language, the title and the PDF version are properties that `\DocumentMetadata` and package code set. SaTeX asks TeX for them at `\begin{document}` and keeps each as one of these values, from the most to the least exact.
+
+| Value | Meaning |
+| --- | --- |
+| empty | no code set it |
+| a text | every path gives this text |
+| one of several | each path gives one of these, and one of them may be empty |
+| unknown | it may be anything |
+
+The join is the union of the possible values. More values than `limits.value_set` become unknown, so the order has no endless chain and needs no widening.
+
+A question to such a value has three answers: yes, no, and not decided. A rule reports a fault as certain when the answer is yes. It adds "which the run could not decide" when the answer is not decided, and it is silent only when the answer is no. So a document that is tagged on one path only still gets the tagging findings, with that note.
+
+The language is the entry `/Lang` of the PDF catalog, which is what a screen reader gets, whichever code wrote it. Where the installation cannot answer for the catalog, it is the `lang` key.
+
+### Who wrote a message
+
+Some rules read what a package reports, such as "Alternative text for graphic is missing". The words alone prove nothing, because your document can print the same text with `\typeout`.
+
+Every token knows the file it was read from, so SaTeX keeps with each message which parts of its text your files spell. A rule takes a message for a package's own only when the phrase it looks for comes from the package's code. The name in the message, such as the picture's file name, may well be yours. The same record tells a link target that you typed from one that a package built.
+
 ## Argument types
 
 An argument type says what a command expects, such as a color or a length.
@@ -515,6 +538,7 @@ The [types page](types.md#all-types) lists each type with an example.
 - **Where types come from.** First, from how TeX actually read the argument during the analysis. Otherwise from what SaTeX saw the argument used for: a label is a `key`, a loaded file is a `file`, the argument of `\bibdata` is a `.bib` file. Otherwise from the macro body: `#1` after `\penalty` is a number, `#1` at the start of an assignment is a `register`, and `#1` inside `\csname` is a `name` (tex.web §§ 1057, 1224).
 - **Overlays and themes.** An argument that a macro reads between `<` and `>` (`\def\a<#1>`) is an overlay specification, beamer's way to say on which slides something appears, as in `<2->`. So the argument of `\newcommand\mine[1]{\only<#1>{y}}` is one, because of what `\only` does with it. A package that a command loads with a fixed prefix in front of its argument, as `\usetheme` loads `beamertheme⟨name⟩.sty`, gives a `theme` argument.
 - **Wrappers.** A command that passes an argument on unchanged gets the type of that argument. With `\newcommand\col[1]{\textcolor{#1}{x}}`, `\newcommand\colw[1]{\col{#1}}` and a call `\colw{red}`, the argument of `\colw` is a color.
+- **Missing arguments.** The type says what an argument holds when it stands there. What the command gets when it is left out is kept beside the type, as one of three answers: no value, a text (also an empty one), or unknown. In the run itself, no value is the marker text of LaTeX (`-NoValue-`, from the 2026-06-01 kernel on the token `\NoValue`), which is not the empty text. After a test SaTeX cannot decide, an argument that is missing on one path and empty on the other holds one of the two texts, and `\IfNoValueTF` then runs both of its arms.
 - **Effect.** The editor uses the types to choose what to offer. They do not change the analysis.
 
 ## Which arguments a command takes
@@ -522,6 +546,8 @@ The [types page](types.md#all-types) lists each type with an example.
 Hovers and completion need to know how many arguments a command has and which are optional.
 
 SaTeX does not guess the arguments from the definition. It tries the command: a separate copy of the analysis state runs it and records what it reads. The test input does not come from your document: the command is followed by `*`, `[…]` or nothing, and then by ten groups `{X}`. So `\section` is found to take a star, an optional argument and a mandatory one, although its definition shows no parameter. The completion list, hovers, inserted snippets and the shipped package index all use this result. The code is `takes` in [`crates/core/src/analysis/probe.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/probe.rs).
+
+A left-out optional argument is seen in the same way: SaTeX compares the call that has `[P]` with the call that has nothing, and reads what the command's code got in its place. The marker of LaTeX gives `o`, any other text gives `O{…}`.
 
 A trial has four possible results.
 
@@ -579,7 +605,7 @@ A document often writes a file and reads it back, as LaTeX does with `.aux` and 
 **The build's auxiliary files** (`.aux`, `.toc`, `.bbl`, …) are carried from one round to the next. A round is one pass of SaTeX over the document, like one call of `pdflatex` ([how SaTeX works, stage 9](how-satex-works.md#9-files-and-rounds)).
 
 - **Kept in memory.** Every file a round wrote is visible to the next round, as TeX leaves it on disk. Files that an engine left on disk are read only with `load.build_files`.
-- **Rounds.** SaTeX runs rounds until the files stop changing ([challenge 11](challenges.md#11-a-document-needs-several-runs)), at most `limits.build_runs` (4). A changed file starts another round only if the round read it or looked for it. The first round reads none of them. With `bib.early`, the bibliography's `.bbl` is made as soon as the round looks for it, from the keys cited so far. At the end of the round it is made again from all cited keys, and if it differs, another round runs.
+- **Rounds.** SaTeX runs rounds until the files stop changing ([challenge 11](challenges.md#11-a-document-needs-several-runs)), at most `limits.build_runs` (4). A changed file starts another round only if the round read it or looked for it. The first round reads none of them. With `bib.early`, the bibliography's `.bbl` and the index's `.ind` are made as soon as the round looks for them, from the keys cited or entries written so far. At the end of the round they are made again from all of them, and if one differs, another round runs.
 - **End.** A round also ends the build if it writes an unknown line into a file that had none, because the next round would know less (`build-unsettled`).
 - **Last round.** No round follows the last one to correct a number. So there, a number that changed between rounds is read as any number with the same sign. If the last round reads a joined file, SaTeX reports `build-widened`. If it still writes something it did not read, it reports the `build_runs` limit.
 - **Cycle.** A round that writes the same files as an earlier round, with other files in between, starts a cycle that `pdflatex` repeats forever. SaTeX reports each reference that alternates, with its values (`build-never-settles`).
@@ -742,7 +768,7 @@ Every run ends, however imprecise it is, because the work spent on one source li
 | on a single line whose own text nests deeper than `limits.nesting` | the rest of the line is skipped |
 | with no line left to skip to, or after one line was cut `limits.line_overruns` (16) times | the run stops (`budget-exhausted`) |
 
-The limit is `limits.line_steps` in the preamble, where a line may load a package, and at most `limits.text_line_steps` in the body. Each cut halves the limit for what is read afterwards, down to 1/32. The limits are fixed counts, so cuts always happen at the same places. No line of the LaTeX kernel is cut, since everything after it would miss what the line defines. A kernel line over `limits.format_line_steps` stops the run.
+The limit is `limits.line_steps` in the preamble, where a line may load a package, and at most `limits.text_line_steps` in the body. While many paths wait to be joined, a step counts several times, so a line that keeps parting on text SaTeX does not know ends soon. Each cut halves the limit for what is read afterwards, down to 1/32. The limits are fixed counts, so cuts always happen at the same places. No line of the LaTeX kernel is cut, since everything after it would miss what the line defines. A kernel line over `limits.format_line_steps` stops the run.
 
 Other limits, checked in [`stepping.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/machine/stepping.rs):
 
