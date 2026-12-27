@@ -62,7 +62,8 @@ const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
 // the kinds tests/known-red.txt explains
 for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|speed|flaky)$/.test(k.kind)) throw new Error(`known-red.json: ${id} has no kind`);
-// tests/reports.yaml: the scenarios that pin what a user reported. No known-red entry excuses one.
+// tests/reports.yaml: the scenarios that pin what a user reported. A known-red entry excuses one only with `accepted`,
+// the day the maintainer took that fault, for what its `match` names.
 const PINS = [...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll(/^ +e2e: \[(.*)\]$/gm)].map((m) => m[1].split(',').map((n) => n.trim()));
 const REPORTED = new Set(PINS.flat());
 // the push check holds every reported fault
@@ -155,7 +156,7 @@ function report(sc, r) {
   const fails = tier === 'perf' ? [...r.fails, ...r.perf] : r.fails;
   // a known red covers the failures its `match` (the root's symptom) names, all when it has none: another
   // failure of the same scenario is a FAIL still
-  const known = REPORTED.has(sc.name) ? null : KNOWN[sc.name], covered = (f) => !known?.match || new RegExp(known.match).test(f);
+  const entry = KNOWN[sc.name], known = REPORTED.has(sc.name) && !(entry?.accepted && entry.match) ? null : entry, covered = (f) => !known?.match || new RegExp(known.match).test(f);
   r.status = !fails.length ? (known ? 'green-known' : 'pass') : known && !r.hung && fails.every(covered) ? 'known-red' : 'FAIL';
   (runs.get(sc.name) ?? runs.set(sc.name, []).get(sc.name)).push(r);
   const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';

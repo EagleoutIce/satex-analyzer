@@ -119,4 +119,4 @@ The Pages workflow runs `quick` on every push to main, in three shards (`--shard
 
 ## Reported faults
 
-`tests/reports.yaml` lists every fault a user reported, with the scenarios (`e2e:`) and Rust tests (`it:`) that pin it. For those scenarios `known-red.json` excuses nothing: a failure is a `FAIL`.
+`tests/reports.yaml` lists every fault a user reported, with the scenarios (`e2e:`) and Rust tests (`it:`) that pin it. For those scenarios `known-red.json` excuses a failure only when its entry has `accepted`, the day the maintainer took that fault, and a `match`. `tests/it/reports.rs` stays red for each such entry until the fault is fixed.
