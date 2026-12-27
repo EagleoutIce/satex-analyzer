@@ -138,7 +138,7 @@ pub fn linkify_citations(markdown: &str) -> String {
         r#"(?:,?\s*§§?\s*(?:{list}|{word}))|(?:,\s*{quoted})|(?:,\s*(?:chapters?|appendix|appendices)\s+[0-9A-Z][0-9.]*)"#
     );
     let master = Regex::new(&format!(
-        r#"(?P<link>\[[^\]]*\]\([^)]*\))|(?P<code>`[^`]*`)|(?P<iso>\bISO\s+[0-9]+(?:-[0-9]+)?)|\b(?P<alias>{alias_pattern})\b(?P<qual>(?:\s+[0-9][0-9.]*)?(?:\s+(?:manual|reference))?)(?P<cite>{cite})?|(?P<bare>§§?\s*(?:{list}|{word}))"#
+        r#"(?P<link>\[[^\]]*\]\([^)]*\))|(?P<code>``.+?``|`[^`]*`)|(?P<iso>\bISO\s+[0-9]+(?:-[0-9]+)?)|\b(?P<alias>{alias_pattern})\b(?P<qual>(?:\s+[0-9][0-9.]*)?(?:\s+(?:manual|reference))?)(?P<cite>{cite})?|(?P<bare>§§?\s*(?:{list}|{word}))"#
     ))
     .expect("linkify_citations: invalid citation regex");
 

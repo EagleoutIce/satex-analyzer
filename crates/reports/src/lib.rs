@@ -1,5 +1,7 @@
 //! What SaTeX reports of an analysis: lint rules and queries.
 
+#![forbid(unsafe_code)]
+
 // `crate::analysis` and the like name the core. Not `pub`: who needs the core depends on it.
 use satex_core::{analysis, analyze, caches, engine, fixed, invariant, knowledge, plugins, project, text, tlver, util};
 

@@ -217,6 +217,8 @@ impl Printer<'_> {
             Cond::Dim | Cond::AbsDim => self.term(list, true)(rel(self.term(list, true)(j))),
             Cond::Odd | Cond::Case | Cond::Box | Cond::Eof => self.term(list, false)(j),
             Cond::FontChar => self.term(list, false)(arg(j)),
+            Cond::BoxDirection(_) => self.term(list, false)(j),
+            Cond::JapaneseFont { .. } => arg(j),
             _ => j,
         }
     }

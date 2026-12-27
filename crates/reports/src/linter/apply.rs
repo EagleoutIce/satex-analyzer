@@ -689,7 +689,7 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Intuition: `limits.seconds` is what the user waits. Bug pinned: each round of `--fix` got the whole limit anew,
+    /// `limits.seconds` is what the user waits. Bug pinned: each round of `--fix` got the whole limit anew,
     /// so a document whose every run took minutes was not done after 45 at a limit of 10.
     #[test]
     fn the_rounds_share_one_time_limit() {
@@ -730,7 +730,7 @@ mod tests {
         assert_eq!(diff, "--- a/x.tex\n+++ b/x.tex\n@@ -1,2 +1,1 @@\n a\n-b\n");
     }
 
-    /// Intuition: a fix whose rule finds fault again with the very words it wrote has not settled its finding, whatever
+    /// A fix whose rule finds fault again with the very words it wrote has not settled its finding, whatever
     /// the message says of them now. Pins a definer's new name written over the name it defines, eight rounds long.
     #[test]
     fn a_fix_its_rule_would_write_over_again_leaves_its_finding() {

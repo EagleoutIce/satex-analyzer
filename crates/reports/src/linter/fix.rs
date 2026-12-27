@@ -930,6 +930,8 @@ impl<'a> Edits<'a> {
             let lexeme = scan.advance()?;
             match lexeme.tok {
                 Tok::Chr(c, Catcode::Letter | Catcode::Other) => seen.push(c),
+                // inputenc makes a sign like `\u{b0}` active; `~` is spacing.
+                Tok::Chr(c, Catcode::Active) if !c.is_ascii() => seen.push(c),
                 Tok::Chr(_, Catcode::Active) => {}
                 Tok::Cs(_) => {
                     let name = scan.name(&lexeme)?.to_string();
@@ -951,6 +953,11 @@ impl<'a> Edits<'a> {
                     }
                     if name == "%" {
                         seen.push('%');
+                    } else if via == Some(name.as_str())
+                        && matches!(scan.peek().map(|l| l.tok), Some(Tok::Chr(_, Catcode::Letter)))
+                    {
+                        // Letters follow: the command printed the sign before them (`\textdegree C`).
+                        seen.extend(unit.chars().nth(seen.chars().count()));
                     } else if via == Some(name.as_str()) {
                         seen = unit.to_string();
                         by_command = true;
@@ -1652,9 +1659,9 @@ fn wrap_dropped(text: &str, dropped: &[String]) -> String {
 mod parted_tests {
     use super::*;
 
-    /// Intuition: what a deletion leaves must read as before (tex.web § 354): a control word before it takes no letters
-    /// and no space it did not take, and no line turns blank. Pins `\foo\/bar`, `\foo} is` and `}` on a line of its own,
-    /// each called safe (2026-12-24).
+    /// what a deletion leaves must read as before (tex.web § 354): a control word before it takes no letters and no
+    /// space it did not take, and no line turns blank. Pins `\foo\/bar`, `\foo} is` and `}` on a line of its own, each
+    /// called safe (2026-12-24).
     #[test]
     fn a_deletion_joins_nothing() {
         for (text, cut, want) in [
@@ -1684,8 +1691,6 @@ mod parted_tests {
 mod blank_tests {
     use super::*;
 
-    /// Intuition: the ignored `}` of `a } b` stands between two spaces TeX both set; cutting it leaves one, so its
-    /// deletion needs a review. Behind a control word, or at a line's start, there is one space either way.
     #[test]
     fn a_brace_between_blanks_parts_two_spaces() {
         for (text, want) in
@@ -1700,8 +1705,7 @@ mod blank_tests {
 
 #[cfg(test)]
 mod pdf_string_tests {
-    /// Intuition: each construct hyperref drops is wrapped where it stands, the rest of the heading untouched.
-    /// The bookmark text is what a reader would say. Pins the quick fix of `pdf-string-drops`.
+    /// Pins the quick fix of `pdf-string-drops`.
     #[test]
     fn dropped_constructs_are_wrapped_in_place() {
         let w = |t: &str, d: &[&str]| super::wrap_dropped(t, &d.iter().map(|s| s.to_string()).collect::<Vec<_>>());

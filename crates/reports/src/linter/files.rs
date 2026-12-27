@@ -65,16 +65,20 @@ pub fn unshared(analysis: &Analysis) -> Vec<PathBuf> {
     foreign(analysis).into_iter().filter(|file| !kinds.contains(&ending(file))).collect()
 }
 
+/// [`unshared`] files that are not of the project's repository either: what the run read there is not the project's
+/// to show or to send.
+pub fn private(analysis: &Analysis) -> Vec<PathBuf> {
+    let mut files = unshared(analysis);
+    files.retain(|file| !crate::project::paths::of_project(analysis.main_path(), file));
+    files
+}
+
 /// Leaves out what the findings quote where the run read a file that is not the project's to show. A lint goes into
 /// logs and annotations others read, and a document can put such a file into a message by any macro
 /// (`\csname` of a line it read), so no word is trusted: a finding keeps its rule, its place and the rule's summary.
 /// A file of the project's repository is the project's.
 pub fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
-    let mut files = unshared(analysis);
-    if files.is_empty() {
-        return;
-    }
-    files.retain(|file| !crate::project::paths::of_project(analysis.main_path(), file));
+    let files = private(analysis);
     let Some(first) = files.first() else { return };
     let note = format!("not quoted: `{}` outside the project was read", first.display());
     let theirs = |r: &Record| {
@@ -106,10 +110,13 @@ pub fn foreign_read(report: &mut Report) {
         return;
     }
     let typeset = typeset(analysis);
+    let private = private(analysis);
     for file in foreign {
         let (span, shown) = (named_at(report, &file), file.display().to_string());
         let then = if typeset.contains(&file) { ", and puts its text into the PDF" } else { "" };
-        let message = format!("reads `{shown}`, which is outside the project and the TeX installation{then}");
+        let unasked = analysis.settings.lints.links.network && private.contains(&file);
+        let links = if unasked { ". No link is asked for, as a request could carry its text" } else { "" };
+        let message = format!("reads `{shown}`, which is outside the project and the TeX installation{then}{links}");
         report.add(span, &shown, message, Some("copy it into the project, or remove the command".into()));
     }
 }

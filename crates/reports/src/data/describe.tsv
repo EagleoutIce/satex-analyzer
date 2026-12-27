@@ -1297,3 +1297,80 @@ xspaceskip	Glue used instead of the interword glue after punctuation.
 xtoksapp	Appends the expansion of tokens to a token register.
 xtokspre	Prepends the expansion of tokens to a token register.
 year	Year the job started.
+autospacing	Turns the automatic glue between kanji on.
+autoxspacing	Turns the automatic glue between kanji and Latin text on.
+currentcjktoken	How characters past ASCII are read: by \kcatcode (0), as bytes (1) or as kanji (2).
+currentspacingmode	Whether glue goes between kanji.
+currentxspacingmode	Whether glue goes between kanji and Latin text.
+disablecjktoken	Reads every character past ASCII as bytes.
+disinhibitglue	Cancels an earlier \inhibitglue.
+dtou	Sets the list from bottom to top.
+enablecjktoken	Reads characters past ASCII by their \kcatcode.
+epTeXinputencoding	Sets the encoding the current file is read with.
+epTeXversion	Version of e-pTeX, a date.
+euc	The character of an EUC-JP code.
+forcecjktoken	Reads every character past ASCII as kanji.
+hfi	Horizontal glue that stretches less than \hfil.
+ifdbox	Whether a box was made in the direction of \dtou.
+ifddir	Whether the list goes from bottom to top.
+ifjfont	Whether a font is a Japanese font for horizontal writing.
+ifmbox	Whether a box was made in math of vertical writing.
+ifmdir	Whether the list is math in vertical writing.
+iftbox	Whether a box was made in vertical writing.
+iftdir	Whether the list is in vertical writing.
+iftfont	Whether a font is a Japanese font for vertical writing.
+ifybox	Whether a box was made in horizontal writing.
+ifydir	Whether the list is in horizontal writing.
+inhibitglue	Leaves out the glue the Japanese font puts here.
+inhibitxspcode	On which sides of a kanji no glue to Latin text goes.
+jcharwidowpenalty	Penalty before the last kanji of a paragraph.
+jfam	Math family of kanji.
+jfont	Loads a Japanese font for horizontal writing.
+jis	The character of a JIS code.
+kanjiskip	Glue between two kanji.
+kansuji	A number in kanji digits.
+kansujichar	The kanji for a digit in \kansuji.
+kcatcode	Category of kanji: how a block of characters is read.
+kchar	Sets the character with the given code, a kanji too.
+kchardef	Names a character by its code, a kanji too.
+kuten	The character of a row and cell of JIS X 0208.
+lastnodechar	Code of the last character on the list.
+lastnodefont	Font of the last character on the list.
+lastnodesubtype	Subtype of the last item on the list.
+noautospacing	Turns the automatic glue between kanji off.
+noautoxspacing	Turns the automatic glue between kanji and Latin text off.
+odelcode	Delimiter code with 256 math families.
+odelimiter	Delimiter with 256 math families.
+omathaccent	Math accent with 256 math families.
+omathchar	Math character with 256 math families.
+omathchardef	Names a math character with 256 math families.
+omathcode	Math code with 256 math families.
+oradical	Radical with 256 math families.
+pagefistretch	Stretch of the page in the order below fil.
+postbreakpenalty	Penalty after a character, such as an opening bracket.
+prebreakpenalty	Penalty before a character, such as a full stop.
+ptexfontname	Name of a Japanese font with its direction.
+ptexlineendmode	When the end of a line after a kanji is a space.
+ptexminorversion	Minor version of pTeX.
+ptexrevision	Revision of pTeX.
+ptextracingfonts	How much \showbox tells of fonts.
+ptexversion	Version of pTeX.
+readpapersizespecial	Whether \special{papersize=...} sets the paper size.
+scriptbaselineshiftfactor	Share of the baseline shift in subscripts and superscripts.
+scriptscriptbaselineshiftfactor	Share of the baseline shift in second-order scripts.
+showmode	Shows the direction and spacing modes in the log.
+sjis	The character of a Shift_JIS code.
+tate	Sets the list from top to bottom, for vertical writing.
+tbaselineshift	Baseline shift of Latin text in vertical writing.
+textbaselineshiftfactor	Share of the baseline shift in math of text size.
+tfont	Loads a Japanese font for vertical writing.
+tojis	JIS code of a character.
+toucs	Unicode code of a character.
+ucs	The character of a Unicode code.
+uptexrevision	Revision of upTeX.
+uptexversion	Version of upTeX.
+vfi	Vertical glue that stretches less than \vfil.
+xkanjiskip	Glue between kanji and Latin text.
+xspcode	On which sides of a Latin character glue to kanji goes.
+ybaselineshift	Baseline shift of Latin text in horizontal writing.
+yoko	Sets the list from left to right, for horizontal writing.

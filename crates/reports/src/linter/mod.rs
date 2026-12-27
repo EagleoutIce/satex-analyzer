@@ -1790,7 +1790,7 @@ mod deadline_tests {
     use super::rules_deadline;
     use std::time::{Duration, Instant};
 
-    /// Intuition: `limits.seconds` is what the user waits, not what each phase may take. The rules
+    /// `limits.seconds` is what the user waits, not what each phase may take. The rules
     /// began a clock of their own, so a run cut at the limit could take it twice (a sweep with
     /// 60 s ran past an outer 120 s).
     #[test]

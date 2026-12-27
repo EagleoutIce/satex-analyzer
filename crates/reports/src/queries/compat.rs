@@ -13,7 +13,7 @@ use super::query::Record;
 use super::verdict::incomplete;
 use crate::analysis::facts::Severity as Sev;
 use crate::analysis::machine::{Analysis, Gap};
-use crate::caches::format::release_name;
+use crate::caches::format::tree_name;
 use crate::engine::tex::{FileId, uncommented};
 use crate::linter::{lint_facts, texlive};
 use crate::project::config::Engine;
@@ -34,9 +34,18 @@ pub fn records(analysis: &Analysis, db: &dyn TlDb) -> Vec<Record> {
         .collect();
     let rows = texlive::rows(analysis, db);
     let unclaimed = texlive::unclaimed(analysis, db, &rows);
-    // the column the run itself stands for: the release of the format it read
-    let ran = analysis.format.as_ref().map(|f| release_name(Path::new(&f.source)));
-    let ran = columns.iter().find(|(i, _)| Some(versions[*i].year.to_string()) == ran).map(|(i, _)| *i);
+    // the column the run itself stands for: the release of the tree whose format it read, not the year of its
+    // kernel's date (TeX Live 2026 ships that of 2025-11-01); by the date where the tree names no year
+    let ran = analysis.format.as_ref().and_then(|f| {
+        let tree = tree_name(Path::new(&f.source));
+        let named = tree.parse::<u16>().is_ok();
+        let date = crate::analysis::machine::macro_text(analysis, "fmtversion");
+        let run = |i: usize| match named {
+            true => versions[i].year.to_string() == tree,
+            false => date.as_deref() == Some(versions[i].kernel_date.as_str()),
+        };
+        columns.iter().map(|c| c.0).find(|&i| run(i))
+    });
     let faults = faults(analysis);
     let cut = incomplete(analysis, 0);
     let stop = stop(analysis, &faults);
@@ -50,6 +59,9 @@ pub fn records(analysis: &Analysis, db: &dyn TlDb) -> Vec<Record> {
             let here: Vec<&Fault> = faults.iter().filter(|f| f.at_row(analysis, r)).collect();
             let after = stop.is_some_and(|(file, line)| r.span.file == file && r.span.line > line);
             let mut why = None;
+            // An option no release declares that the run took without a fault (`\DeclareOption*`, `utf8.def`).
+            let undeclared = r.what.contains("]{") && r.cells.iter().all(|c| *c == Avail::Unknown);
+            let accepted = undeclared && cut.is_none() && here.is_empty() && !after;
             for (i, name) in &columns {
                 let mut cell = match r.cells[*i] {
                     Avail::Yes => "ok",
@@ -63,6 +75,8 @@ pub fn records(analysis: &Analysis, db: &dyn TlDb) -> Vec<Record> {
                 } else if Some(*i) == ran && after && cell == "ok" {
                     cell = "?";
                     why.get_or_insert_with(|| "used after the run stopped".to_string());
+                } else if Some(*i) == ran && accepted && cell == "?" {
+                    cell = "ok";
                 }
                 if cell == "?" && why.is_none() {
                     why = Some(unprobed(db, r, *i));
@@ -218,7 +232,7 @@ fn unprobed(db: &dyn TlDb, row: &texlive::Row, i: usize) -> String {
         return "defined another way there: `*` and `[…]` are not verified".to_string();
     }
     if row.what.contains("]{") {
-        return "the database does not know this option".to_string();
+        return "not a declared option of the package (a default handler may take it): not recorded".to_string();
     }
     // a load's row names its file; the command `\usepackage` itself does not
     let load =
@@ -266,15 +280,19 @@ pub fn engines_needed(head: &str) -> Vec<Engine> {
 }
 
 /// [`records`] for the CLI: runs what the database has not seen yet, and fails where it cannot answer.
-pub fn answer(analysis: &Analysis) -> Result<Vec<Record>, String> {
+pub fn answer(analysis: &Analysis) -> Result<(Vec<Record>, Option<String>), String> {
     texlive::complete(analysis)?;
     let db = texlive::open(&analysis.settings)
         .ok_or("no TeX Live version database here: `satex cache tlver fetch` downloads one")?;
     let absent = absent(analysis, &*db)?;
-    if !absent.is_empty() {
-        return Err(format!("no data for TeX Live {}: `satex cache tlver fetch` downloads them", absent.join(", ")));
+    let missing = (!absent.is_empty())
+        .then(|| format!("no data for TeX Live {}: `satex cache tlver fetch` downloads them", absent.join(", ")));
+    // Releases the database has answer all the same: only an ask it has nothing of fails.
+    let some = texlive::selected(analysis, &*db)?.is_none_or(|set| (0..db.versions().len()).any(|i| set.has(i)));
+    match missing {
+        Some(why) if !some => Err(why),
+        missing => Ok((records(analysis, &*db), missing)),
     }
-    Ok(records(analysis, &*db))
 }
 
 /// The asked-for releases the database has no data on: their fields are not there, not "all fine".
@@ -292,7 +310,7 @@ pub fn absent(analysis: &Analysis, db: &dyn TlDb) -> Result<Vec<String>, String>
 /// The text table: the use, one column per release, the place. The same on a terminal and in a
 /// pipe; the header's style is dropped where colours are not shown.
 pub fn text(records: &[Record]) -> String {
-    let bold = anstyle::Style::new().bold();
+    let bold = crate::util::style::STRONG;
     let Some(first) = records.first() else { return String::new() };
     let releases: Vec<&String> = first.keys().filter(|k| !["use", "at", "why"].contains(&k.as_str())).collect();
     let placed = first.contains_key("at");

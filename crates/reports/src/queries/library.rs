@@ -171,7 +171,7 @@ fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, 
 mod tests {
     use super::*;
 
-    /// Intuition: the index lists what a user writes, never a package's internals.
+    /// The index lists what a user writes, never a package's internals.
     /// Pins `\@title` or `\__tl_tmp:w` offered by the search.
     #[test]
     fn only_public_names() {

@@ -250,11 +250,13 @@ pub fn of_key(analysis: &Analysis, path: &str, value: Option<&str>) -> Option<Pr
     Some(Preview { text: text.join(", "), svg: line(w, &lengths) })
 }
 
-/// The arrow specs the run's declared tips make: `-⟨end⟩` per end, and
-/// `⟨start⟩-` per start, with its end where the two differ (`<->`).
+/// The arrow specs the run's declared tips make ([`tips`]).
 pub fn arrow_specs(analysis: &Analysis) -> Vec<String> {
-    let brace = |n: &str| if n.contains(char::is_whitespace) { format!("{{{n}}}") } else { n.to_string() };
-    let usable = |n: &str| !n.is_empty() && !n.contains(['@', '{', '}', ',', '=', '[', ']']);
+    tips(analysis).iter().map(Tip::to_string).collect()
+}
+
+/// The declared tips: `-⟨end⟩` per end, and `⟨start⟩-` per start, with its end where the two differ (`<->`).
+fn tips(analysis: &Analysis) -> Vec<Tip> {
     let mut ends = BTreeSet::new();
     let mut starts = BTreeMap::new();
     for index in 0..analysis.interner.len() as u32 {
@@ -267,14 +269,53 @@ pub fn arrow_specs(analysis: &Analysis) -> Vec<String> {
             starts.insert(start.to_string(), crate::engine::tex::detokenize(&m.replacement_text, &analysis.interner));
         }
     }
-    let mut out: Vec<String> = ends.iter().filter(|e| usable(e)).map(|e| format!("-{}", brace(e))).collect();
-    for (start, end) in starts.iter().filter(|(s, e)| usable(s) && ends.contains(*e)) {
-        out.push(format!("{}-", brace(start)));
-        if start != end && usable(end) {
-            out.push(format!("{}-{}", brace(start), brace(end)));
+    let mut out: Vec<Tip> = ends.iter().filter_map(|e| Some(Tip(None, Some(Plain::of(e)?)))).collect();
+    for (start, end) in starts.iter().filter(|(_, e)| ends.contains(*e)) {
+        let Some(from) = Plain::of(start) else { continue };
+        out.push(Tip(Some(from.clone()), None));
+        if start != end {
+            out.extend(Plain::of(end).map(|end| Tip(Some(from), Some(end))));
         }
     }
     out
+}
+
+use plain::Plain;
+
+mod plain {
+    /// A name as the TeX source of a preview may hold it, made by [`Plain::of`] alone. Previews run without the
+    /// user's trust, so a name the document made up must say nothing else to TeX.
+    #[derive(Clone, PartialEq, Eq, Debug)]
+    pub struct Plain(String);
+
+    /// What the names of the installed tips, patterns, shapes, keys, libraries and fonts hold beside letters and digits.
+    const MARKS: &str = " -_.'*|<>()+";
+
+    impl Plain {
+        pub fn of(name: &str) -> Option<Plain> {
+            let plain = |c: char| c.is_ascii_alphanumeric() || MARKS.contains(c);
+            (!name.trim().is_empty() && name.chars().all(plain)).then(|| Plain(name.into()))
+        }
+    }
+
+    impl std::fmt::Display for Plain {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+}
+
+/// The tips an arrow starts and ends with.
+struct Tip(Option<Plain>, Option<Plain>);
+
+impl std::fmt::Display for Tip {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let name = |n: &Option<Plain>| {
+            let name = n.as_ref().map(Plain::to_string).unwrap_or_default();
+            if name.contains(' ') { format!("{{{name}}}") } else { name }
+        };
+        write!(f, "{}-{}", name(&self.0), name(&self.1))
+    }
 }
 
 /// The names `⟨prefix⟩⟨name⟩` the run defines, `@` names aside.
@@ -434,10 +475,9 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
                 // a math font's sample costs a TeX run each: drawn only when one is asked for
                 let math = |w: &str| w.starts_with("mathfont:");
                 if !math(key) {
-                    plan.names.retain(|w| !math(w));
-                    plan.fonts.retain(|w, _| !math(w));
+                    plan.sprites.retain(|w, _| !math(w));
                 }
-                plan.names.retain(|w| !sheet.svgs.contains_key(w));
+                plan.sprites.retain(|w, _| !sheet.svgs.contains_key(w));
                 let path = sheet.loaded.clone().flatten();
                 std::thread::spawn(move || {
                     // however it ends, the next one asked for starts another
@@ -465,14 +505,65 @@ fn save(path: Option<&std::path::Path>, svgs: &BTreeMap<String, String>) {
     }
 }
 
-/// The sprites a sheet holds and what draws them: the TikZ loads, and each font sprite's preamble.
+/// The sprites a sheet holds by name, and what draws them. Every name in it that TeX reads is [`Plain`].
 struct Plan {
-    names: Vec<String>,
-    libs: Vec<String>,
-    /// Each font sprite's preamble and picture, and whether XeTeX draws it (an OpenType font).
-    fonts: BTreeMap<String, (String, &'static str, bool)>,
+    sprites: BTreeMap<String, Drawing>,
+    libs: Vec<Library>,
+    /// Whether tikzpingus draws some.
+    pingus: bool,
     /// Seconds each TeX run may take (`compile.preview_timeout`).
     timeout: u32,
+}
+
+/// A library to load: pgf's own (`\usepgflibrary`), or TikZ's.
+#[derive(PartialEq)]
+struct Library {
+    pgf: bool,
+    name: Plain,
+}
+
+impl Library {
+    fn of(load: &str) -> Option<Library> {
+        let (command, name) = crate::linter::shared::load_parts(load)?;
+        Some(Library { pgf: command == "usepgflibrary", name: Plain::of(name)? })
+    }
+
+    fn load(&self) -> String {
+        format!("\\use{}library{{{}}}", if self.pgf { "pgf" } else { "tikz" }, self.name)
+    }
+}
+
+/// What a sprite shows.
+enum Drawing {
+    Arrow(Tip),
+    Shape(Plain),
+    Pattern(Plain),
+    Pingu(Plain),
+    Font(Font),
+}
+
+/// What a font's sample is set with: the package of a text font, of a math font, or an OpenType math font's file.
+enum Font {
+    Text { package: Plain, sans: bool },
+    Math { package: Plain },
+    OpenType { file: Plain },
+}
+
+impl Font {
+    fn preamble(&self) -> String {
+        match self {
+            Font::Text { package, sans } => {
+                let sans = if *sans { "\\renewcommand\\familydefault\\sfdefault" } else { "" };
+                format!("\\usepackage[T1]{{fontenc}}\\usepackage{{{package}}}{sans}")
+            }
+            Font::Math { package } => format!("\\usepackage{{{package}}}"),
+            Font::OpenType { file } => format!("\\usepackage{{unicode-math}}\\setmathfont{{{file}}}"),
+        }
+    }
+
+    fn sample(&self) -> &'static str {
+        if matches!(self, Font::Text { .. }) { FONT_SAMPLE } else { MATH_SAMPLE }
+    }
 }
 
 /// The text a font's sample sets.
@@ -491,36 +582,37 @@ fn font_sprite(name: &str) -> String {
 /// what draws them. A font is drawn by its pdfLaTeX package, as `type_plugins.font` writes it.
 fn wanted(analysis: &Analysis) -> Plan {
     let more = library_shapes(analysis);
-    let mut libs = libraries(analysis);
-    libs.extend(more.iter().map(|(_, l)| l.clone()).filter(|l| !libs.contains(l)).collect::<BTreeSet<_>>());
-    let arrows = arrow_specs(analysis).into_iter().map(|s| sprite(Stroke::Arrows, &s));
-    let patterns = pattern_names(analysis).into_iter().map(|p| sprite(Stroke::Pattern, &p));
-    let shapes = shape_names(analysis).into_iter().chain(more.into_iter().map(|(n, _)| n));
-    let mut fonts: BTreeMap<String, (String, &'static str, bool)> = (analysis.settings.type_plugins.font.fonts.iter())
-        .filter_map(|(name, spec)| {
-            let package = spec.first().filter(|p| crate::linter::shared::installed_package(analysis, p))?;
-            let sans = spec.get(2).is_some_and(|s| s == "sans").then_some("\\renewcommand\\familydefault\\sfdefault");
-            let preamble = format!("\\usepackage[T1]{{fontenc}}\\usepackage{{{package}}}{}", sans.unwrap_or_default());
-            Some((font_sprite(name), (preamble, FONT_SAMPLE, false)))
-        })
-        .collect();
+    let mut libs: Vec<Library> = Vec::new();
+    for lib in libraries(analysis).iter().chain(more.iter().map(|(_, l)| l)).filter_map(|l| Library::of(l)) {
+        if !libs.contains(&lib) {
+            libs.push(lib);
+        }
+    }
+    let pingus = pingu_keys(analysis);
+    let named = |kind: Stroke, names: Vec<String>, of: fn(Plain) -> Drawing| {
+        names.into_iter().filter_map(move |n| Some((sprite(kind, &n), of(Plain::of(&n)?)))).collect::<Vec<_>>()
+    };
+    let shapes = shape_names(analysis).into_iter().chain(more.into_iter().map(|(n, _)| n)).collect();
+    let mut sprites = BTreeMap::new();
+    sprites.extend(tips(analysis).into_iter().map(|t| (sprite(Stroke::Arrows, &t.to_string()), Drawing::Arrow(t))));
+    sprites.extend(named(Stroke::Pattern, pattern_names(analysis), Drawing::Pattern));
+    sprites.extend(named(Stroke::Shape, shapes, Drawing::Shape));
+    sprites.extend(pingus.iter().filter_map(|k| Some((format!("pingu:{k}"), Drawing::Pingu(Plain::of(k)?)))));
+    sprites.extend(analysis.settings.type_plugins.font.fonts.iter().filter_map(|(name, spec)| {
+        let package = spec.first().filter(|p| crate::linter::shared::installed_package(analysis, p))?;
+        let sans = spec.get(2).is_some_and(|s| s == "sans");
+        Some((font_sprite(name), Drawing::Font(Font::Text { package: Plain::of(package)?, sans })))
+    }));
     // the installation's math fonts: a package (pdfTeX), an OpenType font (XeTeX, unicode-math)
     for (name, files) in crate::linter::shared::declared(analysis, "mathfont") {
         let Some(file) = files.first() else { continue };
-        let otf = file.ends_with(".otf");
-        let preamble = match otf {
-            true => format!("\\usepackage{{unicode-math}}\\setmathfont{{{file}}}"),
-            false => format!("\\usepackage{{{}}}", file.trim_end_matches(".sty")),
+        let font = match file.ends_with(".otf") {
+            true => Plain::of(file).map(|file| Font::OpenType { file }),
+            false => Plain::of(file.trim_end_matches(".sty")).map(|package| Font::Math { package }),
         };
-        fonts.insert(format!("mathfont:{name}"), (preamble, MATH_SAMPLE, otf));
+        sprites.extend(font.map(|font| (format!("mathfont:{name}"), Drawing::Font(font))));
     }
-    let pingus = pingu_keys(analysis);
-    if !pingus.is_empty() {
-        libs.push("\\usepackage{tikzpingus}".into());
-    }
-    let names = (arrows.chain(patterns).chain(shapes.map(|s| sprite(Stroke::Shape, &s))).chain(fonts.keys().cloned()))
-        .chain(pingus.iter().map(|k| format!("pingu:{k}")));
-    Plan { names: names.collect(), libs, fonts, timeout: analysis.settings.compile.preview_timeout }
+    Plan { sprites, libs, pingus: !pingus.is_empty(), timeout: analysis.settings.compile.preview_timeout }
 }
 
 /// The key path of tikzpingus' keys.
@@ -571,9 +663,9 @@ pub fn sheet(analysis: &Analysis) -> BTreeMap<String, String> {
     let mut plan = wanted(analysis);
     let mut sheet = crate::util::lock(&SHEET);
     load(&mut sheet, analysis);
-    let wanted = plan.names.clone();
-    plan.names.retain(|w| !sheet.svgs.contains_key(w));
-    if !plan.names.is_empty() {
+    let wanted: Vec<String> = plan.sprites.keys().cloned().collect();
+    plan.sprites.retain(|w, _| !sheet.svgs.contains_key(w));
+    if !plan.sprites.is_empty() {
         let path = sheet.loaded.clone().flatten();
         sheet.svgs.extend(render(&plan, path.as_deref()).unwrap_or_default());
         save(path.as_deref(), &sheet.svgs);
@@ -600,54 +692,62 @@ fn with_end(key: &str, svg: &str) -> String {
 /// at `sheet`, `None` when they cannot run or the cache is off. A sprite TeX could not draw
 /// maps to nothing. The TikZ sprites share a document, each font sample has one of its own.
 fn render(plan: &Plan, sheet: Option<&std::path::Path>) -> Option<BTreeMap<String, String>> {
-    let dir = workspace(sheet?.parent()?);
-    let (fonts, wanted): (Vec<String>, Vec<String>) =
-        plan.names.iter().cloned().partition(|w| plan.fonts.contains_key(w));
-    let pictures: Vec<String> = wanted
-        .iter()
-        .map(|w| match w.split_once(':') {
+    let sheet = sheet?;
+    crate::util::private_dir(sheet.parent()?).ok()?;
+    let dir = crate::util::fresh_dir(&sheet.with_file_name("previews")).ok()?;
+    let (mut wanted, mut pictures, mut fonts) = (Vec::new(), Vec::new(), Vec::new());
+    for (key, drawing) in &plan.sprites {
+        let picture = match drawing {
             // a tip declared the old way (`\pgfarrowsdeclare`: the `arrows` library, `hooks`, `latex'`) adds nothing to the
             // picture's bounding box, so the sprite cut it off: the points around the line keep room for any tip
-            Some(("arrow", spec)) => format!(
-                "\\tikz{{\\path (-{TIP_ROOM}cm,-{h}cm) ({}cm,{h}cm);\\draw[ink,thick,{spec}] (0,0) -- ({ARROW_W}cm,0);}}", // not prose
+            Drawing::Arrow(tip) => format!(
+                "\\tikz{{\\path (-{TIP_ROOM}cm,-{h}cm) ({}cm,{h}cm);\\draw[ink,thick,{tip}] (0,0) -- ({ARROW_W}cm,0);}}", // not prose
                 ARROW_W + TIP_ROOM,
                 h = TIP_ROOM / 2.0
             ),
             // around a box twice as wide as high: a shape that keeps its own proportions shows it
-            Some(("shape", name)) => format!(
+            Drawing::Shape(name) => format!(
                 "\\tikz\\node[draw=ink,fill=ink,fill opacity=.15,shape={{{name}}},inner sep=0pt] {{\\rule{{{SAMPLE_W}cm}}{{0pt}}\\rule{{0pt}}{{{SAMPLE_H}cm}}}};" // not prose
             ),
-            Some(("pingu", key)) => format!("\\tikz[scale=.5]\\pingu[{key}];"), // not prose
-            Some((_, name)) => {
+            Drawing::Pingu(key) => format!("\\tikz[scale=.5]\\pingu[{key}];"), // not prose
+            Drawing::Pattern(name) => {
                 format!("\\tikz\\path[pattern={{{name}}},pattern color=ink] (0,0) rectangle (0.9,0.45);") // not prose
             }
-            None => String::new(),
-        })
-        .collect();
+            Drawing::Font(font) => {
+                fonts.push((key.clone(), font));
+                continue;
+            }
+        };
+        wanted.push(key.clone());
+        pictures.push(picture);
+    }
     let tikz = format!(
-        "\\def\\pgfsysdriver{{pgfsys-dvisvgm.def}}\\documentclass{{article}}\\usepackage{{tikz}}\n{}",
-        plan.libs.join("\n")
+        "\\def\\pgfsysdriver{{pgfsys-dvisvgm.def}}\\documentclass{{article}}\\usepackage{{tikz}}\n{}{}",
+        plan.libs.iter().map(|l| l.load() + "\n").collect::<String>(),
+        if plan.pingus { "\\usepackage{tikzpingus}" } else { "" }
     );
     let mut svgs = BTreeMap::new();
     if !wanted.is_empty() {
-        svgs.extend(draw(&dir, &tikz, &wanted, &pictures, false, plan.timeout)?);
+        let Some(drawn) = draw(&dir, &tikz, &wanted, &pictures, false, plan.timeout) else {
+            let _ = std::fs::remove_dir_all(&dir);
+            return None;
+        };
+        svgs.extend(drawn);
     }
-    for (i, font) in fonts.iter().enumerate() {
-        let (preamble, picture, xe) = &plan.fonts[font];
-        let preamble = format!("\\documentclass{{article}}\\usepackage{{xcolor}}{preamble}");
-        let (dir, one) = (dir.join(format!("font-{i}")), std::slice::from_ref(font));
-        svgs.extend(draw(&dir, &preamble, one, &[picture.to_string()], *xe, plan.timeout).unwrap_or_default());
+    for (i, (key, font)) in fonts.iter().enumerate() {
+        let preamble = format!("\\documentclass{{article}}\\usepackage{{xcolor}}{}", font.preamble());
+        let (dir, one) = (dir.join(format!("font-{i}")), std::slice::from_ref(key));
+        let xe = matches!(font, Font::OpenType { .. });
+        svgs.extend(draw(&dir, &preamble, one, &[font.sample().to_string()], xe, plan.timeout).unwrap_or_default());
     }
     let _ = std::fs::remove_dir_all(&dir);
     Some(svgs)
 }
 
-/// A directory in `cache` no other render uses: the background one and [`sheet`]'s may draw at
-/// once, and neither may clear the other's pages.
-fn workspace(cache: &std::path::Path) -> std::path::PathBuf {
-    static RENDERS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = RENDERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    cache.join(format!("previews-{}-{n}", std::process::id()))
+/// What lies in `dir`, a folder of this run alone.
+#[allow(clippy::disallowed_methods)] // no kept answer stands on it
+fn files(dir: &std::path::Path) -> impl Iterator<Item = std::path::PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
 }
 
 /// Each of `pictures` on a page of its own after `preamble`, in `dir`, as the sprites `wanted`;
@@ -660,8 +760,6 @@ fn draw(
     xe: bool,
     timeout: u32,
 ) -> Option<BTreeMap<String, String>> {
-    let _ = std::fs::remove_dir_all(dir);
-    std::fs::create_dir_all(dir).ok()?;
     let tex = format!(
         "{preamble}\n\\pagestyle{{empty}}\\definecolor{{ink}}{{HTML}}{{{}}}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
         INK.trim_start_matches('#'),
@@ -673,13 +771,14 @@ fn draw(
             .collect::<Vec<_>>()
             .join("\n")
     );
-    std::fs::write(dir.join("previews.tex"), tex).ok()?;
-    // names the project chose stand in the source: nothing it writes may start a program or run on
+    crate::util::write_atomic(&dir.join("previews.tex"), tex.as_bytes()).ok()?;
+    // nothing in the source may start a program, run on, or reach a file by a path out of `dir`
     let run = |program: &str, args: &[&str]| {
         let start = std::time::Instant::now();
         let late = || (timeout > 0 && start.elapsed().as_secs() >= timeout.into()).then(|| "out of time".to_string());
         let mut command = std::process::Command::new(program);
-        crate::util::process::output_unless(command.args(args).current_dir(dir), late)
+        command.args(args).current_dir(dir).envs([("openin_any", "p"), ("openout_any", "p")]);
+        crate::util::process::output_unless(&mut command, late)
     };
     let quiet = ["-no-shell-escape", "-interaction=batchmode", "previews.tex"];
     match xe {
@@ -688,8 +787,7 @@ fn draw(
     };
     let output = if xe { "previews.xdv" } else { "previews.dvi" };
     // a page drawn: dvisvgm 2.6 (TeX Live 2019) ends well on an option it lacks
-    let drawn =
-        || std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.path().extension() == Some("svg".as_ref())));
+    let drawn = || files(dir).any(|f| f.extension() == Some("svg".as_ref()));
     let svg = |exact: &[&str]| {
         let args = [exact, &["--no-fonts", "--page=1-", "--output=p%p.svg", output]].concat();
         run("dvisvgm", &args).is_ok_and(|o| o.status.success()) && drawn()
@@ -704,8 +802,8 @@ fn draw(
     static SIZE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let size = SIZE.get_or_init(|| regex::Regex::new(r"(width|height)='([0-9.]+)pt'").unwrap());
     let mut svgs: BTreeMap<String, String> = wanted.iter().map(|w| (w.clone(), String::new())).collect();
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let Ok(svg) = crate::util::read_to_string(entry.path()) else { continue };
+    for file in files(dir) {
+        let Ok(svg) = crate::util::read_to_string(file) else { continue };
         let n = mark.captures(&svg).and_then(|c| c[1].parse::<usize>().ok());
         let (Some(at), Some(w)) = (svg.find("<svg"), n.and_then(|n| wanted.get(n))) else { continue };
         let svg = mark.replace(svg[at..].trim(), "");
@@ -862,8 +960,26 @@ mod tests {
         assert!(path.starts_with("/project/cache"), "{}", path.display());
         cfg.cache.enabled = false;
         assert_eq!(sheet_in(&cfg, 1), None);
-        // two renders at once draw apart
-        assert_ne!(workspace(std::path::Path::new("/c")), workspace(std::path::Path::new("/c")));
+    }
+
+    /// Pins a name of the document that stood in the source as it was, and could hold commands.
+    #[test]
+    fn only_a_plain_name_enters_the_source() {
+        for name in
+            ["Stealth", "to reversed", "Rays_1", "|<", "<->", "north east lines", "a.b-c", "Computer Modern Rightarrow"]
+        {
+            assert_eq!(Plain::of(name).map(|n| n.to_string()).as_deref(), Some(name));
+        }
+        for name in
+            ["", " ", "a\\b", "a}b", "a{b", "a]b", "a,b", "a=b", "a^^b", "a%b", "a#b", "a$b", "a~b", "a\nb", "ä"]
+        {
+            assert_eq!(Plain::of(name), None, "`{name}`");
+        }
+        assert!(
+            Library::of("\\usetikzlibrary{arrows.meta}").is_some_and(|l| l.load() == "\\usetikzlibrary{arrows.meta}")
+        );
+        let tip = |a: &str, b: &str| Tip(Plain::of(a), Plain::of(b)).to_string();
+        assert_eq!((tip("", "Stealth"), tip("to reversed", "")), ("-Stealth".into(), "{to reversed}-".into()));
     }
 
     /// An arrow sprite smaller than the box around its line is cut off and

@@ -226,11 +226,18 @@ pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
 }
 
-/// Where, among the uses in run order, the command stands that raised the row `d`: what was met before it does not rest
-/// on it. The first, where no use is known.
+/// Where, among the uses in run order, the command stands that raised the row `d`, or before it: what was met before
+/// that does not rest on the row. The first use at the document's place, the first at the row's own (a file of the run,
+/// `.aux`, is read more than once) and the first behind the last occurrence recorded before the row are none of them
+/// after the command, so the last of the three is as near as is known.
 pub fn asked(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> usize {
-    let at = [Some(d.span), d.origin];
-    analysis.facts.expansions.iter().position(|e| at.contains(&Some(e.span))).unwrap_or(0)
+    let uses = &analysis.facts.expansions;
+    let first = |at: Span| uses.iter().position(|e| e.span == at);
+    let behind = || {
+        let last = analysis.facts.occurrences.get(d.after.checked_sub(1)?)?.node;
+        Some(uses.iter().position(|e| e.node.is_some_and(|n| n > last)).unwrap_or(uses.len()))
+    };
+    [d.origin.and_then(first), first(d.span), behind()].into_iter().flatten().max().unwrap_or(0)
 }
 
 /// Whether code the run did not follow (an undecided conditional whose arms were skipped, a call
@@ -1111,7 +1118,7 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
             });
         }
     }
-    let run = || crate::analyze(&text, None, &settings);
+    let run = || crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
     let probed = trial_once(&text, roots, &settings, run, |run| judge(run, &loads));
     if probed.timed || probed.missing {
         crate::util::seen::note(crate::util::seen::OPEN);
@@ -1348,9 +1355,11 @@ fn trials(
     let mut states = (calls.len() > 1).then(|| crate::analysis::machine::Checkpoints::new(settings));
     for call in calls {
         let text = trial(class, loads, "", call);
-        let run = || match &mut states {
-            Some(states) => states.analyze_text(&text),
-            None => crate::analyze(&text, None, settings),
+        let run = || {
+            crate::util::progress::trial(|| match &mut states {
+                Some(states) => states.analyze_text(&text),
+                None => crate::analyze(&text, None, settings),
+            })
         };
         let judge = |run: &Analysis| {
             let (probed, keep) = judge(run, loads);
@@ -1684,7 +1693,8 @@ pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
         true => trial(package, &[], "", ""),
         false => trial(class_of(analysis), &[package.to_string()], "", ""),
     };
-    let run = crate::analyze(&text, None, &crate::caches::document::probing(&analysis.settings));
+    let probing = crate::caches::document::probing(&analysis.settings);
+    let run = crate::util::progress::trial(|| crate::analyze(&text, None, &probing));
     (!run.stopped()).then_some(run)
 }
 
@@ -1950,7 +1960,7 @@ pub fn definition_files(
 mod readable_tests {
     use super::readable;
 
-    /// Intuition: what the run did not know shows as one `…`, never as satex's own names for it. Pins
+    /// What the run did not know shows as one `…`, never as satex's own names for it. Pins
     /// fse-2027's "Suggested extra height (\-16384..16383#8970.8059.0… .\… pt)" and color models listed
     /// as 32-digit digests.
     /// Pins `calls` and `dependency-graph` printing `\^^Bunknown digits:…`: TeX's spelling of the mark passed the gate.
@@ -1982,7 +1992,7 @@ mod readable_tests {
         assert!(!super::names_internals(r"\straftat{2c23b40e24b957da589ac529572b5849}"));
     }
 
-    /// Intuition: `\box44` is TeX's word for what satex keeps under `\^^Dbox.facts.44`. For `\^^Dpage.wait` it has
+    /// `\box44` is TeX's word for what satex keeps under `\^^Dbox.facts.44`. For `\^^Dpage.wait` it has
     /// none, so a row about it is no answer. Pins `feature-model` listing `\^^Dmarks.hist` and `\^^Dpage.wait` under
     /// `governs`, and `calls` a command `\^^Dpdfstring`. A document's own control characters stay.
     #[test]
@@ -2022,7 +2032,7 @@ mod readable_tests {
 
 #[cfg(test)]
 mod probe_tests {
-    /// Intuition: a trial is made once a process, whatever stopped it. Bug pinned: one the clock stopped was kept by
+    /// A trial is made once a process, whatever stopped it. Bug pinned: one the clock stopped was kept by
     /// nobody, so every asker of a lint ran it again.
     #[test]
     fn a_trial_the_clock_stopped_is_made_once() {
@@ -2043,7 +2053,7 @@ mod probe_tests {
     /// take the call, under any load. Pins a wall-clock budget (`probe_seconds`) that let a loaded machine change
     /// the answer, which the memo then kept.
     ///
-    /// Intuition: a spawned thread gets 2 MiB by default. The run brings its own stack (`limits.stack`), so the
+    /// A spawned thread gets 2 MiB by default. The run brings its own stack (`limits.stack`), so the
     /// probe and kernel build take what they take on the command line. Pins a kernel build on a 2 MiB thread: the
     /// stack's end cut its nesting, and it ran 13 minutes into 10 GB.
     #[test]
@@ -2072,7 +2082,7 @@ mod probe_tests {
         assert_eq!(first(&[(false, true), (true, false)]), None);
     }
 
-    /// Intuition: which package a fix loads must not depend on how busy the machine was. Pins CI's
+    /// Which package a fix loads must not depend on how busy the machine was. Pins CI's
     /// `\mathbb` fix loading amstex: the clock stopped the probes of amsfonts, which then counted as
     /// untried, and the next candidate ran clean.
     #[test]
@@ -2100,7 +2110,7 @@ mod probe_tests {
         assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amstex"));
     }
 
-    /// Intuition: a package whose probe never ran says nothing of the names its calls define. Pins the playground's
+    /// A package whose probe never ran says nothing of the names its calls define. Pins the playground's
     /// Insert ▸ Draw a figure loading pgflibraryplotmarks beside tikz for `\\node`: tikz not fetched yet, its probe
     /// defined nothing, and the index's provider of `\\node` broke the picture, so no figure editor opened.
     #[test]

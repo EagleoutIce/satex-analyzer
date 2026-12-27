@@ -1,7 +1,7 @@
 //! Queries and filters over a finished analysis.
 //! Filters: `tag=switch and package~^my` evaluated against record fields.
 
-use crate::fixed::HashMap;
+use crate::fixed::{HashMap, HashSet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ use std::fmt::Write as _;
 use serde_json::{Map, Value as Json, json};
 
 use super::interface::stem;
-use crate::analysis::facts::{LineEnd, Load, LoadStatus, Rule};
+use crate::analysis::facts::{Definition, LineEnd, Load, LoadStatus, Rule, Wrote};
 use crate::analysis::graph::{EdgeKind, View};
 use crate::analysis::machine::Analysis;
 use crate::analysis::probe::{is_if_setter, is_key};
@@ -343,13 +343,15 @@ pub enum Query {
     Clones,
     /// Which TeX Live releases ship a name or file: [`crate::cli::tlver::lookup`].
     Tlver,
+    /// The document's headings, captions and list lines: [`crate::queries::outline`].
+    Outline,
 }
 
 impl Query {
     /// One row per query, by group: `--list`, the wiki and the playground show this order.
     /// Columns: name, query, the heading it stands under, the release that first had it, what it answers.
     #[rustfmt::skip]
-    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 36] = [
+    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 37] = [
         ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
         ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
         ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
@@ -379,8 +381,9 @@ impl Query {
         ("updates", Query::Updates, "Files and setup", "0.2.11", "whether each loaded package is its newest release", ),
         ("clones", Query::Clones, "Files and setup", "0.2.11", "code that stands in more than one package", ),
         ("tlver", Query::Tlver, "Files and setup", "0.2.11", "which TeX Live releases ship each named control sequence, package or file, from the version database", ),
+        ("outline", Query::Outline, "The typeset result", "0.2.11", "headings, captions and what \\addcontentsline and \\addtocontents add, with number, page and label", ),
         ("typeset", Query::Typeset, "The typeset result", "0.2.0", "the text the document typesets, one row per paragraph", ),
-        ("previews", Query::Previews, "The typeset result", "0.2.0", "arrow tips and patterns the run declared, drawn by TeX", ),
+        ("previews", Query::Previews, "The typeset result", "0.2.0", "every arrow tip, shape, pattern and font sample completion can show, drawn by TeX", ),
         ("tagging", Query::Tagging, "The typeset result", "0.2.5", "PDF tagging: whether it is on, the standard, language, title and each package's status", ),
         ("diagnostics", Query::Diagnostics, "What SaTeX itself decided", "0.1.0", "what satex noticed while interpreting, apart from lint rules", ),
         ("gaps", Query::Gaps, "What SaTeX itself decided", "0.1.0", "constructs the run could not interpret, grouped by cause", ),
@@ -389,10 +392,10 @@ impl Query {
     ];
 
     /// The names of [`Query::TABLE`] in its order.
-    pub const ALL: [(&'static str, Query); 36] = {
-        let mut all = [("", Query::Files); 36];
+    pub const ALL: [(&'static str, Query); 37] = {
+        let mut all = [("", Query::Files); 37];
         let mut i = 0;
-        while i < 36 {
+        while i < 37 {
             all[i] = (Self::TABLE[i].0, Self::TABLE[i].1);
             i += 1;
         }
@@ -453,9 +456,24 @@ impl Query {
                 "key", "dialect", "kind", "target", "argument", "default", "initial", "choices", "value", "package",
                 "file",
             ],
+            Query::Outline => &["title", "kind", "number", "page", "label", "file"],
             Query::Recursion => &["name", "kind", "cycle", "file"],
             Query::Dependencies => &["name", "kind", "options", "by", "status", "file"],
             _ => &[],
+        }
+    }
+
+    /// What to say beside an empty answer.
+    pub fn none(self) -> &'static str {
+        match self {
+            Query::Trace => "`satex trace` shows the run's steps",
+            Query::Gaps => "the run left nothing uninterpreted",
+            Query::Keys => "the run declared no key",
+            Query::Catcodes => "the run changed no category code",
+            Query::Recursion => "no macro calls itself",
+            Query::Diagnostics => "the run reported nothing",
+            Query::Tlver => "`satex cache tlver fetch` downloads the version database",
+            _ => "the run found none in this document",
         }
     }
 
@@ -1272,7 +1290,7 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
         let last = runs.last_mut().expect("pushed");
         last.1.entry(arm.map_or(0, |(_, _, arm)| arm)).or_default().push_str(&c);
     }
-    let code = |s: &str| format!("`{}`", s.trim().replace('`', "ˋ"));
+    let code = |s: &str| crate::util::markdown::code(s.trim());
     let mut out: String = runs
         .iter()
         .filter(|(_, arms)| arms.values().any(|a| !a.trim().is_empty()))
@@ -1322,7 +1340,7 @@ enum Cause {
 /// Reading order of places in different files: a file's text stands where it was first read from, so a place is
 /// the places its files were read from, outermost first, then its own. File numbers are no order: the main file's
 /// text after an `\input` comes after the whole file read.
-struct ReadingOrder {
+pub(super) struct ReadingOrder {
     /// Where each file was first read from.
     from: HashMap<FileId, Span>,
     /// Per file asked: the places leading to it.
@@ -1330,7 +1348,7 @@ struct ReadingOrder {
 }
 
 impl ReadingOrder {
-    fn of(analysis: &Analysis) -> Self {
+    pub(super) fn of(analysis: &Analysis) -> Self {
         let mut from = HashMap::default();
         for load in &analysis.facts.loads {
             if let Some(file) = load.file.filter(|&f| f != analysis.main_file) {
@@ -1351,7 +1369,7 @@ impl ReadingOrder {
         })
     }
 
-    fn of_span(&mut self, at: Span) -> Vec<(u32, u32)> {
+    pub(super) fn of_span(&mut self, at: Span) -> Vec<(u32, u32)> {
         let mut out = self.chain(at.file).to_vec();
         out.push((at.line, at.col));
         out
@@ -1807,11 +1825,11 @@ impl Slots<'_> {
     }
 
     /// What slot `c` of this encoding sets: its symbol, else the slot itself where it is ASCII, else unknown
-    /// (`U+FFFD`), never the Latin-1 character of the same number.
+    /// (`U+FFFD`), never the Latin-1 character of the same number. Past 255 there is no slot: it is pTeX's kanji.
     pub(crate) fn decode(&self, c: char) -> char {
         match self.symbol(c as u32).or_else(|| self.composed.get(&(c as u32)).copied()) {
             Some(shown) => shown,
-            None if c.is_ascii() => c,
+            None if c.is_ascii() || u32::from(c) > 0xFF => c,
             None => UNKNOWN,
         }
     }
@@ -2023,13 +2041,17 @@ fn source_kind(analysis: &Analysis, file: FileId) -> &'static str {
     if analysis.build_file(Path::new(name)) {
         return "build";
     }
-    let base = Path::new(name).file_name().map_or(name.into(), |f| f.to_string_lossy());
-    match Path::new(&*base).extension().and_then(|e| e.to_str()) {
+    match Path::new(name).extension().and_then(|e| e.to_str()) {
         Some("cls" | "clo") => "class",
-        Some("ltx") => "kernel",
-        _ if (base.starts_with("lt") && name.contains("/base/")) || base.starts_with("expl3") => "kernel",
+        _ if format_file(name) => "kernel",
         _ => "package",
     }
+}
+
+/// Whether the file at `name` is one of the format's.
+pub fn format_file(name: &str) -> bool {
+    let base = Path::new(name).file_name().map_or(name.into(), |f| f.to_string_lossy());
+    base.ends_with(".ltx") || (base.starts_with("lt") && name.contains("/base/")) || base.starts_with("expl3")
 }
 
 /// The marks waiting for their [`KEY`] in a paragraph's text: kind and value.
@@ -2747,6 +2769,7 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         // `--for` arrives too late for `run`: `cmd::query` calls `options` directly.
         Query::Options => Vec::new(),
         Query::Typeset => typeset(analysis),
+        Query::Outline => crate::queries::outline::outline(analysis),
         Query::Tagging => tagging(analysis),
         Query::Compat => crate::linter::texlive::open(&analysis.settings)
             .map(|db| crate::queries::compat::records(analysis, &*db))
@@ -2801,20 +2824,55 @@ fn definitions(analysis: &Analysis) -> Vec<Record> {
     definitions_among(analysis, |_| true)
 }
 
-fn definitions_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::Definition) -> bool) -> Vec<Record> {
-    analysis
-        .facts
-        .defs
-        .iter()
-        .filter(|def| keep(def))
-        .map(|def| {
+/// Per part among `defs` (by index): the main name of the call that made it. Where the call wrote control
+/// sequences, those are its main names. Else, of the names built from its text, the shortest new one.
+fn parts(analysis: &Analysis, calls: &HashSet<Span>) -> HashMap<usize, Sym> {
+    let mut made: HashMap<Span, Vec<(usize, &Definition)>> = HashMap::default();
+    for (i, def) in analysis.facts.defs.iter().enumerate() {
+        if let Some(at) = def.call.as_ref().filter(|at| calls.contains(at)) {
+            made.entry(*at).or_default().push((i, def));
+        }
+    }
+    let mut out = HashMap::default();
+    for group in made.values() {
+        let named: Vec<Sym> = group.iter().filter(|(_, d)| d.wrote == Wrote::Name).map(|(_, d)| d.name).collect();
+        let built = group.iter().filter(|(_, d)| d.wrote == Wrote::Text);
+        let shortest = built.min_by_key(|(i, d)| (d.redefines, analysis.interner.name(d.name).chars().count(), *i));
+        let Some(main) = named.first().copied().or_else(|| shortest.map(|(_, d)| d.name)) else { continue };
+        for &(i, def) in group {
+            let part = !named.is_empty() || def.wrote == Wrote::Text;
+            if part && def.name != main && !named.contains(&def.name) {
+                out.insert(i, main);
+            }
+        }
+    }
+    out
+}
+
+fn definitions_among(analysis: &Analysis, keep: impl Fn(&Definition) -> bool) -> Vec<Record> {
+    let kept = || analysis.facts.defs.iter().enumerate().filter(|(_, def)| keep(def));
+    let part_of = parts(analysis, &kept().filter_map(|(_, def)| def.call).collect());
+    kept()
+        .map(|(i, def)| {
             let mut record = place(analysis, def.span);
             record.insert("name".into(), json!(analysis.interner.cs(def.name)));
             record.insert("tag".into(), json!(def.tag));
             record.insert("by".into(), json!(analysis.interner.cs(def.by)));
             insert_comment(&mut record, analysis, def.span);
             record.insert("subject".into(), symbol(analysis, def.subject));
-            record.insert("package".into(), symbol(analysis, def.package));
+            record.insert("part_of".into(), json!(part_of.get(&i).map(|&main| analysis.interner.cs(main))));
+            // The package whose file it stands in. A kernel command run while one loads defines in the kernel.
+            let loading = def.package.map(|p| analysis.interner.name(p));
+            let file = analysis.file_name(def.span.file);
+            let path = Path::new(file);
+            let own = matches!(path.extension().and_then(|e| e.to_str()), Some("sty" | "cls"));
+            let package = match path.file_stem().and_then(|s| s.to_str()) {
+                Some(stem) if own => Some(stem),
+                _ if format_file(file) => None,
+                _ => loading,
+            };
+            record.insert("package".into(), json!(package));
+            record.insert("loading".into(), json!(loading.filter(|l| Some(*l) != package)));
             record.insert("origin".into(), json!(origin(analysis, def.span.file)));
             record.insert("mode".into(), json!(def.mode.as_str()));
             record.insert("arity".into(), json!(def.arity()));
@@ -3887,28 +3945,43 @@ fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeS
     let local = |path: &Path| !installed(analysis, path);
     let written =
         |path: &Path| analysis.facts.written_files.iter().any(|w| Path::new(w).file_name() == path.file_name());
-    let mut files: Vec<(PathBuf, PathBuf)> = project_files(analysis, text);
-    // A file whose lines are in the text already needs no copy.
-    let named = |name: &str| text.contains(name) || name.strip_suffix(".tex").is_some_and(|stem| text.contains(stem));
-    files.extend(analysis.facts.loads.iter().filter(|load| named(&load.name)).filter_map(|load| {
-        let file = load.file.filter(|f| !inlined.contains_key(f))?;
-        let path = std::fs::canonicalize(analysis.file_name(file)).ok()?;
-        let relative = path.strip_prefix(&root).map(Path::to_path_buf).ok()?;
-        Some((path, relative))
-    }));
+    // `filecontents` holds text: a picture that has no stand-in stays named, and TeX says it is missing.
+    let picture = |path: &Path| {
+        (analysis.facts.occurrences.iter())
+            .any(|o| o.kind == OccKind::Graphics && o.detail.as_deref().is_some_and(|d| Path::new(d) == path))
+    };
+    let mut files = project_files(analysis, text);
+    files.retain(|(path, _)| !picture(path));
     let mut head = String::new();
     let mut seen = BTreeSet::new();
-    for (path, relative) in files {
-        if !local(&path) || written(&path) || !seen.insert(relative.clone()) {
-            continue;
+    loop {
+        for (path, relative) in std::mem::take(&mut files) {
+            if !local(&path) || written(&path) || !seen.insert(relative.clone()) {
+                continue;
+            }
+            let Ok(contents) = crate::project::overlay::read_to_string(&path) else { continue };
+            let _ = writeln!(
+                head,
+                "\\begin{{filecontents*}}[overwrite]{{{}}}\n{}\n\\end{{filecontents*}}",
+                relative.to_string_lossy(),
+                contents.trim_end()
+            );
         }
-        let Ok(contents) = crate::project::overlay::read_to_string(&path) else { continue };
-        let name = relative.to_string_lossy();
-        let _ = writeln!(
-            head,
-            "\\begin{{filecontents*}}[overwrite]{{{name}}}\n{}\\end{{filecontents*}}",
-            contents.trim_end().to_string() + "\n"
-        );
+        // A file whose lines are in the text already needs no copy. One a copied file reads needs its own.
+        let named = |name: &str| {
+            let stem = name.strip_suffix(".tex").unwrap_or(name);
+            text.contains(stem) || head.contains(stem)
+        };
+        files.extend(analysis.facts.loads.iter().filter(|load| named(&load.name)).filter_map(|load| {
+            let file = load.file.filter(|f| !inlined.contains_key(f))?;
+            let path = std::fs::canonicalize(analysis.file_name(file)).ok()?;
+            let relative = path.strip_prefix(&root).map(Path::to_path_buf).ok()?;
+            Some((path, relative)).filter(|(_, relative)| !seen.contains(relative))
+        }));
+        files.retain(|(path, _)| local(path) && !written(path));
+        if files.is_empty() {
+            break;
+        }
     }
     head + text
 }
@@ -4019,13 +4092,14 @@ pub fn project_files(analysis: &Analysis, text: &str) -> Vec<(PathBuf, PathBuf)>
         out.push((path.to_path_buf(), relative_to_main(path)));
     }
     for occurrence in &analysis.facts.occurrences {
-        if !matches!(occurrence.kind, OccKind::Graphics | OccKind::Bibliography) {
+        if !matches!(occurrence.kind, OccKind::Graphics | OccKind::Bibliography | OccKind::BibStyle) {
             continue;
         }
         for key in occurrence.key.split(',').map(str::trim).filter(|k| !k.is_empty()) {
             // a picture's key is the file TeX found: the text may leave out its folder (`\graphicspath`) and extension
             let (found, spelled) = match occurrence.kind {
                 OccKind::Bibliography => (main_dir.join(format!("{key}.bib")), Some(key)),
+                OccKind::BibStyle => (main_dir.join(format!("{key}.bst")), Some(key)),
                 _ => (
                     occurrence.detail.as_deref().map_or_else(|| main_dir.join(key), PathBuf::from),
                     Path::new(key).file_stem().and_then(|stem| stem.to_str()),
@@ -6134,6 +6208,34 @@ pub fn probe_offered(analysis: &Analysis, all: bool) {
     crate::analysis::probe::work_out(analysis, rest.filter(defined));
 }
 
+/// What an idle server works out unasked: what the commands the project's own text calls take, those nearest `near`
+/// (a file and line) first. At most `left` names that need a run of the engine; kept answers cost none.
+pub fn probe_used(analysis: &Analysis, near: Option<(FileId, u32)>, left: &mut usize) {
+    let mut used: Vec<(u32, Sym)> = (analysis.facts.expansions.iter())
+        .filter(|e| e.package.is_none() && analysis.project_file(e.span.file))
+        .map(|e| {
+            let near = near.filter(|n| n.0 == e.span.file);
+            (near.map_or(u32::MAX, |n| n.1.abs_diff(e.span.line)), e.name)
+        })
+        .collect();
+    used.sort_by_key(|u| u.0);
+    let mut seen = crate::fixed::HashSet::<Sym>::default();
+    for (_, sym) in used {
+        if *left == 0 {
+            break;
+        }
+        if !seen.insert(sym) || matches!(analysis.env.meaning(sym), Meaning::Undefined) {
+            continue;
+        }
+        let ((), runs) = crate::util::work::during("probe", || {
+            crate::analysis::probe::work_out(analysis, [sym]);
+            crate::analysis::probe::needs_math(analysis, sym);
+        });
+        *left -= usize::from(runs > 0);
+        crate::util::progress::pause();
+    }
+}
+
 /// Ends what a list had no time for ([`crate::analysis::probe::in_time`]): for an idle server, as [`probe_offered`].
 pub fn probe_left(analysis: &Analysis) {
     let next = || crate::util::lock(&analysis.sandboxes.left).last().copied();
@@ -6257,19 +6359,13 @@ fn probed(
         Some(probe::Probed { spec, complete: false, error: None, forms: Vec::new(), body: false, bare: Vec::new() })
     };
     let current = analysis.env.meaning(sym);
-    let same = |c: &std::rc::Rc<crate::engine::tex::MacroDef>, m: &crate::engine::tex::MacroDef| {
-        std::ptr::eq(&**c, m)
-            || c.parameter_text == m.parameter_text
-                && c.arg_spec == m.arg_spec
-                && *c.replacement_text == *m.replacement_text
-    };
     let found = match view {
         // a state the run kept runs the meaning in force there; one it did not keep is the end of the run's
         Some(State::Preamble) if analysis.preamble.is_some() => probe::probe(analysis, sym, State::Preamble),
         Some(State::Start) if analysis.preamble.is_some() && analysis.kernel.is_some() => {
             probe::probe(analysis, sym, State::Start)
         }
-        _ if mac.is_some_and(|m| !current.as_macro().is_some_and(|c| same(c, m))) => None,
+        _ if mac.is_some_and(|m| !current.as_macro().is_some_and(|c| c.same_as(m))) => None,
         None => probe::taken(analysis, sym).flatten(),
         Some(_) => probe::probe(analysis, sym, State::End),
     };
@@ -6863,8 +6959,9 @@ pub(crate) fn describe_meaning(analysis: &Analysis, name: &str, meaning: &Meanin
             .flatten()
     })?;
     // the document's own `\def\bar` is not the kernel's: satex's line is about that one
-    let own = (analysis.facts.defs.iter().rev())
-        .find(|d| d.mac.as_ref().zip(meaning.as_macro()).is_some_and(|(a, b)| std::rc::Rc::ptr_eq(a, b)))
+    let of_name = analysis.interner.lookup(name).map(|sym| analysis.defs_of(sym)).unwrap_or_default();
+    let own = (of_name.iter().rev().map(|&i| &analysis.facts.defs[i]))
+        .find(|d| d.mac.as_ref().zip(meaning.as_macro()).is_some_and(|(a, b)| a.same_as(b)))
         .is_some_and(|d| analysis.project_file(d.span.file));
     (!own).then_some(does)
 }
@@ -9233,10 +9330,9 @@ mod tests {
         latest
     }
 
-    /// Intuition: what a completion list reads of the whole run is the same for every key of it, so it is found by name
-    /// and by place. Bug pinned: each key read every definition and every call of the run, a third of its time, though
-    /// a word fits few of them. At each position the names in force, the definition each shows and its uses are those
-    /// a look through the run finds.
+    /// Bug: each key read every definition and every call of the run, a third of its time, though a word fits few of
+    /// them. At each position the names in force, the definition each shows and its uses are those a look through the
+    /// run finds.
     #[test]
     fn a_position_finds_what_a_look_through_the_run_finds() {
         let dir = std::env::temp_dir().join(format!("satex-places-{}", std::process::id()));
@@ -9281,9 +9377,8 @@ mod tests {
         assert!(shown > asked, "{shown} rows at {asked} places");
     }
 
-    /// Intuition: an edit changes few names, so the rows of a completion list come from the last run and only those of
-    /// the changed ones are built. Bug pinned: natively every run built the rows of all the format's names anew, and
-    /// the first key behind it waited for them. Counts the shared rows, not time.
+    /// Bug: natively every run built the rows of all the format's names anew, and the first key behind it waited for
+    /// them. Counts the shared rows, not time.
     #[test]
     fn an_edit_builds_the_rows_of_the_names_it_changed() {
         let mut cfg = crate::project::config::Config::default();

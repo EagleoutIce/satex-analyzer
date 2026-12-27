@@ -204,3 +204,7 @@ X007 hidden-characters
 X008 build-runs-code
 X009 unread-lua
 A004 preamble-unknown
+S079 hand-set-ordinal
+S080 comment-eats-space
+S081 footnote-before-punctuation
+C094 count-mismatch

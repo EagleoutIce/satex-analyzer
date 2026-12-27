@@ -9,7 +9,7 @@ use super::query::Record;
 pub fn plain(value: &Json) -> String {
     match value {
         // the text's own escape sequences are no styles of satex's
-        Json::String(s) => s.replace('\x1b', "\u{FFFD}"),
+        Json::String(s) => s.replace(crate::util::style::ESC, "\u{FFFD}"),
         Json::Null => String::new(),
         Json::Array(items) => items.iter().map(plain).collect::<Vec<_>>().join(", "),
         // `takes`: `{"min": N, "max": M}` prints as `N-M`, `N` when they
