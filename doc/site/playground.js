@@ -732,7 +732,7 @@
   /** Per kind of a run's facts (each lands on its own: the findings after their fixes, the occurrences and the typeset
    * rows as asked) and uri, the text the shown ones are of: the layers place them on a build of another text by it
    * (`pdfBuiltLine`). */
-  const runTexts = { findings: {}, keys: {}, rows: {} };
+  const runTexts = { findings: {}, keys: {}, rows: {}, last: {} };
   const ranOn = (facts, target, of) => { const text = sentTexts.get(`${target}@${of}`); if (text != null) runTexts[facts][target] = text; };
   let typedSincePush = false;
   /** Findings of a text older than the server's: the editor no longer has it. */
@@ -9383,13 +9383,25 @@
   /** Best effort, no analysis: the source line that spells the clicked word with most of its neighbours on the page,
    * for text set away from where it was written (an abstract \maketitle sets, a caption a float moves); null if none
    * spells two of them. Commands and braces are left out of the comparison. */
+  /** The files build `b` read, of those it was sent: its root, where its boxes were set, and what a load command in one of
+   * them names. A place in any other file is none (another document's `.sty` spelling the clicked words took the typing). */
+  const pdfReads = (b) => {
+    const texts = b?.texts ?? {}, read = new Set([b?.root, ...pdfBoxFiles(b)]);
+    for (const file of read) for (const [, names] of String(texts[file] ?? '').replace(/(?<!\\)%.*/g, '').matchAll(/\\(?:input|include|subfile|usepackage|RequirePackage|documentclass|LoadClass|bibliography|addbibresource)\s*(?:\[[^\]]*\])?\{([^}]*)\}/g)) {
+      for (const name of names.split(',')) for (const end of ['', '.tex', '.sty', '.cls', '.bib']) if (name.trim() + end in texts) read.add(name.trim() + end);
+    }
+    return read;
+  };
+  /** `at` (`{ file, … }`) where build `b` read its file, else null. */
+  const pdfPlaced = (at, b = pdf) => at && pdfReads(b).has(at.file) ? at : null;
   function pdfTextFind(page, word) {
     const bare = (t) => t.normalize('NFKC').toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
     const on = pdfWordsOn(page), i = on.indexOf(word), around = on.slice(Math.max(0, i - 4), i + 5).map((w) => bare(w[5])).filter((w) => w.length > 2);
     const own = bare(word[5]);
     if (!own) return null;
     let best = null;
-    for (const file of Object.keys(state.texts)) {
+    const read = pdfReads(pdf);
+    for (const file of Object.keys(state.texts).filter((n) => read.has(n))) {
       const text = file === state.file ? editor.text() : state.texts[file];
       if (typeof text !== 'string' || !/\.(tex|ltx|sty|cls|bib)$/.test(file)) continue;
       text.split('\n').forEach((line, k) => {
@@ -9415,7 +9427,7 @@
       return pdfToTarget(refs[Math.min(Math.max(set.indexOf(word), 0), refs.length - 1)]);
     }
     // a word set at the line but read elsewhere (`\title`'s argument, set by `\maketitle`): where it was read
-    const from = !span && word ? readAt(hit.file, hit.line, word[5]) : null;
+    const from = !span && word ? pdfPlaced(readAt(hit.file, hit.line, word[5])) : null;
     if (from) {
       await openPlace(from.file, { line: from.line - 1, character: from.col - 1 }, { line: from.end[0] - 1, character: from.end[1] });
       return pdfFollow(true);
@@ -9702,8 +9714,29 @@
   const facetTally = (items) => [...Map.groupBy(items, (x) => x[0])].map(([key, xs]) => [key, xs[0][1] ?? key, xs.length]).sort((a, b) => b[2] - a[2] || String(a[0]).localeCompare(String(b[0])));
   /** The findings drawn over the pages: the check's, then the build's, as [file, line, severity, text, range, code,
    * built, finding] (`finding` the check's own, with its fixes). */
-  const pdfFound = () => Object.keys(state.texts).filter((n) => !(n in state.ro)).flatMap((n) => (diagnostics[uri(n)] ?? []).map((d) => [n, d.range.start.line + 1, sev(d), `${d.code}: ${d.message}`, d.range, d.code, false, d]))
+  const pdfFoundNow = () => Object.keys(state.texts).filter((n) => !(n in state.ro)).flatMap((n) => (diagnostics[uri(n)] ?? []).map((d) => [n, d.range.start.line + 1, sev(d), `${d.code}: ${d.message}`, d.range, d.code, false, d]))
     .concat((pdf?.records ?? []).filter((r) => r.line).map((r) => [occFile(r), r.line, r.severity === 'error' ? 'error' : 'warning', `${r.code}: ${r.message} (the build)`, null, r.code, true]));
+  /** The findings last drawn of a text TeX read to its end, the lines' texts beside them (`runTexts.last`); the newest version whose build gave no pages. */
+  var pdfFoundLast = null, pdfFailedAt = -1; // var: a check may render before this line ran
+  /** The words each check's finding marks, as last found: a run cut short has no rows to find them in. */
+  const pdfFoundWords = new WeakMap();
+  /** `pdfFoundNow`, but a text TeX cannot read through (a half typed package name) takes no mark off the pages: its run
+   * and its build stop before the rest and say nothing of it. The marks of before stay, without their fixes, until a
+   * run of a text that builds. */
+  function pdfFound() {
+    const now = pdfFoundNow(), of = `${state.dir}\n${state.root ?? state.file}`, said = (f) => `${f[5]}|${f[3]}`;
+    if (pdf?.kept) pdfFailedAt = Math.max(pdfFailedAt, pdf.version ?? -1);
+    const last = pdfFoundLast?.of === of ? pdfFoundLast : null;
+    const ran = Math.max(-1, ...Object.keys(state.texts).map((n) => diagnosticVersions[uri(n)] ?? -1));
+    // the text's build gave no pages, or it is still to come and the run found none of the marks again: its build says
+    const checks = last?.rows.filter((f) => !f[6]) ?? [], again = new Set(now.filter((f) => !f[6]).map(said));
+    const broken = ran <= pdfFailedAt || checks.length > 0 && ran > (pdf?.version ?? ran) && (pdfBusy || !!pdfAuto?.want) && !checks.some((f) => again.has(said(f)));
+    if (!last || !broken && !pdf?.kept) { pdfFoundLast = { of, rows: now }; runTexts.last = { ...runTexts.findings }; return now; }
+    const at = (f, facts) => `${said(f)}|${f[0]}|${f[6] ? f[1] : pdfBuiltLine(f[0], f[1], facts)}`, have = new Set(now.map((f) => at(f, 'findings')));
+    // (a build's records are of the pages it made: they stay as long as those do)
+    return now.concat(last.rows.filter((f) => (f[6] ? pdf?.kept : broken) && !have.has(at(f, 'last')))
+      .map((f) => [...f.slice(0, 7), f[7] && { ...f[7], fixes: [], ignores: [], of: f[7] }, 'last']));
+  }
   /** A project file's text as now: the editor's for the open file (its kept copy lags behind typing). */
   const liveText = (name) => (name === state.file ? editor?.text() : state.texts[name]) ?? '';
   /** The environments' extents, from the begin and end occurrences: [begin, end, file]. */
@@ -10401,10 +10434,11 @@
     }
     pdfMarked = [];
     if (pdfOverlayOn.findings) {
-      for (const [n, line, s, what, range, code, built, d] of pdfFound().filter((f) => pdfShown('findings', 'severity', f[2]) && pdfShown('findings', 'rule', f[5]))) {
-        const rows = pdfRects(n, built ? line : pdfBuiltLine(n, line, 'findings'));
+      for (const [n, line, s, what, range, code, built, d, facts = 'findings'] of pdfFound().filter((f) => pdfShown('findings', 'severity', f[2]) && pdfShown('findings', 'rule', f[5]))) {
+        const rows = pdfRects(n, built ? line : pdfBuiltLine(n, line, facts));
         if (!rows.some((r) => on(r.page))) continue;
-        const text = range && rows.length ? typesetIn(n, range) : '';
+        const text = facts === 'last' ? pdfFoundWords.get(d?.of) ?? '' : range && rows.length ? typesetIn(n, range) : '';
+        if (d && facts !== 'last') pdfFoundWords.set(d, text);
         // a check's finding opens its card on hover (pdfFindingHover); a build record keeps its title
         const k = d ? pdfMarked.push({ d, file: n }) - 1 : -1;
         for (const r of (text && pdfWordsOf(rows, text)) || rows.slice(0, 1)) {
@@ -10490,13 +10524,15 @@
     // outlines those a macro's text set, named by the run's definition or the call written at their place
     if (pdfOverlayOn.origins || pdfOverlayOn.macros) {
       // while the pages lag the text (typing, the echo shows) the tints stay those of the text they were built from,
-      // moved with the echo (pdfRelay): the new text's runs found among the old page's words would land astray
-      const lag = pdfBuiltText(pdf) != null && pdfBuiltText(pdf) !== editor.text(), kept = lag && pdfTintsOf?.pdf === pdf && !pdfTintsOf.lag;
+      // moved with the echo (pdfRelay): the new text's runs found among the old page's words would land astray.
+      // So do the last build's until this one's words are there (the browser's TeX: read after its pages came)
+      const lag = pdfBuiltText(pdf) != null && pdfBuiltText(pdf) !== editor.text(), kept = lag && pdfTintsOf?.pdf === pdf && !pdfTintsOf.lag
+        || !pdf.wordList && !!pdfTintsOf?.tints.length && pdfTintsOf.pdf.root === pdf.root && pdfTintsOf.pdf.dir === pdf.dir;
       // the tints of one build, one run's rows and one set of near pages (each drawn or not: a drawn page gives its
-      // glyphs' edges) are found once: the passes between (a caret move, a toggle, a finding) take them as they are
+      // glyphs' edges; a browser build's words come after its pages) are found once: the passes between (a caret move, a toggle, a finding) take them as they are
       const drawn = (page) => pdfBody.querySelector(`.pdf-page[data-page="${page}"] img`)?.classList.contains('pdf-drawn') ? 'd' : '';
       const of = near ? [...near].sort((a, b) => a - b).map((p) => `${p}${drawn(p)}`).join() : `all${pdfBody.querySelectorAll('.pdf-page img.pdf-drawn').length}`;
-      const same = !lag && pdfTintsOf?.pdf === pdf && pdfTintsOf.rows === finalRows && pdfTintsOf.of === of;
+      const same = !lag && pdfTintsOf?.pdf === pdf && pdfTintsOf.rows === finalRows && pdfTintsOf.of === of && pdfTintsOf.words === pdf.wordList;
       // (none kept, a build that landed under the keys: the run's rows on its pages by their lines there (pdfBuiltLine);
       // a line edited between the two texts too, each run found by its own spelling among that line's words (PE.locate):
       // one typed into is not found, the others keep their tints, the typed row's to relay)
@@ -10532,7 +10568,7 @@
       const hold = !kept && !same && pdfTintsOf?.pdf !== pdf ? pdfTintsOf : null, held = (q) => !!hold && pdfImg(q.page)?.__build === hold.pdf;
       if (hold) tints = [...tints.filter((q) => !held(q)), ...hold.tints.filter(held)];
       // (those found while the pages lag too, for this build alone: with none to hold, a newer build's went on its pages)
-      if (!kept && !same && !tints.some(held)) pdfTintsOf = { pdf, tints: [...tints], rows: lag ? null : finalRows, of, lag };
+      if (!kept && !same && !tints.some(held)) pdfTintsOf = { pdf, tints: [...tints], rows: lag ? null : finalRows, of, lag, words: pdf.wordList };
       // one tint per spot: a word set inside a wider run (an argument in its macro's text) keeps its own
       pdfOriginKinds = tints.map(originKey);
       if (pdfOverlayOn.origins) for (const q of PE.apart(tints)) if (pdfShown('origins', 'kind', originKey(q))) box(q.page, `pdf-orig pdf-orig-${q.kind}${q.key === 'generated' ? ' pdf-orig-generated' : q.made ? ` pdf-orig-made pdf-orig-${q.key}` : ''}`, q.l, q.t, q.r, q.d, q.title);
@@ -13317,6 +13353,8 @@
     if (inside) k = Math.min(Math.max(k, 0), span[1] - span[0]);
     else if (!span) {
       let got = bare && read();
+      // the run's rows may be another document's still: on a page only a file its build read is a place
+      if (c.view === 'pdf') got = pdfPlaced(got, c.build ?? pdf);
       // before the analysis has read it: the word with its neighbours, found in the files (best effort, at once)
       if (bare && !got && c.view === 'pdf' && Array.isArray(c.word)) {
         const f = pdfTextFind(c.page, c.word);

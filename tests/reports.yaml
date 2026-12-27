@@ -182,7 +182,7 @@
   seen: ['2026-11-24', '2026-11-27']
   times: 2
   must: 'Every example is analyzed and built from the files the site brings.'
-  e2e: [examples-offline]
+  e2e: [examples-offline, examples-offline-2]
 
 - id: start-fast
   seen: ['2026-12-15', '2026-12-24']
@@ -278,7 +278,7 @@
   seen: ['2026-12-19', '2026-12-19']
   times: 1
   must: 'No example crashes the analyzer, and a crashed one starts again.'
-  e2e: [examples-offline, crash-midrun, crash-panic, crash-oom]
+  e2e: [examples-offline, examples-offline-2, crash-midrun, crash-panic, crash-oom]
 
 - id: tab-key
   seen: ['2026-12-15', '2026-12-15']

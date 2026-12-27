@@ -82,13 +82,6 @@
     "match": "^(caret jumped|caret vanished|echo font)",
     "why": "the stacked previews (a second ∑, a bar of one) are fixed and guarded here (echo rows overlap); open: a build of the formula typed so far (`\\(\\su`, error-recovered) lands and the caret goes where that page ends it (after `by`, 30 px back), and the row's echo mixes the page face with the fallback"
   },
-  "title-centered": {
-    "kind": "ux",
-    "owner": "sumlag (landing caret in a macro argument)",
-    "since": "2026-11-22",
-    "match": "^pdf-title-centered: the caret moved",
-    "why": "the echo of a centered \\maketitle title is centered now (other words within 2.5 bp of the landed build, sa\\TeX moved as page pixels); open: after the build lands the caret goes 2 characters back (Sampleq|qq, 14 px): the landing caret in a macro argument read elsewhere (\\title), typecaret's pdfTypeDraw landing"
-  },
   "burst-3rows": {
     "kind": "ux",
     "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",

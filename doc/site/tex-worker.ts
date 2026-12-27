@@ -21,7 +21,7 @@ const DUMPS = '/home/web_user/formats';
 /** The engine's memory up to here holds its static state: restored between runs. BusyTeX's own value. */
 const HEADER = 2 ** 26;
 /** What a run writes and reads back of its own: asked of no server. */
-const OWN = /\.(aux|toc|lof|lot|out|bbl|blg|idx|ind|ilg|nav|snm|vrb|bcf|xdv|gls|glo|acn|acr|ist|nlo|nls|fls|run\.xml|tdo|thm|loa|lol|synctex(\.gz)?)$/;
+const OWN = /\.(aux|toc|lof|lot|out|bbl|blg|idx|ind|ilg|nav|snm|vrb|bcf|xdv|gls|glo|glsdefs|acn|acr|ist|nlo|nls|fls|run\.xml|tdo|thm|loa|lol|synctex(\.gz)?)$/;
 /** Passes at most: a document that keeps moving its references stops here. */
 const PASSES = 4;
 const KEEP = 'satex-tex-files';
@@ -59,7 +59,7 @@ function ask(format: string, name: string): [number, ArrayBuffer | null] {
     post({ fetching: `${name} from ${host}` });
     try {
       const x = new Native();
-      // a source without `{format}` (the site's files) holds a file by its whole name: a font asked bare gets its extension
+      // a source without `{format}` (the site's files) holds a file by its whole name: one asked bare gets its extension
       const file = pattern.includes('{format}') || name.includes('.') || !EXT[format] ? name : `${name}.${EXT[format]}`;
       x.open('GET', pattern.replace('{format}', format).replace('{name}', encodeURIComponent(file)), false);
       x.timeout = timeout;
@@ -81,9 +81,9 @@ function ask(format: string, name: string): [number, ArrayBuffer | null] {
   return [clean ? 404 : 503, null];
 }
 /** kpathsea's format numbers (kpse_file_format_type) by extension: the engine asks `{format}/{name}`. */
-const FORMATS: Record<string, number> = { tfm: 3, bib: 6, bst: 7, map: 11, pfb: 32, vf: 33, ist: 35, enc: 44 };
+const FORMATS: Record<string, number> = { tfm: 3, bib: 6, bst: 7, map: 11, tex: 26, pfb: 32, vf: 33, ist: 35, enc: 44 };
 const formatOf = (name: string) => FORMATS[name.split('.').pop()!] ?? 26;
-/** The extension of a format: pdfTeX asks for a virtual font without its `.vf`. */
+/** The extension of a format: pdfTeX asks for a virtual font without its `.vf`, `\input hyphen` without its `.tex`. */
 const EXT: Record<string, string> = Object.fromEntries(Object.entries(FORMATS).map(([e, n]) => [n, e]));
 /** The engine's keys of the files it holds: fetched, or kept by the browser. */
 const held = new Set<string>();
@@ -124,7 +124,7 @@ async function prefetch({ m, core }: Instance, names: string[]) {
           if (!data.length) return;
           hold(m, format, name, data, host);
           // a bare name finds it too: `\input xkvutils`, a font's metrics asked as `mathkerncmssi10`
-          const ext = format === 26 ? 'tex' : EXT[format];
+          const ext = EXT[format];
           if (name.endsWith(`.${ext}`)) hold(m, format, name.slice(0, -ext!.length - 1), data, host);
           bytes += data.length;
           return;
@@ -237,6 +237,9 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   if (instance.asked !== undefined && asked !== instance.asked) absent.clear();
   instance.asked = asked;
   missed = new Set();
+  // not the project's own files, nor a name that is none (`<load.alone>`, a package checked alone)
+  const ours = new Set(Object.keys(files).map((n) => n.split('/').pop()!));
+  want = want.filter((n) => !ours.has(n) && !/[<>]/.test(n));
   wanted = new Set(want);
   got = new Map(); failed = new Set(); dead = new Set();
   stems = new Set(Object.keys(files).map((n) => n.split('/').pop()!.replace(/\.[^.]*$/, '')));
@@ -270,16 +273,17 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   });
   const commands: Command[] = [];
   let status = 0;
-  const context = engine === 'context' ? contextFormat(instance, dir, commands) : null;
-  const fmt = context ? null : preamble(instance, files, main, dir, file, job, commands);
+  const context = engine === 'context' ? initFormat(instance, dir, commands, 'ConTeXt', 'cont-en', ['cont-en.mkii']) : null;
+  const plain = engine === 'plain' ? initFormat(instance, dir, commands, 'plain TeX', 'plain', ['\\input plain \\dump']) : null;
+  const fmt = context || plain ? null : preamble(instance, files, main, dir, file, job, commands);
   // a fresh build's first pass is never its last: it writes no PDF (-draftmode)
-  const tex = (draft: boolean) => status = run(instance, context
-    ? ['pdftex', '-synctex=1', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-jobname=${job}`, '--fmt', context, `\\setupoutput[pdftex]\\input ${file} `]
+  const tex = (draft: boolean) => status = run(instance, context || plain
+    ? ['pdftex', '-synctex=1', '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', `-jobname=${job}`, '--fmt', (context ?? plain)!, `${context ? '\\setupoutput[pdftex]' : '\\pdfoutput=1 '}\\input ${file} `]
     : ['pdflatex', ...draft ? ['-draftmode'] : ['-synctex=1'], '--no-shell-escape', '-interaction=nonstopmode', '-file-line-error', '--fmt', fmt?.fmt ?? FMT, file], commands);
-  const passes = context ? 1 : PASSES; // MkII's references go through texutil, a program of its own
+  const passes = context || plain ? 1 : PASSES; // plain TeX has no references, MkII's go through texutil, a program of its own
   let was = seeded ? own().join('\0') : null, biblatex = false;
   for (let pass = 1; pass <= passes; pass++) {
-    post({ phase: context ? 'ConTeXt MkII on pdfTeX' : `pdfTeX, pass ${pass}${pass === 1 && !seeded ? ' (writes the .aux, no PDF)' : ''}` });
+    post({ phase: context ? 'ConTeXt MkII on pdfTeX' : plain ? 'plain TeX on pdfTeX' : `pdfTeX, pass ${pass}${pass === 1 && !seeded ? ' (writes the .aux, no PDF)' : ''}` });
     last = performance.now();
     tex(pass === 1 && !seeded);
     if (pass === 1) {
@@ -314,13 +318,13 @@ async function build(instance: Instance, files: Record<string, Uint8Array | stri
   return { job, last, outputs, commands, biblatex, from, asked: [...new Set(sources.map(hostOf))], dead: [...dead], failed: [...failed] };
 }
 
-/** ConTeXt's MkII, the one for pdfTeX, dumped once as a format. */
-function contextFormat(instance: Instance, dir: string, commands: Command[]) {
-  const { FS, PATH } = instance.m, fmt = PATH.join(DUMPS, 'cont-en.fmt');
+/** A format pdfTeX dumps once from `input`: ConTeXt's MkII (the one for pdfTeX), plain TeX. */
+function initFormat(instance: Instance, dir: string, commands: Command[], label: string, name: string, input: string[]) {
+  const { FS, PATH } = instance.m, fmt = PATH.join(DUMPS, `${name}.fmt`);
   if (!FS.analyzePath(fmt).exists) {
     FS.mkdirTree(DUMPS);
-    post({ phase: 'building the ConTeXt format (pdfTeX -ini), once' });
-    run(instance, ['pdftex', '-ini', '-etex', '-interaction=nonstopmode', `-output-directory=${DUMPS}`, '-jobname=cont-en', 'cont-en.mkii'], commands);
+    post({ phase: `building the ${label} format (pdfTeX -ini), once` });
+    run(instance, ['pdftex', '-ini', '-etex', '-interaction=nonstopmode', `-output-directory=${DUMPS}`, `-jobname=${name}`, ...input], commands);
     FS.chdir(dir);
   }
   return fmt;

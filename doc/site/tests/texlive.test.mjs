@@ -199,9 +199,10 @@ test('texlive: what a package needs before it loads is a fact, not an error', ()
   assert.doesNotMatch(all, /fails|lualatex/);
   assert.match(html({ only: 'uplatex' }), /uplatex only/);
   const own = T.pkg(d, d.byName.get('hyperref'), { v: [], r: [] }, { cmds: [], ran: [2026], works: {}, says: { 2026: 'Package perltex Error: Use <perltex>.' } });
-  assert.match(own.html, /The package says: <q>Use &lt;perltex&gt;\.<\/q>/);
-  assert.match(T.drawn(own.plots.life, 900), /2026: The package says: Package perltex Error/);
-  assert.doesNotMatch(all, /The package says/);
+  assert.match(own.html, /perltex says: <q>Use &lt;perltex&gt;\.<\/q>/);
+  assert.match(T.drawn(own.plots.life, 900), /2026: perltex says: /);
+  assert.doesNotMatch(all, / says: /);
+  assert.doesNotMatch(html({ ran: [2022, 2026], works: { 2026: 'ok' }, says: { 2022: 'Package fontspec Error: No.' } }), /<q>/);
   const two = html({ only: null, runsin: ['lualatex', 'xelatex'], engines: { lualatex: 'ok', xelatex: 'ok', pdflatex: 'error' } });
   assert.match(two, /<dt>Needs<\/dt><dd>.*lualatex.* or .*xelatex/);
   assert.doesNotMatch(two, /pdflatex fails| only</);
@@ -440,4 +441,11 @@ test('texlive: the page escapes what the lists say', async () => {
     assert.match(view(), /href="https:\/\/texdoc\.org\/serve\/changed\.pdf\/0"/);
     assert.match(view(), /href="https:\/\/ctan\.org\/tex-archive\/macros\/latex\/contrib\/x"/);
   } finally { for (const [k, v] of had) globalThis[k] = v; }
+});
+
+test('a call shows no argument the package reads for itself', () => {
+  assert.equal(T.arguments('[⟨arg1⟩]{⟨arg2⟩}{⟨definition body⟩}{⟨arg4⟩}\\q_nil …'), ' …');
+  assert.equal(T.arguments('[⟨arg1⟩]{⟨definition body⟩}'), '[⟨arg1⟩]{⟨arg2⟩}');
+  assert.equal(T.arguments('{⟨⟨listmacro⟩⟩}…'), '{⟨listmacro⟩}…', 'a part read is a part said');
+  assert.equal(T.arguments('[⟨arg1⟩ = \\f@nch@ocf]{⟨arg2⟩}'), '[⟨arg1⟩ = \\f@nch@ocf]{⟨arg2⟩}', 'a default may be the package\'s own');
 });

@@ -48,7 +48,7 @@ interface Step { year: number; until: number; version: string; date: string; sta
 type ChangeKind = 'added' | 'updated' | 'removed';
 interface PageOptions { root: HTMLElement; base: string }
 interface Api {
-  decode(i: Index, short?: [string, string][]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[];
+  decode(i: Index, short?: [string, string][]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string;
   history(d: Data, p: Pkg, x: Detail): Step[]; stem(word: string): string; passage(d: Data, q: string, x: Extra, text: string): string | undefined; hue(c: Chip): string; group(topic: string): string; related(d: Data, p: Pkg, n?: number): Pkg[]; shard(name: string, n: number): number; shares(n: number, most: number, even?: boolean): number[]; chipText(d: Data, c: Chip): string; holder: typeof holder; nearest: typeof nearest;
   drawn(s: Spec, w: number): string; numbers(s: Spec): (string | number)[][]; csv(rows: (string | number)[][]): string; overview(d: Data): View; pkg(d: Data, p: Pkg, x: Detail | null, s?: Sat | null): View; page(o: PageOptions): void;
 }
@@ -492,6 +492,12 @@ function bars(w: number, s: { from: number; n: number[]; label: string; look: st
   }).join(''));
 }
 
+/** A refusal as who says it and what: `Package hyperxmp Error: ...` is hyperxmp's, whatever loaded it, its lines' `(hyperxmp)` marks dropped. */
+const spoken = (t: string): [string, string] => {
+  const m = /^(?:(?:Fatal|Critical) )?(?:Package|Class) (\S+) (?:Error|Warning): (.*)$/s.exec(t);
+  return m ? [`${m[1]} says:`, m[2]!.replaceAll(`(${m[1]}) `, '')] : /^it /.test(t) ? ['The package', t.slice(3)] : ['The package says:', t];
+};
+
 /** What the releases of TeX Live did to one package. */
 interface Life { says?: Record<string, string>; href: string; years: number[]; at: ({ version: string; date: string; first: boolean; changed: boolean; tip: string } | null)[]; came: (number | null)[]; went: (number | null)[]; from: number[]; tips: string[]; works: (string | null)[] }
 /** What a run said; '' is an error in pdfLaTeX before the other engines were tried, null no run. */
@@ -501,7 +507,7 @@ const outcome = (v: string | null, ok = 'ok') => v === null ? 'not run yet' : v 
 const sign = (x: number, y: number, v: string | null) => v === '' ? `<circle class="tl-w-ran" cx="${x}" cy="${y}" r="9"/><text class="tl-w-ask" x="${x}" y="${y + 4}" text-anchor="middle">?</text>` : v === null ? `<path class="tl-w-open" d="M${x - 4} ${y}h8"/>` : v === 'ok' ? `<circle class="tl-w-ok" cx="${x}" cy="${y}" r="9"/><path class="tl-w-sign" d="M${x - 4} ${y}l3 3.2 5.4-6"/>` : `<circle class="tl-w-bad" cx="${x}" cy="${y}" r="9"/><path class="tl-w-sign" d="M${x - 3.4} ${y - 3.4}l6.8 6.8m0-6.8l-6.8 6.8"/>`;
 function life(w: number, s: Life): string {
   const n = s.years.length, cmds = s.came.some((c) => c !== null), works = s.works.some((c) => c !== null), label = `${s.years[0]} to ${s.years[n - 1]}: ${some(s.at.filter((a) => a?.changed).length, 'version')}`;
-  const said = (i: number) => s.says?.[s.years[i]] ? `The package says: ${s.says[s.years[i]]}` : outcome(s.works[i], 'loads without an error'), fit = (t: string, room: number) => { const k = Math.floor(room / 7.4); return t.length > k ? `${t.slice(0, Math.max(1, k - 1))}…` : t; };
+  const said = (i: number) => s.says?.[s.years[i]] ? spoken(s.says[s.years[i]]!).join(' ') : outcome(s.works[i], 'loads without an error'), fit = (t: string, room: number) => { const k = Math.floor(room / 7.4); return t.length > k ? `${t.slice(0, Math.max(1, k - 1))}…` : t; };
   // the releases a version stayed
   const runs: [number, number][] = [];
   s.at.forEach((a, i) => { if (!a) return; const last = runs[runs.length - 1]; if (last && last[1] === i - 1 && !a.changed) last[1] = i; else runs.push([i, i]); });
@@ -618,7 +624,7 @@ const drawn = (s: Spec, w: number): string => s.t === 'columns' ? columns(w, s.y
 /** The numbers of a plot: its head and a row per release. */
 function numbers(s: Spec): (string | number)[][] {
   if (s.t === 'bars') return [['year', 'packages'], ...s.n.map((n, i) => [i ? String(s.from + i) : `to ${s.from}`, n])];
-  if (s.t === 'life') return [['TeX Live', 'version', 'new commands', 'commands gone', 'loads'], ...s.years.map((y, i) => [String(y), s.at[i]?.version || s.at[i]?.date || (s.at[i] ? 'not given' : 'not in it'), s.came[i] ?? '', s.went[i] ?? '', s.says?.[y] ? `The package says: ${s.says[y]}` : outcome(s.works[i])])];
+  if (s.t === 'life') return [['TeX Live', 'version', 'new commands', 'commands gone', 'loads'], ...s.years.map((y, i) => [String(y), s.at[i]?.version || s.at[i]?.date || (s.at[i] ? 'not given' : 'not in it'), s.came[i] ?? '', s.went[i] ?? '', s.says?.[y] ? spoken(s.says[y]!).join(' ') : outcome(s.works[i])])];
   if (s.t === 'map') return [['package', 'used by', 'loads'], ...s.nodes.map((n, k) => [n, s.used[k], [...s.edges, ...s.more].filter(([a]) => a === k).map(([, b]) => s.nodes[b]).join(' ') || 'none of these'])];
   if (s.t === 'moves') return [['package', 'from', 'to', 'commands gone', 'arguments changed', 'new commands'], ...s.rows.map(([n, a, b, ...m]) => [n, String(a), String(b), ...m])];
   if (s.t === 'columns') {
@@ -743,9 +749,17 @@ const DOC = (name: string) => `https://texdoc.org/serve/${encodeURIComponent(nam
 const cmdId = (n: string) => `c-${encodeURIComponent(n)}`;
 const KIND: Record<string, string> = { macro: 'command' };
 
+/** A call's arguments as shown. A reading that stopped (`…`) at a token no user types (`\q_nil`) followed the package's own
+ * code: nothing of it is a claim about the call. What an argument is used for (`definition body`) is no name for it. */
+function arguments_(use: string): string {
+  if (/[}\]?*>]\s*\\[^\s{}[\]]*[_@:][^\s{}[\]]*\s*…$/.test(use)) return ' …';
+  let n = 0;
+  return use.replace(/⟨⟨([^⟨⟩]*)⟩⟩/g, '⟨$1⟩').replace(/⟨([^⟨⟩]*)⟩/g, (all, what: string) => { n++; return what === 'definition body' ? `⟨arg${n}⟩` : all; });
+}
+
 function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
   const name = shownName(c.k === 'environment' && !c.n.startsWith('env:') ? `env:${c.n}` : c.n), id = c.k === 'environment' && !c.n.startsWith('env:') ? `env:${c.n}` : c.n;
-  const use = (c.use && c.use.startsWith(name) ? c.use.slice(name.length) : '').replace(/⟨⟨([^⟨⟩]*)⟩⟩/g, '⟨$1⟩'), doc = /^[[{<]\S*$/.test(c.doc ?? '') ? '' : c.doc, chips: string[] = [];
+  const use = arguments_(c.use && c.use.startsWith(name) ? c.use.slice(name.length) : ''), doc = /^[[{<]\S*$/.test(c.doc ?? '') ? '' : c.doc, chips: string[] = [];
   for (const [year, t] of Object.entries(s.tls ?? {}).sort((a, b) => Number(b[0]) - Number(a[0]))) {
     if (t.new?.includes(c.n)) chips.push(tag(`new in ${t.to ?? s.tl ?? ''}`, 'ok', `not in ${year}`));
     const sig = t.sig?.find((x) => x[0] === c.n);
@@ -859,10 +873,11 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
     plots.life = { t: 'life', href: p.name, years: d.years, at, came: between.map((b) => b ? n(b[1].new) : null), went: between.map((b) => b ? n(b[1].gone) : null), from: between.map((b, i) => b ? Math.max(0, d.years.indexOf(Number(b[0]))) : i - 1), tips: between.map((b, i) => b ? `${b[0]} to ${d.years[i]}: ${some(n(b[1].new), 'new command')}, ${num(n(b[1].gone))} gone, ${num(n(b[1].sig))} changed` : ''), works: d.years.map((y) => s?.works?.[y] ?? (s?.ran?.some((r) => Number(r) === y) ? '' : null)), says: s?.says ?? undefined };
     story = figure('life', `${p.name} in TeX Live`, plots.life, 0);
   }
-  // its own refusal, the newest once
+  // the newest refusal, once, unless a later release loads
   const says = Object.entries(s?.says ?? {}).sort((a, b) => Number(b[0]) - Number(a[0]))[0];
-  if (says) {
-    story += `<p class="tl-open">The package says: <q>${esc(says[1].replace(/^(?:Package|Class) \S+ (?:Error|Warning): /, ''))}</q></p>`;
+  if (says && !Object.entries(s?.works ?? {}).some(([y, w]) => Number(y) > Number(says[0]) && w === 'ok')) {
+    const [who, what] = spoken(says[1]);
+    story += `<p class="tl-open">${esc(who)} ${who.endsWith(':') ? `<q>${esc(what)}</q>` : esc(what)}</p>`;
   }
 
   // what it loads and who uses it: a graph of the most used, and all of them as lists
@@ -1351,7 +1366,7 @@ function page(o: PageOptions): void {
   show();
 }
 
-self.satexTexlive = { decode, search, named, offers, history: history_, stem: wordStem, passage: (d: Data, q: string, x: Extra, text: string) => passage(text, meant(d, q, x))?.html, hue, group: (topic: string) => groupOf(topic)[0], related, shard, shares, chipText, holder, nearest, drawn, numbers, csv, overview, pkg, page };
+self.satexTexlive = { decode, search, named, offers, arguments: arguments_, history: history_, stem: wordStem, passage: (d: Data, q: string, x: Extra, text: string) => passage(text, meant(d, q, x))?.html, hue, group: (topic: string) => groupOf(topic)[0], related, shard, shares, chipText, holder, nearest, drawn, numbers, csv, overview, pkg, page };
 
 if (typeof document === 'undefined' && 'importScripts' in self) {
   let mine: Engine;
