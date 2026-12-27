@@ -8,6 +8,9 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. `satex compile` runs a project's own build files only in folders you trust, safe fixes no longer change the page, and what only one branch or a skipped part may set is no longer taken as sure.
 
 ### Changed behavior
+- `fix` **Load order.** `package-load-order` names the other order of two packages only where a run of it keeps the command and brings no new error or warning.
+- `fix` **Shared commands.** The page of a package says of a command that another package also defines `one loads the other` where one does, no longer `wraps it`, which no run showed.
+- `fix` **Lone files.** A `.tex` file without `\documentclass` is read through another document only if a path in that document leads to it. Folders below it are searched only inside a project.
 - `fix` **Lost input.** `satex compile` started by `make -j` or `flock` could write a PDF without the text of an `\input` file. It no longer does. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Plain LuaTeX.** `dviluatex` starts with the plain TeX format, no longer with LaTeX. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `feat` **Missing packages.** `satex` asks once whether it may download the packages your installation lacks, in the terminal and in the editor, and keeps them in its own folder. `texmf.missing`, `texmf.packages` and `texmf.repository` set this. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
@@ -78,6 +81,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release. [`3159a2c`](https://github.com/EagleoutIce/satex-analyzer/commit/3159a2c)
 
 ### Lints and fixes
+- `fix` **Comments in databases.** A `%` before a field of a `.bib` entry is a comment to biber and an error to BibTeX. SaTeX reads the file as the document's own tool does.
+- `fix` **Loaded again.** Loading `fontenc` twice with new options is no option clash, as LaTeX reads it again.
 - `fix` **Severity names.** The text output says `info`, as every other format does. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **`ot1-font-encoding`.** It names the place of the accented letter, not the command around it. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **Fix buttons.** The playground shows the fixes of a finding again, in its list, on hover and on the page. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
@@ -140,6 +145,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Your release.** `satex query compat` recognizes the TeX Live you run by its folder, also when its LaTeX is dated the year before. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
 
 ### Compile
+- `fix` **Build tools.** The files a document writes and asks for name its tools. `load.tools` names them for packages SaTeX does not read.
 - `feat` **Why a build ran again.** `compile -vvv` names what parted it: the clock, an option or the changed file. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **Compile runs.** `satex compile` redumps stale preambles, reruns tools after `.bib` edits, keeps `\cref` current and leaves ConTeXt alone. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`be5a85d`](https://github.com/EagleoutIce/satex-analyzer/commit/be5a85d) [`00b973c3`](https://github.com/EagleoutIce/satex-analyzer/commit/00b973c3) [`c5dc93fe`](https://github.com/EagleoutIce/satex-analyzer/commit/c5dc93fe) [`36eada3`](https://github.com/EagleoutIce/satex-analyzer/commit/36eada3) [`1bdd38b`](https://github.com/EagleoutIce/satex-analyzer/commit/1bdd38b) [`412bdcf`](https://github.com/EagleoutIce/satex-analyzer/commit/412bdcf) [`514ba79`](https://github.com/EagleoutIce/satex-analyzer/commit/514ba79) [`643788c`](https://github.com/EagleoutIce/satex-analyzer/commit/643788c) [`581a8af`](https://github.com/EagleoutIce/satex-analyzer/commit/581a8af) [`144c761`](https://github.com/EagleoutIce/satex-analyzer/commit/144c761)
 - `fix` **File names.** A document whose name begins with a dash builds, and folders from `ensure_path` no longer hide TeX's own. [`88c5475`](https://github.com/EagleoutIce/satex-analyzer/commit/88c5475) [`95d3924`](https://github.com/EagleoutIce/satex-analyzer/commit/95d3924)
@@ -185,6 +191,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Trial runs.** Running `\author` or `\title` as a PDF string leaves nothing behind, which crashed some KOMA documents. [`b7e375b`](https://github.com/EagleoutIce/satex-analyzer/commit/b7e375b)
 
 ### Speed and caches
+- `perf` **Timed runs.** With `--timings` a new kernel is built about four times faster, at the speed of a run without it.
 - `perf` **Boxed listings.** `tcolorbox` listings with broken lines take less work, and no longer report a division by zero that TeX does not raise. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `perf` **Later build runs.** A later run also takes over what stands before a package load, which leaves out a tenth of the work of a long thesis' last two runs. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `perf` **Glossary and index lines.** Lines written only for makeindex are no longer run as TeX. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
