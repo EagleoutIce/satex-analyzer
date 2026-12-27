@@ -4,8 +4,9 @@
 # `--fail-on` decides what fails. Written for bash 3.2 (macOS runners): no mapfile, no ${x,,}, no associative arrays.
 # Inputs by environment: INPUT_FILES (whitespace separated), INPUT_ARGS, INPUT_FORMAT, INPUT_FAIL_ON, INPUT_SARIF_DIR.
 set -o pipefail
-read -ra files <<< "${INPUT_FILES:-}"
-read -ra extra <<< "${INPUT_ARGS:-}"
+# `-d ''` reads every line: a YAML block (`files: |`) holds one entry a line.
+IFS=$' \t\r\n' read -r -d '' -a files <<< "${INPUT_FILES:-}"
+IFS=$' \t\r\n' read -r -d '' -a extra <<< "${INPUT_ARGS:-}"
 format="${INPUT_FORMAT:-github}"
 sarif_dir="${INPUT_SARIF_DIR:-satex-sarif}"
 [ -z "${INPUT_FAIL_ON:-}" ] || extra+=(--fail-on "$INPUT_FAIL_ON")
@@ -42,13 +43,22 @@ status=0 n=0
 err=$(mktemp) out=$(mktemp)
 worst() { [ "$1" -le "$status" ] || status=$1; }
 
-# Text that names files of the project must not command the runner: a line of its own `::…` or `##[…` is broken up.
+# Text that names files of the project must not command the runner: between the two lines around it, the runner reads
+# no command, whatever a line starts with. The word that ends this is new each time, so no text names it.
 # (`github` annotations are satex's own commands, their data escaped.)
-quiet() { tr '\r' '\n' < "$1" | sed -e 's/^\([[:space:]]*\)::/\1: :/' -e 's/##\[/## [/g'; }
-# The output of a run: $1 the stdout file, $2 the stderr file.
+quiet() {
+  [ -s "$1" ] || return 0
+  local end="satex-$RANDOM$RANDOM$RANDOM$RANDOM"
+  printf '::stop-commands::%s\n' "$end"
+  cat "$1"
+  # on a line of its own, also after a last line without its end
+  printf '\n::%s::\n' "$end"
+}
+# The output of a run: $1 the stdout file, $2 the stderr file. Both go to stdout: the runner reads two streams in no
+# fixed order, and the lines around the one must not hold back the annotations of the other.
 show() {
   if [ "$format" = github ]; then cat "$1"; else quiet "$1"; fi
-  quiet "$2" >&2
+  quiet "$2"
 }
 
 # One run on the file $1 (empty: satex discovers it) into the $2 SARIF file. Sets rc.
