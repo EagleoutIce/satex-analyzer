@@ -647,7 +647,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Ends the text scan on top of `scans`, full ([`Machine::text_full`]), in unknown text. Its own braces stay: the rest
-    /// of that text closes them.
+    /// of that text closes them. So do a body's expansions' ones, whose closing braces [`Machine::keep_braces`] puts back.
     fn end_full_scan(&mut self) {
         let span = self.position_span();
         let unknown = self.unknown_text(Unk::Code, span);
@@ -655,7 +655,8 @@ impl<'a> Machine<'a> {
         self.scratch.dropped_text.extend(acc.to_vec());
         acc.truncate(0);
         acc.tail.push(unknown);
-        acc.tail.extend((0..acc.own).map(|_| Token::new(Tok::Chr('{', Catcode::Begin), span)));
+        let open = if matches!(self.unit, Unit::Body { .. }) { acc.depth } else { acc.own };
+        acc.tail.extend((0..open).map(|_| Token::new(Tok::Chr('{', Catcode::Begin), span)));
         let kept = acc.len();
         self.end_text_scan(kept);
     }
@@ -674,8 +675,12 @@ impl<'a> Machine<'a> {
         self.scratch.dropped_text.extend(acc.to_vec().drain(before.min(acc.len())..));
         acc.truncate(before);
         acc.hole = true;
-        // Its expansions' text goes with the conditionals they opened.
+        // Its expansions' text goes with the conditionals they opened, and the braces a body does not get back
+        // ([`Machine::keep_braces`]).
         acc.done = false;
+        if !matches!(self.unit, Unit::Body { .. }) {
+            acc.depth = acc.own;
+        }
         let (base, conds) = (acc.base, acc.conds);
         let mut dropped = Vec::new();
         while self.text_levels() > base && matches!(self.input.last(), Some(Frame::Tokens { .. } | Frame::Returned(_)))
