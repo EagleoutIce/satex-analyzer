@@ -277,8 +277,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Hover.** Under OT1 it shows `ü` as typeset, not `u`. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **Snippets and colors.** `abstract` no longer comes with an `\item`, and no color name is offered behind a model such as `[HTML]`. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **Unsaved documents.** A file never saved gets findings, hover and completion. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
-- `fix` **Braces of `\textcolor`.** Completion writes its braces also when xcolor is not loaded yet, and so for every command defined with `#1#{`.
-- `fix` **Typing in the PDF.** Letters typed show with the widths TeX gives them, also before every page is read.
+- `fix` **Braces of `\textcolor`.** Completion writes its braces also when xcolor is not loaded yet, and so for every command defined with `#1#{`. [`7841908`](https://github.com/EagleoutIce/satex-analyzer/commit/7841908)
+- `fix` **Typing in the PDF.** Letters typed show with the widths TeX gives them, also before every page is read. [`7841908`](https://github.com/EagleoutIce/satex-analyzer/commit/7841908)
 - `perf` **Idle server.** After opening a file it tries only commands the text calls, within `lsp.probe_names` and `lsp.probe_ms`. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
 - `fix` **Completion.** A file name with a blank is replaced whole, and arguments already behind the cursor are not written again. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
 - `fix` **Spelled paths.** Quick fixes are offered however the editor escapes a file's URI. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
