@@ -2238,7 +2238,7 @@ The rule reports it at the definition, with TeX's message. Unknown text over-app
 
 A package loaded later redefines a command an earlier package made, and the document uses that command. The later definition wins, often by accident. The finding names the command and both packages, as the run saw them. A command the document defines itself, or one the later package gives the same meaning again, is none.
 
-Where the earlier package defines the command without checking that it is new, loading the later package first keeps the earlier version. The fix then moves the later `\usepackage` above the earlier one. The rule stays quiet where the later package names the earlier one in its own file: it adapts it on purpose, often after `\@ifpackageloaded`.
+Where a run of the document's packages in the other order leaves the earlier version in force, with no new error or warning, the finding says so. The fix then moves the later `\usepackage` above the earlier one. The rule stays quiet where the later package names the earlier one in its own file: it adapts it on purpose, often after `\@ifpackageloaded`.
 
 See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
 

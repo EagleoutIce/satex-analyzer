@@ -77,6 +77,20 @@ The kernel is the format your document is written for, such as LaTeX or plain Te
 
 A `.tex` file without `\documentclass` that no document of the project reads, such as a lone chapter, is analyzed as the body of a document with class `load.alone`. If it uses a preamble-only command such as `\usepackage`, it is read as a preamble instead. SaTeX does not know what your real preamble defines, so it reports no undefined commands there (`preamble-unknown`).
 
+### Which build tools a document needs
+
+SaTeX runs the code of your packages and looks at the files it writes and asks for. A document that writes a `.bcf` and asks for a `.bbl` needs biber, one that writes an `.idx` and asks for an `.ind` needs makeindex. Options count wherever they are set. This also decides how a `.bib` file is read: a `%` before a field is a comment to biber and an error to BibTeX.
+
+If the document does not show it, SaTeX uses `% !BIB program = biber`, then `bib.backend`. For a package whose code SaTeX does not read, `load.tools` names the tool:
+
+```yaml
+bib:
+  backend: bibtex
+load:
+  tools:
+    mypackage: makeindex
+```
+
 ### How a class chooses the engine
 
 Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX asks the class, in this order:
