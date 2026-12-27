@@ -19,6 +19,16 @@ async function right(p, x, y) {
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
 }
+/** A right click at `c`: the milliseconds until `open` holds, by the page's own clock from the click's time (the
+ * driver's round trips, seconds on a busy page, are no wait of a person's); null where it never does. */
+async function rightClick(p, c, open) {
+  await p.eval(`(() => { self.__menuMs = null; addEventListener('contextmenu', (e) => {
+    const seen = new MutationObserver(() => { if (${open}) { seen.disconnect(); self.__menuMs = performance.now() - e.timeStamp; } });
+    seen.observe(document.body, { subtree: true, childList: true, attributes: true });
+  }, { capture: true, once: true }); })()`);
+  await right(p, ...c);
+  return await p.until(`self.__menuMs`, 5000) || null;
+}
 /** The editor's menu on `\section` while a run goes on (an edit just started one): open within `ms`, its parts' styles. */
 async function editorMenu(p, fails, ms, word = null) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: v.state.doc.length, insert: '\\n%' } }); })()`);
@@ -28,11 +38,11 @@ async function editorMenu(p, fails, ms, word = null) {
   if (!c) { fails.push('no \\section on screen'); return null; }
   // a run going on: the right click lands while the worker is busy
   await p.until(`self.satexHealth().running > 0`, 3000);
-  const running = await p.eval(`self.satexHealth().running > 0`), t0 = Date.now();
-  await right(p, ...c);
-  const shown = await p.until(`!document.getElementById('play-ctx').hidden`, ms);
-  (p.menuLog ??= []).push({ running, ms: Date.now() - t0, status: await p.eval(`self.satexHealth().status.slice(0, 50)`) });
-  if (!shown) { fails.push(`no editor menu within ${ms} ms of the right click (a run going on: ${running})`); return null; }
+  const running = await p.eval(`self.satexHealth().running > 0`);
+  const took = await rightClick(p, c, `!document.getElementById('play-ctx').hidden`);
+  (p.menuLog ??= []).push({ running, ms: took && Math.round(took), status: await p.eval(`self.satexHealth().status.slice(0, 50)`) });
+  if (!(took <= ms)) fails.push(`no editor menu within ${ms} ms of the right click (${took && Math.round(took)} ms, a run going on: ${running})`);
+  if (!took) return null;
   await sleep(250);
   return p.eval(`(() => { ${pick} const m = document.getElementById('play-ctx'); return { bar: [...m.querySelectorAll('.pa-bar .pa-tog:not(.pa-col)')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '+' : '-')).join('') + [...m.querySelectorAll('.pa-bar .pa-dd')].map((s) => ' ' + s.dataset.value).join(''), picked: (() => { const v = ${view}, r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); })(), head: pk(m.querySelector(':scope > .ctx-head')), row: pk(m.querySelector(':scope > li[role=menuitem]:not(.ctx-sub):not(.ctx-wait)')), sub: pk(m.querySelector(':scope > li.ctx-sub')), hint: pk(m.querySelector(':scope > li > .muted')) }; })()`);
 }
@@ -42,8 +52,9 @@ async function pageMenu(p, fails, ms, w, select = false) {
   const bx = await p.drv.word({ word: w, nth: 0, scroll: [120, 200] }), c = bx && [(bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2];
   if (!c) { fails.push(`page word ${w} not on screen`); return null; }
   if (select) { await p.mouse(...c, 1); await sleep(80); await p.mouse(...c, 2); await sleep(400); }
-  await right(p, ...c);
-  if (!await p.until(`!!document.querySelector('.pa-root')`, ms)) { fails.push(`no page menu within ${ms} ms`); return null; }
+  const took = await rightClick(p, c, `!!document.querySelector('.pa-root')`);
+  if (!(took <= ms)) fails.push(`no page menu within ${ms} ms (${took && Math.round(took)} ms)`);
+  if (!took) return null;
   await sleep(250);
   return p.eval(`(() => { ${pick} const m = document.querySelector('.pa-root'); return { bar: [...m.querySelectorAll('.pa-bar .pa-tog:not(.pa-col)')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '+' : '-')).join('') + [...m.querySelectorAll('.pa-bar .pa-dd')].map((s) => ' ' + s.dataset.value).join(''), picked: (() => { const v = ${view}, r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); })(), head: pk(m.querySelector(':scope > b')), row: pk(m.querySelector(':scope > button:not([aria-haspopup]):not(.pa-wait)')), sub: pk(m.querySelector(':scope > button[aria-haspopup]')), hint: pk(m.querySelector(':scope small, :scope .pa-more')) }; })()`);
 }
@@ -110,6 +121,8 @@ async function theorems(p, fails, info) {
   for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
   info.theoremGutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the \\begin{theorem} line'); return; }
+  // a hover card left by the pointer lies over the marker and would take the click
+  await p.key('Escape');
   await p.mouse(g.x, g.y);
   // the line has a finding (its label is never referenced): the finding's marker covers the widget's, its menu offers the manager
   if (g.lint) {

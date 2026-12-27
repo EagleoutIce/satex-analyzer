@@ -635,7 +635,8 @@ test('Christmas season boundaries', () => {
 test('no site script imports another', () => {
   const site = SITE;
   const own = readdirSync(site).filter((n) => /\.(js|ts)$/.test(n) && !n.endsWith('.d.ts'));
-  assert.deepEqual(own.filter((n) => /^import [^\n]*['"]\.\//m.test(readFileSync(new URL(n, site), 'utf8'))), []);
+  // the import of a type leaves nothing in the script
+  assert.deepEqual(own.filter((n) => /^import (?!type )[^\n]*['"]\.\//m.test(readFileSync(new URL(n, site), 'utf8'))), []);
 });
 
 // Intuition: a text in an attribute ends at the attribute's own quote, never at one of its own. The hole: `'` was not

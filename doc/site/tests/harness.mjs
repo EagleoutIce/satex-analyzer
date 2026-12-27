@@ -10,7 +10,7 @@ self.satexConfig = {
   math_environments: settings.conventions.properties.completion.properties.math_environments.default,
   verbatim: settings.lints.properties.early.properties.verbatim.default,
 };
-for (const f of ['./escape.js', './lengths.js', './snapshot.js', './sketch.js', './strokes.js', './views.js', './layers.js', './pdfedit.js', './mathlayout.js', './dialogs.js', './actions.js', './refactor.js', './bib.js', './search.js', './texlive.js', './texlive-model.js', './bench.js']) load(f);
+for (const f of ['./escape.js', './lengths.js', './snapshot.js', './sketch.js', './strokes.js', './views.js', './layers.js', './pdfedit.js', './mathlayout.js', './dialogs.js', './actions.js', './refactor.js', './bib.js', './search.js', './texlive.js', './texlive-model.js', './texlive-options.js', './bench.js']) load(f);
 export { load };
 
 /** The tests registered so far: `[file, name, fn]`; the runner runs them in order. */

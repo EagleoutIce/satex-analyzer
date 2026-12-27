@@ -332,18 +332,20 @@ test('a name shown is taken while its list is asked again, whatever named it', (
   update();
   s.status = 'pending';
   assert.ok(!takeShown(v), 'a list closed since');
-  // the start is of another list (the one answered last): a command still replaces its whole name, a key is refused.
-  // Pins `\noinden` Tab writing `\noindnoindent`
-  const stale = (item, text) => {
-    offer(item, text);
-    s.doc.lineAt = () => ({ text, from: 0, number: 1 });
-    return takeShown(v) && s.out;
+  // the start kept may be another list's (the one the source answered last), here inside the word, nothing typed
+  // since: a command still replaces its whole name, another item is refused. Pins `\\noinden` Tab: `\\noindnoindent`
+  const stale = (item) => {
+    const text = '\\noinden';
+    Object.assign(s, { ready: false, status: 'pending', doc: { text, lineAt: () => ({ text, from: 0, number: 1 }) }, head: 8, shown: true, out: null });
+    const take = new Function('ac', 'nameBefore', 's', `let ready = { items: [s.item], at: 0, from: 6, doc: s.doc, head: 8 };
+      const state = {}, letterTables = new Map(), lettersAt = () => '';
+      ${body('const nameStart = (edited, head) =>')}};
+      ${body('const takeShown = (v, k = ready?.at) =>')}};
+      return takeShown;`)(ac, nameBefore, Object.assign(s, { item }));
+    return take(v) && s.out;
   };
-  assert.deepEqual(stale({ label: 'noindent', apply: wrote, item: {} }, '\\noinden'), { from: 1, to: 8, insert: 'noindent' });
-  const late = new Function('ac', `let ready = { items: [{ label: 'noindent' }], at: 0, from: 6 };
-    ${body('const takeShown = (v, k = ready?.at) =>')}}; return takeShown;`)(ac);
-  offer({ label: 'noindent' }, '\\noinden');
-  assert.ok(!late(v), 'from 6, `en` is no start of `noindent`');
+  assert.deepEqual(stale({ label: 'noindent', apply: wrote, item: {} }), { from: 1, to: 8, insert: 'noindent' });
+  assert.equal(stale({ label: 'noindent', apply: wrote }), false);
   // one completion source, and every way of taking goes through it
   assert.equal(src.split('ac.autocompletion({ override: [(c)').length, 2);
   assert.match(src, /symbolEnter\(v\) \|\| takeShown\(v\)/);

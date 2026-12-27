@@ -218,6 +218,9 @@ export async function browser(outDir) {
   mkdirSync(outDir, { recursive: true });
   const chrome = spawn(browserPath(), ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', '--disable-gpu',
     `--user-data-dir=${profile}`, `--window-size=${VIEW.width},${VIEW.height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // no script's end leaves its browser running, an interrupted one's neither
+  process.once('exit', () => chrome.kill());
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
   const wsUrl = await new Promise((ok, bad) => {
     let log = '';
     chrome.stderr.on('data', (d) => { log += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(log); if (m) ok(m[1]); });
