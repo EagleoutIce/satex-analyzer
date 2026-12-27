@@ -1,0 +1,402 @@
+### fire : the issue
+There are ⟦!⟧four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : nothing behind the number
+We know ⟦!⟧four:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : one too many
+There are ⟦!⟧four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\item Thing d.
+\item Thing e.
+\end{itemize}
+### fire : two and three
+We see ⟦!⟧two cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : three and two
+We see ⟦!⟧three cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\end{itemize}
+### fire : one item
+We see ⟦!⟧three cases:
+\begin{itemize}
+\item Thing a.
+\end{itemize}
+### fire : two words behind
+There are ⟦!⟧four main reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : a capital
+⟦!⟧Four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : an enumerate
+There are ⟦!⟧four reasons:
+\begin{enumerate}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{enumerate}
+### fire : a description
+There are ⟦!⟧four reasons:
+\begin{description}
+\item[Part] Thing a.
+\item[Part] Thing b.
+\item[Part] Thing c.
+\end{description}
+### fire : a blank line between
+There are ⟦!⟧four reasons:
+
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : on one line
+There are ⟦!⟧four reasons: \begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : a word before it
+We list the following ⟦!⟧four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : twelve
+We need ⟦!⟧twelve steps:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\item Thing d.
+\item Thing e.
+\item Thing f.
+\item Thing g.
+\item Thing h.
+\item Thing i.
+\item Thing j.
+\item Thing k.
+\end{itemize}
+### fire : another number in the sentence before
+We ran two tests. We saw ⟦!⟧four effects:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : another number in the clause before
+Of two tests, we saw ⟦!⟧four effects:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : nested items are not counted
+We see ⟦!⟧four cases:
+\begin{itemize}
+\item A
+\begin{itemize}\item B\end{itemize}
+\item C
+\item D
+\end{itemize}
+### fire : emphasis
+There are \emph{⟦!⟧four} reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : German
+Es gibt ⟦!⟧vier Gründe:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : German with a capital
+⟦!⟧Drei Fälle:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\end{itemize}
+### fire : in a minipage
+\begin{minipage}{5cm}We see ⟦!⟧four cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}\end{minipage}
+### fire : in an item
+\begin{enumerate}\item We see ⟦!⟧four cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}\end{enumerate}
+### fire : labelled items
+We see ⟦!⟧four cases:
+\begin{itemize}\item[A] a\item[B] b\item[C] c\end{itemize}
+### fire lints.count-mismatch.words=4 : more words allowed
+We see ⟦!⟧four very different main cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : commands in the items
+We see ⟦!⟧four cases:
+\begin{itemize}\item \textbf{A} is\item \emph{B}\footnote{N.} is\item $c$ is\end{itemize}
+### fire : two lists
+We see ⟦!⟧four cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+We see ⟦!⟧two more:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire lints.count-mismatch.numbers={"dutch":[twee,drie]} : words of another language
+We zien ⟦!⟧twee dingen:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### fire : an own macro in an item
+\newcommand\tool{\textsc{Tool}}\begin{document}
+We see ⟦!⟧four cases:
+\begin{itemize}\item \tool{} a\item b\item c\end{itemize}
+\end{document}
+### quiet : the count is right
+There are three reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : right in German
+Es gibt drei Gründe:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : no number
+There are reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : no colon
+There are four reasons.
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : text between
+There are four reasons: they follow.
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : two of
+We pick two of these:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : at least
+There are at least two reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : more than
+There are more than two reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : or
+There are two or three reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\item Thing d.
+\end{itemize}
+### quiet : the
+The two methods share:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : these
+These two differ in:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : both
+In both two cases:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : a step
+In step two:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : with
+With two threads:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : too far
+Two groups met and saw the following effects:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : one
+There is one of the following:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : a clause between
+We had two tests, and saw this:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : digits
+See Table 4 here:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : a number inside a word
+A fourfold gain:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : a hyphened word
+A two-part plan:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : a table follows
+We see four rows:
+\begin{tabular}{l}a\\b\end{tabular}
+### quiet : a macro makes items
+\newcommand\more{\item More.}\begin{document}
+We see four cases:
+\begin{itemize}\item a\item b\item c\more\end{itemize}
+\end{document}
+### quiet : a file holds items
+We see four cases:
+\begin{itemize}\item a\item b\input{rest}\end{itemize}
+--- rest.tex
+\item c
+\item d
+### quiet : an item in a group
+We see four cases:
+\begin{itemize}\item a\item b\item c{\item d}\end{itemize}
+### quiet : an item in a false conditional
+We see two cases:
+\begin{itemize}\item a\item b\iffalse\item c\fi\end{itemize}
+### quiet : a loop makes items
+\newcount\n\begin{document}
+We see four cases:
+\begin{itemize}\n=0 \loop\item a\advance\n1 \ifnum\n<4 \repeat\end{itemize}
+\end{document}
+### quiet : verbatim
+\begin{verbatim}
+There are four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+\end{verbatim}
+### quiet : a comment
+% There are four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet lints.count-mismatch.numbers={} : switched off
+There are four reasons:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}
+### quiet : nested items make no difference
+We see two cases:
+\begin{itemize}
+\item A
+\begin{itemize}\item B\end{itemize}
+\item C
+\end{itemize}
+### quiet : two numbers
+Two tests gave four effects:
+\begin{itemize}
+\item Thing a.
+\item Thing b.
+\item Thing c.
+\end{itemize}

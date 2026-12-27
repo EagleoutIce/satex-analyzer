@@ -47,6 +47,30 @@ letters, set or not by a command, and no digit.",
         engines: &[],
         run: described,
     },
+    Rule {
+        code: "count-mismatch",
+        since: "0.2.11",
+        category: Category::Correctness,
+        severity: Severity::Info,
+        summary: "list has another number of items than its lead-in says",
+        explanation: "\
+`There are four reasons:` before a list of three items: an item was added or
+dropped, and the number in the sentence stayed.
+
+The rule reads the words the run set before the colon that leads into an
+`itemize`, `enumerate` or `description`.  They hold one number word of
+`lints.count-mismatch.numbers`, with at most `lints.count-mismatch.words` (2)
+words between it and the colon.  A word of `lints.count-mismatch.loose` beside
+the number leaves the count open (`two of these:`, `at least two reasons:`) or
+counts something else (`the two methods share:`, `step two:`).  Only a list
+whose every item stands in its source and ran as often as the list is counted.
+
+Fix by correcting the number, or the list.",
+        references: &[],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: miscounted,
+    },
 ];
 
 /// One list as its source has it.
@@ -59,6 +83,10 @@ struct List {
     items: Vec<Option<(String, Pos, Pos)>>,
     /// The `[…]` after `\begin{…}`.
     options: Option<String>,
+    /// Where each `\item` stands.
+    places: Vec<Pos>,
+    /// The other commands of the list's own level, and `\item` where one stands in a group.
+    calls: Vec<String>,
 }
 
 /// Every list of environment `name` the run entered in a document file.
@@ -87,6 +115,7 @@ fn read(text: &Text, view: &View, begin: Span) -> Option<List> {
     let env = scan.group()?;
     let options = scan.optional().and_then(|g| Some(text.slice(g.inner_start, g.inner_end)?.to_string()));
     let (mut items, mut depth, mut nested) = (Vec::new(), 0usize, 0usize);
+    let (mut places, mut calls) = (Vec::new(), Vec::new());
     while let Some(lexeme) = scan.advance() {
         // `\verb|\item{|`, `\item@x` under `\makeatletter`: no brace or command of the list's
         let name = matches!(lexeme.tok, Tok::Cs(_)).then(|| scan.name(&lexeme)).flatten();
@@ -105,16 +134,19 @@ fn read(text: &Text, view: &View, begin: Span) -> Option<List> {
                 "end" => {
                     let close = scan.group()?;
                     let names = [(env.inner_start, env.inner_end), (close.inner_start, close.inner_end)];
-                    return Some(List { begin, names, end: close.end, items, options });
+                    return Some(List { begin, names, end: close.end, items, options, places, calls });
                 }
                 "item" if nested == 0 => {
+                    places.push(lexeme.start);
                     let label = scan.optional();
                     items.push(
                         label.and_then(|g| Some((text.slice(g.inner_start, g.inner_end)?.to_string(), g.start, g.end))),
                     );
                 }
+                name if nested == 0 => calls.push(name.to_string()),
                 _ => {}
             },
+            Tok::Cs(_) if nested == 0 && scan.name(&lexeme) == Some("item") => calls.push("item".into()),
             _ => {}
         }
     }
@@ -330,6 +362,98 @@ fn described(report: &mut Report) {
             "every item of this `itemize` is labelled with words: use `description`".into(),
             fix,
         );
+    }
+}
+
+/// How many items `list` has, when the source shows them all: each `\item` ran as often as the `\begin`, no command
+/// of the list comes to another one, and no file is read into it.
+fn items(report: &Report, list: &List) -> Option<usize> {
+    let analysis = report.analysis();
+    let runs = |at: Span| analysis.facts.expansions.iter().find(|e| e.span == at).map(|e| (e.count, e.cds.len()));
+    let begin = runs(list.begin)?;
+    let file = list.begin.file;
+    let all = list.places.iter().all(|p| runs(Span::new(file, p.line, p.col)) == Some(begin));
+    let within = |s: Span| s.file == file && key(list.begin) < key(s) && key(s) < pos(list.end);
+    let reads = analysis.facts.loads.iter().any(|l| within(l.span));
+    let item = |name: &str| {
+        let Some(sym) = analysis.interner.lookup(name) else { return false };
+        let meaning = analysis.env.meaning(sym);
+        let body = meaning.as_macro().map(|m| &m.replacement_text[..]).unwrap_or_default();
+        let is = |sym| analysis.interner.name(sym) == "item";
+        is(sym) || crate::linter::shared::reaches(analysis, body, &mut |sym, _| is(sym).then_some(true))
+    };
+    (all && !reads && !list.calls.iter().any(|c| item(c))).then_some(list.places.len())
+}
+
+/// Where the last character that is no blank stands before `at`.
+fn typed_before(text: &Text, at: Span) -> Option<(Span, char)> {
+    let mut col = at.col as usize - 1;
+    for line in (1..=at.line).rev() {
+        let columns = text.columns(line);
+        let end = if line == at.line { col.min(columns.len()) } else { columns.len() };
+        if let Some(k) = columns[..end].iter().rposition(|c| !c.is_whitespace()) {
+            return Some((Span { file: at.file, line, col: k as u32 + 1 }, columns[k]));
+        }
+        col = 0;
+    }
+    None
+}
+
+fn miscounted(report: &mut Report) {
+    // bounds the words a lead-in is read back over
+    const LEAD: usize = 200;
+    let view = report.text();
+    let settings = &report.analysis().settings.lints.count_mismatch;
+    let loose = |w: &str| settings.loose.iter().any(|l| l == w);
+    let all: Vec<_> =
+        ["itemize", "enumerate", "description"].into_iter().flat_map(|name| lists(report, name)).collect();
+    for (list, text, _) in all {
+        let Some((colon, _)) = typed_before(&text, list.begin).filter(|(_, c)| *c == ':') else { continue };
+        let Some(end) = view.at_span(colon).filter(|i| view.is_word_prose(*i)) else { continue };
+        // the clause the colon ends, word by word, each with its first character
+        let ends = |k: usize| view.char_at(k).is_some_and(|c| ".,;:!?()".contains(c)) || !view.is_text(k);
+        let mut start = end;
+        while start > 0 && end - start < LEAD && !view.starts_line(start) && !ends(start - 1) {
+            start -= 1;
+        }
+        let mut words: Vec<(usize, String)> = Vec::new();
+        for k in start..end {
+            let Some(c) = view.char_at(k).filter(|c| c.is_alphanumeric() || matches!(c, '-' | '\'' | '’')) else {
+                continue;
+            };
+            match words.last_mut().filter(|(at, w)| at + w.chars().count() == k) {
+                Some((_, w)) => w.push(c),
+                None => words.push((k, c.into())),
+            }
+        }
+        let number = |w: &str| {
+            let w = w.to_lowercase();
+            settings.numbers.values().find_map(|all| Some((all, all.iter().position(|n| *n == w)? + 2)))
+        };
+        let mut counted = words.iter().enumerate().filter_map(|(k, (at, w))| Some((k, *at, w, number(w)?)));
+        let (Some((k, at, word, (names, says))), None) = (counted.next(), counted.next()) else { continue };
+        let near = [k.checked_sub(1), Some(k + 1)].into_iter().flatten().filter_map(|k| words.get(k));
+        if words.len() - 1 - k > settings.words || near.into_iter().any(|(_, w)| loose(&w.to_lowercase())) {
+            continue;
+        }
+        let Some(has) = items(report, &list).filter(|has| *has != says && *has > 0) else { continue };
+        let Some(span) = view.span(at).filter(|_| view.is_word_prose(at)) else { continue };
+        let say = if has == 1 { "1 item".to_string() } else { format!("{has} items") };
+        let message = format!("the text says `{word}`, and the list after it has {say}");
+        // one item takes another grammar
+        let right = has.checked_sub(2).and_then(|k| names.get(k)).map(|w| match word.starts_with(char::is_uppercase) {
+            true => w.chars().take(1).flat_map(char::to_uppercase).chain(w.chars().skip(1)).collect(),
+            false => w.clone(),
+        });
+        let range = at..at + word.chars().count();
+        let (how, edits) = match right {
+            Some(w) => {
+                let edits = crate::linter::text::replace(&report.edits(), view, range, &w);
+                (format!("write `{w}`, or correct the list"), edits)
+            }
+            None => ("correct the number or the list".to_string(), None),
+        };
+        report.add_fix(span, word, message, Fix::new(how, Applicability::Unsafe, edits));
     }
 }
 
