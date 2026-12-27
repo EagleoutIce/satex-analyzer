@@ -1,5 +1,6 @@
 //! The command line: one module per group of commands.
 
+pub mod ask;
 pub mod board;
 pub mod cache;
 pub mod clones;
@@ -17,6 +18,8 @@ pub mod install;
 pub mod lint;
 #[cfg(feature = "lsp")]
 pub mod lsp;
+#[cfg(feature = "lsp")]
+pub mod missing;
 #[cfg(feature = "lsp")]
 pub mod new;
 pub mod out;

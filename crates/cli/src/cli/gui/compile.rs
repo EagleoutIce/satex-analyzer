@@ -936,21 +936,19 @@ mod tests {
     /// The page takes the passes before the last off a build's time, and none of a build that ran no pass.
     #[test]
     fn the_last_pass_is_what_the_next_edit_costs() {
-        let dir = std::env::temp_dir().join(format!("satex-passes-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("passes");
         let (at, now) = (dir.join("a.stats"), std::time::SystemTime::now());
         let pass = |millis| crate::cli::board::Stats { millis, ..Default::default() };
         crate::cli::board::Stats::store(&at, &[pass(300), pass(200), pass(100)]);
         assert_eq!(passes_ahead(&at, now - std::time::Duration::from_secs(9)), 500);
         assert_eq!(passes_ahead(&at, now + std::time::Duration::from_secs(9)), 0);
         assert_eq!(passes_ahead(&dir.join("none"), now), 0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Two servers of one site root warm in the same folder.
     #[test]
     fn a_second_server_leaves_the_warm_up_to_the_first() {
-        let root = std::env::temp_dir().join(format!("satex-warm-{}", std::process::id()));
+        let root = crate::util::TestDir::new("warm");
         std::fs::create_dir_all(root.join("warm")).unwrap();
         std::fs::write(root.join("warm/a.tex"), "x").unwrap();
         let first = crate::cli::cache::background::try_lock(&root.join("warm.lock")).unwrap();
@@ -960,7 +958,6 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(root.join("warm/a.tex").exists(), "the first one's folder is untouched");
         drop(first);
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A page's key follows what it draws: its text, fonts and inherited size, never a linked page.
@@ -997,15 +994,12 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
     }
 
-    /// A `satex compile` killed by a signal has no exit code, so the answer names the signal
-    /// and the page never prints "exit undefined". A TeX error already explains a failed build.
-    #[cfg(unix)]
     /// `$out_dir = 'build'` in a latexmkrc: the PDF and its log are read there, a first build
     /// starts from the project's own `.aux` there, and a PDF of that name beside the main file
     /// is not taken for the build's. Pins "the build wrote no PDF" after a build that wrote one.
     #[test]
     fn the_build_is_read_where_the_latexmkrc_puts_it() {
-        let dir = std::env::temp_dir().join(format!("satex-out-dir-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("out-dir");
         let (base, work) = (dir.join("base"), dir.join("work"));
         for d in [&base.join("build"), &work] {
             std::fs::create_dir_all(d).unwrap();
@@ -1024,21 +1018,19 @@ mod tests {
         let wrote = super::Wrote::of(&base, "main.tex");
         assert_eq!(wrote.file("synctex.gz"), std::path::Path::new("out/main.synctex.gz"));
         assert_eq!(wrote.file("log"), std::path::Path::new("aux/main.log"));
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Compile after such a failure builds again. Pins the stored "wrote no PDF" of an older
     /// satex shown as the answer of the one that had it fixed.
     #[test]
     fn a_failure_tex_did_not_explain_is_not_kept() {
-        let dir = std::env::temp_dir().join(format!("satex-gui-kept-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("gui-kept");
         std::fs::create_dir_all(dir.join("1")).unwrap();
         for (error, kept) in [(serde_json::json!("the build wrote no PDF"), false), (serde_json::Value::Null, true)] {
             let answer = serde_json::json!({ "key": "k", "error": error });
             std::fs::write(dir.join("1/answer.json"), answer.to_string()).unwrap();
             assert_eq!(super::kept(&dir, "k").is_some(), kept);
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A build starts from the last one's files, its PDF included, and TeX leaves that in place when it dies:
@@ -1057,6 +1049,8 @@ mod tests {
         }
     }
 
+    /// A `satex compile` killed by a signal has no exit code, so the answer names the signal
+    /// and the page never prints "exit undefined". A TeX error already explains a failed build.
     #[test]
     fn a_build_without_pdf_says_how_it_ended() {
         use std::os::unix::process::ExitStatusExt;
@@ -1085,8 +1079,7 @@ mod tests {
     /// left engines running without a parent, dozens a day. A stopped build leaves no process.
     #[test]
     fn a_stopped_build_leaves_no_process() {
-        let dir = std::env::temp_dir().join(format!("satex-stop-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("stop");
         let started = std::time::Instant::now();
         // a child that starts a grandchild, as a build tool starts the engine; both would run a minute
         let mut build = Command::new("sh");
@@ -1106,7 +1099,6 @@ mod tests {
             });
             assert!(waited, "the {name} process {pid} outlived the stopped build");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A build whose page reloaded or closed has nobody to answer. It must stop, or it holds

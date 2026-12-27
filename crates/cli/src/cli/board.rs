@@ -901,11 +901,9 @@ mod tests {
         assert_eq!(Stats::like(&all, 3, true), Some(last));
         assert_eq!(Stats::like(&[], 1, true), None);
         assert_eq!(Stats::like(&all, 1, false), Some(full));
-        let dir = std::env::temp_dir().join(format!("satex-board-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("board");
         Stats::store(&dir.join("doc.stats"), &all);
         assert_eq!(Stats::load(&dir.join("doc.stats")), all);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Without a last build there is no share: the bar is a block moving to and fro, within the
@@ -1032,8 +1030,7 @@ mod tests {
         if Command::new("flock").arg("-V").output().is_err() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("satex-board-lock-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("board-lock");
         let lock = dir.join("held.lock");
         let quiet = || Stdio::null();
         let mut holder = Command::new("flock").arg(&lock).args(["sleep", "30"]).stdout(quiet()).spawn().unwrap();
@@ -1064,6 +1061,5 @@ mod tests {
         }
         let _ = holder.kill();
         let _ = holder.wait();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

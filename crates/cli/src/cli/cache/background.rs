@@ -4,34 +4,23 @@ use std::io::{BufRead, Write};
 use std::path::Path;
 
 pub use crate::caches::background::*;
-use crate::project::config::{Background, Config};
+use crate::cli::ask;
+use crate::project::config::{Config, Consent};
 
 /// [`offer`] at a command-line start. Asks only when stdin, stdout and stderr are terminals,
 /// so piped output never waits, and only when `may_ask` (the command reads no terminal input).
 pub fn at_start(cfg: &Config, may_ask: bool) {
-    use crate::util::progress::terminal;
     if opted_out(|name| std::env::var_os(name)) {
         return;
     }
-    let interactive =
-        may_ask && terminal(std::io::stdin()) && terminal(std::io::stdout()) && terminal(std::io::stderr());
+    let interactive = ask::possible(may_ask);
     let Ok(exe) = std::env::current_exe() else { return };
     let global = crate::project::config::global_config_file();
     offer(cfg, interactive, global.as_deref(), &exe, &mut std::io::stdin().lock(), &mut std::io::stderr());
 }
 
-/// The answer a line gives: enter, `y`, `yes`, `n`, `no`, any case.
-fn answer_of(line: &str) -> Option<Background> {
-    match line.trim().to_ascii_lowercase().as_str() {
-        "" | "y" | "yes" => Some(Background::Yes),
-        "n" | "no" => Some(Background::No),
-        _ => None,
-    }
-}
-
 /// At a foreground start: with `cache.background: yes` start the builder if it has work.
 /// With `ask` on an interactive terminal, ask once and record the answer in `global`.
-/// An answer [`answer_of`] does not know is asked once more, then left for next time.
 /// Returns what holds now.
 pub fn offer(
     cfg: &Config,
@@ -40,29 +29,15 @@ pub fn offer(
     exe: &Path,
     input: &mut impl BufRead,
     out: &mut impl Write,
-) -> Background {
-    let Some(dir) = crate::caches::format::enabled_cache_dir(cfg) else { return Background::No };
+) -> Consent {
+    let Some(dir) = crate::caches::format::enabled_cache_dir(cfg) else { return Consent::No };
     let mut choice = cfg.cache.background;
-    if choice == Background::Ask {
-        choice = recorded(&dir).unwrap_or(Background::Ask);
+    if choice == Consent::Ask {
+        choice = recorded(&dir).unwrap_or(Consent::Ask);
     }
-    if choice == Background::Ask && interactive {
-        let mut asked = None;
-        for _ in 0..2 {
-            let _ = write!(out, "satex: {} [Y/n] ", question(cfg, &dir, global));
-            let _ = out.flush();
-            let mut line = String::new();
-            // A closed input is no answer: asked again next time.
-            if input.read_line(&mut line).is_err() || line.is_empty() {
-                return Background::Ask;
-            }
-            asked = answer_of(&line);
-            if asked.is_some() {
-                break;
-            }
-            let _ = writeln!(out, "satex: answer y or n");
-        }
-        let Some(answer) = asked else { return Background::Ask };
+    if choice == Consent::Ask && interactive {
+        let question = format!("{} [Y/n]", question(cfg, &dir, global));
+        let Some(answer) = ask::ask(&question, Some(Consent::Yes), input, out) else { return Consent::Ask };
         choice = answer;
         let kept = global.ok_or_else(|| "no global config directory".to_string()).and_then(|f| record(f, choice));
         if let Err(why) = kept {
@@ -76,7 +51,7 @@ pub fn offer(
             );
         }
     }
-    if choice == Background::Yes {
+    if choice == Consent::Yes {
         match start(cfg, &dir, exe) {
             Ok(Some(_)) => {
                 let line = "satex: preparing caches in the background";
@@ -234,18 +209,18 @@ mod tests {
         std::fs::write(&global, "# mine\nlint_off: [x]\n").unwrap();
         let mut out = Vec::new();
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "\n".as_bytes(), &mut out);
-        assert_eq!(got, Background::Yes);
+        assert_eq!(got, Consent::Yes);
         let text = std::fs::read_to_string(&global).unwrap();
         assert!(text.starts_with("# mine\n") && text.contains("cache:\n  background: yes\n"), "{text}");
         let said = String::from_utf8(out).unwrap();
         assert!(said.contains("[Y/n]") && said.contains("did not start"), "{said}");
         // Answered again (the config changed by hand to ask): no replaces yes.
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "n\n".as_bytes(), &mut Vec::new());
-        assert_eq!(got, Background::No);
+        assert_eq!(got, Consent::No);
         let text = std::fs::read_to_string(&global).unwrap();
         assert!(text.contains("  background: no\n") && !text.contains("yes"), "{text}");
         let parsed: Config = serde_yaml_ng::from_str(&text).expect("the file still fits the config");
-        assert_eq!(parsed.cache.background, Background::No);
+        assert_eq!(parsed.cache.background, Consent::No);
     }
 
     /// A typo is no answer. Two typos leave the question for next time instead of recording a no.
@@ -255,11 +230,11 @@ mod tests {
         let global = dir.join("satex.yaml");
         let mut out = Vec::new();
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "yse\nno\n".as_bytes(), &mut out);
-        assert_eq!(got, Background::No, "the second line answers");
+        assert_eq!(got, Consent::No, "the second line answers");
         assert_eq!(String::from_utf8(out).unwrap().matches("[Y/n]").count(), 2);
         std::fs::remove_file(&global).unwrap();
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "x\nmaybe\n".as_bytes(), &mut Vec::new());
-        assert_eq!(got, Background::Ask);
+        assert_eq!(got, Consent::Ask);
         assert!(!global.exists(), "nothing recorded");
     }
 
@@ -272,17 +247,11 @@ mod tests {
         let text = "cache: {index: {class: book}}\n";
         std::fs::write(&global, text).unwrap();
         let mut out = Vec::new();
-        assert_eq!(
-            offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "n\n".as_bytes(), &mut out),
-            Background::No
-        );
+        assert_eq!(offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "n\n".as_bytes(), &mut out), Consent::No);
         assert!(String::from_utf8(out).unwrap().contains("Add `cache: {background: no}`"));
         assert_eq!(std::fs::read_to_string(&global).unwrap(), text, "the file is left as it was");
         let mut out = Vec::new();
-        assert_eq!(
-            offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "y\n".as_bytes(), &mut out),
-            Background::No
-        );
+        assert_eq!(offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "y\n".as_bytes(), &mut out), Consent::No);
         assert!(out.is_empty(), "not asked again");
     }
 
@@ -294,15 +263,15 @@ mod tests {
         let global = dir.join("satex.yaml");
         let mut out = Vec::new();
         let got = offer(&cfg(&dir), false, Some(&global), &no_exe(&dir), &mut "y\n".as_bytes(), &mut out);
-        assert_eq!(got, Background::Ask);
+        assert_eq!(got, Consent::Ask);
         assert!(out.is_empty() && !global.exists());
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "".as_bytes(), &mut Vec::new());
-        assert_eq!(got, Background::Ask, "end of input answers nothing");
+        assert_eq!(got, Consent::Ask, "end of input answers nothing");
         assert!(!global.exists());
         let mut no = cfg(&dir);
-        no.cache.background = Background::No;
+        no.cache.background = Consent::No;
         let mut out = Vec::new();
-        assert_eq!(offer(&no, true, Some(&global), &no_exe(&dir), &mut "y\n".as_bytes(), &mut out), Background::No);
+        assert_eq!(offer(&no, true, Some(&global), &no_exe(&dir), &mut "y\n".as_bytes(), &mut out), Consent::No);
         assert!(out.is_empty() && !global.exists(), "no is respected");
     }
 
@@ -326,7 +295,7 @@ mod tests {
         let mut off = cfg(&dir);
         off.cache.enabled = false;
         let mut out = Vec::new();
-        assert_eq!(offer(&off, true, None, &no_exe(&dir), &mut "y\n".as_bytes(), &mut out), Background::No);
+        assert_eq!(offer(&off, true, None, &no_exe(&dir), &mut "y\n".as_bytes(), &mut out), Consent::No);
         assert!(out.is_empty());
     }
 

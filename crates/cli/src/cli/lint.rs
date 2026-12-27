@@ -109,7 +109,7 @@ pub fn run(
                 };
                 format!(
                     "{}  {}\n{}\n\n{}{sources}",
-                    render::heading(&lint::label(rule.code)),
+                    render::heading(&lint::label(rule.code.as_str())),
                     render::label(&format!(
                         "{} / {} / since {}",
                         rule.category.as_str(),

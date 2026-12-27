@@ -1,5 +1,6 @@
 //! Terminal output: aligned tables, color, and OSC 8 hyperlinks.
 
+use crate::analysis::facts::Code;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -802,7 +803,7 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     for record in records {
         match record.get("category").map(plain).as_deref() {
             // the last line says it ([`lint_end`])
-            _ if record.get("code").map(plain).as_deref() == Some(crate::analysis::facts::PREAMBLE) => {}
+            _ if record.get("code").map(plain).as_deref() == Some(Code::PreambleUnknown.as_str()) => {}
             Some("performance") => performance.push(record),
             // a precision error (a part never read) says the findings are not all: never withheld
             Some("precision") if record.get("severity").map(plain).as_deref() != Some("error") => {
@@ -910,11 +911,13 @@ fn reaches(findings: &[&Record]) -> Option<String> {
         }
     };
     let parts: Vec<String> = [
-        counted("shell-escape", &|n| format!("asks to run {}", plural(n, "program"))),
-        counted("foreign-read", &|n| format!("reads {} outside the project", plural(n, "file"))),
-        counted("runnable-write", &|n| format!("writes {} outside the project or run as code", plural(n, "file"))),
-        counted("build-runs-code", &|n| format!("brings {} with code", plural(n, "build file"))),
-        counted("unread-lua", &|n| format!("has {} satex cannot judge", plural(n, "Lua call"))),
+        counted(Code::ShellEscape.as_str(), &|n| format!("asks to run {}", plural(n, "program"))),
+        counted(Code::ForeignRead.as_str(), &|n| format!("reads {} outside the project", plural(n, "file"))),
+        counted(Code::RunnableWrite.as_str(), &|n| {
+            format!("writes {} outside the project or run as code", plural(n, "file"))
+        }),
+        counted(Code::BuildRunsCode.as_str(), &|n| format!("brings {} with code", plural(n, "build file"))),
+        counted(Code::UnreadLua.as_str(), &|n| format!("has {} satex cannot judge", plural(n, "Lua call"))),
     ]
     .into_iter()
     .flatten()
@@ -947,7 +950,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
 
 /// The parts of the document the rules left unchecked: their `unread-document` gaps, not a hidden note.
 pub fn unchecked(records: &[Record]) -> usize {
-    let gap = |r: &&Record| r.get("code").and_then(|v| v.as_str()) == Some("unread-document");
+    let gap = |r: &&Record| r.get("code").and_then(|v| v.as_str()) == Some(Code::UnreadDocument.as_str());
     records.iter().filter(gap).filter(|r| !crate::linter::suppressed(r)).count()
 }
 
@@ -2081,7 +2084,8 @@ mod tests {
 
     #[test]
     fn a_finding_shows_the_line_it_stands_on_with_its_place_marked() {
-        let path = std::env::temp_dir().join(format!("satex-render-{}.tex", std::process::id()));
+        let dir = crate::util::TestDir::new("render");
+        let path = dir.join("doc.tex");
         std::fs::write(&path, "x\n\tsee \\foo here\n").unwrap();
         let mut record =
             finding_record("error", "correctness", "undefined-control-sequence", "never defined", Some("define it"));
@@ -2090,7 +2094,6 @@ mod tests {
         record.insert("col".into(), Json::from(6));
         record.insert("name".into(), Json::from("\\foo"));
         let out = unstyled(&lint(&[record], Links(false), true));
-        std::fs::remove_file(&path).unwrap();
         assert!(out.contains("      2 \u{2502}  see \\foo here\n        \u{2502}      ^^^^\n"), "{out}");
         assert!(out.contains("        = hint: define it"), "{out}");
     }

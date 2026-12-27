@@ -92,6 +92,7 @@ fn run() -> Result<(), String> {
         let listener = http::bind(port)?;
         warm(root, &root.join(&out));
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        _ = PORT.set(port);
         let url = format!("http://127.0.0.1:{port}/play/?token={token}");
         println!("playground: dev mode on the existing build in {} at {url}", out.display());
         return serve(&root.join(&out), listener, dev, token);
@@ -99,6 +100,7 @@ fn run() -> Result<(), String> {
     let site = root.join(&out);
     let listener = http::bind(port)?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    _ = PORT.set(port);
     let url = format!("http://127.0.0.1:{port}/play/?token={token}");
     // A last build serves at once; this one replaces it when done.
     if site.join("play/index.html").is_file() {
@@ -160,6 +162,14 @@ fn tracked(command: &mut Command) -> Result<(), String> {
     status.success().then_some(()).ok_or_else(|| format!("{name} failed ({status})"))
 }
 
+/// Ends the step [`tracked`] runs. build.py ends at once on SIGTERM.
+fn stop_build() {
+    let build = BUILD.swap(0, Ordering::SeqCst);
+    if build != 0 {
+        satex::util::process::kill(build, "TERM");
+    }
+}
+
 /// The README and the wiki pages from their templates (`satex-doc`), with the satex this build made.
 fn docs(root: &Path, profile: &str) -> Result<(), String> {
     say("README and wiki pages from doc/src");
@@ -177,6 +187,9 @@ fn target(root: &Path) -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
 }
 
+/// The port served, once one is.
+static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
 /// `doc/site/build.py` into `site.next`: `fast` leaves the slow steps to the next run.
 fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(), String> {
     let target = target(root);
@@ -193,6 +206,8 @@ fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(),
         .arg("--work")
         .arg(site.with_file_name("site-work"))
         .env("SATEX_WASM_READY", target.join("playground-wasm.ready"))
+        // the search a browser adds from this site asks this site
+        .envs(PORT.get().map(|port| ("SITE_URL", format!("http://127.0.0.1:{port}"))))
         .current_dir(root);
     // the fast one serves for minutes only: no .gz beside each file
     python.arg(if fast { "--fast" } else { "--precompress" });
@@ -282,6 +297,9 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
         satex::util::style::CLEAR_REST,
         if built.is_ok() { "built" } else { "failed" }
     );
+    if built.is_err() {
+        stop_build();
+    }
     let python = python.join().map_err(|_| "doc/site/build.py's thread panicked".to_string())?;
     built?;
     python?;
@@ -321,11 +339,7 @@ fn respond(
     if method == "POST" && path == "/__satex/quit" {
         http::status(&mut stream, "200 OK", "x-satex-playground: quit\r\n")?;
         let _ = std::io::Write::flush(&mut stream);
-        let build = BUILD.swap(0, Ordering::SeqCst);
-        if build != 0 {
-            // its SIGTERM handler ends it at once (build.py `main`)
-            satex::util::process::kill(build, "TERM");
-        }
+        stop_build();
         std::process::exit(0);
     }
     if let Some(rest) = path.strip_prefix("/__satex/compile") {

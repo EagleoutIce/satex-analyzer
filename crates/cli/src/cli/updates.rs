@@ -199,9 +199,9 @@ fn changes(
     cfg: &Config,
     dir: Option<&Path>,
 ) -> Result<Record, String> {
-    let ext = if kind == LoadKind::Class { "cls" } else { "sty" };
+    let file = kind.file(name).ok_or_else(|| format!("{name}: not a package or class"))?;
     let dir = dir.ok_or("no cache directory to unpack the release into")?;
-    let newer = unpacked(name, &format!("{name}.{ext}"), record, &cfg.updates, dir)?;
+    let newer = unpacked(name, &file, record, &cfg.updates, dir)?;
     let old = surface(&probe(name, kind, &crate::project::paths::dir_of(path), cfg), name);
     let new = surface(&probe(name, kind, &newer, cfg), name);
     let mut out = Record::new();

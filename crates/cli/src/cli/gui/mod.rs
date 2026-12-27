@@ -678,20 +678,18 @@ mod tests {
         }
         let sizes = [(central.len() as u32).to_le_bytes(), (zip.len() as u32).to_le_bytes()].concat();
         zip.extend([&central[..], b"PK\x05\x06\0\0\0\0\x02\0\x02\0", &sizes, &[0, 0]].concat());
-        let cache = std::env::temp_dir().join(format!("satex-gui-pages-test-{}", std::process::id()));
+        let cache = crate::util::TestDir::new("gui-pages-test");
         let dir = unpacked(&zip, &cache).unwrap();
         assert_eq!(std::fs::read(dir.join("play/index.html")).unwrap(), b"<p>hi");
         assert_eq!(unpacked(&zip, &cache).unwrap(), dir);
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1, "nothing half written stays");
-        let _ = std::fs::remove_dir_all(&cache);
     }
 
     /// Two instances shared `satex-gui.log` and one truncated the other's. Each now has its own `gui/PORT-PID.log`
     /// under the given cache, and ended instances' logs are pruned to [`KEPT_LOGS`].
     #[test]
     fn each_instance_has_its_own_log_under_the_cache() {
-        let cache = std::env::temp_dir().join(format!("satex-gui-log-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&cache);
+        let cache = crate::util::TestDir::new("gui-log-test");
         let (a, b) = (log_file(&cache, 8800), log_file(&cache, 8801));
         assert_ne!(a, b);
         assert!(a.starts_with(&cache) && b.starts_with(&cache));
@@ -703,6 +701,5 @@ mod tests {
         log_file(&cache, 8802);
         let left = std::fs::read_dir(&dir).unwrap().count();
         assert_eq!(left, KEPT_LOGS - 1, "the newest ended instances stay, with room for the new log");
-        let _ = std::fs::remove_dir_all(&cache);
     }
 }

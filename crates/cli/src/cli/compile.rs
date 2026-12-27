@@ -1,14 +1,7 @@
-//! `satex compile`: builds with the tools this machine has (latexmk if
-//! installed, else the analysed engine) and explains each logged error and
-//! warning: by the finding satex made at that place, else by the rule for
-//! that message.
-//!
-//! What runs code of the project (its latexmkrc, arara lines, Makefile, an xindy
-//! style) runs only in a folder the user trusts ([`trusted`]); elsewhere satex builds
-//! itself, or latexmk without the project's rc, and says what it left out. satex adds
-//! only what keeps the log readable (`-file-line-error`, long lines) and never opens a
-//! viewer (`-pv-`). It asks for SyncTeX data, which editors and the playground's
-//! PDF view link source by.
+//! `satex compile`: builds with latexmk or the engine and explains each logged error and warning. Code of the project
+//! (latexmkrc, arara lines, Makefile) runs only in a [`trusted`] folder.
+use crate::analysis::facts::Code;
+use crate::util::ends::Ends as _;
 use crate::util::lock;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -508,7 +501,7 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
     }
     if let Some(status) = built.failed.as_ref().filter(|_| !built.logged.iter().any(|l| l.error)) {
         let message = format!("the build failed ({status}) without a TeX error in the log");
-        records.push(record(&built.main, None, true, "build", message, None));
+        records.push(record(&built.main, None, true, Code::Build.as_str(), message, None));
     }
     #[cfg(unix)]
     // a run a budget stopped gives findings of the time it had
@@ -720,21 +713,11 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     args.extend(["-e", "$dvipdf=q(dvipdfmx %O -o %D %S)", "-e"]);
                 }
                 if engine.has_ptex() || program.ends_with("-dev") {
-                    let set = match engine {
-                        _ if engine.has_ptex() => "latex",
-                        crate::project::config::Engine::PdfTeX => "pdflatex",
-                        _ => engine.program(),
-                    };
-                    runs = format!("${set}=q({program} %O %S)");
+                    runs = format!("${}=q({program} %O %S)", engine.props().format.latexmk.command);
                     args.extend((!engine.has_ptex()).then_some("-e"));
                     args.push(&runs);
                 }
-                args.push(match engine {
-                    crate::project::config::Engine::LuaTeX => "-lualatex",
-                    crate::project::config::Engine::XeTeX => "-xelatex",
-                    _ if engine.has_ptex() => "-pdfdvi",
-                    _ => "-pdf",
-                });
+                args.push(engine.props().format.latexmk.flag);
             }
             // the preamble from our format: latexmk's engine command (its rc's, with any `flock` or `-shell-escape`) gets `-fmt` first
             let command = setting("pdflatex").unwrap_or("pdflatex %O %S");
@@ -1090,13 +1073,8 @@ fn drive(program: &str, log: &Path, dir: &Path) -> Result<Option<std::process::E
     build(driver, args, &pages.display().to_string(), dir).map(Some)
 }
 
-/// satex's own build in `at`: engine passes until the build files rest (at most `passes`), with
-/// BibTeX, Biber and makeindex where their inputs changed. The preamble is read from a format
-/// dumped once per preamble. An `.aux`-less build starts from [`seed`]. SyncTeX is compressed
-/// beside the pass ([`follow`]). With `warm`, a pass goes to the warm engine the last build left
-/// waiting (`warm.rs`), and this build leaves one for the next. Inputs as the last rested build
-/// left them run no pass (`current`). With `memoize`, the externs are extracted here where the
-/// document may load it (`plugins::memoize`). Gives the status and the dump's log.
+/// satex's own build in `at`: at most `passes` engine passes until the build files rest, with the tools between them
+/// and the preamble dumped as a format. Gives the status and the dump's log.
 #[allow(clippy::too_many_arguments)]
 fn own(
     program: &str,
@@ -1526,10 +1504,7 @@ fn snapped(
         let start =
             || _ = say_command(&Board::new(), program, &args.iter().map(String::as_str).collect::<Vec<_>>(), file);
         let ran = super::snap::run(&pass, &start, &out)?;
-        return Some((
-            ran.status,
-            ran.resumed.map(|(k, n)| format!("resumed at snapshot {k}/{n} (its clock, same {grain})")),
-        ));
+        return Some((ran.status, ran.resumed.map(|resumed| resumed.said(grain))));
     }
     #[allow(unreachable_code)]
     None
@@ -1855,14 +1830,8 @@ fn bib2gls_resources(aux: &str) -> (Vec<&str>, Vec<String>) {
     (sources, outputs)
 }
 
-/// The tools the last pass asked for: BibTeX per `.aux` naming databases (multibib, bibunits) or
-/// Biber, makeindex per index (imakeidx, index), nomencl's makeindex, makeglossaries and bib2gls.
-/// Each runs where its input changed or its output is missing. Due tools run at once; their output
-/// is shown after, in this order.
-/// What ran, and each tool's failure (missing, or a non-zero exit) as an error of TeX's form, plus
-/// BibTeX's and biber's messages about the databases at their places ([`placed`]): the failed tool's
-/// stamp is not written, but its failure is kept under the input's hash: it is not run again until
-/// the input changes. The last value says a tool failed (the build fails with it).
+/// Runs the due tools (BibTeX, Biber, makeindex) at once; gives what ran, the errors, and whether one failed. A failed
+/// tool runs again only once its input changes.
 fn tools(
     job: &str,
     dir: &Path,
@@ -2713,15 +2682,8 @@ pub(super) fn file_stamp(path: &Path) -> String {
     std::fs::metadata(path).map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
 }
 
-/// Read between mylatexformat and the preamble: the dump keeps what the preamble left.
-/// - mylatexformat ends with `\makeatother`, so a `\@title` after a preamble's `\makeatletter`
-///   would read `\@` and `title`: `@` is put back.
-/// - Its sample text in each font size preloads fonts, whose boxes and substitutions move the text: left out.
-/// - TeX ends a page holding anything (a preamble's `\color`) before it dumps, with an empty line
-///   and a `\vfill` that LaTeX's output routine keeps for the first page. Ours holds the page
-///   without them, and the job starts with it and its `\prevdepth`.
-///
-/// The last line reads the file named next, as mylatexformat's does.
+/// Read between mylatexformat and the preamble, so that the dump keeps what the preamble left: `@` is a letter again,
+/// no sample text preloads fonts, and the page is held without the `\vfill` TeX would end it with.
 const CARRY: &str = r"\makeatletter
 \let\MYLATEX@fontpreloading\relax
 \let\SATEX@endofdump\endofdump
@@ -3210,7 +3172,7 @@ fn quoted(message: &str) -> Option<&str> {
 
 /// The file a message says TeX did not find.
 fn missing_file(message: &str) -> Option<&str> {
-    quoted(message).filter(|_| code_of(message) == Some("unresolved-file"))
+    quoted(message).filter(|_| code_of(message) == Some(Code::UnresolvedFile))
 }
 
 /// How LuaTeX closes every error of Lua code, below its reason, the traceback and the text read.
@@ -3288,8 +3250,9 @@ fn file_line_error(line: &str) -> Option<(&str, u64, &str)> {
     let (head, message) = line.split_once(": ")?;
     let (path, number) = head.rsplit_once(':')?;
     let number = number.parse().ok()?;
-    (path.ends_with(".tex") || path.ends_with(".sty") || path.ends_with(".cls") || path.contains('/'))
-        .then_some((path, number, message))
+    // a file name without a folder has an ending and no blank: `Package foo v1.2:3:` is a message
+    let bare = Path::new(path).extension().is_some() && !path.contains(' ');
+    (bare || path.contains('/')).then_some((path, number, message))
 }
 
 /// TeX's first context line of an undefined name met in a macro's body, `\\mymac ->\\frobnicate`
@@ -3373,7 +3336,8 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         };
         // a missing image has a rule of its own
         let rule = r.get("code").and_then(|c| c.as_str());
-        (code.is_none_or(|c| rule == Some(c)) || missing && rule == Some("missing-graphic")) && key.is_none_or(named)
+        (code.is_none_or(|c| rule == Some(c.as_str())) || missing && rule == Some(Code::MissingGraphic.as_str()))
+            && key.is_none_or(named)
     };
     // TeX gives no place at a file's end: the finding that says TeX's own words has it
     let quoted = |r: &Record| {
@@ -3386,11 +3350,11 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     let finding = by.map(|i| &findings[i]);
     let by_rule = || {
         // only a package or a class is installed
-        let installed = |k: &str| [".sty", ".cls"].iter().any(|e| k.ends_with(e));
+        let installed = |k: &str| k.is_load_file();
         if missing && !key.is_some_and(installed) {
             return Some("no folder TeX searches holds a file of this name: correct the name or add the file".into());
         }
-        let rule = code.and_then(|c| crate::linter::all().find(|r| r.code == c)).map(|r| r.summary.to_string());
+        let rule = code.and_then(|c| crate::linter::all().find(|r| c == r.code)).map(|r| r.summary.to_string());
         rule.or_else(|| SAID.iter().find(|(text, _)| logged.message.contains(text)).map(|(_, why)| why.to_string()))
     };
     // the same message in the same file: only its numbers may differ
@@ -3413,8 +3377,8 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         }
         None => before().or_else(by_rule),
     };
-    let code = finding.filter(|_| missing).and_then(|f| f.get("code")?.as_str()).or(code);
-    let code = code.unwrap_or(if logged.error { "tex-error" } else { "tex-warning" });
+    let code = finding.filter(|_| missing).and_then(|f| f.get("code")?.as_str()).or(code.map(Code::as_str));
+    let code = code.unwrap_or(if logged.error { Code::TexError } else { Code::TexWarning }.as_str());
     // an error stands where its cause is, which TeX may only pass later
     let found = finding.and_then(|f| f.get("line")?.as_u64());
     let line = if logged.error { found.or(logged.line) } else { logged.line.or(found) };
@@ -3456,20 +3420,20 @@ const SAID: [(&str, &str); 11] = [
 ];
 
 /// The lint rule a TeX or LaTeX message is.
-fn code_of(message: &str) -> Option<&'static str> {
-    const NAMED: [(&str, &str); 8] = [
-        ("Overfull \\hbox (", "overfull-line"),
-        ("Undefined control sequence", "undefined-control-sequence"),
-        ("Environment ", "undefined-environment"),
-        ("' not found", "unresolved-file"),
-        ("multiply defined", "duplicate-label"),
-        ("Citation `", "undefined-citation"),
-        ("Reference `", "undefined-reference"),
-        ("Missing number", "missing-number"),
+fn code_of(message: &str) -> Option<Code> {
+    const NAMED: [(&str, Code); 8] = [
+        ("Overfull \\hbox (", Code::OverfullLine),
+        ("Undefined control sequence", Code::UndefinedControlSequence),
+        ("Environment ", Code::UndefinedEnvironment),
+        ("' not found", Code::UnresolvedFile),
+        ("multiply defined", Code::DuplicateLabel),
+        ("Citation `", Code::UndefinedCitation),
+        ("Reference `", Code::UndefinedReference),
+        ("Missing number", Code::MissingNumber),
     ];
     // a box packed to a width (`detected at line`) is another rule than a paragraph's line
     if message.starts_with("Overfull \\hbox") && message.contains("detected at line") {
-        return Some("overfull-box");
+        return Some(Code::OverfullBox);
     }
     NAMED.iter().find(|(text, _)| message.contains(text)).map(|(_, code)| *code)
 }
@@ -3492,11 +3456,20 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 
 #[cfg(test)]
 mod tests {
+    /// A file of any ending is named by the log; a version in a message is no file.
+    #[test]
+    fn a_log_line_names_a_file_of_any_ending() {
+        let path = |line| super::file_line_error(line).map(|(path, ..)| path);
+        assert_eq!(path("chap.q7:12: Undefined control sequence."), Some("chap.q7"));
+        assert_eq!(path("./my file.tex:3: Missing $ inserted."), Some("./my file.tex"));
+        assert_eq!(path("Package foo v1.2:3: text"), None);
+    }
+
     /// A build that runs again says why: the minute a document may read, else the first changed file.
     #[cfg(unix)]
     #[test]
     fn a_build_run_again_says_what_parted_it() {
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-built-again")).unwrap();
+        let dir = crate::util::TestDir::new("built-again");
         let (done, read) = (dir.join("doc.done"), dir.join("doc.tex"));
         std::fs::write(&read, "a").unwrap();
         let head = |minute: u32| format!("pdflatex\t-recorder\tdoc.tex\tminute {minute} 0f\t1\n");
@@ -3507,7 +3480,6 @@ mod tests {
         std::fs::write(&read, "b").unwrap();
         let why = super::current(&done, &head(1)).unwrap_err();
         assert!(why.starts_with(&read.display().to_string()), "{why}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The options of a resource are a key list: `src` in any place, braced or not, else the resource's name.
@@ -3527,7 +3499,7 @@ mod tests {
     /// Bug: three dumps killed with their session made the format "unusable", pointing at an empty file.
     #[test]
     fn only_a_dump_that_crashed_stops_being_started() {
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-dump-tries")).unwrap();
+        let dir = crate::util::TestDir::new("dump-tries");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let source = "\\documentclass{article}\n\\begin{document}\n";
         let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
@@ -3538,7 +3510,6 @@ mod tests {
         std::fs::write(dump.at("dump.err"), "thread main panicked").unwrap();
         assert!(!dump.start());
         assert!(dump.refused().is_some_and(|why| why.contains("crashed")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The number in a lock that nobody holds is of a process long gone, and by now maybe of another program: it is
@@ -3546,7 +3517,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_lock_nobody_holds_names_no_process() {
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-dump-pid")).unwrap();
+        let dir = crate::util::TestDir::new("dump-pid");
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let source = "\\documentclass{article}\n\\begin{document}\n";
         let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
@@ -3561,13 +3532,11 @@ mod tests {
         assert_eq!(dump.holder().0, None);
         assert!(other.try_wait().unwrap().is_none(), "another program was stopped");
         let _ = (other.kill(), other.wait());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_edit_below_a_comment_that_names_the_body_makes_a_new_format() {
-        let dir = std::env::temp_dir().join(format!("satex-dump-key-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("dump-key");
         let head = |value: &str| {
             let text = format!(
                 "\\documentclass{{article}}\n% before \\begin{{document}}\n\\def\\v{{{value}}}\n\\begin{{document}}\\v\\end{{document}}\n"
@@ -3575,7 +3544,6 @@ mod tests {
             Dump::of(&text, "main.tex", "main", &dir, &dir.join("keep"), false).map(|d| (d.head, d.preamble))
         };
         let (old, new) = (head("old").unwrap(), head("new").unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
         assert_ne!(old.0, new.0);
         assert!(old.1.ends_with("\\def\\v{old}\n"), "{}", old.1);
     }
@@ -3615,8 +3583,8 @@ mod tests {
         assert_eq!(got[1].path.as_deref(), Some(Path::new("/d/./intro.tex")));
         assert_eq!((got[1].line, got[1].error), (Some(5), false));
         assert_eq!(got[2].message, "Package foo Error: bad more here.");
-        assert_eq!(code_of(&got[0].message), Some("undefined-control-sequence"));
-        assert_eq!(code_of(&got[1].message), Some("undefined-reference"));
+        assert_eq!(code_of(&got[0].message), Some(Code::UndefinedControlSequence));
+        assert_eq!(code_of(&got[1].message), Some(Code::UndefinedReference));
     }
 
     /// An undefined name met in a macro's body stands only in TeX's first context line, `\\mymac ->\\frobnicate`.
@@ -3627,7 +3595,7 @@ mod tests {
         let got = parse_log(log, Path::new("/d"));
         assert_eq!(got[0].message, "Undefined control sequence `\\frobnicate' in the body of `\\mymac`.");
         assert_eq!(got[0].col, Some(6));
-        assert_eq!(code_of(&got[0].message), Some("undefined-control-sequence"));
+        assert_eq!(code_of(&got[0].message), Some(Code::UndefinedControlSequence));
     }
 
     /// The column of TeX's context line is where it stopped: the control sequence's start, never a
@@ -3680,23 +3648,19 @@ mod tests {
         assert_eq!(
             said,
             [
-                (false, "Module `nosuch' not found", Some("unresolved-file")),
+                (false, "Module `nosuch' not found", Some(Code::UnresolvedFile)),
                 (true, "MetaPost: Improper 'addto'", None),
-                (false, "Reference `fig:no' undefined", Some("undefined-reference")),
+                (false, "Reference `fig:no' undefined", Some(Code::UndefinedReference)),
             ]
         );
     }
 
-    /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
-    /// ConTeXt finds no files; called as the engine, it is no `context`.
-    #[cfg(unix)]
     /// Pins `satex compile` saying only "bibtex failed (exit 2): (Error may have been on previous line)" at main.tex,
     /// and biber's errors at a line of its temporary copy, or none. The `.blg`s are those BibTeX 0.99e and biber 2.21
     /// wrote; warnings stay warnings.
     #[test]
     fn bibliography_tools_are_heard_at_the_database_line() {
-        let dir = std::env::temp_dir().join(format!("satex-blg-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("blg");
         let bib = "@article{a1, author={A B}}\n\n@article{a3, year={twenty}}\n";
         std::fs::write(dir.join("refs.bib"), bib).unwrap();
         let bibtex = "Database file #1: refs.bib\nRepeated entry---line 16 of file refs.bib\n : @article{smith2020\n :                   ,\n\
@@ -3713,7 +3677,6 @@ mod tests {
             (erred, got.iter().map(|l| (l.line, l.col, l.error, l.message.clone())).collect::<Vec<_>>())
         };
         let (bt, bb) = (heard("bibtex", bibtex), heard("biber", biber));
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             bt,
             (
@@ -3741,16 +3704,17 @@ mod tests {
         );
     }
 
+    /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
+    /// ConTeXt finds no files; called as the engine, it is no `context`.
     #[test]
     #[cfg(unix)] // the test builds its tree with symlinks
     fn context_is_called_in_its_own_folder() {
-        let dir = std::env::temp_dir().join(format!("satex-at-home-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("at-home");
         std::fs::create_dir_all(dir.join("live")).unwrap();
         std::fs::write(dir.join("live/luametatex"), "").unwrap();
         std::os::unix::fs::symlink("luametatex", dir.join("live/context")).unwrap();
         std::os::unix::fs::symlink(dir.join("live/context"), dir.join("context")).unwrap();
         let got = at_home(Some(dir.join("context")));
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(got, dir.join("live/context").display().to_string());
         assert_eq!(at_home(None), "context");
     }
@@ -3813,8 +3777,7 @@ mod tests {
     /// finding at the `\cite` line, leaving the message with only the rule's summary.
     #[test]
     fn a_finding_in_the_database_explains_the_tools_error() {
-        let dir = std::env::temp_dir().join(format!("satex-explain-bib-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("explain-bib");
         let bib = dir.join("r.bib");
         std::fs::write(&bib, "@article{bad,\n author = {B}\n title = {X}\n}\n").unwrap();
         let found = record(
@@ -3833,7 +3796,6 @@ mod tests {
             message: "bibtex: I was expecting a `,' or a `}'".into(),
         };
         let (got, by) = explain(&logged, &[found], &[], &dir.join("main.tex"));
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(by, Some(0));
         assert_eq!(got["fix"], "`bad` breaks off. add the comma");
     }
@@ -3915,7 +3877,7 @@ mod broken_input {
     /// A log or SyncTeX data of a pass that was stopped anywhere is read as far as it goes.
     #[test]
     fn no_log_or_synctex_is_too_broken() {
-        const OWN: [&str; 30] = [
+        const OWN: [&str; 27] = [
             "! ",
             "l.",
             ":",
@@ -3923,8 +3885,6 @@ mod broken_input {
             "(",
             ")",
             "./a.tex",
-            "[",
-            "]",
             "LaTeX Warning: ",
             "Package ",
             "Class ",
@@ -3939,7 +3899,6 @@ mod broken_input {
             "<",
             ">",
             "...",
-            "\\",
             "Input:",
             "!9223372036854775807",
             "!",

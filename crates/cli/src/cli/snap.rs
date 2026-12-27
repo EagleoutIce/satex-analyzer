@@ -35,10 +35,45 @@ pub struct Pass<'a> {
     pub env: &'a [(&'a str, &'a str)],
 }
 
-/// How a pass ran: its status and the snapshot it resumed (index, of how many).
+/// How a pass ran: its status and the snapshot it resumed.
 pub struct Ran {
     pub status: ExitStatus,
-    pub resumed: Option<(usize, usize)>,
+    pub resumed: Option<Resumed>,
+}
+
+/// The snapshot a pass resumed, counted from 1, if any, of how many, and why it was none after it.
+#[derive(Clone)]
+pub struct Resumed {
+    at: Option<usize>,
+    of: usize,
+    later: Option<Unusable>,
+}
+
+/// Why a pass resumed no later snapshot.
+#[derive(Clone)]
+enum Unusable {
+    /// The holders of the next so many are gone: ended by satex past its bounds, or by the system when memory runs
+    /// short.
+    Ended(usize),
+    /// The next one read or missed this file, which is another now.
+    Changed(String),
+}
+
+impl Resumed {
+    /// What a build says of it, where the clock is told to the `grain`.
+    pub fn said(&self, grain: &str) -> String {
+        let (resumed, after) = match self.at {
+            Some(at) => (format!("resumed at snapshot {at}/{} (its clock, same {grain})", self.of), " after it"),
+            None => ("no snapshot resumed".to_string(), ""),
+        };
+        match &self.later {
+            None => resumed,
+            Some(Unusable::Ended(n)) => format!("{resumed}, {n}{after} no longer held"),
+            Some(Unusable::Changed(file)) => {
+                format!("{resumed}, {file} changed before snapshot {}", self.at.unwrap_or(0) + 1)
+            }
+        }
+    }
 }
 
 /// Whether snapshots serve a LaTeX document: one with an `\include`, an `\input` or `lines` lines,
@@ -138,34 +173,43 @@ fn session(p: &Pass) -> String {
     format!("{}\n{}\n{}\n{fmt:?}\n{program}\n{clock}", p.command.join(" "), p.file, env)
 }
 
-/// The last snapshot of `recs` whose past reads as it did, with its position among the pauses.
-fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(usize, usize)> {
+/// The record of the last snapshot of `recs` whose past reads as it did, and what a build says of it. None where there
+/// are no snapshots.
+fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(Option<usize>, Resumed)> {
     let pauses: Vec<usize> =
         recs.iter().enumerate().filter(|(_, r)| matches!(r, Rec::Pause(..))).map(|(i, _)| i).collect();
     // a pause holds only where every earlier one does: the reads before it are theirs too
-    let mut found = None;
+    let (mut found, mut at, mut ended, mut changed) = (None, None, 0, None);
     for (n, &i) in pauses.iter().enumerate() {
         let Rec::Pause(k, pid, ..) = recs[i] else { continue };
         if !holds(pid, k) {
+            ended += 1;
             continue;
         }
-        if !holds_past(recs, i, &ctl.join(k.to_string()), dir) {
+        changed = changed_before(recs, i, &ctl.join(k.to_string()), dir);
+        if changed.is_some() {
             break;
         }
-        found = Some((i, n));
+        (found, at, ended) = (Some(i), Some(n + 1), 0);
     }
-    found
+    let later = (ended > 0).then_some(Unusable::Ended(ended)).or(changed.map(Unusable::Changed));
+    (!pauses.is_empty()).then_some((found, Resumed { at, of: pauses.len(), later }))
 }
 
-/// Whether the files read before pause `i` read the same now ([`Rec`]); `snap` is its directory.
-fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
+/// The first file that does not read now as it did before pause `i` ([`Rec`]); `snap` is its directory.
+fn changed_before(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> Option<String> {
     let said = |name: &str| crate::util::read_to_string(snap.join(name)).ok();
     // a name looked for in vain before the pause: still not there
-    if recs[..i].iter().any(|r| matches!(r, Rec::Missing(p) if dir.join(p).exists())) {
-        return false;
+    let there = recs[..i].iter().find_map(|r| match r {
+        Rec::Missing(p) if dir.join(p).exists() => Some(p),
+        _ => None,
+    });
+    if let Some(path) = there {
+        return Some(path.clone());
     }
     // the reads still open at the pause (by their record): their prefix up to the position
-    let Some(prefix) = said("prefix") else { return false };
+    let unknown = || Some("a file being read".to_string());
+    let Some(prefix) = said("prefix") else { return unknown() };
     let open: Vec<(usize, usize, &str)> = prefix
         .lines()
         .filter_map(|l| {
@@ -174,20 +218,18 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
         })
         .collect();
     if open.len() != prefix.lines().count() {
-        return false;
+        return unknown();
     }
-    let prefix_holds = |j: usize, n: usize, hash: &str| {
-        let (Rec::Read(path, ..) | Rec::Reopen(path, ..)) = &recs[j] else { return false };
+    for &(j, n, hash) in &open {
+        let (Rec::Read(path, ..) | Rec::Reopen(path, ..)) = &recs[j] else { return unknown() };
         // a file gone fails its reopen: never a prefix, also of none read yet
-        let Ok(bytes) = crate::util::read_whole(dir.join(path)) else { return false };
-        bytes.len() >= n && digest(&bytes[..n]) == hash
-    };
-    if !open.iter().all(|&(j, n, h)| prefix_holds(j, n, h)) {
-        return false;
+        let bytes = crate::util::read_whole(dir.join(path));
+        if !bytes.is_ok_and(|b| b.len() >= n && digest(&b[..n]) == hash) {
+            return Some(path.clone());
+        }
     }
     // a resumed run's reopen read the file's text from then on: checked as a read
-    recs[..i].iter().enumerate().all(|(j, r)| {
-        let (Rec::Read(path, was, fd) | Rec::Reopen(path, was, fd)) = r else { return true };
+    let reads_alike = |j: usize, path: &String, was: &String, fd: &i32| {
         let earlier = &recs[..j];
         // reopened by a resumed run before the pause: its prefix there covers what was read here
         if recs[j + 1..i].iter().any(|e| matches!(e, Rec::Reopen(p, _, f) if p == path && f == fd)) {
@@ -226,6 +268,10 @@ fn holds_past(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> bool {
                     })
             }
         }
+    };
+    recs[..i].iter().enumerate().find_map(|(j, r)| match r {
+        Rec::Read(path, was, fd) | Rec::Reopen(path, was, fd) if !reads_alike(j, path, was, fd) => Some(path.clone()),
+        _ => None,
     })
 }
 
@@ -373,7 +419,8 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     let job_log = p.at.join(format!("{}.log", p.job));
     let shell = crate::util::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
     let same = crate::util::read_to_string(ctl.join("session")).is_ok_and(|s| s == session) && !shell;
-    let pick = same.then(|| usable(&recs, &ctl, p.dir)).flatten();
+    let (pick, said) = same.then(|| usable(&recs, &ctl, p.dir)).flatten().unzip();
+    let pick = pick.flatten();
     // a resumed run of an earlier build still going writes what this pass writes
     let ours = |pid: &u32| {
         let env = std::fs::read_to_string(format!("/proc/{pid}/environ"));
@@ -383,7 +430,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         crate::util::process::kill(pid, "KILL");
     }
     // the holders past the one resumed end, with what the build kept of them
-    let keep_to = pick.map_or(0, |(i, _)| i + 1);
+    let keep_to = pick.map_or(0, |i| i + 1);
     for r in &recs[keep_to..] {
         if let Rec::Pause(k, pid, ..) = r {
             if holds(*pid, *k) {
@@ -392,9 +439,8 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             let _ = std::fs::remove_dir_all(ctl.join(k.to_string()));
         }
     }
-    let total = recs.iter().filter(|r| matches!(r, Rec::Pause(..))).count();
-    let resumed = pick.and_then(|(i, n)| {
-        let Rec::Pause(k, _, end, _) = recs[i] else { return None };
+    let resumed = pick.and_then(|i| {
+        let Rec::Pause(k, pid, end, _) = recs[i] else { return None };
         let snap = ctl.join(k.to_string());
         let list = crate::util::read_to_string(snap.join("written")).ok()?;
         let log = std::fs::OpenOptions::new().write(true).open(&log_path).ok()?;
@@ -402,7 +448,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         for (n, path) in list.lines().filter_map(|l| l.split_once('\t')) {
             crate::util::copy(snap.join(n), p.dir.join(path)).ok()?;
         }
-        Some((k, n))
+        Some((k, pid))
     });
     if resumed.is_none() {
         let _ = crate::util::write_atomic(&log_path, b"");
@@ -417,10 +463,9 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     // the pass runs here: `start` says so, once
     start();
     let waiter = match resumed {
-        Some((k, _)) => {
+        Some((k, pid)) => {
             say_to(&ctl.join(format!("cmd{k}")), "resume\n").ok()?;
-            let (Rec::Pause(_, pid, ..), mut tell) = (&recs[pick?.0], ev.try_clone().ok()?) else { return None };
-            let (pid, stop) = (*pid, stop.clone());
+            let (mut tell, stop) = (ev.try_clone().ok()?, stop.clone());
             // a holder killed while its run goes (out of memory) says nothing more: the pass ends
             std::thread::spawn(move || {
                 while holds(pid, k) && !stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -452,7 +497,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     let done = std::sync::atomic::AtomicBool::new(false);
     let mut memo = std::collections::HashMap::new();
     let budget = (p.memory * ram() as f64) as u64;
-    let own = pick.map_or(0, |(i, _)| if let Rec::Pause(_, pid, ..) = recs[i] { pid } else { 0 });
+    let own = resumed.map_or(0, |r| r.1);
     let status = std::thread::scope(|s| {
         s.spawn(|| tail(&term, from, &done, out));
         let mut line = String::new();
@@ -490,7 +535,8 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     // the run's own holder too, now its run is done
     thin(&read_log(&log_path), &ctl, p.holders, budget, 0);
     let status = std::os::unix::process::ExitStatusExt::from_raw(status?);
-    Some(Ran { status, resumed: resumed.map(|(_, n)| (n + 1, total)) })
+    // what the build kept of a snapshot may be gone: then none is resumed
+    Some(Ran { status, resumed: said.filter(|s| s.at.is_some() == resumed.is_some()) })
 }
 
 /// Writes `text` to the pipe `fifo`, whose reader opens it before it asks. One gone meanwhile is an error at once: a
@@ -554,8 +600,8 @@ pub fn wrap(args: &[String]) -> i32 {
     };
     match run(&pass, &|| {}, &out) {
         Some(ran) => {
-            if let Some((k, n)) = ran.resumed {
-                eprintln!("satex: resumed at snapshot {k}/{n} (its clock, same {grain})");
+            if let Some(resumed) = ran.resumed {
+                eprintln!("satex: {}", resumed.said(grain));
             }
             ran.status.code().unwrap_or(1)
         }
@@ -573,8 +619,7 @@ mod tests {
     /// Pins a build that waited for a dead engine to open its end: `satex compile` hung for good.
     #[test]
     fn a_pipe_whose_reader_is_gone_is_an_error_at_once() {
-        let dir = std::env::temp_dir().join(format!("satex-pipe-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("pipe");
         let fifo = dir.join("go");
         assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
         let (tell, told) = std::sync::mpsc::channel();
@@ -587,7 +632,6 @@ mod tests {
         let mut said = [0; 3];
         std::io::Read::read_exact(&mut reader, &mut said).unwrap();
         assert_eq!(&said, b"go\n");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

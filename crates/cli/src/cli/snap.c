@@ -215,8 +215,12 @@ static void reopen(void) {
 // the holder of snapshot k: frozen, it forks a resumed run per `resume`
 static void hold(int k, long w) {
   setsid();
+  // once: in a run resumed from here the number is free, and a file TeX opens takes it
   for (int fd = 3; fd < FDS; fd++)
-    if (inherited[fd]) close(fd);
+    if (inherited[fd]) {
+      close(fd);
+      inherited[fd] = 0;
+    }
   char path[4200], name[16], engine[16] = {0};
   prctl(PR_GET_NAME, engine);
   snprintf(name, sizeof name, "satex-snap-%d", k);

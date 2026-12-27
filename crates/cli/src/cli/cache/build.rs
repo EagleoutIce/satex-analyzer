@@ -1,6 +1,8 @@
 //! `satex cache build` interprets the kernel and the configured or named packages once, so later runs start from their caches.
 //! `--preamble` builds a format cache from a preamble file instead.
 
+use crate::analysis::facts::Code;
+use crate::util::ends::package_file;
 use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
@@ -157,7 +159,7 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
 fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> Prepared {
     let (outcome, reason) = match &kernel.format {
         Some(f) if f.cached => ("fresh", None),
-        Some(f) if f.complete() && !kernel.facts.diagnostics.iter().any(|d| d.code == "format-truncated") => {
+        Some(f) if f.complete() && !kernel.facts.diagnostics.iter().any(|d| d.code == Code::FormatTruncated) => {
             ("built", None)
         }
         Some(_) => ("failed", Some("latex.ltx was not read to the end".to_string())),
@@ -209,6 +211,7 @@ pub fn prepare(
                     &trees.distribution.roots,
                     Some(&directory),
                     &cfg.conventions.definers,
+                    &cfg.limits,
                 )
                 .most_loaded(most)
             };
@@ -232,7 +235,7 @@ pub fn prepare(
             };
             // `cache.index.common`, as far as it is installed, comes first.
             let common: Vec<String> =
-                cfg.cache.index.common.iter().filter(|n| trees.get(&format!("{n}.sty")).is_some()).cloned().collect();
+                cfg.cache.index.common.iter().filter(|n| trees.get(&package_file(n)).is_some()).cloned().collect();
             if !common.is_empty() {
                 progress(&format!("cache.index.common, installed: {}", common.join(", ")));
             }
@@ -486,9 +489,7 @@ mod tests {
     /// `koma-script`'s caches (a shared name prefix), nor locks or caches of another satex build.
     #[test]
     fn stored_counts_only_this_builds_caches_of_exactly_that_package() {
-        let dir = std::env::temp_dir().join(format!("satex-cache-stored-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = crate::util::TestDir::new("cache-stored");
         let key = crate::caches::format::cache_key();
         std::fs::write(dir.join(format!("package-koma-script-{key}-1.postcard")), [0u8; 100]).unwrap();
         std::fs::write(dir.join(format!("package-koma-{key}-1.lock")), []).unwrap();
@@ -497,14 +498,11 @@ mod tests {
         std::fs::write(dir.join(format!("package-koma-{key}-2.postcard")), [0u8; 7]).unwrap();
         assert_eq!(stored(&dir, "koma"), (1, 7));
         assert_eq!(stored(&dir, "koma-script"), (1, 100));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn discovery_finds_only_what_exceeds_the_threshold_and_sums_a_packages_files() {
-        let dir = std::env::temp_dir().join(format!("satex-cache-discover-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = crate::util::TestDir::new("cache-discover");
         // Two cache files for the same package (different resolved paths or
         // engines) add up.
         std::fs::write(dir.join("package-big-aaaa-1111.postcard"), vec![0u8; 600]).unwrap();

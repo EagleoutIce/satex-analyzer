@@ -420,7 +420,7 @@ pub fn filled(page: &str) -> String {
         |key| match key {
             "root" => Some("../"),
             "css" => Some("style.css"),
-            "library" => Some("library.json"),
+            "library" => Some("__satex/library"),
             _ => None,
         },
         |_| String::new(),

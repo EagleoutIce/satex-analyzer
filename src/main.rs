@@ -11,6 +11,7 @@ use satex::cli::render::{self, Links};
 use satex::cli::{CacheAction, Command, Context, Format, Output};
 use satex::project::config::{Config, Engine};
 use satex::queries::query;
+use satex::util::ends::{Ends as _, class_file, package_file};
 
 #[derive(Clone, Parser)]
 #[command(name = "satex", about = "Static analyzer for TeX and LaTeX")]
@@ -863,13 +864,16 @@ fn installed_by_name(cli: &mut Cli) -> Result<(), String> {
         return Ok(());
     };
     let name = path.to_string_lossy().into_owned();
-    let names = match path.extension().and_then(|e| e.to_str()) {
-        Some("sty" | "cls") => vec![name.clone()],
-        None => vec![format!("{name}.sty"), format!("{name}.cls")],
-        Some(_) => return Ok(()),
+    let names = match path.extension() {
+        Some(_) => vec![name.clone()],
+        None => vec![package_file(&name), class_file(&name)],
     };
     let trees = satex::caches::distribution::discover(&configure(cli, None)?.0.distribution_request());
     let Some(found) = names.iter().find_map(|n| trees.get(n)) else {
+        // any other ending names a file of this folder, which is reported as missing
+        if path.extension().is_some() && !path.is_load_file() {
+            return Ok(());
+        }
         return Err(format!(
             "{name}: no file here, and no package or class of the installation. `lint` takes a .tex file, a folder \
              or archive of a package, or the name of an installed package or class"
@@ -936,8 +940,8 @@ fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(),
 /// (`.dtx`, `.ins`), or a file no project document names.
 fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBuf> {
     use satex::plugins::discovery;
-    let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd" | "sty" | "cls")));
-    if literate || discovery::is_document(text) {
+    let own = satex::project::literate::Literate::of(path).is_some() || path.is_load_file();
+    if own || discovery::is_document(text) {
         return None;
     }
     let dir = satex::project::paths::dir_of(path);
@@ -998,6 +1002,7 @@ fn run_on(
     alone: bool,
 ) -> Result<(), String> {
     cli.file = file.or(cli.file.take());
+    let again = piped.clone();
     let mut source = match (piped, cli.file.as_deref()) {
         (Some(text), _) => text,
         _ if !cli.command().needs_source() => String::new(),
@@ -1224,7 +1229,7 @@ fn run_on(
             }
             let sure = |r: &satex::queries::query::Record| {
                 let code = r.get("code").and_then(|c| c.as_str()).unwrap_or_default();
-                asked || satex::linter::certain(code)
+                asked || code.parse().is_ok_and(satex::linter::certain)
             };
             let (found, rest): (Vec<_>, Vec<_>) = satex::linter::lint_prefix(analysis)
                 .into_iter()
@@ -1322,6 +1327,11 @@ fn run_on(
     } else {
         Analysis::empty()
     };
+    // The key reader and the progress rows end here: what follows may ask on this terminal or run again.
+    if let Some(keys) = keys {
+        keys.end();
+    }
+    satex::util::progress::finish();
     // A root counts only for what its run read: one whose text merely spells the file (a comment,
     // another folder's file of that name) would report its own findings for the file's.
     if let Some(path) = through.filter(|p| {
@@ -1345,13 +1355,13 @@ fn run_on(
         ));
         return run_on(cli, Some(path), explaining, None, true);
     }
+    // Packages the run lacked and may now have: the answer is the next run's.
+    #[cfg(feature = "lsp")]
+    if cli.command().needs_analysis() && satex::cli::missing::after(&analysis, &cfg, !cli.command().reads_terminal()) {
+        return run_on(cli, None, explaining, again, alone);
+    }
     // The process ends with it: its memory goes back as a whole, not name by name.
     let analysis = std::mem::ManuallyDrop::new(analysis);
-    // the key reader stops here (a guard only on Linux, nothing to drop elsewhere)
-    {
-        let _keys = keys;
-    }
-    satex::util::progress::finish();
     if cli.stats || cfg.verbose >= 1 {
         for line in analysis.cache_report() {
             anstream::eprintln!("{}", render::report(&format!("satex: {line}")));
