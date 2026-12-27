@@ -8,16 +8,19 @@ pub static RULES: &[Rule] = &[
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
-        summary: "file read before a package it expects",
+        summary: "file read after what its code expects",
         explanation: "\
-A package or class read on its own may use names that another one defines,
-as a beamer theme uses beamer's.  When `load.expect_detect` is on, SaTeX looks
-up which classes and packages on disk define those names, and reads the file
-again after the one that defines most of them.  It keeps that run when it
-leaves fewer names undefined.
+A package or class read on its own may need what another one defines, as a
+beamer theme needs beamer's commands.  When `load.expect_detect` is on, SaTeX
+reads the file again after what its own code asks for: a class it tests for or
+names in an error it raises, the class of a command it tests or runs, or the
+packages of the commands it runs.  Where it runs primitives that only another
+engine has, SaTeX uses that engine.  A second reading counts only when it leaves
+fewer names undefined or fewer errors.  That a class loads the file is no reason
+to read the file under it.  Where several classes fit, the finding lists them.
 
-Fix by naming what the file expects in `load.expect`, or by loading it with
-`\\RequirePackage` in the file itself.",
+Fix by naming what the file expects in `load.expect` or `engine`, or by loading
+it with `\\RequirePackage` in the file itself.",
         references: &[],
         fixes: &[],
         engines: &[],

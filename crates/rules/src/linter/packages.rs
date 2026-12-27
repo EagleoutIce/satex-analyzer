@@ -405,12 +405,13 @@ fn package_load_order(report: &mut Report) {
         if analysis.facts.raised.iter().any(|e| e.text.contains("package") && names(&e.text, &b.name)) {
             continue;
         }
-        // a package that names the other in its own file adapts to it on purpose, whichever comes first: hyperref
+        // a package whose code names the other adapts to it on purpose, whichever comes first: hyperref
         // patches the displays only where amsmath is not loaded, so another order keeps nothing of it
         let mut adapts = |one: &Load, other: &str| {
             let text = read.entry(one.name.clone()).or_insert_with(|| {
                 let path = one.path.as_deref().map(std::path::Path::new);
-                path.and_then(|p| crate::project::overlay::read_to_string(p).ok()).unwrap_or_default()
+                let text = path.and_then(|p| crate::project::overlay::read_to_string(p).ok()).unwrap_or_default();
+                crate::engine::tex::uncommented_text(&text)
             });
             names(text, other)
         };

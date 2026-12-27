@@ -537,7 +537,8 @@ fn low_contrast_color(report: &mut Report) {
     // A page `\pagecolor` or the output routine colored where satex cannot read it is a
     // background of unknown color.
     let paged = text.page_drawn
-        || (analysis.facts.color_uses.iter()).any(|u| u.via.is_some_and(|v| analysis.interner.name(v) == "pagecolor"));
+        || (analysis.facts.color_uses.iter())
+            .any(|u| u.via.is_some_and(|v| crate::linter::shared::means(analysis, v, &["pagecolor"]).is_some()));
     // Empty where nothing in the document has a background of its own.
     let filled = if text.backgrounds.is_empty() { 0 } else { text.at.len() };
     let mut under: Vec<Option<Option<u16>>> = vec![None; filled];

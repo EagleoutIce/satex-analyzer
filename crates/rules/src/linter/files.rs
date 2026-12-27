@@ -2,8 +2,8 @@
 //! opened, whatever command, macro or package named them: a text search finds a spelling only.
 
 use crate::analysis::machine::Machine;
-use crate::engine::builtins::OccKind;
-use crate::engine::tex::Span;
+use crate::engine::builtins::{OccKind, Primitive};
+use crate::engine::tex::{Meaning, RegKind, Span, Token};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::project::config::Engine;
@@ -206,27 +206,36 @@ fn lua_comment_eats_code(report: &mut Report) {
     }
 }
 
-/// A write the run sent to the terminal, whose stream is a name the document defines.
+/// A write the run sent to the terminal, on a stream whose number a name the document allocates holds.
 fn write_without_open(report: &mut Report) {
     let analysis = report.analysis();
+    // the engine's `\write`: LaTeX gives the name another meaning for the last page
+    let engine = analysis.plugins.engine;
+    let writes = |t: &Token| {
+        t.cs().is_some_and(|c| {
+            crate::engine::exec::primitive_named(engine, analysis.interner.name(c)) == Some(Primitive::Write)
+        })
+    };
+    let holds = |d: &&crate::analysis::facts::Definition, number: i64| {
+        // the allocator says what the number is for (`\newwrite` hands `\write` on), not `\chardef`, `\bool_new:N`
+        matches!(analysis.env.meaning(d.name), Meaning::Register(RegKind::Char, _))
+            && analysis.env.value(d.name).as_int() == Some(number)
+            && analysis.env.meaning(d.by).as_macro().is_some_and(|by| by.replacement_text.iter().any(writes))
+    };
     let mut seen = std::collections::BTreeSet::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.certain) {
         let number = o.detail.as_deref().and_then(|d| d.strip_prefix("stream ")?.parse::<i64>().ok());
-        if !number.is_some_and(|n| (0..=15).contains(&n)) || !report.index().own(o.span.file) || !seen.insert(o.span) {
+        let Some(number) = number.filter(|n| (0..=15).contains(n)) else { continue };
+        let (at, via) = report.site(o);
+        if !report.index().own(at.file) || seen.contains(&at) {
             continue;
         }
-        let Some((_, _, mut scan, cs)) = report.edits().command(o.span) else { continue };
-        if scan.name(&cs) != Some("write") {
-            continue;
-        }
-        let Some(stream) = scan.advance().and_then(|t| scan.name(&t).map(str::to_string)) else { continue };
-        let sym = analysis.interner.lookup(&stream);
-        if !analysis.facts.defs.iter().any(|d| Some(d.name) == sym && report.index().own(d.span.file)) {
-            continue;
-        }
+        let mut own = analysis.facts.defs.iter().filter(|d| report.index().own(d.span.file));
+        let Some(stream) = own.find(|d| holds(d, number)).map(|d| analysis.interner.name(d.name)) else { continue };
+        seen.insert(at);
         let message = format!("no file is open on `\\{stream}`: the text goes to the terminal and the log");
         let help = format!("open it first: `\\immediate\\openout\\{stream}=⟨file⟩`");
-        report.add(o.span, &stream, message, Some(help));
+        report.add(at, stream, message + &via.unwrap_or_default(), Some(help));
     }
 }
 

@@ -142,6 +142,16 @@ fn ot1_font_encoding(report: &mut Report) {
         .collect();
     let Some(accent) = accents.first() else { return };
     let span = document_start(analysis).unwrap_or(first);
+    // an accent in an argument stands at the command that sets it: the letter written after that
+    let letter = report.edits().text(accent.span.file).and_then(|(_, text)| {
+        let line = text.columns(accent.span.line);
+        let built = |i: &usize| match line.get(*i) {
+            Some('\\') => line.get(*i + 1).is_some_and(|c| "\"'`^~=.".contains(*c)),
+            c => c.is_some_and(|c| !c.is_ascii() && c.is_alphabetic()),
+        };
+        ((accent.span.col as usize).saturating_sub(1)..line.len()).find(built)
+    });
+    let letter = letter.map_or(accent.span, |i| Span { col: i as u32 + 1, ..accent.span });
     let (packages, load) = match ot1.kernel_roman {
         true => (
             "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}",
@@ -159,7 +169,7 @@ fn ot1_font_encoding(report: &mut Report) {
              accent and letter apart",
             report.place(first),
             accents.len(),
-            report.place(accent.span)
+            report.place(letter)
         ),
         Fix::new(load, Applicability::Unsafe, edits),
     );

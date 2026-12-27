@@ -2,7 +2,7 @@
 //! `\pdfobj`, `\pdfpageresources` and `pdf:` specials, as the run observed
 //! them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
@@ -115,8 +115,9 @@ viewers ask before they open it, and many refuse.",
 such a place TeX only logs `name{atlas} has been referenced but does not exist` and
 the link leads to the first page.
 
-The rule compares the names typed in `\\hyperlink` with every place the run made,
-those of headings, equations and frames too.  It reports nothing where the document
+The rule compares the name of each link the run made, by `\\hyperlink` or by a command
+of your own, with every place it made, those of headings, equations and frames too.
+A name that a package builds is left alone.  It reports nothing where the document
 writes the same name as another argument or key value (`label=atlas`), or where the
 run did not read everything.  XeTeX's links are not checked.
 
@@ -129,39 +130,37 @@ Fix by adding the `\\hypertarget`, or by correcting the name.  A label is linked
     },
 ];
 
-/// The names typed in `\hyperlink` that no destination of the run has.
+/// The links to a name the document types, whichever command makes them, that no destination of the run has. A name
+/// a package builds (`section.1`, `cite.knuth`) is no typo of the author's.
 fn missing_anchor(report: &mut Report) {
     report.absent("made");
     let analysis = report.analysis();
-    let made =
-        analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Pdf && o.detail.as_deref() == Some("dest"));
-    let made: BTreeSet<&str> = made.map(|o| o.key.as_str()).collect();
-    let Some(link) = analysis.interner.lookup("hyperlink").filter(|_| !made.is_empty()) else { return };
-    let calls = analysis.facts.expansions.iter().filter(|e| e.name == link && analysis.project_file(e.span.file));
-    let calls: BTreeSet<(u16, u32, u32)> = calls.map(|e| (e.span.file, e.span.line, e.span.col)).collect();
-    if calls.is_empty() {
+    let named = |detail: &'static str| {
+        let pdf = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Pdf);
+        pdf.filter(move |o| o.detail.as_deref() == Some(detail))
+    };
+    let made: BTreeSet<&str> = named("dest").map(|o| o.key.as_str()).collect();
+    if made.is_empty() {
         return;
     }
-    let edits = report.edits();
-    // where a name is written as a link's or as a key of the `.aux` file: neither makes a place
+    // the name's own place is no place that makes it
+    let mut typed: BTreeSet<(u16, u32, u32)> = BTreeSet::new();
+    let mut lost: BTreeMap<Span, &str> = BTreeMap::new();
+    for o in named("goto") {
+        let &[(0, end, at)] = &o.typed[..] else { continue };
+        if end as usize != o.key.len() || !analysis.project_file(o.span.file) {
+            continue;
+        }
+        typed.insert((at.file, at.line, at.col));
+        if !made.contains(o.key.as_str()) {
+            lost.insert(o.span, &o.key);
+        }
+    }
+    // where a name is written as a key of the `.aux` file: that makes no place either
     let keys =
         analysis.facts.occurrences.iter().filter(|o| matches!(o.kind, OccKind::Label | OccKind::Ref | OccKind::Cite));
-    let keys = keys.flat_map(|o| [Some(o.span), o.arg.map(|a| a.0)]).flatten();
-    let named: std::cell::RefCell<BTreeSet<_>> =
-        std::cell::RefCell::new(keys.map(|s| (s.file, s.line, s.col)).collect());
-    let typed = |(file, line, col): (u16, u32, u32)| {
-        let span = Span::new(file, line, col);
-        let (_, text, mut scan, cs) = edits.command(span)?;
-        (scan.name(&cs) == Some("hyperlink")).then_some(())?;
-        let group = scan.group()?;
-        let name = text.slice(group.inner_start, group.inner_end)?.to_string();
-        // the link's own words name no place
-        let own = [Some(group.start), scan.group().map(|text| text.start)];
-        named.borrow_mut().extend(own.into_iter().flatten().map(|p| (file, p.line, p.col + 1)));
-        (!name.is_empty() && name.is_ascii() && !name.contains(['\\', '#', '~']) && !made.contains(name.as_str()))
-            .then_some((span, name))
-    };
-    let lost: Vec<(Span, String)> = calls.into_iter().filter_map(typed).collect();
+    typed.extend(keys.flat_map(|o| [Some(o.span), o.arg.map(|a| a.0)]).flatten().map(|s| (s.file, s.line, s.col)));
+    let edits = report.edits();
     let own = (0..analysis.files.len() as u16).filter(|f| !lost.is_empty() && analysis.project_file(*f));
     let own: Vec<_> = own.filter_map(|f| Some((f, edits.text(f)?.1))).collect();
     // `label=atlas`, `\hypertarget{atlas}`: what makes the place may not have run.
@@ -171,20 +170,19 @@ fn missing_anchor(report: &mut Report) {
             body.match_indices(name).any(|(at, _)| {
                 let whole = body[at + name.len()..].trim_start().starts_with(['}', ',', ']']);
                 let at_pos = text.pos(at);
-                let named = named.borrow().contains(&(*file, at_pos.line, at_pos.col));
+                let named = typed.contains(&(*file, at_pos.line, at_pos.col));
                 whole && !named && body[..at].trim_end().ends_with(['{', '=', ',', '['])
             })
         })
     };
     let known: Vec<String> = made.iter().map(|m| m.to_string()).collect();
-    let lost: Vec<_> = lost.into_iter().filter(|(_, name)| !elsewhere(name)).collect();
-    for (span, name) in lost {
+    for (span, name) in lost.into_iter().filter(|(_, name)| !elsewhere(name)) {
         let message = format!("no place of the PDF is named `{name}`: the link leads to the first page");
-        match crate::linter::correctness::respell_fix(report, span, &name, &known) {
-            Some(fix) => report.add_fix(span, &name, message, fix),
+        match crate::linter::correctness::respell_fix(report, span, name, &known) {
+            Some(fix) => report.add_fix(span, name, message, fix),
             None => {
                 let help = format!("name the place with `\\hypertarget{{{name}}}{{…}}`");
-                report.add(span, &name, message, Some(help))
+                report.add(span, name, message, Some(help))
             }
         }
     }
@@ -239,8 +237,7 @@ fn pdf_action(report: &mut Report) {
 /// (…): removing `⟨token⟩'`): one finding per heading, naming every dropped token.
 fn pdf_string_drops(report: &mut Report) {
     let mut at: Vec<(Span, Vec<String>)> = Vec::new();
-    for o in report.analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message) {
-        let Some(rest) = o.key.split_once("Token not allowed in a PDF string").map(|(_, r)| r) else { continue };
+    for (o, rest, _) in crate::linter::shared::said(report.analysis, "Token not allowed in a PDF string") {
         let Some(token) = rest.split_once("removing `").and_then(|(_, r)| r.split_once('\'')).map(|(t, _)| t) else {
             continue;
         };

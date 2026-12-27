@@ -7,6 +7,7 @@ use crate::analysis::tagging::{self, Val};
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
+use crate::linter::shared::{Unsure, said};
 use crate::project::config::Engine;
 pub use satex_reports::linter::tagging::*;
 
@@ -72,7 +73,8 @@ default latex-lab marks it as an artifact, which a screen reader skips (its
 text nodes stay tagged).  Whether it carries meaning is for the author to say,
 with `[alt={…}]` or `[actualtext={…}]`.  There
 is no automatic fix: only the author knows what the graphic shows. The image
-dialog has a field for it.
+dialog has a field for it.  Reported too is a `Figure` element of your own
+(`\\tagstructbegin{tag=Figure}`) that reaches the PDF with neither text.
 
 acmart's `\\Description{…}` takes the text and drops it, so it never reaches the
 tagged PDF.  In a figure with a `\\Description`, the fix copies its text into
@@ -215,29 +217,42 @@ write the MathML file.",
     },
 ];
 
-/// The `\documentclass` the main file wrote.
-fn class_call(report: &Report) -> Option<Span> {
-    let a = report.analysis();
-    a.facts
-        .loads
-        .iter()
-        .find(|l| l.kind == LoadKind::Class && l.depth == 0 && l.span.file == a.main_file)
-        .map(|l| l.span)
+/// The tagging state, unless the document is surely not tagged; what a finding rests on where the run does not know.
+fn active<'a>(report: &Report<'a>) -> Option<(&'a tagging::Tagging, Option<Unsure>)> {
+    let t = tagging::of(report.analysis())?;
+    let unsure = match t.active() {
+        Some(on) => on.then_some(None)?,
+        None => Some(Unsure::If("tagging is on")),
+    };
+    Some((t, unsure))
 }
 
+/// A finding at `span`, only possible for `unsure`.
+fn add(report: &mut Report, span: Span, name: &str, message: String, unsure: Option<Unsure>, fix: Fix) {
+    match unsure {
+        Some(cause) => report.add_doubted(span, name, message, &cause),
+        None => report.add_fix(span, name, message, fix),
+    }
+}
+
+/// The document's calls made once the class was loaded, in run order: whatever files the two stand in.
 fn metadata_after_class(report: &mut Report) {
     let a = report.analysis();
-    let (Some(class), Some(sym)) = (class_call(report), a.interner.lookup("DocumentMetadata")) else { return };
-    let after = |s: &Span| s.file == class.file && (s.line, s.col) > (class.line, class.col);
-    // the document's own calls: the kernel's `\DocumentMetadata` calls itself again once loaded
-    let calls: Vec<Span> =
-        a.facts.expansions.iter().filter(|e| e.name == sym && e.span.file == class.file).map(|e| e.span).collect();
+    let Some(class) = a.facts.loads.iter().find(|l| l.kind == LoadKind::Class && l.depth == 0).map(|l| l.span) else {
+        return;
+    };
+    let Some(loaded) = a.facts.expansions.iter().position(|e| e.span == class) else { return };
+    let sym = a.interner.lookup("DocumentMetadata");
+    // the kernel's `\DocumentMetadata` calls itself again once loaded, from no file of the document
+    let calls = a.facts.expansions.iter().enumerate();
+    let calls = calls.filter(|(_, e)| Some(e.name) == sym && report.text().document(e.span.file));
+    let calls: Vec<(usize, Span)> = calls.map(|(i, e)| (i, e.span)).collect();
     // a call before the class set it up: later calls only set keys, which LaTeX allows
-    if calls.iter().any(|s| !after(s)) {
+    if calls.iter().any(|(i, _)| *i < loaded) {
         return;
     }
-    for span in calls {
-        let edits = move_before(report, span, class);
+    for (_, span) in calls {
+        let edits = (span.file == class.file).then(|| move_before(report, span, class)).flatten();
         let fix = Fix::new("move `\\DocumentMetadata{…}` above `\\documentclass`", Applicability::Unsafe, edits);
         let message = "`\\DocumentMetadata` after `\\documentclass` takes no effect: nothing is tagged".to_string();
         report.add_fix(span, "DocumentMetadata", message, fix);
@@ -263,7 +278,7 @@ fn move_before(report: &Report, span: Span, to: Span) -> Option<Vec<Edit>> {
 }
 
 fn incompatible_packages(report: &mut Report) {
-    let Some(t) = tagging::of(report.analysis()).filter(|t| t.active()) else { return };
+    let Some((t, unsure)) = active(report) else { return };
     let a = report.analysis();
     for s in t.statuses.iter().filter(|s| s.incompatible()) {
         let load = &a.facts.loads[s.load];
@@ -271,8 +286,8 @@ fn incompatible_packages(report: &mut Report) {
         let span = load.call.filter(|_| load.depth > 0).unwrap_or(load.span);
         let by = (load.depth > 0).then(|| load.by.map(|b| format!(" (loaded by `{}`)", a.interner.name(b))));
         let message = format!("`{}` is {} with tagging{}", s.file, s.meaning(), by.flatten().unwrap_or_default());
-        let fix = "replace it, see https://latex3.github.io/tagging-project/tagging-status/".to_string();
-        report.add(span, &load.name, message, Some(fix));
+        let fix = Fix::advice("replace it, see https://latex3.github.io/tagging-project/tagging-status/");
+        add(report, span, &load.name, message, unsure.clone(), fix);
     }
 }
 
@@ -284,7 +299,7 @@ fn graphics_without_alt(report: &mut Report) {
     let a = report.analysis();
     let described = descriptions(a);
     let mut seen: Vec<Span> = Vec::new();
-    for o in a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.key.contains(ALT_MISSING)) {
+    for (o, _, unsure) in said(a, ALT_MISSING) {
         if seen.contains(&o.span) || !report.wanted(o.span) {
             continue;
         }
@@ -294,7 +309,7 @@ fn graphics_without_alt(report: &mut Report) {
         let Some(call) = description_at(&described, o.span) else {
             let message = format!("`{file}` has no alternative text: tagging reads out its file name");
             let fix = "add `alt={…}` describing it, or `artifact` if it is decoration".to_string();
-            report.add(o.span, file, message, Some(fix));
+            add(report, o.span, file, message, unsure, Fix::advice(fix));
             continue;
         };
         let message =
@@ -309,6 +324,25 @@ fn graphics_without_alt(report: &mut Report) {
             None => report.add(o.span, file, message, Some("write the `\\Description` text as `alt={…}`".into())),
         }
     }
+    silent_figures(report);
+}
+
+/// The `Figure` elements the document's own `\tagstructbegin` puts into the PDF without a text. latex-lab gives a graphic
+/// its file name, so none is a graphic of [`graphics_without_alt`].
+fn silent_figures(report: &mut Report) {
+    let a = report.analysis();
+    for (i, o) in a.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Pdf) {
+        if o.detail.as_deref() != Some("object") || !crate::plugins::pdf::silent_figure(&o.key) {
+            continue;
+        }
+        // where the document typed the element's name
+        let at = o.key.find("/Figure").unwrap_or_default() as u32 + 1;
+        let Some(&(.., span)) = o.typed.iter().find(|(from, to, _)| (*from..*to).contains(&at)) else { continue };
+        let unsure = crate::linter::shared::doubt(a, i).or((!o.certain).then_some(Unsure::Undecided));
+        let message = "this `Figure` has no alternative text: a screen reader has nothing to say of it".to_string();
+        let fix = "add `alt={…}` describing it, or tag it `Artifact` if it is decoration";
+        add(report, span, "Figure", message, unsure, Fix::advice(fix));
+    }
 }
 
 /// acmart's warning at the end of a figure without `\Description`.
@@ -317,13 +351,14 @@ const UNDESCRIBED: &str = "A possible image without description";
 fn figures_without_description(report: &mut Report) {
     let a = report.analysis();
     let mut seen: Vec<Span> = Vec::new();
-    for o in a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message && o.key.contains(UNDESCRIBED)) {
+    for (o, _, unsure) in said(a, UNDESCRIBED) {
         if seen.contains(&o.span) || !report.wanted(o.span) {
             continue;
         }
         seen.push(o.span);
         let fix = "add `\\Description{…}` after the graphic, saying what the figure shows".to_string();
-        report.add(o.span, "Description", "the figure has no `\\Description`, which acmart asks for".into(), Some(fix));
+        let message = "the figure has no `\\Description`, which acmart asks for".to_string();
+        add(report, o.span, "Description", message, unsure, Fix::advice(fix));
     }
 }
 
@@ -357,21 +392,24 @@ fn pdfua_without_title(report: &mut Report) {
     let a = report.analysis();
     let Some(t) = tagging::of(a) else { return };
     let Some(ua) = t.ua() else { return };
-    if t.title != Val::Empty {
-        return;
-    }
-    let Some(at) = metadata_call(report) else { return };
+    // of a title the run lost, `\title` says whether there is one
     let title = a.metadata.iter().find(|m| m.field == "title");
+    let unsure = match (t.title.empty(), title) {
+        (Some(true), _) => None,
+        (None, None) => Some(Unsure::If("no code sets one")),
+        _ => return,
+    };
+    let Some(at) = metadata_call(report) else { return };
     let message = match title {
         Some(_) => format!("{ua} needs a document title, and the PDF gets none: the `\\title` did not reach it"),
         None => format!("{ua} needs a document title, and the PDF gets none: the document has no `\\title`"),
     };
     // No edit: latex-lab takes the title of its own `\title` by itself, and another one reads no `[pdftitle=…]`.
     let fix = match title {
-        None if t.active() => "add `\\title{…}`, which tagging writes to the PDF",
+        None if t.active() == Some(true) => "add `\\title{…}`, which tagging writes to the PDF",
         _ => "set it with `\\hypersetup{pdftitle={…}}`",
     };
-    report.add(at, "DocumentMetadata", message, Some(fix.to_string()));
+    add(report, at, "DocumentMetadata", message, unsure, Fix::advice(fix));
 }
 
 /// Where `\DocumentMetadata` was called, in run order.
@@ -455,44 +493,39 @@ fn deprecated_testphase(report: &mut Report) {
     }
 }
 
+/// LaTeX's warning `meta/lang-missing`, where the catalog has no `/Lang` as it looks for one at `\begin{document}`.
+const NO_LANG: &str = "The language has not been set";
+
 fn tagging_without_language(report: &mut Report) {
     report.absent("set");
-    let a = report.analysis();
-    let Some(t) = tagging::of(a).filter(|t| t.active()) else { return };
-    // the document set none by `\begin{document}`; what LaTeX then guessed, if the run knows
-    if t.lang_set != Val::Empty || a.preamble.is_none() {
-        return;
-    }
+    let Some((t, on)) = active(report) else { return };
     let Some(at) = metadata_call(report) else { return };
-    // a later call sets it: a class that asks babel in a `begindocument` hook
-    let edits = report.edits();
-    let sets = |span| {
-        let Some((_, text, mut scan, _)) = edits.command(span) else { return false };
-        let list = scan.group().and_then(|g| text.slice(g.inner_start, g.inner_end));
-        list.is_some_and(|l| entries(l).iter().any(|(_, e)| e.split('=').next().is_some_and(|k| k.trim() == "lang")))
-    };
-    if metadata_calls(report).any(sets) {
-        return;
-    }
-    let guessed = t.lang.text().filter(|l| !l.contains(['{', '}', ',', '=']));
-    let message = match guessed {
-        Some(l) => {
-            format!("no `lang` key: LaTeX guesses `{l}` for the PDF's language, which screen readers read it in")
+    let (message, fix, unsure) = match said(report.analysis(), NO_LANG).next() {
+        Some((_, _, unsure)) => {
+            // LaTeX put it into the catalog
+            let guessed = t.lang.text().filter(|l| !l.contains(['{', '}', ',', '=']));
+            let guess = guessed.map_or("the PDF's language".into(), |l| format!("`{l}` for the PDF's language"));
+            let when = if guessed.is_some() { "" } else { " at `\\begin{document}`" };
+            let fix = match guessed {
+                // writing the guess changes nothing in the PDF and says it in the source
+                Some(l) => {
+                    let edits = add_key(report, at, &format!("lang={l}"));
+                    Fix::new(format!("write `lang={l}`"), Applicability::Safe, edits)
+                }
+                None => Fix::advice(ADD_LANG),
+            };
+            (format!("no `lang` key: LaTeX guesses {guess}{when}, which screen readers read it in"), fix, unsure)
         }
-        None => {
-            "no `lang` key: LaTeX guesses the PDF's language at `\\begin{document}`, which screen readers read it in"
-                .to_string()
+        // `lang=` with nothing behind it, or a LaTeX that guesses none
+        None if t.lang == Val::Empty => {
+            ("the PDF names no language: screen readers guess the voice".to_string(), Fix::advice(ADD_LANG), None)
         }
+        None => return,
     };
-    let fix = match guessed {
-        // writing the guess changes nothing in the PDF and says it in the source
-        Some(l) => {
-            Fix::new(format!("write `lang={l}`"), Applicability::Safe, add_key(report, at, &format!("lang={l}")))
-        }
-        None => Fix::new("add `lang=…` (`en-US`, `de-DE`) to `\\DocumentMetadata`", Applicability::Unsafe, None),
-    };
-    report.add_fix(at, "DocumentMetadata", message, fix);
+    add(report, at, "DocumentMetadata", message, on.or(unsure), fix);
 }
+
+const ADD_LANG: &str = "add `lang=…` (`en-US`, `de-DE`) to `\\DocumentMetadata`";
 
 /// `item` added to the end of the key list of the call at `span`.
 fn add_key(report: &Report, span: Span, item: &str) -> Option<Vec<Edit>> {
@@ -517,20 +550,18 @@ fn append(path: String, text: &crate::text::Text, group: &crate::linter::fix::Gr
 
 fn unsupported_engine(report: &mut Report) {
     let a = report.analysis();
-    if !tagging::of(a).is_some_and(|t| t.active()) {
-        return;
-    }
+    let Some((_, unsure)) = active(report) else { return };
     if matches!(a.plugins.engine, Engine::PdfTeX | Engine::LuaTeX) {
         return;
     }
     let Some(at) = metadata_call(report) else { return };
     let message = format!("tagging is not supported under {}: spaces are not marked", a.plugins.program);
-    report.add(at, "DocumentMetadata", message, Some("compile with LuaLaTeX or pdfLaTeX".into()));
+    add(report, at, "DocumentMetadata", message, unsure, Fix::advice("compile with LuaLaTeX or pdfLaTeX"));
 }
 
 fn math_without_mathml(report: &mut Report) {
     let a = report.analysis();
-    let Some(t) = tagging::of(a).filter(|t| t.active()) else { return };
+    let Some((t, unsure)) = active(report) else { return };
     if t.ua() != Some("UA-2") || a.facts.text.math.is_empty() {
         return;
     }
@@ -547,5 +578,5 @@ fn math_without_mathml(report: &mut Report) {
         Engine::LuaTeX => "load `unicode-math`, then luamml writes the MathML file",
         _ => "compile with LuaLaTeX and `unicode-math`, or make the MathML file with one such run",
     };
-    report.add(at, "DocumentMetadata", message, Some(fix.into()));
+    add(report, at, "DocumentMetadata", message, unsure, Fix::advice(fix));
 }

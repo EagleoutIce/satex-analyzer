@@ -784,7 +784,7 @@ fn undefined_control_sequences(report: &mut Report) {
     let uses = &report.analysis.facts.expansions;
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| d.severity == crate::analysis::facts::Severity::Unsupported && d.code.starts_with("unresolved-"))
-        .map(|d| (super::shared::asked(report.analysis, d), report.place(d.origin.unwrap_or(d.span))));
+        .map(|d| (d.uses, report.place(d.origin.unwrap_or(d.span))));
     let fragment = report.analysis.preamble_unknown().is_some();
     let mut known: Option<Vec<String>> = None;
     // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
@@ -1081,10 +1081,8 @@ fn utf8_read_as_bytes(report: &mut Report) {
     }
     // `utf8` complains of a byte that comes alone (utf8.def), an 8-bit encoding never does: then the code reading
     // this text (listings) hands the bytes on one by one
-    let alone: crate::fixed::HashSet<(crate::engine::tex::FileId, u32)> = (analysis.facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::Message && o.key.contains("Invalid UTF-8 byte"))
-        .map(|o| (o.span.file, o.span.line))
-        .collect();
+    let alone: crate::fixed::HashSet<(crate::engine::tex::FileId, u32)> =
+        crate::linter::shared::said(analysis, "Invalid UTF-8 byte").map(|(o, ..)| (o.span.file, o.span.line)).collect();
     for (span, written) in found {
         let n = written.len();
         let (reader, hint) = match alone.contains(&(span.file, span.line)) {
@@ -1384,10 +1382,7 @@ fn missing_end(report: &mut Report) {
         false => "\\bye",
     };
     // `\\end{documnet}`: the ending is there and gets its name back, a second one would be too many
-    let endings = || {
-        let messages = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message);
-        messages.filter_map(|o| ended_by(&o.key))
-    };
+    let endings = || crate::linter::shared::messages(analysis, ended_by).map(|(.., ended)| ended);
     let misspelled =
         endings().find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
     let taken = endings().any(|(_, found)| found == "document");
@@ -1466,7 +1461,17 @@ fn raised_errors(report: &mut Report) {
                 continue;
             }
         }
-        let (mut span, via) = crate::linter::shared::requested_at(analysis, view, o.span);
+        let (mut span, mut via) = crate::linter::shared::requested_at(analysis, view, o.span);
+        // No load leads back from where it stands: it is its package's.
+        if !view.document(span.file) {
+            let package = o.package.map(|p| analysis.interner.name(p));
+            let load = analysis.facts.loads.iter().find(|l| l.kind.is_package() && Some(l.name.as_str()) == package);
+            let asked =
+                load.map(|l| (l, crate::linter::shared::requested_at(analysis, view, l.call.unwrap_or(l.span))));
+            if let Some((load, (at, by))) = asked.filter(|(_, (at, _))| view.document(at.file)) {
+                (span, via) = (at, by.or(Some(&load.name)));
+            }
+        }
         // A file read more than once (beamer writes each fragile frame to the same one): the reading it came from
         // is the one the document asked for last.
         let readings = || analysis.facts.loads.iter().filter(|l| l.file == Some(o.span.file)).nth(1);
@@ -1476,8 +1481,11 @@ fn raised_errors(report: &mut Report) {
         // The headline: what follows the first empty line is help.
         let headline = o.key.split("\n\n").next().unwrap_or_default();
         // `\MessageBreak` starts a line with the package's name in parentheses, which the log needs and a sentence not
-        let from = headline.split(' ').nth(1).map(|name| format!("({name})"));
-        let from = from.filter(|_| headline.starts_with("Package ") || headline.starts_with("Class "));
+        let from = headline.split_once(" Error:").and_then(|(by, _)| {
+            let mut words = by.rsplit(' ');
+            let name = words.next()?;
+            matches!(words.next()?, "Package" | "Class").then(|| format!("({name})"))
+        });
         let text = headline.split_whitespace().filter(|w| Some(*w) != from.as_deref()).collect::<Vec<_>>().join(" ");
         let message = match via {
             Some(name) => format!("reading {name}: {text}"),
@@ -2105,13 +2113,8 @@ pub(super) fn kernel_errors(
 ) -> Vec<(Span, String, Option<Unsure>)> {
     let analysis = report.analysis();
     let mut seen = crate::fixed::HashSet::default();
-    analysis
-        .facts
-        .occurrences
-        .iter()
-        .enumerate()
-        .filter(|(_, o)| o.kind == OccKind::Message)
-        .filter_map(|(i, o)| parse(&o.key).map(|name| (i, erring_command(report, o, &name), name)))
+    crate::linter::shared::messages(analysis, parse)
+        .map(|(i, o, name)| (i, erring_command(report, o, &name), name))
         .filter(|(_, span, name)| seen.insert((*span, name.clone())))
         .map(|(i, span, name)| (span, name, crate::linter::shared::doubt(analysis, i)))
         .collect()
@@ -2369,16 +2372,12 @@ fn expl_syntax_left_on(report: &mut Report) {
 /// The lint reports what the real code said, once per call.
 fn missing_graphic(report: &mut Report) {
     let mut seen = crate::fixed::HashSet::default();
-    let missing: Vec<(Span, String)> = report
-        .analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Message)
+    let file = |text: &str| super::shared::missing_file(text).map(str::to_string);
+    let missing: Vec<(Span, String)> = super::shared::messages(report.analysis, file)
         // `\@missingfileerror`'s prompt is a file `\input` could not find,
         // which `unresolved-file` reports.
-        .filter(|o| !o.key.contains("Default extension"))
-        .filter_map(|o| Some((o.span, super::shared::missing_file(&o.key)?.to_string())))
+        .filter(|(_, o, _)| !o.key.contains("Default extension"))
+        .map(|(_, o, name)| (o.span, name))
         .filter(|found| seen.insert(found.clone()))
         .collect();
     for (span, name) in missing {
@@ -2553,16 +2552,10 @@ fn reading(analysis: &crate::analysis::machine::Analysis, mut file: FileId, oute
 /// `\begin{x} on input line n ended by \end{y}`. The rule reports the errors the run raised.
 fn environment_mismatch(report: &mut Report) {
     let facts = &report.analysis.facts;
-    let mismatches: Vec<(Span, String, String, String, bool, usize)> = facts
-        .occurrences
-        .iter()
-        .enumerate()
-        .filter(|(_, o)| o.kind == OccKind::Message)
-        .filter_map(|(i, o)| {
-            let (open, found) = ended_by(&o.key)?;
-            Some((o.span, open, found, o.key.clone(), o.certain, i))
-        })
-        .collect();
+    let mismatches: Vec<(Span, String, String, String, bool, usize)> =
+        crate::linter::shared::messages(report.analysis, ended_by)
+            .map(|(i, o, (open, found))| (o.span, open, found, o.key.clone(), o.certain, i))
+            .collect();
     // Every other error the run raised, where the document led to it, with its place in run order: the occurrences before it.
     let engine = |code: &str| crate::analysis::machine::TEX_ERRORS.iter().any(|(c, _)| *c == code);
     let raised = |o: &crate::analysis::facts::Occurrence| {
@@ -2720,29 +2713,26 @@ fn environment_mismatch(report: &mut Report) {
 /// acronym `⟨label⟩'` and acronym's `Acronym ⟨label⟩ is not defined`.
 fn undefined_glossary_entry(report: &mut Report) {
     report.absent("declared");
+    let analysis = report.analysis;
     let mut seen = crate::fixed::HashSet::default();
-    let missing: Vec<(Span, String)> = report
-        .analysis
-        .facts
-        .occurrences
-        .iter()
-        .filter(|o| o.kind == OccKind::Message)
-        .filter_map(|o| {
-            let key = between(&o.key, "Glossary entry `", "'")
-                .filter(|_| o.key.contains("has not been defined"))
-                .or_else(|| between(&o.key, "requested acronym `", "'"))
-                .or_else(|| between(&o.key, "Acronym ", " is not defined"))?;
-            Some((o.span, key.to_string()))
-        })
-        .filter(|found| seen.insert(found.clone()))
-        .collect();
-    for (span, key) in missing {
-        report.add(
-            span,
-            &key,
-            format!("no entry `{key}` is declared"),
-            Some(format!("declare it with `\\newglossaryentry{{{key}}}`")),
-        );
+    // glossaries' words and glossaries-extra's, then acronym's: what stands before the key and after it
+    let forms =
+        [("Glossary entry `", "' has not been defined"), ("requested acronym `", "'"), ("Acronym ", " is not defined")];
+    for (before, after) in forms {
+        for (o, rest, unsure) in crate::linter::shared::said(analysis, before) {
+            let Some((key, _)) = rest.split_once(after) else { continue };
+            if !seen.insert((o.span, key.to_string())) {
+                continue;
+            }
+            let message = format!("no entry `{key}` is declared");
+            match unsure {
+                Some(cause) => report.add_doubted(o.span, key, message, &cause),
+                None => {
+                    let fix = format!("declare it with `\\newglossaryentry{{{key}}}`");
+                    report.add(o.span, key, message, Some(fix));
+                }
+            }
+        }
     }
 }
 
@@ -2774,7 +2764,8 @@ fn expl3_signature_mismatch(report: &mut Report) {
         let branches = name.chars().rev().take_while(|c| matches!(c, 'T' | 'F')).count();
         let least = (declared as usize).saturating_sub(branches);
         let Some(takes) = crate::analysis::probe::told(analysis, def.name).map(usize::from) else { continue };
-        if (least..=declared as usize).contains(&takes) {
+        // As many parameters as the name says, and a last call that reads on: the usual way to hand the rest over.
+        if (least..=declared as usize).contains(&takes) || takes > declared as usize && mac.arity() == declared {
             continue;
         }
         let takes = plural(takes, "argument");

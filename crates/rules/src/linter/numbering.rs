@@ -480,17 +480,32 @@ fn prefer_cleveref(report: &mut Report) {
     }
 }
 
+/// The counters the run stepped for a heading, and for an `\item`, whatever they are called.
+struct Stepped<'a> {
+    headings: HashSet<&'a str>,
+    items: HashSet<&'a str>,
+}
+
+impl<'a> Stepped<'a> {
+    fn of(analysis: &'a Analysis) -> Self {
+        let headings = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Section);
+        let headings = headings.filter_map(|o| o.detail.as_deref()).chain(SECTIONING).collect();
+        Stepped { headings, items: analysis.facts.items.iter().map(|item| item.counter.as_str()).collect() }
+    }
+}
+
 /// Kinds a bare number never says enough for: those with a name but not an equation (set in parentheses by convention),
 /// an item or a footnote.
-fn has_name(analysis: &Analysis, cleveref: bool, kind: &str) -> bool {
+fn has_name(analysis: &Analysis, stepped: &Stepped<'_>, cleveref: bool, kind: &str) -> bool {
     use crate::linter::shared::macro_text;
     let quiet = matches!(kind, "equation" | "subequation" | "footnote" | "mpfootnote" | "page" | "line")
-        || kind.starts_with("enum");
-    !quiet
-        && (SECTIONING.contains(&kind)
-            || macro_text(analysis, &format!("{kind}name")).is_some()
-            || (cleveref && macro_text(analysis, &format!("cref@{kind}@name")).is_some())
-            || heads_its_name(analysis, kind))
+        || matches!(kind, "enumi" | "enumii" | "enumiii" | "enumiv")
+        || stepped.items.contains(kind);
+    heads_its_name(analysis, kind)
+        || !quiet
+            && (stepped.headings.contains(kind)
+                || macro_text(analysis, &format!("{kind}name")).is_some()
+                || (cleveref && macro_text(analysis, &format!("cref@{kind}@name")).is_some()))
 }
 
 /// Whether one document call defined environment `kind` with its number `\the<kind>`: a theorem-like kind, whose head
@@ -585,6 +600,7 @@ fn bare_reference(report: &mut Report) {
     kinds.sort_unstable();
     kinds.dedup();
     let own = own_ref_commands(analysis, cleveref, &kinds);
+    let stepped = Stepped::of(analysis);
     let mut last: Option<(Span, usize)> = None;
     let mut found = Vec::new();
     let sites = sound_ref_sites(report);
@@ -592,7 +608,7 @@ fn bare_reference(report: &mut Report) {
     for site in sites {
         let previous = last.replace((site.span, site.end));
         let Some(kind) = counters.get(site.label.as_str()) else { continue };
-        if !has_name(analysis, cleveref, kind) {
+        if !has_name(analysis, &stepped, cleveref, kind) {
             continue;
         }
         // In a table the column's header names what its cells number.

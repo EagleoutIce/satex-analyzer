@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
 use crate::linter::fix::{Applicability, Edit, Fix};
@@ -156,29 +157,36 @@ Fix by deleting `\\bibliographystyle` (choose a style with
     },
 ];
 
-/// The document's own calls of `\bibliographystyle` and `\bibliography` that raised biblatex's error. An error
-/// raised in a macro's body stands at the macro's call: a `\bibliography` there that loaded nothing raised it.
+/// Whether this is a call of the document's of `\bibliographystyle` or `\bibliography` that raised biblatex's error. An
+/// error raised in a macro's body stands at the macro's call: a `\bibliography` there that loaded nothing raised it.
+fn refused_by_biblatex(report: &Report, call: &crate::analysis::facts::Expansion) -> bool {
+    let analysis = report.analysis();
+    let (name, errors) = (analysis.interner.name(call.name), report.index().error_spans());
+    let ignored = || {
+        name == "bibliography"
+            && !errors.is_empty()
+            && crate::linter::shared::document_start(analysis).is_some()
+            && !report.bib().loads.iter().any(|l| l.span == call.span)
+    };
+    matches!(name, "bibliographystyle" | "bibliography")
+        && report.index().own(call.span.file)
+        && (errors.contains_key(&call.span) || ignored())
+}
+
 fn bibtex_command_under_biblatex(report: &mut Report) {
     let analysis = report.analysis();
     if !crate::linter::shared::loaded(analysis, "biblatex") {
         return;
     }
-    let index = report.index();
     let edits = report.edits();
     let begin = crate::linter::shared::document_start(analysis);
     let loads = &report.bib().loads;
+    let errors = report.index().error_spans();
     let mut seen = BTreeSet::new();
     for expansion in &analysis.facts.expansions {
         let name = analysis.interner.name(expansion.name);
         let span = expansion.span;
-        let errors = index.error_spans();
-        let ignored =
-            || name == "bibliography" && begin.is_some() && !errors.is_empty() && !loads.iter().any(|l| l.span == span);
-        if !matches!(name, "bibliographystyle" | "bibliography")
-            || !index.own(span.file)
-            || !(errors.contains_key(&span) || ignored())
-            || !seen.insert(span)
-        {
+        if !refused_by_biblatex(report, expansion) || !seen.insert(span) {
             continue;
         }
         let (message, fix) = match name {
@@ -366,14 +374,19 @@ fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     if !crate::linter::shared::loaded(analysis, "biblatex") || report.bib().loads.is_empty() {
         return;
     }
-    let lists = |name: &str| {
-        let printed = name.starts_with("print") && (name.contains("bib") || name.contains("shorthand"));
-        printed || name.contains("fullcite") || name == "bibliography"
+    // whatever command prints a list, biblatex notes it for the `.bcf` file, or sets it, or finds it empty
+    let set = ["blx@bibliography", "blx@warn@bibempty"].map(|name| analysis.interner.lookup(name));
+    let listed = crate::analysis::machine::macro_text(analysis, "blx@dlistnames").is_none_or(|t| !t.is_empty())
+        || analysis.facts.expansions.iter().any(|x| set.contains(&Some(x.name)));
+    // `bibtex-command-under-biblatex` names a `\bibliography` in the body: the list is missing for that reason
+    let refused = |x: &crate::analysis::facts::Expansion| {
+        analysis.interner.name(x.name) == "bibliography" && refused_by_biblatex(report, x)
     };
     let whole = analysis.interner.lookup("abx@macro@cite:full");
-    if whole.is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
-        // a package that loads defines its commands, helpers named after them (biblatex) included, and prints nothing
-        || analysis.facts.expansions.iter().any(|x| x.package.is_none() && lists(analysis.interner.name(x.name)))
+    if listed
+        || whole.is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
+        || cited_whole(analysis)
+        || analysis.facts.expansions.iter().any(refused)
     {
         return;
     }
@@ -383,6 +396,29 @@ fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     let end = analysis.facts.occurrences.iter().find(end).map(|o| o.span);
     let changes = end.and_then(|end| report.edits().insert_before(end, "\\printbibliography"));
     report.add_fix(span, key, message, Fix::new(advice, Applicability::Unsafe, changes));
+}
+
+/// Whether the document calls a citation command that prints a work's whole entry, as `\fullcite` does: one whose code
+/// runs the entry type's driver.
+fn cited_whole(analysis: &Analysis) -> bool {
+    let of = |name: &str| analysis.interner.lookup(name).map(|sym| analysis.env.meaning(sym));
+    let driver = analysis.interner.lookup("usedriver");
+    let codes = analysis.facts.defs.iter().filter_map(|d| {
+        let name = analysis.interner.name(d.name).strip_prefix("blx@citei@")?;
+        let runs = analysis
+            .env
+            .meaning(d.name)
+            .as_macro()?
+            .replacement_text
+            .iter()
+            .any(|t| t.cs().is_some_and(|c| Some(c) == driver));
+        runs.then(|| of(name)).flatten()
+    });
+    let codes: Vec<crate::engine::tex::Meaning> = codes.collect();
+    // a package that loads calls its own commands and prints nothing
+    let called = analysis.facts.expansions.iter().filter(|x| x.package.is_none());
+    let called: BTreeSet<crate::engine::tex::Sym> = called.map(|x| x.name).collect();
+    called.into_iter().any(|name| codes.contains(&analysis.env.meaning(name)))
 }
 
 fn missing_database(report: &mut Report) {

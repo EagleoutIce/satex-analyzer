@@ -1,7 +1,7 @@
 //! What the document asks for and TeX's log says it does not get: warnings that end in no error, read
 //! off the messages the run writes.
 
-use crate::engine::builtins::{LoadKind, OccKind};
+use crate::engine::builtins::LoadKind;
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use regex::Regex;
 
@@ -74,9 +74,8 @@ fn font<'a>(names: &[&'a str]) -> Option<(&'a str, &'a str)> {
 
 fn ignored_request(report: &mut Report) {
     let analysis = report.analysis();
-    let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
-    let warnings = messages.filter(|(_, o)| o.certain && o.key.contains(" Warning: "));
-    let warnings: Vec<_> = warnings.filter_map(|(i, o)| Some((i, o.span, told(&o.key)?))).collect();
+    let warnings = crate::linter::shared::messages(analysis, told).filter(|(_, o, _)| o.certain);
+    let warnings: Vec<_> = warnings.map(|(i, o, text)| (i, o.span, text)).collect();
     if warnings.is_empty() {
         return;
     }

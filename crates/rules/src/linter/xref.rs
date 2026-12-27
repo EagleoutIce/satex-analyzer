@@ -571,11 +571,8 @@ fn hand_written_author(report: &mut Report) {
     }
 }
 
-/// The label type of cleveref's "reference format for label type undefined" warning, for the
-/// `cref` and range forms.
-fn cref_type(message: &str) -> Option<&str> {
-    let rest = &message[message.find("reference ")?..];
-    let rest = &rest[rest.find(" format for label type `")? + " format for label type `".len()..];
+/// The label type in cleveref's "reference format for label type `…' undefined" warning, from its quote on.
+fn cref_type(rest: &str) -> Option<&str> {
     let (kind, tail) = rest.split_once('\'')?;
     tail.trim_start().starts_with("undefined").then_some(kind)
 }
@@ -587,12 +584,12 @@ fn undefined_cref_format(report: &mut Report) {
     let load = analysis.facts.loads.iter().find(|l| l.kind.is_package() && l.name == "cleveref" && l.by.is_none());
     // Once per type: the first site that warned on every path, else the first.
     let mut types: Vec<(&str, Span, bool)> = Vec::new();
-    for (i, o) in analysis.facts.occurrences.iter().enumerate() {
-        let Some(kind) = (o.kind == OccKind::Message).then(|| cref_type(&o.key)).flatten() else { continue };
+    for (o, rest, unsure) in crate::linter::shared::said(analysis, " format for label type `") {
+        let Some(kind) = cref_type(rest) else { continue };
         if !view.document(o.span.file) {
             continue;
         }
-        let sure = o.certain && crate::linter::shared::doubt(analysis, i).is_none();
+        let sure = unsure.is_none();
         match types.iter_mut().find(|t| t.0 == kind) {
             Some(t) if sure && !t.2 => *t = (kind, o.span, sure),
             Some(_) => {}
@@ -705,7 +702,7 @@ mod broken_input {
             item_parts(&text);
             last_names(&text);
             cref_type(&text);
-            cref_type(&format!("reference  format for label type `{text}"));
+            cref_type(&format!("{text}' undefined"));
         }
     }
 }

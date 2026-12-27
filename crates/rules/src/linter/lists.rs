@@ -2,7 +2,7 @@
 //! `enumerate`, labels of words a `description`. Read from each list's source.
 
 use crate::engine::builtins::OccKind;
-use crate::engine::tex::{Catcode, CatcodeTable, Span, Tok};
+use crate::engine::tex::{Catcode, CatcodeTable, Meaning, Span, Tok, Token};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan, Text};
 use crate::linter::text::View;
 use crate::linter::{Category, Report, Rule, Severity};
@@ -57,8 +57,8 @@ letters, set or not by a command, and no digit.",
 `There are four reasons:` before a list of three items: an item was added or
 dropped, and the number in the sentence stayed.
 
-The rule reads the words the run set before the colon that leads into an
-`itemize`, `enumerate` or `description`.  They hold one number word of
+The rule reads the words the run set before the colon that leads into a list, which
+is any environment with `\\item`s.  They hold one number word of
 `lints.count-mismatch.numbers`, with at most `lints.count-mismatch.words` (2)
 words between it and the colon.  A word of `lints.count-mismatch.loose` beside
 the number leaves the count open (`two of these:`, `at least two reasons:`) or
@@ -89,12 +89,12 @@ struct List {
     calls: Vec<String>,
 }
 
-/// Every list of environment `name` the run entered in a document file.
-fn lists(report: &Report, name: &str) -> Vec<(List, std::rc::Rc<Text>, String)> {
+/// Every list the run entered in a document file by an environment that `named` takes.
+fn lists(report: &Report, named: impl Fn(&str) -> bool) -> Vec<(List, std::rc::Rc<Text>, String)> {
     let analysis = report.analysis();
     let (mut out, mut seen) = (Vec::new(), crate::fixed::HashSet::default());
     for o in &analysis.facts.occurrences {
-        if o.kind != OccKind::BeginEnvironment || !o.certain || o.key != name {
+        if o.kind != OccKind::BeginEnvironment || !o.certain || !named(&o.key) {
             continue;
         }
         let found = report.index().stands(o).find_map(|at| {
@@ -244,7 +244,7 @@ fn counted(labels: &[&str]) -> Option<(String, u32)> {
 fn default_label(analysis: &crate::analysis::machine::Analysis, depth: usize) -> Option<String> {
     let level = ["i", "ii", "iii", "iv"].get(depth)?;
     let text = |name: &str| match analysis.env.meaning(analysis.interner.lookup(name)?) {
-        crate::engine::tex::Meaning::Macro(m) if m.arity() == 0 => {
+        Meaning::Macro(m) if m.arity() == 0 => {
             Some(crate::engine::tex::detokenize(&m.replacement_text, &analysis.interner).replace(' ', ""))
         }
         _ => None,
@@ -270,8 +270,8 @@ fn last(list: &List) -> Option<u32> {
 
 fn numbered(report: &mut Report) {
     let least = report.analysis().settings.lints.itemize_numbered.items;
-    let enumerates = lists(report, "enumerate");
-    for (list, text, path) in lists(report, "itemize") {
+    let enumerates = lists(report, |name| name == "enumerate");
+    for (list, text, path) in lists(report, |name| name == "itemize") {
         // an itemize whose keys set its labels is set up on purpose
         let set = list.options.as_deref().is_some_and(|keys| !keys.contains('=') || keys.contains("label"));
         let Some(labels) = labels(&list, least).filter(|_| !set) else { continue };
@@ -342,7 +342,7 @@ fn numbered(report: &mut Report) {
 fn described(report: &mut Report) {
     let settings = &report.analysis().settings.lints.itemize_described;
     let (least, letters) = (settings.items, settings.letters);
-    for (list, _, path) in lists(report, "itemize") {
+    for (list, _, path) in lists(report, |name| name == "itemize") {
         let Some(labels) = labels(&list, least) else { continue };
         let words = |l: &str| {
             let (chars, _) = shown(l);
@@ -366,8 +366,8 @@ fn described(report: &mut Report) {
 }
 
 /// How many items `list` has, when the source shows them all: each `\item` ran as often as the `\begin`, no command
-/// of the list comes to another one, and no file is read into it.
-fn items(report: &Report, list: &List) -> Option<usize> {
+/// of the list and no environment of the document comes to another one, and no file is read into it.
+fn items(report: &Report, list: &List, text: &Text) -> Option<usize> {
     let analysis = report.analysis();
     let runs = |at: Span| analysis.facts.expansions.iter().find(|e| e.span == at).map(|e| (e.count, e.cds.len()));
     let begin = runs(list.begin)?;
@@ -382,7 +382,31 @@ fn items(report: &Report, list: &List) -> Option<usize> {
         let is = |sym| analysis.interner.name(sym) == "item";
         is(sym) || crate::linter::shared::reaches(analysis, body, &mut |sym, _| is(sym).then_some(true))
     };
-    (all && !reads && !list.calls.iter().any(|c| item(c))).then_some(list.places.len())
+    let name = analysis.interner.lookup(text.slice(list.names[0].0, list.names[0].1)?.trim())?;
+    // code of the document's own: what a package runs for its lists shows no item the source lacks
+    let defs = analysis.facts.defs.iter().filter(|d| d.package.is_none());
+    let made: crate::fixed::HashSet<_> = defs.map(|d| d.name).collect();
+    // an environment of the document inside another one may add items of its own
+    let nested = |body: &[Token]| {
+        body.iter().enumerate().any(|(i, t)| {
+            let begins = t.cs().is_some_and(|sym| analysis.interner.name(sym) == "begin");
+            let named = body[i + 1..].iter().skip(1).map_while(|t| match t.tok {
+                Tok::Chr(c, cat) if cat != Catcode::End => Some(c),
+                _ => None,
+            });
+            begins && analysis.interner.lookup(&named.collect::<String>()).is_some_and(|sym| made.contains(&sym))
+        })
+    };
+    let mut own = |sym, meaning: &Meaning| match analysis.interner.name(sym) {
+        "item" => Some(true),
+        _ if !made.contains(&sym) => Some(false),
+        _ => meaning.as_macro().filter(|m| nested(&m.replacement_text)).map(|_| true),
+    };
+    let meaning = analysis.env.meaning(name);
+    let hidden = meaning.as_macro().filter(|_| made.contains(&name)).is_some_and(|m| {
+        nested(&m.replacement_text) || crate::linter::shared::reaches(analysis, &m.replacement_text, &mut own)
+    });
+    (all && !reads && !hidden && !list.calls.iter().any(|c| item(c))).then_some(list.places.len())
 }
 
 /// Where the last character that is no blank stands before `at`.
@@ -405,9 +429,8 @@ fn miscounted(report: &mut Report) {
     let view = report.text();
     let settings = &report.analysis().settings.lints.count_mismatch;
     let loose = |w: &str| settings.loose.iter().any(|l| l == w);
-    let all: Vec<_> =
-        ["itemize", "enumerate", "description"].into_iter().flat_map(|name| lists(report, name)).collect();
-    for (list, text, _) in all {
+    // `\item` makes an environment a list, whatever its name
+    for (list, text, _) in lists(report, |name| name != "document") {
         let Some((colon, _)) = typed_before(&text, list.begin).filter(|(_, c)| *c == ':') else { continue };
         let Some(end) = view.at_span(colon).filter(|i| view.is_word_prose(*i)) else { continue };
         // the clause the colon ends, word by word, each with its first character
@@ -436,7 +459,7 @@ fn miscounted(report: &mut Report) {
         if words.len() - 1 - k > settings.words || near.into_iter().any(|(_, w)| loose(&w.to_lowercase())) {
             continue;
         }
-        let Some(has) = items(report, &list).filter(|has| *has != says && *has > 0) else { continue };
+        let Some(has) = items(report, &list, &text).filter(|has| *has != says && *has > 0) else { continue };
         let Some(span) = view.span(at).filter(|_| view.is_word_prose(at)) else { continue };
         let say = if has == 1 { "1 item".to_string() } else { format!("{has} items") };
         let message = format!("the text says `{word}`, and the list after it has {say}");
