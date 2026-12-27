@@ -572,10 +572,8 @@ mod broken_input {
     /// A `build.lua` read for its assignments holds any Lua, ended or not.
     #[test]
     fn no_build_lua_is_too_broken() {
-        const OWN: [&str; 20] = [
-            "=", "..", "\"", "'", "[[", "]]", "[=[", "{", "}", "(", ")", ",", "--", "module", "local ", "maindir",
-            "\n", "\\", "[", "]",
-        ];
+        const OWN: [&str; 15] =
+            ["=", "..", "\"", "'", "[[", "]]", "[=[", "(", ")", ",", "--", "module", "local ", "maindir", "\n"];
         let known = BTreeMap::new();
         for text in crate::util::broken(&OWN, 16, 10_000) {
             assignments(&text, &known);

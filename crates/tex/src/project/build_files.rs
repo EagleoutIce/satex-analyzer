@@ -181,24 +181,10 @@ impl Project {
             let latex = self.setting("latex").and_then(Engine::from_program).filter(|engine| engine.has_ptex());
             return self.l3build.as_ref().and_then(|config| config.engine_for(None)).or(latex);
         };
-        match mode {
-            "4" => Some(Engine::LuaTeX),
-            "5" => Some(Engine::XeTeX),
-            mode => {
-                let named = self.setting(Self::latexmk_command(mode)).and_then(Engine::from_program);
-                Some(named.unwrap_or(Engine::PdfTeX))
-            }
-        }
-    }
-
-    /// The variable that holds the command `$pdf_mode = mode` runs (latexmk(1)): DVI modes run `$latex`.
-    pub fn latexmk_command(mode: &str) -> &'static str {
-        match mode {
-            "1" => "pdflatex",
-            "4" => "lualatex",
-            "5" => "xelatex",
-            _ => "latex",
-        }
+        let (command, engine) = crate::project::latexmkrc::command_of(mode);
+        // `$pdf_mode` 4 and 5 name the engine, the others run whatever their variable holds
+        let named = self.setting(command).filter(|_| !matches!(mode, "4" | "5")).and_then(Engine::from_program);
+        Some(named.unwrap_or(engine))
     }
 
     pub fn describe(&self) -> Vec<String> {
@@ -406,27 +392,23 @@ mod tests {
 
     #[test]
     fn latexmkrc_selects_the_engine() {
-        let dir = std::env::temp_dir().join(format!("satex-project-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("project-test");
         std::fs::write(dir.join("latexmkrc"), "$pdf_mode = 4;\n$lualatex = 'lualatex %O %S';\n").unwrap();
         let project = Project::discover(&dir);
         assert_eq!(project.files.len(), 1);
         assert_eq!(project.files[0].tool, "latexmk");
         assert_eq!(project.engine(), Some(Engine::LuaTeX));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Perl ends a statement at `;`, and a comment runs to the line's end.
     /// Pins `$out_dir = 'build'; # comment` read as the directory `build'; # comment`.
     #[test]
     fn a_latexmkrc_value_ends_before_its_comment() {
-        let dir = std::env::temp_dir().join(format!("satex-latexmkrc-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("latexmkrc-test");
         let rc = dir.join(".latexmkrc");
         std::fs::write(&rc, "$out_dir = 'build'; # where the PDF goes\n$pdf_mode = 1; # pdflatex\n").unwrap();
         let pairs = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
         assert_eq!(latexmk_settings(&rc, &dir), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A latexmkrc names its bundled packages relative to where latexmk runs (`getcwd() . '/lib/pkg'`).
@@ -435,22 +417,19 @@ mod tests {
     #[test]
     fn ensure_path_joins_the_working_directory() {
         let sep = crate::project::paths::SEPARATOR;
-        let dir = std::env::temp_dir().join(format!("satex-ensure-path-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("ensure-path-test");
         let rc = dir.join(".latexmkrc");
         std::fs::write(&rc, "use Cwd;\nensure_path('TEXINPUTS', getcwd() . '/lib/a', 'lib/b', cwd().\"/c\");\n")
             .unwrap();
         let at = Path::new("/project");
         let want = ["/project/lib/a", "lib/b", "/project/c", ""].join(&sep.to_string());
         assert_eq!(latexmkrc_paths(&rc, at), vec![("TEXINPUTS".to_string(), want)]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_makefile_assignment_keeps_a_path_with_spaces() {
         let sep = crate::project::paths::SEPARATOR;
-        let dir = std::env::temp_dir().join(format!("satex-makefile-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::util::TestDir::new("makefile-test");
         let make = dir.join("Makefile");
         std::fs::write(
             &make,
@@ -465,20 +444,16 @@ mod tests {
                 ("TEXINPUTS".to_string(), "C:/Program Files/tex".to_string()),
             ]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The project found in a fresh folder holding `files`, without the user's own `~/.latexmkrc`.
     fn found(tag: &str, files: &[(&str, &str)]) -> Project {
-        let dir = std::env::temp_dir().join(format!("satex-build-files-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new(&format!("build-files-{tag}"));
         for (name, text) in files {
             std::fs::write(dir.join(name), text).unwrap();
         }
         let mut project = Project::discover_with(&dir, &crate::project::config::L3buildConfig::default());
         project.files.retain(|f| f.path.starts_with(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
         project
     }
 
@@ -551,18 +526,15 @@ mod broken_input {
     /// A Makefile or latexmkrc line of any shape names a folder or nothing.
     #[test]
     fn no_build_setting_is_too_broken() {
-        const OWN: [&str; 18] = [
+        const OWN: [&str; 15] = [
             "$",
             "=",
             "'",
             "\"",
-            "\\",
             "#",
             ";",
             "(",
             ")",
-            "{",
-            "}",
             "-outdir",
             "--output-directory",
             "$out_dir",

@@ -68,20 +68,10 @@ impl Kernel {
     /// The file `engine`'s format is made from (TeX Live's `fmtutil.cnf`) where that reads more than
     /// [`Kernel::source`]: `pdftexconfig.tex`, `etex.src` with its languages, the codes of Unicode's letters.
     pub fn driver(self, engine: Engine) -> Option<&'static str> {
-        match (self, engine) {
-            (Kernel::Latex, Engine::PdfTeX) => Some("pdflatex.ini"),
-            (Kernel::Latex, Engine::XeTeX) => Some("xelatex.ini"),
-            (Kernel::Latex, Engine::LuaTeX) => Some("lualatex.ini"),
-            (Kernel::Latex, Engine::EPTeX) => Some("platex.ini"),
-            (Kernel::Latex, Engine::EUpTeX) => Some("uplatex.ini"),
-            (Kernel::Plain, Engine::PdfTeX) => Some("pdfetex.ini"),
-            (Kernel::Plain, Engine::XeTeX) => Some("xetex.ini"),
-            (Kernel::Plain, Engine::LuaTeX) => Some("luatex.ini"),
-            (Kernel::Plain, Engine::PTeX) => Some("ptex.ini"),
-            (Kernel::Plain, Engine::EPTeX) => Some("eptex.ini"),
-            (Kernel::Plain, Engine::UpTeX) => Some("uptex.ini"),
-            (Kernel::Plain, Engine::EUpTeX) => Some("euptex.ini"),
-            _ => None,
+        match self {
+            Kernel::Latex => engine.props().format.latex_ini,
+            Kernel::Plain => engine.props().format.plain_ini,
+            Kernel::Amstex | Kernel::Context | Kernel::None => None,
         }
     }
 
@@ -306,14 +296,14 @@ impl Plugins {
                     note(Kind::Engine, "build configuration");
                     engine
                 }
-                // Tectonic drives XeTeX (Tectonic documentation, "The TeX engine"). Everything else defaults to pdfTeX, as latexmk does.
+                // Tectonic drives XeTeX (Tectonic documentation, "The TeX engine"). Everything else gets the default.
                 None if provider == Some(Provider::Tectonic) => {
                     note(Kind::Engine, "provider");
                     Engine::XeTeX
                 }
                 None => {
                     note(Kind::Engine, "default");
-                    Engine::PdfTeX
+                    Engine::DEFAULT
                 }
             },
         };
@@ -331,18 +321,14 @@ impl Plugins {
                 // Engines write PDF by default; `tex` writes DVI.
                 None => {
                     note(Kind::Output, "engine");
-                    match engine {
-                        Engine::Tex => Output::Dvi,
-                        engine if engine.has_ptex() => Output::Dvi,
-                        _ => Output::Pdf,
-                    }
+                    if engine.props().dvi { Output::Dvi } else { Output::Pdf }
                 }
             },
         };
 
         // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program.
         let command = match engine.has_ptex() {
-            true => Project::latexmk_command(project.setting("pdf_mode").unwrap_or_default()),
+            true => crate::project::latexmkrc::command_of(project.setting("pdf_mode").unwrap_or_default()).0,
             false => engine.program(),
         };
         let program = project
@@ -421,7 +407,7 @@ impl Plugins {
         magic::value(&magic::scan_with(source, &cfg.magic), "TeX program").and_then(Engine::from_program).unwrap_or(
             match Kernel::detect(source) {
                 Some(Kernel::Context) => Engine::LuaTeX,
-                _ => Engine::PdfTeX,
+                _ => Engine::DEFAULT,
             },
         )
     }
@@ -501,12 +487,13 @@ impl Plugins {
         (self.engine, self.named) = (engine.family(), engine);
     }
 
-    /// Reads which engine the installation at `roots` makes the format with. A pLaTeX format's `euptex` is every
+    /// Reads which engine `installation` makes the format with. A pLaTeX format's `euptex` is every
     /// engine of its family, so the name says more there.
-    pub fn read_made(&mut self, roots: &[std::path::PathBuf]) {
-        self.made = match self.engine {
-            Engine::LuaTeX => crate::caches::programs::format_engine(roots, &self.program),
-            _ => None,
+    pub fn read_made(&mut self, installation: &crate::caches::distribution::Distribution) {
+        self.made = if self.engine.props().format.picks_build {
+            crate::caches::programs::format_engine(installation, &self.program)
+        } else {
+            None
         };
     }
 
@@ -514,7 +501,7 @@ impl Plugins {
     /// `None` where the installation does not say.
     pub fn build_of_engine(&self) -> Option<Engine> {
         match self.kernel {
-            _ if self.named != Engine::LuaTeX => Some(self.named),
+            _ if !self.named.props().format.picks_build => Some(self.named),
             Kernel::Latex => self.made,
             Kernel::Context => None,
             _ => Some(self.named),
@@ -523,7 +510,7 @@ impl Plugins {
 
     /// Whether Lua is LuaJIT's, of Lua 5.1.
     pub fn runs_luajit(&self) -> bool {
-        matches!(self.build_of_engine(), Some(Engine::LuaJitTeX | Engine::LuaJitHBTeX))
+        self.build_of_engine().is_some_and(|engine| engine.props().lua.as_ref().is_some_and(|lua| lua.jit))
     }
 
     /// What a format is kept under: two engines share none.
@@ -533,14 +520,10 @@ impl Plugins {
 
     fn sniff_kernel(&mut self, source: &str, base: &std::path::Path) {
         let named = magic::value(&self.magic, "TeX program").map(crate::project::config::program_name);
-        let (kernel, how) = match named.as_deref() {
-            Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
-            // An engine started under its own name loads plain TeX's format, not LaTeX's.
-            Some(
-                "tex" | "etex" | "pdftex" | "luatex" | "xetex" | "luahbtex" | "luajittex" | "luajithbtex" | "ptex"
-                | "eptex" | "uptex" | "euptex",
-            ) => (Kernel::Plain, "magic comment"),
-            Some("amstex") => (Kernel::Amstex, "magic comment"),
+        // a LaTeX program leaves the text the last word: it may end with `\bye`
+        let started = named.as_deref().and_then(Engine::program_named).map(|program| program.format);
+        let (kernel, how) = match started {
+            Some(kernel) if kernel != Kernel::Latex => (kernel, "magic comment"),
             _ => match Kernel::detect_job(source, base) {
                 Some(kernel) => (kernel, "read from the source"),
                 None => return,
@@ -701,7 +684,26 @@ impl Plugins {
 
 #[cfg(test)]
 mod kernel_tests {
-    use super::Kernel;
+    use super::{Kernel, Plugins, Project};
+    use crate::project::config::{Config, Engine};
+
+    /// A program's name says which format it starts; one of LaTeX leaves that to the text. Bug: a list by hand
+    /// lacked `dviluatex`, which got LaTeX's format.
+    #[test]
+    fn a_named_program_starts_its_format() {
+        for &(name, _) in &Engine::PROGRAMS {
+            let expected = match name {
+                "amstex" => Kernel::Amstex,
+                "context" | "contextjit" | "luametatex" | "mtxrun" => Kernel::Context,
+                _ if name.contains("latex") => Kernel::Latex,
+                _ => Kernel::Plain,
+            };
+            let mut plugins = Plugins::resolve(&Config::default(), &Project::default());
+            plugins.read_magic(&format!("% !TeX program = {name}\n"), &Default::default());
+            plugins.read_kernel(&Config::default(), "", std::path::Path::new("."));
+            assert_eq!(plugins.kernel, expected, "{name}");
+        }
+    }
 
     /// Bug: `\input plain` ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a LaTeX
     /// fragment's comment made it plain. `\end` with no environment's name is TeX's own end (`\let\byebye=\end` too):

@@ -157,7 +157,7 @@ are closed and reported, `region-groups`). Lines the skipped rest would
 write to open files are assumed not written, reported as `region-writes`.
 That assumption is where the Rust's cut is not the model's.
 
-Primitives the Rust registers as `Unmodeled` (builtins.rs) now have
+Primitives the Rust registers as `Unmodeled` (engine/engines) now have
 `Concrete` rules (`primitives.tsv`): exact ones for LuaTeX's math parameters
 (`mathParam`), `\toksapp` and relatives (`toksApp`), `\textfont` and
 relatives (`famFont`), `\letcharcode`; over-approximating ones otherwise

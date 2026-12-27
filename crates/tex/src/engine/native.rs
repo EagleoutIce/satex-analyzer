@@ -814,10 +814,8 @@ mod broken_input {
     /// A font mapping file is any text.
     #[test]
     fn no_font_mapping_is_too_broken() {
-        const OWN: [&str; 20] = [
-            "pass(", ")", "Unicode", "<>", ">", "<", "U+", "UniDef", "[", "]", "{", "}", "|", "*", "+", "?", ";", "'",
-            "\"", "=",
-        ];
+        const OWN: [&str; 16] =
+            ["pass(", ")", "Unicode", "<>", ">", "<", "U+", "UniDef", "|", "*", "+", "?", ";", "'", "\"", "="];
         for text in crate::util::broken(&OWN, 14, 10_000) {
             mapping_inputs(&text);
             mapping_pairs(&text);

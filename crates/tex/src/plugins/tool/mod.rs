@@ -44,6 +44,21 @@ impl Tool {
         self.row().3
     }
 
+    /// The files latexmk has no rule of its own for, as (tool, from, to): the glossaries' and bib2gls's (their
+    /// manuals) and nomencl's list, which makeindex makes.
+    pub fn unknown_to_latexmk() -> [(Tool, &'static str, &'static str); 3] {
+        let pair = |tool: Tool, at: usize| (tool, tool.consumes()[at], tool.produces()[at]);
+        [pair(Tool::Makeglossaries, 0), pair(Tool::Bib2gls, 0), pair(Tool::Makeindex, 1)]
+    }
+
+    /// What a `latexmkrc` calls the command of a custom dependency that runs the tool.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            Tool::Bib2gls => "run_bib2gls",
+            tool => tool.as_str(),
+        }
+    }
+
     /// All recognized auxiliary tools.
     pub fn all() -> impl Iterator<Item = Tool> {
         Self::TABLE.iter().map(|row| row.0)

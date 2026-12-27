@@ -282,6 +282,9 @@ pub struct Occurrence {
     /// closing the argument the run read it from. `None` for a key the text does not spell (built in a macro body).
     #[serde(default)]
     pub arg: Option<(Span, Span)>,
+    /// An end of an environment whose body is under `\nullfont`: what it shows, it draws, a picture.
+    #[serde(default)]
+    pub draws: bool,
 }
 
 /// A number and the letters set right after it, as the run typeset them
@@ -824,39 +827,7 @@ impl Text {
     }
 }
 
-named_enum! {
-    /// How sure the interpreter is about what it saw, carried by [`Diagnostic::severity`].
-    #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
-    pub enum Severity {
-        Info => "info",
-        Warning => "warning",
-        /// The analysis widened here. Widening and undecided conditionals keep satex sound; they are not failures.
-        Imprecision => "imprecision",
-        /// A construct satex cannot follow yet (an unknown primitive, a scan past its end, a missed budget).
-        /// What follows may be wrong.
-        Unsupported => "unsupported",
-        /// An assumption the run made where it could not follow every run (a loop ends, a file closes its groups).
-        /// Sound if it holds.
-        Assumption => "assumption",
-    }
-}
-
-/// Assumption rows about the run's surroundings, set in satex.yaml. Findings are stated under them.
-pub const PREMISES: [&str; 10] = [
-    "kernel-assumed",
-    PREAMBLE,
-    "clock-assumed",
-    "stubbed",
-    "forced-page-breaks",
-    "page-one-arm",
-    "position-assumed",
-    "random-assumed",
-    "assumed-compiles",
-    "expected-load",
-];
-
-/// Assumption rows whose doubt a typed unknown value carries on: digits read whole stay unknown wherever read.
-pub const CARRIED: [&str; 1] = ["digits-read-as-one-token"];
+pub use crate::code::{Code, Fault, Meaning, Needs, Reach, Repeat, Severity, Trust};
 
 /// Why what the run did after a row may not be what TeX does
 /// ([`Diagnostic::rest`]), the weaker reason first.
@@ -872,8 +843,7 @@ pub enum Rest {
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostic {
     pub severity: Severity,
-    #[serde(with = "crate::fixed::leaked")]
-    pub code: crate::fixed::Str,
+    pub code: Code,
     pub message: String,
     pub span: Span,
     /// How many times the run raised it: identical diagnostics at one place
@@ -892,53 +862,25 @@ pub struct Diagnostic {
     pub uses: usize,
 }
 
-/// Codes of code the run did not follow: what it would have written there is unknown. A call
-/// summarized by its effect runs no body, so writes none of its output.
-pub const SKIPS: &[&str] = &[
-    "undecided-condition",
-    "undecided-number",
-    "undecided-kind",
-    "paths-budget",
-    "site-forks-widened",
-    "recursion-widened",
-    "region-skipped",
-    "fault-contained",
-    "call-summarized",
-    "call-learned-effect",
-    "joined-code-may-define",
-];
-
-/// Codes of code TeX runs and the run knew none of: with such a row it did not follow all of the document.
-pub const NOT_RUN: [&str; 2] = ["unknown-text-run", "unknown-token-list"];
-
-/// The preamble of a file that is no document of its own, read by no document found ([`LACKS`]).
-pub const PREAMBLE: &str = "preamble-unknown";
-
-/// A command or environment nobody defines in a file whose preamble is unknown ([`PREAMBLE`]): the preamble may, so what
-/// it does, and any error behind it, is unknown.
-pub const UNKNOWN_COMMAND: &str = "command-unknown";
-
-/// Codes of a part of the document the run lacks: a file it did not read, or did not find.
-pub const LACKS: [&str; 5] = ["file-not-read", "unresolved-input", "unresolved-package", "unresolved-class", PREAMBLE];
-
 /// Whether all the run does after a row rests on it: no later finding is certain.
 /// Gaps, and assumptions standing in for state no value carries.
-pub fn rest(severity: Severity, code: &str) -> Option<Rest> {
+pub fn rest(severity: Severity, code: Code) -> Option<Rest> {
     match severity {
         Severity::Unsupported => Some(Rest::Gap),
         // the run follows TeX exactly under it, but the errors hold only if the document agrees
-        Severity::Assumption if code == PREAMBLE => Some(Rest::Assumed),
-        Severity::Assumption if !PREMISES.contains(&code) && !CARRIED.contains(&code) => Some(Rest::Assumed),
+        Severity::Assumption if matches!(code.meaning().trust, Trust::Standin | Trust::Condition) => {
+            Some(Rest::Assumed)
+        }
         _ => None,
     }
 }
 
 /// Whether a row of this severity and code marks its path as approximated:
 /// what the path raises until it is the only one again is not certain.
-pub fn approximates(severity: Severity, code: &str) -> bool {
+pub fn approximates(severity: Severity, code: Code) -> bool {
     match severity {
         Severity::Imprecision | Severity::Unsupported => true,
-        Severity::Assumption => !PREMISES.contains(&code),
+        Severity::Assumption => matches!(code.meaning().trust, Trust::Standin | Trust::Carried),
         Severity::Info | Severity::Warning => false,
     }
 }
@@ -1040,7 +982,7 @@ pub struct Facts {
     #[serde(with = "crate::util::seen::flat")]
     pub literals: Seen<crate::fixed::Chunked<Literal>, { seen::LITERALS }>,
     pub diagnostics: Seen<Vec<Diagnostic>, { seen::DIAGNOSTICS }>,
-    /// Where code was not followed ([`SKIPS`]), each time: the count of occurrences then, in
+    /// Where code was not followed ([`Reach::Skipped`]), each time: the count of occurrences then, in
     /// order. A row says only its first time ([`Diagnostic::after`]); a site skipped again later
     /// skips code there too.
     #[serde(default)]
@@ -1164,11 +1106,14 @@ impl Facts {
         states
     }
 
-    /// Whether code the run did not follow ([`SKIPS`]) lies between occurrences `from` and `to`.
+    /// Whether code the run did not follow ([`Reach::Skipped`]) lies between occurrences `from` and `to`.
     pub fn skipped_between(&self, from: usize, to: usize) -> bool {
         let first = self.skips.partition_point(|&m| m < from);
         self.skips.get(first).is_some_and(|&m| m <= to)
-            || self.diagnostics.iter().any(|d| SKIPS.contains(&d.code) && (from..=to).contains(&d.after))
+            || self
+                .diagnostics
+                .iter()
+                .any(|d| d.code.meaning().reach == Reach::Skipped && (from..=to).contains(&d.after))
     }
 
     /// Merges reads of lines: a comment column only where every read had

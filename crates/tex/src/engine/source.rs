@@ -1,17 +1,10 @@
-//! Input decoding: a file's bytes as the characters the engine reads.
-//!
-//! `tex` and `pdftex` are 8-bit: a byte ≥ 128 gets its category from the catcode table like any character,
-//! 12 by default (tex.web § 232). XeTeX and LuaTeX read UTF-8. The choice is made once per run, from the
-//! settled [`Engine`](crate::project::config::Engine), and every source a [`Mouth`](crate::engine::tex::Mouth)
-//! reads passes through [`decode`] or [`recode`] first.
-//!
-//! A decoded source is a Rust `String` with one `char` per input character: under [`Encoding::Bytes`] a column
-//! counts bytes, under [`Encoding::Utf8`] characters. [`byte_of_col`] and [`col_of_byte`] convert between a
-//! column and a byte offset in the file as written.
+//! Input decoding: `tex` and `pdftex` are 8-bit (tex.web § 232), XeTeX and LuaTeX read UTF-8. A decoded `String` has
+//! one `char` per input character, so a column counts bytes under [`Encoding::Bytes`].
 
 use std::borrow::Cow;
 use std::cell::Cell;
 
+use crate::engine::engines::Prints;
 use crate::engine::tex::Shows;
 use crate::project::config::{Encoding, Engine};
 
@@ -21,11 +14,11 @@ thread_local! {
 
 /// What `engine` prints of a character as it is, started with a format or without one.
 pub fn shown_by(engine: Engine, format: bool) -> Shows {
-    match engine {
-        Engine::LuaTeX => Shows::All,
-        Engine::XeTeX => Shows::Unicode,
-        _ if format => Shows::Bytes,
-        _ => Shows::Ascii,
+    match engine.props().prints {
+        Prints::All => Shows::All,
+        Prints::Unicode => Shows::Unicode,
+        Prints::Bytes if format => Shows::Bytes,
+        Prints::Bytes => Shows::Ascii,
     }
 }
 
@@ -451,16 +444,8 @@ pub fn byte_of_col(line: &str, col: u32) -> usize {
             line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at)
         }
         // A column inside a character names the character it is part of: a byte offset must start one.
-        Encoding::Bytes => floor(line, skip.min(line.len())),
+        Encoding::Bytes => line.floor_char_boundary(skip),
     }
-}
-
-/// `at`, moved back to where the character it is inside starts.
-fn floor(line: &str, mut at: usize) -> usize {
-    while at > 0 && !line.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
 }
 
 /// The satex column of a byte offset in `line`, as the file writes it.
@@ -472,7 +457,7 @@ pub fn col_of_byte(line: &str, at: usize) -> u32 {
             before.max(1) + u32::from(at == line.len() && before > 0)
         }
         Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => {
-            line[..floor(line, at)].chars().count() as u32 + 1
+            line[..line.floor_char_boundary(at)].chars().count() as u32 + 1
         }
         // Every byte is a column of its own, the ones inside a character too.
         Encoding::Bytes => at as u32 + 1,
@@ -558,7 +543,7 @@ mod broken_input {
             binary(&bytes);
             as_bytes(&bytes);
         }
-        for line in crate::util::broken(&["^^", "\\"], 8, 4000) {
+        for line in crate::util::broken(&["^^"], 8, 4000) {
             recode(&line);
             encode(&line);
             as_written(&line);
@@ -566,7 +551,6 @@ mod broken_input {
             for at in [0, 1, 2, 3, 5, line.len(), line.len() + 1, usize::MAX] {
                 byte_of_col(&line, u32::try_from(at).unwrap_or(u32::MAX));
                 col_of_byte(&line, at);
-                floor(&line, at);
             }
         }
     }

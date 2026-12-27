@@ -73,7 +73,7 @@ Int	RegKind.count	a value's kind is its location's in the model
 Dimen	RegKind.dimen
 Glue	RegKind.skip
 MuGlue	RegKind.muskip
-enum	crates/tex/src/engine/builtins.rs	Cond
+enum	crates/tex/src/engine/builtins/mod.rs	Cond
 True	IfOp.iftrue
 False	IfOp.iffalse
 IfX	IfOp.ifx
@@ -105,7 +105,7 @@ enum	crates/core/src/analysis/machine.rs	CondLimit
 Else	IfLimit.elseCode	
 Or	IfLimit.orCode	
 Fi	IfLimit.fiCode	
-enum	crates/tex/src/engine/builtins.rs	CodeTable
+enum	crates/tex/src/engine/builtins/mod.rs	CodeTable
 Lower	CodeTable.lc
 Upper	CodeTable.uc
 Space	CodeTable.sf

@@ -171,24 +171,8 @@ mod broken_input {
     /// Magic comments and `%` lines of any spelling are read without ending the run.
     #[test]
     fn no_magic_comment_is_too_broken() {
-        const OWN: [&str; 16] = [
-            "%",
-            "\\",
-            "!TeX ",
-            "!TEX",
-            "!BIB ",
-            "arara:",
-            "program",
-            "TS-program",
-            "=",
-            " = ",
-            "{",
-            "}",
-            ",",
-            "\\verb",
-            "|",
-            "[[",
-        ];
+        const OWN: [&str; 12] =
+            ["!TeX ", "!TEX", "!BIB ", "arara:", "program", "TS-program", "=", " = ", ",", "\\verb", "|", "[["];
         let cfg = MagicConfig { arara: true, prefixes: vec!["!TeX".into(), String::new(), "é".into()] };
         for text in crate::util::broken(&OWN, 10, 8000) {
             scan(&text);

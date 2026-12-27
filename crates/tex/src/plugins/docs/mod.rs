@@ -225,7 +225,7 @@ fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
     /// The file's fingerprint, and what it held.
     type Known = (u64, Option<Arc<Catalogue>>);
     static READ: Mutex<Option<HashMap<PathBuf, Known>>> = Mutex::new(None);
-    let print = crate::project::overlay::fingerprint(&base.join("tlpkg/texlive.tlpdb"));
+    let print = crate::project::overlay::fingerprint(&crate::tlver::tlpdb::file(base));
     let mut read = crate::util::lock(&READ);
     let read = read.get_or_insert_with(HashMap::new);
     if let Some((_, known)) = read.get(base).filter(|(then, _)| *then == print) {
@@ -488,13 +488,7 @@ mod broken_input {
     /// A package's sources hold whatever its author wrote: no miner ends the run at one.
     #[test]
     fn no_documented_source_is_too_broken() {
-        const OWN: [&str; 30] = [
-            "\\",
-            "{",
-            "}",
-            "[",
-            "]",
-            "%",
+        const OWN: [&str; 24] = [
             "\\begin{macro}",
             "\\end{macro}",
             "\\DescribeMacro",

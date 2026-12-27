@@ -1,3 +1,7 @@
+use crate::code::Code;
+use crate::engine::engines;
+pub use crate::engine::engines::Engine;
+use crate::util::ends::{BATCH, Ends as _, TEX};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -1847,10 +1851,9 @@ area! {
         pub common: Vec<String> = strs(&["textbf", "emph", "textit", "section", "subsection", "label", "ref", "cite", "begin", "end", "item", "includegraphics", "caption", "centering", "usepackage", "footnote", "url", "href", "frac", "sqrt", "sum", "int", "alpha", "beta", "mathbf", "mathrm", "texttt", "textsc", "newcommand", "hline", "vspace", "hspace", "noindent", "paragraph", "chapter", "subsubsection", "eqref", "cref", "left", "right", "textcolor", "figure", "table", "tabular", "itemize", "enumerate", "equation", "align", "tikzpicture", "minipage", "center", "description", "setlength", "setcounter", "geometry"]),
         /// Commands whose argument is a name to pick from a list.
         pub pick: Vec<String> = strs(&["begin", "end", "usepackage", "documentclass", "ref", "cref", "cite"]),
-        /// Environments whose `\begin` reads arguments through an inner macro, with how many.
+        /// Environments whose arguments no run shows (`tabularx` reads them with its body), with how many.
         pub environment_arguments: BTreeMap<String, u8> = pairs(&[
-            ("array", 1), ("minipage", 1), ("multicols", 1), ("tabular", 1), ("tabular*", 2), ("tabularx", 2),
-            ("thebibliography", 1), ("wrapfigure", 2),
+            ("tabularx", 2),
         ]),
         /// Rank of each kind of command, lowest first.
         pub tiers: Tiers = Tiers::default(),
@@ -1999,9 +2002,10 @@ area! {
         /// LaTeX allows only there (`preamble-unknown`).
         /// Empty reads the file by itself, with no document around it.
         pub alone: String = "article".into(),
-        /// Extensions (any case) of the files that hold text a document reads, so that one read
-        /// alone gets `alone` around it. A name without an extension counts too.
-        pub tex_extensions: Vec<String> = ["tex", "ltx", "latex", "tikz", "pgf"].map(String::from).to_vec(),
+        /// Extensions (any case) of the files a scan of a folder looks into, and of those that get
+        /// `alone` around them when read alone, as a name without one does. A prefilter only: a file
+        /// a document loads or the command line names is read whatever its ending.
+        pub tex_extensions: Vec<String> = [TEX, "ltx", "latex", "tikz", "pgf", "rnw"].map(String::from).to_vec(),
         /// Which file docstrip makes of a `.dtx` the run reads: one a batch file beside it
         /// generates, or the `.dtx` itself when it unpacks itself. Empty reads the `.dtx` as
         /// written, as `latex` typesets its documentation.
@@ -2180,6 +2184,30 @@ area! {
         /// machine had no TeX installation at all, engine primitives only —
         /// for testing that path without uninstalling one.
         pub fallback: bool = true,
+        /// Whether packages the installation lacks are downloaded into satex's own cache
+        /// folder, never into the installation. Each is checked against the SHA-512 the
+        /// repository's package list gives it.
+        #[serde(serialize_with = "user_only")]
+        pub missing: Consent = Consent::Ask,
+        /// Which files a run reads: the installation's before the downloaded ones, or the
+        /// downloaded ones alone, as if nothing were installed.
+        #[serde(serialize_with = "user_only")]
+        pub packages: PackageSource = PackageSource::Installed,
+        /// The TeX Live repository the downloads come from: an `https://` address, or a
+        /// `file://` folder laid out like `tlnet`.
+        #[serde(serialize_with = "user_only")]
+        pub repository: String = "https://mirrors.ctan.org/systems/texlive/tlnet".into(),
+    }
+}
+
+named_enum! {
+    /// `texmf.packages`: which TeX files a run reads.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
+    #[serde(rename_all = "lowercase")]
+    pub enum PackageSource {
+        #[default]
+        Installed => "installed",
+        Downloaded => "downloaded",
     }
 }
 
@@ -2254,15 +2282,15 @@ area! {
         /// `ask` asks once, at the first interactive start or in the editor, and
         /// records the answer in the global config. `SATEX_NO_SETUP` never asks.
         #[serde(serialize_with = "user_only")]
-        pub background: Background = Background::Ask,
+        pub background: Consent = Consent::Ask,
     }
 }
 
 named_enum! {
-    /// `cache.background`: prepare caches in the background.
+    /// Whether satex may do what costs time or the network: `cache.background`, `texmf.missing`.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
     #[serde(rename_all = "lowercase")]
-    pub enum Background {
+    pub enum Consent {
         #[default]
         Ask => "ask",
         Yes => "yes",
@@ -2525,7 +2553,7 @@ area! {
         /// input (`unused-label` for a package, the `build-*` rules for
         /// anything with no build of its own to check).
         #[serde(default)]
-        pub lint_off: Vec<String> = vec!["analysis-imprecision".to_string(), "assertion-proved".to_string()],
+        pub lint_off: Vec<String> = vec![Code::AnalysisImprecision.to_string(), Code::AssertionProved.to_string()],
         /// `project:` in `satex.yaml`: which files are this project's own.
         #[serde(default)]
         pub project: Project = Project::default(),
@@ -2656,28 +2684,6 @@ impl Config {
     }
 }
 
-named_enum! {
-    /// Which TeX engine runs. Its [`Engine::family`] is whose primitives the run assumes
-    /// ([`crate::plugins::Plugins::engine`]), and the engine itself is the program that answers for its release
-    /// ([`crate::plugins::Plugins::binary`]). LuaTeX is built with HarfBuzz or LuaJIT too. pTeX typesets Japanese,
-    /// upTeX all of Unicode, both also with ε-TeX's extensions (ptex-guide-en.pdf § 3).
-    #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
-    #[serde(rename_all = "lowercase", remote = "Self")]
-    pub enum Engine {
-        Tex => "tex",
-        PdfTeX => "pdftex",
-        LuaTeX => "luatex",
-        XeTeX => "xetex",
-        LuaHBTeX => "luahbtex",
-        LuaJitTeX => "luajittex",
-        LuaJitHBTeX => "luajithbtex",
-        PTeX => "ptex",
-        EPTeX => "eptex",
-        UpTeX => "uptex",
-        EUpTeX => "euptex",
-    }
-}
-
 impl Serialize for Engine {
     fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         Self::serialize(self, to)
@@ -2727,43 +2733,7 @@ impl Engine {
     /// derivative (ConTeXt "LMTX" documentation). satex models the LuaTeX primitives for both,
     /// so ConTeXt is experimental. The ConTeXt kernel itself is not interpreted. See
     /// [`crate::plugins::Kernel`].
-    pub const PROGRAMS: [(&'static str, Engine); 32] = [
-        ("pdflatex", Engine::PdfTeX),
-        ("lualatex", Engine::LuaTeX),
-        ("xelatex", Engine::XeTeX),
-        ("latex", Engine::PdfTeX),
-        ("pdftex", Engine::PdfTeX),
-        ("luatex", Engine::LuaTeX),
-        ("xetex", Engine::XeTeX),
-        ("tex", Engine::Tex),
-        ("etex", Engine::PdfTeX),
-        // pdfTeX with the AMS-TeX format (`fmtutil.cnf`: `amstex pdftex`)
-        ("amstex", Engine::PdfTeX),
-        ("lualatex-dev", Engine::LuaTeX),
-        ("dvilualatex", Engine::LuaTeX),
-        ("dviluatex", Engine::LuaTeX),
-        // TeX Live's development formats (`fmtutil.cnf`: `latex-dev`, ...)
-        ("latex-dev", Engine::PdfTeX),
-        ("pdflatex-dev", Engine::PdfTeX),
-        ("xelatex-dev", Engine::XeTeX),
-        ("dvilualatex-dev", Engine::LuaTeX),
-        ("context", Engine::LuaTeX),
-        ("contextjit", Engine::LuaTeX),
-        ("luametatex", Engine::LuaTeX),
-        ("mtxrun", Engine::LuaTeX),
-        ("luahbtex", Engine::LuaHBTeX),
-        ("luajittex", Engine::LuaJitTeX),
-        ("luajithbtex", Engine::LuaJitHBTeX),
-        // pLaTeX needs ε-TeX's extensions, so its programs run the engines that have them
-        ("platex", Engine::EPTeX),
-        ("uplatex", Engine::EUpTeX),
-        ("platex-dev", Engine::EPTeX),
-        ("uplatex-dev", Engine::EUpTeX),
-        ("ptex", Engine::PTeX),
-        ("eptex", Engine::EPTeX),
-        ("uptex", Engine::UpTeX),
-        ("euptex", Engine::EUpTeX),
-    ];
+    pub const PROGRAMS: [(&'static str, Engine); engines::PROGRAMS.len()] = engines::PROGRAMS;
 
     /// The names of [`Self::PROGRAMS`].
     pub const NAMES: &'static [&'static str] = &{
@@ -2778,88 +2748,71 @@ impl Engine {
 
     /// The engine whose primitives and rules this one has: every build of LuaTeX is LuaTeX.
     pub fn family(self) -> Engine {
-        match self {
-            Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => Engine::LuaTeX,
-            _ => self,
-        }
+        self.def().build_of.unwrap_or(self)
     }
 
     /// Whether HarfBuzz is built in, as Lua's `luaharfbuzz`.
     pub fn has_harfbuzz(self) -> bool {
-        matches!(self, Engine::LuaHBTeX | Engine::LuaJitHBTeX)
+        self.props().lua.as_ref().is_some_and(|lua| lua.harfbuzz)
     }
 
     /// One of the pTeX family: kanji tokens, JFM fonts, writing directions (ptex-manual.pdf).
     pub fn has_ptex(self) -> bool {
-        matches!(self, Engine::PTeX | Engine::EPTeX | Engine::UpTeX | Engine::EUpTeX)
+        self.props().japanese
     }
 
     /// upTeX's internal Unicode, where pTeX keeps kanji in EUC-JP (ptex-guide-en.pdf § 8.1).
     pub fn has_uptex(self) -> bool {
-        matches!(self, Engine::UpTeX | Engine::EUpTeX)
+        self.includes(&engines::UPTEX)
     }
 
+    /// The program that starts this engine with the LaTeX format, which is
+    /// also latexmk's setting for it (latexmk manual, "$pdflatex").
     pub fn program(self) -> &'static str {
-        match self {
-            Engine::Tex => "tex",
-            Engine::PdfTeX => "pdflatex",
-            Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => "lualatex",
-            Engine::XeTeX => "xelatex",
-            Engine::PTeX | Engine::EPTeX => "platex",
-            Engine::UpTeX | Engine::EUpTeX => "uplatex",
-        }
+        self.props().format.program
     }
+
     /// Whether a program writes DVI rather than PDF: `latex`, `etex`, `amstex` and
     /// `dvilualatex` run pdfTeX or LuaTeX with `\pdfoutput` (`\outputmode`)
     /// zero, and Knuth's `tex` and the pTeX family know no other output.
     pub fn writes_dvi(program: &str) -> bool {
         let name = program_name(program);
-        if Engine::from_program(&name).is_some_and(Engine::has_ptex) {
-            return true;
-        }
-        matches!(
-            name.strip_suffix("-dev").unwrap_or(&name),
-            "tex" | "latex" | "etex" | "amstex" | "dvilualatex" | "dviluatex"
-        )
+        let dvi = |name: &str| Engine::program_named(name).map(|program| program.dvi);
+        dvi(&name).or_else(|| dvi(name.strip_suffix("-dev")?)).unwrap_or(false)
     }
+
     /// ε-TeX's extensions: in every engine but Knuth's TeX, which is
     /// `tex`, and pTeX and upTeX started without them (doc/primitive-facts.md).
     pub fn has_etex(self) -> bool {
-        !matches!(self, Engine::Tex | Engine::PTeX | Engine::UpTeX)
+        self.includes(&engines::ETEX)
     }
+
     /// pdfTeX's own `\pdf…` primitives. LuaTeX dropped them for
     /// `\pdfextension` and friends (LuaTeX manual, "Changes from pdfTeX"),
     /// and XeTeX only ever took the position and page-size ones.
     pub fn has_pdftex(self) -> bool {
-        self == Engine::PdfTeX
+        self.includes(&engines::PDFTEX)
     }
-    /// The unprefixed extensions pdfTeX added that XeTeX and LuaTeX kept:
-    /// `\expanded`, `\ifincsname`, `\partokenname`, the protrusion codes.
-    pub fn has_pdftex_extensions(self) -> bool {
-        matches!(self, Engine::PdfTeX | Engine::XeTeX | Engine::LuaTeX)
-    }
+
     /// The Unicode-math `\U…` primitives and the random-number and
     /// `\primitive` extensions XeTeX and LuaTeX share.
     pub fn has_unicode_math(self) -> bool {
-        matches!(self, Engine::XeTeX | Engine::LuaTeX)
+        self.props().math_codes != engines::MathCodes::Tex
     }
+
     pub fn has_luatex(self) -> bool {
-        self.family() == Engine::LuaTeX
+        self.includes(&engines::LUATEX)
     }
+
     pub fn has_xetex(self) -> bool {
-        self == Engine::XeTeX
+        self.includes(&engines::XETEX)
     }
+
     /// How this engine reads an input file. `tex` and `pdftex` are 8-bit:
     /// they read bytes (tex.web § 232), so a two-byte UTF-8 character is two
     /// character tokens. XeTeX and LuaTeX read UTF-8 characters.
     pub fn encoding(self) -> Encoding {
-        match self {
-            Engine::Tex | Engine::PdfTeX => Encoding::Bytes,
-            Engine::XeTeX => Encoding::Utf8,
-            Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => Encoding::Lua,
-            Engine::PTeX | Engine::EPTeX => Encoding::Euc,
-            Engine::UpTeX | Engine::EUpTeX => Encoding::Uptex,
-        }
+        self.props().encoding
     }
 }
 
@@ -2885,15 +2838,28 @@ named_enum! {
     }
 }
 
+impl Load {
+    /// Whether `path` ends in one of [`Load::tex_extensions`]: the prefilter of a scan.
+    pub fn may_be_source(&self, path: &Path) -> bool {
+        let known = |e: &std::ffi::OsStr| self.tex_extensions.iter().any(|k| e.eq_ignore_ascii_case(k.as_str()));
+        path.extension().is_some_and(known)
+    }
+}
+
 impl Profile {
     /// What `path`'s extension makes a file, `None` where it says nothing. A `.dtx` says
     /// nothing: it is what each file docstrip makes of it is, or the documentation as written.
     /// [`crate::analysis::machine::Machine::analyze`] reads a main file by this too.
     pub fn of_name(path: Option<&Path>) -> Option<Profile> {
-        match path?.extension()?.to_str()? {
-            "sty" => Some(Profile::Package),
-            "cls" => Some(Profile::Class),
-            "ins" => Some(Profile::Literate),
+        let path = path?;
+        if path.is_package_file() {
+            return Some(Profile::Package);
+        }
+        if path.is_class_file() {
+            return Some(Profile::Class);
+        }
+        match path.extension()?.to_str()? {
+            BATCH => Some(Profile::Literate),
             "lvt" | "pvt" => Some(Profile::Test),
             _ => None,
         }
@@ -2906,9 +2872,11 @@ impl Profile {
     /// document. `\begin` counts because plain TeX has no environments, so a file that opens one is
     /// LaTeX even when an `\input` file holds its `\documentclass`.
     pub fn detect(path: Option<&Path>, source: &str) -> Profile {
-        if let Some(profile) = Self::of_name(path) {
-            return profile;
-        }
+        Self::of_name(path).unwrap_or_else(|| Self::of_code(source))
+    }
+
+    /// [`Self::detect`] by the code alone.
+    pub fn of_code(source: &str) -> Profile {
         // a `filecontents` body is another file: a document may carry its own package above `\documentclass`
         let lines = || {
             let mut carried = false;
@@ -2986,18 +2954,8 @@ impl Profiles {
 }
 
 impl Default for Profiles {
-    /// The built-in profile defaults, in force even with no `satex.yaml`. A package or class is
-    /// read as its author sees it: `@` is a letter, its own definitions are not flagged as unused
-    /// outside what it defines, and the lints that only fit a document with its own build are
-    /// off. So are those that read a library as a document: it programs in TeX's primitives,
-    /// states each package it needs itself, loads them for the macros its users call, defines
-    /// colors for them, and repeats code where a macro would change when it expands. A
-    /// `.dtx`/`.ins` unpacks to one of those and gets the same defaults. An l3build test is a
-    /// document that programs in primitives, sets sentinels it overwrites before reading, repeats
-    /// test code on purpose and is built by l3build, not by its own preamble. Plain TeX has none of
-    /// LaTeX's labels or microtype to suggest. No profile stops what the run loads: the guess that
-    /// a file is plain TeX is wrong when it `\input`s a LaTeX document, and the classes and packages
-    /// that document loads must still run.
+    /// The built-in profile defaults. A package or class is read as its author sees it (`@` is a letter, lints that fit
+    /// only a document are off), and no profile changes what the run loads.
     fn default() -> Profiles {
         fn parse(yaml: &str) -> serde_yaml_ng::Value {
             serde_yaml_ng::from_str(yaml).expect("built-in profile default is valid YAML")
@@ -4182,8 +4140,8 @@ impl Config {
         // Where the trees are is no part of what a package does: each
         // segment checks its lookups and file contents itself.
         settings.texlive.root = None;
-        settings.texmf.bundle = None;
-        settings.texmf.roots.clear();
+        settings.texmf =
+            Texmf { kpsewhich: settings.texmf.kpsewhich, fallback: settings.texmf.fallback, ..Default::default() };
         settings.search_paths = settings.search_paths.iter().map(local).collect();
         settings.preload = settings.preload.as_ref().map(local);
         (settings.trace, settings.trace_lines, settings.trace_col, settings.trace_file) = (false, None, 0, None);
@@ -4214,18 +4172,8 @@ impl Config {
         settings
     }
 
-    /// The configuration the kernel's build runs under, and an [`Config::interpretation`] of it
-    /// the key of its cache. What is left at the default here is so in the build too, and one
-    /// kernel serves every value of it. That is what only the document's run reads (`pretex`,
-    /// `stubs`, `opaque_conditionals`, `at_letter`, `interaction`, `answer`, the load switches, `bib.early`, and
-    /// `call_rows`, which a kernel's graph of vertices alone never has), every limit that trades
-    /// precision for work ([`Limits::of_kernel`]), and the clock, which is fixed: the run's own
-    /// is installed over it. `analysis` and the `\write18` access are asked for by name
-    /// ([`crate::analysis::machine::Machine::assumes`], [`crate::plugins::Plugins::shell_escape`]).
-    /// A kernel that asked for one set otherwise than the default is stored as the project's own,
-    /// under the whole configuration. With `lookups`, where files are searched is left out too:
-    /// only the resolver reads it, and a kernel cache is installed where every lookup finds what
-    /// it found (`Format::lookups`).
+    /// The configuration the kernel is built under and its cache key: what only a document reads is left at the
+    /// default. `lookups` leaves out the search paths too (`Format::lookups`).
     pub fn kernel(self, lookups: bool) -> Config {
         let d = Config::default();
         let mut load = Load { format: self.load.format, skip: self.load.skip, ..d.load };
@@ -4271,6 +4219,8 @@ impl Config {
             platform: self.platform.unwrap_or_else(crate::plugins::Platform::current),
             cache: self.cache.enabled,
             cache_dir: self.cache.dir.clone(),
+            downloads: crate::caches::distribution::downloads(self.cache.dir.as_deref()),
+            downloads_only: self.texmf.packages == PackageSource::Downloaded,
             // Filled in by the caller, which also has the `Project` this
             // needs to resolve `latexmkrc`/Makefile paths against.
             kpse_env: Vec::new(),
@@ -4412,19 +4362,8 @@ impl Config {
         serde_yaml_ng::from_value(value).unwrap_or_default()
     }
 
-    /// Every `satex.yaml` in effect for `dir`, merged in this order: the built-in defaults, the
-    /// user's global config (`$XDG_CONFIG_HOME/satex/satex.yaml`, else `~/.config/satex/satex.yaml`,
-    /// `%APPDATA%\satex\satex.yaml` on Windows), then every `satex.yaml` from the filesystem root
-    /// down to `dir`, so a directory's own file wins over an ancestor's. `--config` and `--set`
-    /// (`main.rs`) merge on top.
-    ///
-    /// A map merges key by key, recursively. A list replaces the outer value, unless the inner
-    /// file spells the key with a trailing `+` (`skip_packages+: […]`), which appends. A file
-    /// whose merged result does not fit `Config` (an unknown key, a wrong type) is left out, so
-    /// one bad layer does not blank out the ones under it.
-    ///
-    /// Returns the merged config and the contributing files in merge order (`satex --version`
-    /// lists them).
+    /// The defaults, the user's config and each `satex.yaml` from the root to `dir`, merged in order (a key ending in
+    /// `+` appends to a list), and the files used. A file that does not fit is left out.
     pub fn discover_layers(dir: &Path) -> (Config, Vec<PathBuf>) {
         Self::discover_trusting(dir, None)
     }
@@ -5166,6 +5105,8 @@ fn choices(path: &str) -> Option<Vec<&'static str>> {
         "bib.backend" => spell(crate::plugins::bib::Backend::ALL, crate::plugins::bib::Backend::as_str),
         "interaction" => spell(Interaction::ALL, Interaction::as_str),
         "lints.fail-on" => spell(FailOn::ALL, FailOn::as_str),
+        "cache.background" | "texmf.missing" => spell(Consent::ALL, Consent::as_str),
+        "texmf.packages" => spell(PackageSource::ALL, PackageSource::as_str),
         _ => None,
     }
 }
@@ -5327,6 +5268,8 @@ mod tests {
         let key = |c: &Config| serde_json::to_string(&c.interpretation(&|p| p.clone(), Default::default())).unwrap();
         let mut off = Config::default();
         (off.cache.kernel_build, off.cache.document) = (false, false);
+        (off.texmf.missing, off.texmf.packages) = (Consent::Yes, PackageSource::Downloaded);
+        off.texmf.repository = "https://mirror.example/tlnet".into();
         assert_eq!(key(&Config::default()), key(&off));
     }
 
@@ -5350,7 +5293,7 @@ mod tests {
         }
         let mut loud = Config { verbose: 4, timings: true, ..Config::default() };
         (loud.cache.dir, loud.cache.keep_versions) = (Some("elsewhere".into()), 0);
-        (loud.cache.background, loud.limits.cache_size) = (Background::No, bytesize::ByteSize::b(1));
+        (loud.cache.background, loud.limits.cache_size) = (Consent::No, bytesize::ByteSize::b(1));
         assert_eq!(loud.analysis_key(), base, "output-only settings leave the key alone");
         let mut other = Config { fast: !Config::default().fast, ..Config::default() };
         assert_ne!(other.analysis_key(), base, "a setting of the analysis changes the key");
@@ -5440,13 +5383,13 @@ mod tests {
         let ((), said) = warned(|| merge_file(&mut value, &file, &mut Vec::new(), Layer::Project));
         assert!(said.iter().any(|w| w.contains("cache.background ignored")), "{said:?}");
         let project: Config = serde_yaml_ng::from_value(value).unwrap();
-        assert_eq!(project.cache.background, Background::Ask);
+        assert_eq!(project.cache.background, Consent::Ask);
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap();
         merge_file(&mut value, &file, &mut Vec::new(), Layer::User);
         let ((), said) = warned(|| merge_file(&mut value, &file, &mut Vec::new(), Layer::Project));
         assert!(said.is_empty(), "{said:?}");
         let user: Config = serde_yaml_ng::from_value(value).unwrap();
-        assert_eq!(user.cache.background, Background::Yes);
+        assert_eq!(user.cache.background, Consent::Yes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5547,18 +5490,15 @@ mod tests {
         cfg.set("profiles.package", "{conventions: {quotes: {ligature: 11}}}").unwrap();
         assert!(cfg.apply_profile(Profile::Package).is_err());
         // in a file the one setting is left out, the rest applies
-        let dir = std::env::temp_dir().join("satex-config-range-test");
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("config-range-test");
         write(&dir, "satex.yaml", "conventions:\n  quotes:\n    ligature: 11\n  lengths:\n    unit: mm\n");
         let (cfg, _) = Config::discover_layers(&dir);
         assert_eq!((cfg.conventions.quotes.ligature, cfg.conventions.lengths.unit.as_str()), (3, "mm"));
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// An empty temporary directory, with an empty `project` inside.
-    fn fresh(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn fresh(name: &str) -> crate::util::TestDir {
+        let dir = crate::util::TestDir::new(name);
         std::fs::create_dir_all(dir.join("project")).unwrap();
         dir
     }
@@ -5569,7 +5509,7 @@ mod tests {
 
     #[test]
     fn ancestor_layers_merge_outer_first_and_a_list_replaces() {
-        let dir = fresh("satex-config-merge-test");
+        let dir = fresh("config-merge");
         let inner = dir.join("project");
         // Old-style flat keys, to check they still load with the same effect.
         write(&dir, "satex.yaml", "load_packages: false\nskip_packages: [a]\n");
@@ -5581,12 +5521,11 @@ mod tests {
         assert!(!cfg.load.classes);
         assert_eq!(cfg.load.skip, vec!["b".to_string()]);
         assert!(files.ends_with(&[dir.join("satex.yaml"), inner.join("satex.yaml")]));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_project_does_not_choose_the_cache_or_reach_the_network() {
-        let dir = fresh(&format!("satex-config-user-keys-{}", std::process::id()));
+        let dir = fresh("config-user-keys");
         write(
             &dir,
             "satex.yaml",
@@ -5597,12 +5536,11 @@ mod tests {
         assert!(!cfg.plugins.packages);
         // The rest of the file applies.
         assert!(!cfg.cache.enabled);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn an_unknown_key_is_dropped_and_the_rest_applies() {
-        let dir = fresh("satex-config-unknown-key-test");
+        let dir = fresh("config-unknown-key");
         write(
             &dir,
             "satex.yaml",
@@ -5612,7 +5550,6 @@ mod tests {
         assert_eq!(cfg.limits.widen_after, 2);
         assert!(!cfg.load.classes);
         assert_eq!(files.last(), Some(&dir.join("satex.yaml")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The `texlive-compat` range: off by default, `max: latest` is the open end, `years` and
@@ -5639,7 +5576,7 @@ mod tests {
 
     #[test]
     fn new_style_nested_keys_load_the_same_way() {
-        let dir = fresh("satex-config-merge-new-style-test");
+        let dir = fresh("config-merge-new-style");
         let inner = dir.join("project");
         write(&dir, "satex.yaml", "load: {packages: false}\ntexlive: {year: 2026}\n");
         write(&inner, "satex.yaml", "load: {classes: false}\n");
@@ -5647,23 +5584,21 @@ mod tests {
         assert!(!cfg.load.packages);
         assert!(!cfg.load.classes);
         assert_eq!(cfg.texlive.year, Some(2026));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_trailing_plus_appends_to_the_outer_list() {
-        let dir = fresh("satex-config-merge-append-test");
+        let dir = fresh("config-merge-append");
         let inner = dir.join("project");
         write(&dir, "satex.yaml", "skip_packages: [a]\n");
         write(&inner, "satex.yaml", "skip_packages+: [b]\n");
         let (cfg, _) = Config::discover_layers(&inner);
         assert_eq!(cfg.load.skip, vec!["a".to_string(), "b".to_string()]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_profile_can_extend_another_with_merge_keys() {
-        let dir = fresh("satex-config-profile-extends-test");
+        let dir = fresh("config-profile-extends");
         write(
             &dir,
             "satex.yaml",
@@ -5677,13 +5612,12 @@ mod tests {
         cfg.apply_profile(Profile::Class).unwrap();
         assert!(cfg.at_letter);
         assert_eq!(cfg.lint_off, vec!["unused-label".to_string(), "microtype-available".to_string()]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A value of the wrong type drops that setting alone: the rest of its file and the outer file apply.
     #[test]
     fn a_setting_that_does_not_fit_is_dropped_and_the_rest_applies() {
-        let dir = fresh("satex-config-merge-invalid-test");
+        let dir = fresh("config-merge-invalid");
         let inner = dir.join("project");
         write(&dir, "satex.yaml", "load_packages: false\n");
         write(&inner, "satex.yaml", "load: {classes: [1]}\nat_letter: true\n");
@@ -5691,11 +5625,10 @@ mod tests {
         assert!(!cfg.load.packages && cfg.at_letter);
         assert_eq!(cfg.load.classes, Load::default().classes);
         assert!(files.ends_with(&[dir.join("satex.yaml"), inner.join("satex.yaml")]), "{files:?}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn ignore_other_configs_makes_a_file_the_root() {
-        let dir = std::env::temp_dir().join(format!("satex-cascade-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("cascade");
         let inner = dir.join("inner");
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(dir.join(FILE_NAME), "load: {packages: false}\n").unwrap();
@@ -5705,7 +5638,6 @@ mod tests {
         assert_eq!(files, vec![inner.join(FILE_NAME)]);
         assert!(cfg.load.packages, "the file above the root is not read");
         assert!(!cfg.load.classes);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5742,7 +5674,7 @@ mod tests {
         let bare = globs("project: {frozen: ['v/**']}", Path::new("ci.yaml"));
         assert!(Path::new(&bare.project.frozen[0]).is_absolute(), "{:?}", bare.project.frozen);
 
-        let dir = fresh(&format!("satex-config-frozen [final]-{}", std::process::id()));
+        let dir = fresh("config-frozen [final]");
         write(&dir.join("project"), "a.tex", "");
         let file = dir.join("project/a.tex").canonicalize().unwrap();
         let matches = |glob: &String| globset::Glob::new(glob).unwrap().compile_matcher().is_match(&file);
@@ -5752,14 +5684,13 @@ mod tests {
         let before = held(&block);
         block.apply_profile(Profile::Package).unwrap();
         assert_eq!((held(&top), before, held(&block)), (true, false, true), "{:?}", top.project.frozen);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The same mistake twice costs those two settings, and a section whose entries are all commented out nothing.
     /// Pins the whole file ignored for either.
     #[test]
     fn a_mistake_costs_its_own_setting() {
-        let dir = fresh(&format!("satex-config-twice-{}", std::process::id()));
+        let dir = fresh("config-twice");
         let read = |text: &str| {
             write(&dir, FILE_NAME, text);
             let ((cfg, _), said) = warned(|| Config::discover_layers(&dir));
@@ -5768,7 +5699,6 @@ mod tests {
         let packages = Config::default().load.packages;
         assert_eq!(read("load: {packages: yes, classes: yes}\nat_letter: true\n"), (true, packages, 2));
         assert_eq!(read("load:\n  # packages: false\nat_letter: true\n"), (true, packages, 0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A style answer goes into the list or is refused, and the file keeps its line endings.
@@ -5788,7 +5718,7 @@ mod broken_input {
     /// A `satex.yaml`, a `--set`, a clock or a year range a user typed is read or refused with a message.
     #[test]
     fn no_setting_is_too_broken() {
-        const OWN: [&str; 36] = [
+        const OWN: [&str; 31] = [
             "limits",
             "precision",
             "lint",
@@ -5799,10 +5729,6 @@ mod broken_input {
             "\n  ",
             "  ",
             "- ",
-            "[",
-            "]",
-            "{",
-            "}",
             "<<",
             "*a",
             "&a",
@@ -5824,10 +5750,8 @@ mod broken_input {
             "true",
             "|",
             "?",
-            "%",
         ];
-        let dir = std::env::temp_dir().join(format!("satex-broken-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("broken-config");
         let file = dir.join("satex.yaml");
         let mut cfg = Config::default();
         for (i, text) in crate::util::broken(&OWN, 12, 1500).enumerate() {
@@ -5848,6 +5772,5 @@ mod broken_input {
                 Config::read(&file);
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

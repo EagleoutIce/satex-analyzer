@@ -63,15 +63,8 @@ named_enum! {
 pub const CLASSES: [&str; 8] = ["ord", "op", "bin", "rel", "open", "close", "punct", "inner"];
 
 /// The parameter of the glue between atoms of types `left` and `right`.
-pub fn spacing(left: u8, right: u8) -> u8 {
+pub const fn spacing(left: u8, right: u8) -> u8 {
     MathParam::ALL.len() as u8 + 8 * left + right
-}
-
-/// Every parameter's control sequence, with its number.
-pub fn names() -> impl Iterator<Item = (String, u8)> {
-    let pairs = CLASSES.iter().flat_map(|l| CLASSES.iter().map(move |r| format!("{l}{r}spacing")));
-    let all = MathParam::ALL.iter().map(|p| p.as_str().to_string()).chain(pairs);
-    all.enumerate().map(|(k, n)| (format!("Umath{n}"), k as u8))
 }
 
 /// Where a font of family 2 (`Sy`, `X`, …) or 3 (`Ex`, `Rule`) has the value, for the display

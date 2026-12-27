@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::caches::distribution::{Discovery, Distribution, Mark};
+use crate::engine::engines::ReleaseMacros;
 use crate::project::config::Engine;
+use crate::util::kpathsea::Format;
 
 /// The folder of the programs beside `roots`: TeX Live's `<release>/bin/<arch>` beside `texmf-dist`, MiKTeX's
 /// `miktex/bin/<arch>` inside its tree. `None` where `PATH`'s `kpsewhich` named the trees, whose programs `PATH` has.
@@ -53,9 +55,9 @@ pub fn program(cfg: &crate::project::config::Config, name: &str) -> Option<PathB
 }
 
 /// The engine TeX Live's `fmtutil.cnf` makes the format of `program` with: `luahbtex` for `lualatex` since 2020.
-pub fn format_engine(roots: &[PathBuf], program: &str) -> Option<Engine> {
-    let text =
-        roots.iter().find_map(|root| crate::project::overlay::read_to_string(&root.join("web2c/fmtutil.cnf")).ok())?;
+pub fn format_engine(installation: &Distribution, program: &str) -> Option<Engine> {
+    let file = installation.find(Format::Web2c, "fmtutil.cnf")?;
+    let text = crate::project::overlay::read_to_string(&file).ok()?;
     let made =
         text.lines().find_map(|line| line.strip_prefix(program)?.strip_prefix([' ', '\t'])?.split_whitespace().next());
     Engine::parse(made?)
@@ -94,20 +96,7 @@ pub fn release(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Ar
 }
 
 fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
-    let (version, revision, banner) = match engine.family() {
-        Engine::Tex => return None,
-        Engine::PdfTeX => ("pdftexversion", "pdftexrevision", "\\pdftexbanner"),
-        Engine::XeTeX => ("XeTeXversion", "XeTeXrevision", ""),
-        Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => {
-            ("luatexversion", "luatexrevision", "\\luatexbanner")
-        }
-        // Its other numbers stand where the others have a banner.
-        Engine::PTeX | Engine::EPTeX | Engine::UpTeX | Engine::EUpTeX => (
-            "ptexversion",
-            "ptexrevision",
-            "\\the\\ptexminorversion|\\the\\uptexversion|\\uptexrevision|\\the\\epTeXversion",
-        ),
-    };
+    let &ReleaseMacros { version, revision, banner } = engine.props().release.macros.as_ref()?;
     let write = |text: &str| format!("\\immediate\\write0{{{text}}}\n");
     let body = [format!("\\the\\{version}"), format!("\\{revision}"), banner.to_string()].map(|t| write(&t)).concat();
     let probe = crate::engine::builtins::probe_run(engine, &body);
@@ -128,12 +117,13 @@ fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::caches::distribution::Request;
 
     /// The programs beside the trees are the installation's, whatever `PATH` has.
     #[test]
     fn bin_is_found_beside_the_trees() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-programs")).unwrap();
+        let dir = crate::util::TestDir::new("programs");
         for (tree, bin) in [("2019/texmf-dist", "2019/bin/some-arch"), ("mik", "mik/miktex/bin/x64")] {
             let (tree, bin) = (dir.join(tree), dir.join(bin));
             std::fs::create_dir_all(&tree).unwrap();
@@ -145,14 +135,23 @@ mod tests {
             assert_eq!(super::bin(&roots, Discovery::Configured), Some(bin));
             assert_eq!(super::bin(&roots, Discovery::Kpsewhich), None);
         }
-        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_format_engine_is_read_from_fmtutil_in_the_trees() {
+        let root = crate::util::TestDir::new("fmtutil");
+        std::fs::create_dir_all(root.join("web2c")).unwrap();
+        std::fs::write(root.join("web2c/fmtutil.cnf"), "lualatex luahbtex language.dat lualatex.ini\n").unwrap();
+        let request = Request { roots: vec![root.to_path_buf()], ..Request::default() };
+        let trees = crate::caches::distribution::discover(&request);
+        assert_eq!(format_engine(&trees.distribution, "lualatex"), Some(Engine::LuaHBTeX));
     }
 
     /// The engine's own primitives are its release, however its `--version` is worded.
     #[test]
     fn a_release_is_what_the_engine_writes() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-release")).unwrap();
+        let dir = crate::util::TestDir::new("release");
         let engine = dir.join("pdftex");
         // a banner longer than a line, broken as TeX breaks it
         std::fs::write(
@@ -164,6 +163,5 @@ mod tests {
         let release = release(Engine::PdfTeX, &engine, None).unwrap();
         assert_eq!((release.version, release.revision.as_str()), (140, "19"));
         assert_eq!(release.banner.as_deref(), Some("This is MiKTeX-pdfTeX, Version 1.40.19"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -5,6 +5,7 @@
 //! clock and spinner move while the work is silent. Messages print above the rows.
 //! Silent unless stderr is a terminal, so tests, pipes and the LSP see nothing.
 
+use crate::util::ends::Ends as _;
 use crate::util::lock;
 use crate::util::style::{self, ESC, SECONDARY, STRONG, SUCCESS, Style};
 use std::collections::BTreeMap;
@@ -688,7 +689,7 @@ fn packages_said(mut packages: Vec<Package>, why: Option<&str>) -> String {
     packages.sort_by_key(|p| (std::cmp::Reverse(p.read), p.order));
     let named = |some: &[&Package]| {
         let named = some.iter().take(NAMED).map(|p| {
-            let name = crate::util::one_line(p.name.trim_end_matches(".sty"));
+            let name = crate::util::one_line(p.name.without_sty());
             p.read.map_or(name.to_string(), |ms| format!("{name} {}", span(ms)))
         });
         let more = (some.len() > NAMED).then(|| "…".to_string());

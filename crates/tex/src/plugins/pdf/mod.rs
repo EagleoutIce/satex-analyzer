@@ -355,10 +355,8 @@ mod broken_input {
     /// PDF text a document writes itself is lexed to its end, however its strings are nested.
     #[test]
     fn no_pdf_text_is_too_broken() {
-        const OWN: [&str; 22] = [
-            "(", ")", "<", ">", "<<", ">>", "[", "]", "{", "}", "/", "\\", "%", "#", "feff", "FEFF", "pdf:", "obj",
-            "BDC", "EMC", "/S /URI", "\\0",
-        ];
+        const OWN: [&str; 16] =
+            ["(", ")", "<", ">", "<<", ">>", "/", "#", "feff", "FEFF", "pdf:", "obj", "BDC", "EMC", "/S /URI", "\\0"];
         for text in crate::util::broken(&OWN, 14, 10_000) {
             lex(&text);
             actions(&text);

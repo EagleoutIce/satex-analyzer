@@ -62,7 +62,8 @@ mod tests {
     /// the server kept the first one's text for the rest of the session.
     #[test]
     fn a_stamp_taken_right_after_a_write_vouches_for_nothing() {
-        let path = std::env::temp_dir().join(format!("satex-stamp-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("stamp");
+        let path = dir.join("file");
         std::fs::write(&path, "one").unwrap();
         let meta = std::fs::metadata(&path).unwrap();
         let after = |seconds| Stamp::at(&meta, SystemTime::now() + Duration::from_secs(seconds)).unwrap();
@@ -75,6 +76,5 @@ mod tests {
         assert!(!changed_since(&path, start));
         std::fs::write(&path, "two").unwrap();
         assert!(changed_since(&path, start));
-        let _ = std::fs::remove_file(&path);
     }
 }

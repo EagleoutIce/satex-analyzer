@@ -171,7 +171,7 @@ inductive BoxContext where
 A primitive is identified by the name it was born as and its command class.
 `\let` copies both, so `\ifx` tells copies of two primitives apart (§ 1221,
 § 507, SEM § 5). The classes follow the `Primitive` enum of
-crates/tex/src/engine/builtins.rs; semantics/primitives.tsv maps every name. -/
+crates/tex/src/engine/builtins/mod.rs; semantics/primitives.tsv maps every name. -/
 
 inductive RegKind where
   | count | dimen | skip | muskip | toks | box
@@ -277,7 +277,7 @@ inductive Cmd where
   `\insertpenalties`, the page dimensions, `\interactionmode`: list, page or
   global values set by `alter_aux` and its relatives (§§ 1242–1246), never
   saved by groups. -/
-  -- source: tex.web § 1242 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
+  -- source: tex.web § 1242 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23197; SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins/values.rs
   | alter (n : String)
   deriving Inhabited
 

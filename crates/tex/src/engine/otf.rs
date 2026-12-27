@@ -389,7 +389,9 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
             i32::from(c.radical_degree_bottom_raise_percent()),
         ]
     });
-    let mut left = MAX_LAYOUT;
+    // Scripts may share a list, so this is no rule of the format. Over TeX Live 2026's fonts the most is 0.0045
+    // entries a byte.
+    let mut left = data.len();
     let mut table = |t: Option<_>| t.map_or(Some(Vec::new()), |t| scripts(&t, &mut left));
     let layout = [table(face.tables().gsub)?, table(face.tables().gpos)?];
     let mut map = CharMap {
@@ -425,10 +427,6 @@ fn mapped(cmap: &[u8], at: u16) -> Option<u64> {
     let ends = usize::from(short(table, 6)?) & !1;
     (0..ends).step_by(2).map(|i| Some(codes(short(table, 16 + ends + i)?.into(), short(table, 14 + i)?.into()))).sum()
 }
-
-/// The features [`scripts`] lists for one font at most, all scripts and languages together: those may name one list
-/// over and over. Fonts of a hundred scripts stay below a tenth of it.
-const MAX_LAYOUT: usize = 1 << 20;
 
 /// A `GSUB` or `GPOS` table's scripts, their features by tag. `None` past `left` features and languages.
 fn scripts(table: &ttf_parser::opentype_layout::LayoutTable, left: &mut usize) -> Option<Vec<Script>> {

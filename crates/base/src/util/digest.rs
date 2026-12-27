@@ -56,6 +56,12 @@ impl Default for Digest {
     }
 }
 
+/// The SHA-512 of `bytes`, in hex.
+pub fn sha512(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha512::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The SHA-256 of `bytes`, in hex.
 pub fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest;

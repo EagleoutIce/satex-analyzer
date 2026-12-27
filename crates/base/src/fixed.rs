@@ -555,46 +555,6 @@ pub mod leaked_map {
     }
 }
 
-/// [`leaked`] for a set of pairs that begin with one.
-pub mod leaked_set {
-    use serde::{Deserialize, Serialize};
-    pub fn serialize<S: serde::Serializer, K: Serialize>(
-        v: &super::HashSet<(super::Str, K)>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        super::seq(v, s)
-    }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>, K: Deserialize<'de> + Eq + std::hash::Hash>(
-        d: D,
-    ) -> Result<super::HashSet<(super::Str, K)>, D::Error> {
-        let v: Vec<(String, K)> = Deserialize::deserialize(d)?;
-        Ok(v.into_iter().map(|(t, k)| (crate::util::leak(&t), k)).collect())
-    }
-}
-
-/// [`leaked`] for a map whose keys are triples that begin with one.
-pub mod leaked_keys {
-    use serde::{Deserialize, Serialize};
-    type Map<A, B, V> = super::LookupMap<(super::Str, A, B), V>;
-    pub fn serialize<S: serde::Serializer, A: Serialize, B: Serialize, V: Serialize>(
-        v: &Map<A, B, V>,
-        s: S,
-    ) -> Result<S::Ok, S::Error> {
-        super::seq(v, s)
-    }
-    #[allow(clippy::type_complexity)]
-    pub fn deserialize<'de, D, A, B, V>(d: D) -> Result<Map<A, B, V>, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-        A: Deserialize<'de> + Eq + std::hash::Hash,
-        B: Deserialize<'de> + Eq + std::hash::Hash,
-        V: Deserialize<'de>,
-    {
-        let v: Vec<((String, A, B), V)> = Deserialize::deserialize(d)?;
-        Ok(v.into_iter().map(|((t, a, b), v)| ((crate::util::leak(&t), a, b), v)).collect())
-    }
-}
-
 /// [`leaked`] for pairs that end in one.
 pub mod leaked_pairs {
     pub fn serialize<S: serde::Serializer, K: serde::Serialize>(

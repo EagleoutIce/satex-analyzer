@@ -1,13 +1,8 @@
-//! What a command's arguments are: the label, key, file or [`Ty`] each one
-//! holds. Completion and signatures ask this. Three sources, in order:
-//! - the run's evidence: the calls that made an occurrence or a load, and
-//!   the scanned tokens, matched to the braced argument holding their key;
-//! - the flow through the project's macro bodies: an argument handed on,
-//!   behind a literal prefix or not, to a role-bearing argument has it too;
-//! - a seed of kernel and package conventions, for commands the project
-//!   does not redefine.
+//! What each argument of a command holds (a label, key, file or [`Ty`]), from the run's calls, the flow through the
+//! project's macros, and a seed of conventions for commands the project does not redefine.
 
 use crate::engine::tex::RegKind;
+use crate::util::kpathsea::Format;
 
 /// What a key names, which conventions and lints match on. `Any` joins two kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -101,8 +96,8 @@ pub const FILE_KINDS: [(FileKind, &str, &str, &str); 10] = [
     (FileKind::Tex, "tex", "TeX file", ""),
     (FileKind::Sty, "sty", "package", "tex"),
     (FileKind::Cls, "cls", "class", "tex"),
-    (FileKind::Bib, "bib", "bibliography database", "bibtex/bib"),
-    (FileKind::Bst, "bst", "bibliography style", "bibtex/bst"),
+    (FileKind::Bib, "bib", "bibliography database", Format::Bib.folder()),
+    (FileKind::Bst, "bst", "bibliography style", Format::Bst.folder()),
     (FileKind::Bbx, "bbx", "biblatex bibliography style", "tex"),
     (FileKind::Cbx, "cbx", "biblatex citation style", "tex"),
     (FileKind::Theme, "sty", "theme", "tex"),

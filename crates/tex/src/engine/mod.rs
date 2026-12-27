@@ -1,5 +1,6 @@
 pub mod builtins;
 pub mod commands;
+pub mod engines;
 pub mod env;
 pub mod exec;
 pub mod hyph;

@@ -9,6 +9,7 @@ use satex_base::{fixed, invariant, push_shared, util};
 
 pub mod analysis;
 pub mod caches;
+pub mod code;
 pub mod engine;
 pub mod knowledge;
 pub mod plugins;

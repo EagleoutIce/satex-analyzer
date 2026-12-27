@@ -470,10 +470,8 @@ mod broken_input {
     /// A link a document wrote is judged, whatever it is.
     #[test]
     fn no_link_is_too_broken() {
-        const OWN: [&str; 20] = [
-            "https://", "http://", "doi:", "10.", "/", ":", "@", "[", "]", "%", "%2", "?", "#", "\\", "{", "}",
-            "doi.org/", "www.", "..", "=",
-        ];
+        const OWN: [&str; 14] =
+            ["https://", "http://", "doi:", "10.", "/", ":", "@", "%2", "?", "#", "doi.org/", "www.", "..", "="];
         for text in crate::util::broken(&OWN, 10, 10_000) {
             doi(&text);
             doi_key(&text);

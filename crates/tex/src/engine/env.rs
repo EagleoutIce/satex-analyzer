@@ -926,6 +926,9 @@ pub struct Touched {
     /// The parts of `writes` written for good: they hide the load's later reads.
     #[serde(default)]
     pub kept: Vec<(Sym, u8)>,
+    /// What was read back after being written for good: the writer used it itself.
+    #[serde(skip)]
+    pub reread: Vec<(Sym, u8)>,
 }
 
 impl Touched {
@@ -949,6 +952,9 @@ impl Touched {
         if !more.kept.is_empty() {
             self.kept = merged(&self.kept, &more.kept);
         }
+        if !more.reread.is_empty() {
+            self.reread = merged(&self.reread, &more.reread);
+        }
     }
 }
 
@@ -961,6 +967,8 @@ struct Watch {
     kept: LookupMap<u32, u8>,
     /// Those of `kept` since the last take.
     held: LookupMap<u32, u8>,
+    /// Parts read after they were written for good.
+    reread: LookupMap<u32, u8>,
     /// Nothing is noted: a cache is serving the load, and its own reads and writes are not the load's.
     quiet: bool,
     /// Read parts a `\csname` added that a whole overwrite makes moot, as the recording's.
@@ -977,6 +985,9 @@ impl Watch {
         let own = if kept & ReadKind::Meaning.bit() != 0 { MEANING_PARTS } else { 0 } | kept & ReadKind::Value.bit();
         if bits & !own != 0 {
             *self.read.entry(sym).or_insert(0) |= bits & !own;
+        }
+        if bits & own != 0 {
+            *self.reread.entry(sym).or_insert(0) |= bits & own;
         }
     }
 
@@ -999,7 +1010,12 @@ impl Watch {
             out.sort();
             out
         };
-        Touched { reads: sorted(&mut self.read), writes: sorted(&mut self.wrote), kept: sorted(&mut self.held) }
+        Touched {
+            reads: sorted(&mut self.read),
+            writes: sorted(&mut self.wrote),
+            kept: sorted(&mut self.held),
+            reread: sorted(&mut self.reread),
+        }
     }
 }
 
@@ -2421,6 +2437,7 @@ impl Env {
         touched.reads.iter().for_each(|(sym, bits)| watch.reads(sym.0, *bits));
         touched.writes.iter().for_each(|(sym, bits)| watch.writes(sym.0, *bits, false));
         touched.kept.iter().for_each(|(sym, bits)| watch.writes(sym.0, *bits, true));
+        touched.reread.iter().for_each(|(sym, bits)| *watch.reread.entry(sym.0).or_insert(0) |= bits);
         watch.quiet = quiet;
     }
 

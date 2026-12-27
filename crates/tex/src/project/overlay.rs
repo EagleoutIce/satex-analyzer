@@ -269,12 +269,8 @@ pub fn logged<T>(f: impl FnOnce() -> T) -> (T, Vec<Read>) {
     }
     let mut outer = Outer(LOG.replace(Some(Vec::new())), own_read(true));
     let out = f();
-    let mut reads: Vec<Read> = Vec::new();
-    for read in LOG.take().unwrap_or_default() {
-        if !reads.contains(&read) {
-            reads.push(read);
-        }
-    }
+    let mut reads = LOG.take().unwrap_or_default();
+    crate::caches::document::distinct(&mut reads);
     if let Some(log) = &mut outer.0 {
         log.extend(reads.iter().cloned());
     }
@@ -716,10 +712,8 @@ pub fn clear() {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("satex-overlay-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        path
+    fn scratch(name: &str) -> crate::util::TestDir {
+        crate::util::TestDir::new(&format!("overlay-{name}"))
     }
 
     #[test]
@@ -732,7 +726,16 @@ mod tests {
         assert_eq!(read_to_string(&dir.join("f.tex")).unwrap(), "x");
         remove(&resolved);
         assert!(!holds(&dir.join("f.tex")));
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_question_asked_twice_is_logged_once() {
+        let dir = scratch("asked-twice");
+        let ask = |name: &str| read_to_string(&dir.join(name)).is_ok();
+        let (_, reads) = logged(|| (ask("a.tex"), ask("b.tex"), ask("a.tex")));
+        let (_, once) = logged(|| (ask("a.tex"), ask("b.tex")));
+        assert!(!once.is_empty());
+        assert_eq!(reads, once);
     }
 
     /// Every question a run asks of the disk is noted while it is recorded, so each is asked here with
@@ -745,7 +748,7 @@ mod tests {
         std::fs::write(dir.join("Mark.tex"), "x").unwrap();
         let recorder = Recorder::start();
         log(true);
-        for path in [dir.join("Mark.tex"), dir.join("mark.tex"), dir.join("none.tex"), dir.clone()] {
+        for path in [dir.join("Mark.tex"), dir.join("mark.tex"), dir.join("none.tex"), dir.to_path_buf()] {
             probed_own(&path);
             probed(&path);
             let _ = (is_file(&path), exists(&path), sized(&path), len(&path));
@@ -761,7 +764,6 @@ mod tests {
         assert!(asked.iter().any(|r| r.asked == Asked::OtherCase), "{asked:?}");
         let outside = recorder.reads();
         assert!(asked.iter().chain(&outside).all(Read::holds), "nothing changed meanwhile");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A resumed run asks about every file it read, and a name no entry has is told apart
@@ -778,14 +780,14 @@ mod tests {
         assert!(!holds(&dir.join("b.tex")));
         assert_eq!(text(&dir.join("b.tex")), None);
         remove(&dir.join("a.tex"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A run that looked for a file and found none says another thing than one that read an empty file.
     /// Bug pinned: both had print 0, so an answer kept without the file stood when an empty one came.
     #[test]
     fn an_empty_file_is_another_answer_than_none() {
-        let path = scratch("empty");
+        let dir = scratch("empty");
+        let path = dir.join("file");
         let (none, held) = (Read::of(&path), logged(|| read_held(&path).is_err()).1);
         set(&path, String::new());
         assert!(!none.holds() && held.iter().all(|r| !r.holds()), "an empty text came");
@@ -802,7 +804,8 @@ mod tests {
     /// into its log. Bug pinned: one made inside [`logged`], or logged again from a kept answer, was in the log untold.
     #[test]
     fn an_own_read_is_told_however_it_came_into_the_log() {
-        let path = scratch("own");
+        let dir = scratch("own");
+        let path = dir.join("file");
         set_written(&path, "x".into());
         let reads = logged(|| read_bytes(&path).is_ok()).1;
         assert!(!own_read(true), "no log was open around it");
@@ -821,31 +824,31 @@ mod tests {
 
     #[test]
     fn a_crlf_file_keeps_its_line_endings() {
-        let path = scratch("crlf");
+        let dir = scratch("crlf");
+        let path = dir.join("file");
         std::fs::write(&path, b"a\r\nb\r\n").unwrap();
         let text = read_to_string(&path).unwrap();
         write(&path, &text.replace("b", "b\nc")).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"a\r\nb\r\nc\r\n");
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn an_lf_file_keeps_its_line_endings() {
-        let path = scratch("lf");
+        let dir = scratch("lf");
+        let path = dir.join("file");
         std::fs::write(&path, b"a\nb\n").unwrap();
         write(&path, "a\nb\nc\n").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"a\nb\nc\n");
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn a_latin_1_file_is_written_back_as_latin_1() {
-        let path = scratch("latin1");
+        let dir = scratch("latin1");
+        let path = dir.join("file");
         std::fs::write(&path, b"caf\xe9 -- x\n").unwrap();
         let text = read_to_string(&path).unwrap();
         assert!(text.contains("café"));
         write(&path, &text.replace("--", "-x-")).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"caf\xe9 -x- x\n");
-        let _ = std::fs::remove_file(&path);
     }
 }

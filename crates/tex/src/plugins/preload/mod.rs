@@ -1,6 +1,7 @@
 //! Preloaded formats: the `.fmt` files a build starts from instead of the
 //! stock `latex`, such as the ones `mylatexformat` dumps from a document's own preamble.
 
+use crate::util::ends::TEX;
 use std::path::{Path, PathBuf};
 
 /// A format file the build preloads and how satex learned of it: a `%&⟨format⟩`
@@ -64,18 +65,14 @@ impl Preload {
             return None;
         }
         // The dumped preamble is the project file named after the format, beside the document or where the walk found it.
-        let source = ["tex", "ltx"]
-            .iter()
-            .map(|extension| base.join(&name).with_extension(extension))
-            .find(|path| path.is_file())
-            .or_else(|| {
-                found
-                    .documents
-                    .iter()
-                    .chain(&found.inputs)
-                    .find(|path| path.file_stem().is_some_and(|stem| stem == name.as_str()))
-                    .cloned()
-            });
+        let source = Some(base.join(&name).with_extension(TEX)).filter(|path| path.is_file()).or_else(|| {
+            found
+                .documents
+                .iter()
+                .chain(&found.inputs)
+                .find(|path| path.file_stem().is_some_and(|stem| stem == name.as_str()))
+                .cloned()
+        });
         Some(Preload { name, how, source })
     }
 }

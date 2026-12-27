@@ -2,7 +2,7 @@
 //! lines split by blank lines; a file list (`runfiles`, `docfiles`, ...) is
 //! followed by its files, each on a line of its own that starts with a space.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileKind {
@@ -60,9 +60,14 @@ pub fn parse(text: &str) -> Vec<Package> {
     out
 }
 
+/// Where the installation `root` keeps its database. It lies outside the TeX trees, so kpathsea has no format for it.
+pub fn file(root: &Path) -> PathBuf {
+    root.join("tlpkg/texlive.tlpdb")
+}
+
 /// The database of the installation `root` (the directory holding `tlpkg`).
 pub fn read(root: &Path) -> Option<Vec<Package>> {
-    std::fs::read_to_string(root.join("tlpkg/texlive.tlpdb")).ok().map(|t| parse(&t))
+    std::fs::read_to_string(file(root)).ok().map(|t| parse(&t))
 }
 
 #[cfg(test)]

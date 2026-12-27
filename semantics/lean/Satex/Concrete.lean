@@ -30,7 +30,7 @@ Gaps, each with what TeX does:
 
 `E : Engine` holds the facts that come from outside the token stream: file
 resolution, font metrics, the operand grammar of scan-only primitives.
-Every primitive name of crates/tex/src/engine/builtins.rs is mapped to its rule in
+Every primitive name of crates/tex/src/engine/builtins/mod.rs is mapped to its rule in
 semantics/primitives.tsv.
 -/
 import Satex.Core
@@ -360,7 +360,7 @@ def expandableTok (s : State) (t : Token) : Bool := (meaningTok s t).expandable
 /-- `\ifx` equality of meanings (§ 507–508). Primitives compare by
 `cur_cmd` and `cur_chr`, so aliases (`primId`) are equal. -/
 -- source: tex.web § 507 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840
--- source: SaTeX `Primitive` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
+-- source: SaTeX `Primitive` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins/mod.rs
 def ifxEq (m n : Meaning) (primId : String → String := id) : Bool :=
   match m, n with
   | .undefined, .undefined => true
@@ -980,7 +980,7 @@ def alterDimen (n : String) : Bool := n == "prevdepth" || n.startsWith "page"
 
 /-- The mode `alter_aux` needs (§ 1243). -/
 -- source: tex.web § 1243 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23212
--- source: SaTeX `spacefactor (Owned::List)` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
+-- source: SaTeX `spacefactor (Owned::List)` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins/values.rs
 def alterModeOk (n : String) (s : State) : Bool :=
   if n == "spacefactor" then s.mode.kind == .horizontal
   else if n == "prevdepth" then s.mode.kind == .vertical else true
@@ -1718,7 +1718,7 @@ inductive Internal (E : Engine) : State → IVal → State → Prop
   of the page builder SaTeX does not keep: any value. In the wrong mode
   "Improper \spacefactor" and 0 (§ 418). -/
   -- source: tex.web § 418 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8465
-  -- source: SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
+  -- source: SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins/values.rs
   | alter {s s1 : State} {t : Token} {n : String} {v : Int} :
       Next s t s1 → cmdOf s1 t = some (.alter n) → n ≠ "interactionmode" → alterModeOk n s1 = true →
       Internal E s (if alterDimen n then .dimen v else .int v) s1
@@ -2628,7 +2628,7 @@ def resumeAfterDisplay (s : State) : State :=
   pushNest { kind := .horizontal, inner := false } (unsave (appendItem .box s)).1
 
 /-- Names whose command is math-only, or not allowed in math (§ 1046),
-as `math_material` in crates/tex/src/engine/builtins.rs. -/
+as `math_material` in crates/tex/src/engine/builtins/mod.rs. -/
 def mathOnly : List String :=
   ["mathchar", "delimiter", "radical", "mathaccent", "mathord", "mathop", "mathbin", "mathrel",
    "mathopen", "mathclose", "mathpunct", "mathinner", "underline", "overline", "over", "atop",
@@ -3122,7 +3122,7 @@ inductive Exec (E : Engine) : State → State → Prop
   -- source: tex.web § 1244 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23232
   -- source: tex.web § 1245 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23248
   -- source: tex.web § 1246 https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23255
-  -- source: SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins.rs
+  -- source: SaTeX `Owned::List` https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/tex/src/engine/builtins/values.rs
   | alter {s s1 s2 s3 : State} {t : Token} {n : String} {v : Val} :
       Head s t s1 → cmdOf s1 t = some (.alter n) → alterModeOk n s1 = true →
       OptEquals E s1 s2 → Value E (if alterDimen n then .dimen else .count) s2 v s3 →

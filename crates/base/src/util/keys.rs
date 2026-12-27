@@ -13,6 +13,11 @@ pub struct Keys {
     saved: libc::termios,
 }
 
+impl Keys {
+    /// Stops reading and restores the terminal.
+    pub fn end(self) {}
+}
+
 /// Calls `on_key` with each key pressed, or `None` where keys cannot be read.
 #[cfg(not(target_os = "linux"))]
 pub fn listen(_on_key: impl FnMut(u8) + Send + 'static) -> Option<Keys> {

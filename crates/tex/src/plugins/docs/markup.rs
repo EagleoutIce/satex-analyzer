@@ -1,6 +1,7 @@
 //! The doc classes' markup as Markdown: `\cs{x}`, `\meta{x}`, `\marg{x}`,
 //! `|verbatim|` (doc.dtx, l3doc.dtx).
 
+use crate::util::ends::class_file;
 use std::path::Path;
 
 /// The documentation lines of `text`: a `.dtx`'s `%` lines without the `%`, code lines empty,
@@ -14,6 +15,7 @@ pub fn numbered(file: &Path, text: &str) -> Vec<(String, usize)> {
     let dtx = file.extension().is_some_and(|e| e == "dtx");
     let mut out: Vec<(String, usize)> = Vec::new();
     let mut join = false;
+    let (marks, mut example) = (short_verbs(text), false);
     for (n, raw) in text.lines().enumerate() {
         let line = match dtx {
             // a `%` in the documentation ends its line, as in any TeX source
@@ -26,11 +28,41 @@ pub fn numbered(file: &Path, text: &str) -> Vec<(String, usize)> {
             Some(i) => (&line[..i], true),
             None => (line, false),
         };
+        example = (example || line.contains("\\begin{verbatim}")) && !line.contains("\\end{verbatim}");
+        let line = if example || marks.is_empty() { line.into() } else { with_bars(line, &marks) };
         match out.last_mut().filter(|_| join) {
             Some((last, _)) => last.push_str(line.trim()),
             None => out.push((line.trim().to_string(), n + 1)),
         }
         join = comment;
+    }
+    out
+}
+
+/// The characters besides `|` that the manual makes marks of verbatim text for good (`\MakeShortVerb{\=}`).
+fn short_verbs(text: &str) -> Vec<char> {
+    let named = |command: &str| -> Vec<char> {
+        let after = text.split(command).skip(1).map(|s| s.trim_start_matches(['*', '{', ' ']));
+        after.filter_map(|s| s.strip_prefix('\\')?.chars().next()).collect()
+    };
+    let gone = named("\\DeleteShortVerb");
+    named("\\MakeShortVerb").into_iter().filter(|c| *c != '|' && !gone.contains(c)).collect()
+}
+
+/// `line` with its verbatim text between `|`, or in a `\verb` where it has a `|` itself.
+fn with_bars(line: &str, marks: &[char]) -> String {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some(c) = rest.chars().next() {
+        let after = &rest[c.len_utf8()..];
+        let verbatim = if c == '|' || marks.contains(&c) { after.split_once(c) } else { None };
+        // the character after a `\` is part of a command
+        let len = c.len_utf8() + if c == '\\' { after.chars().next().map_or(0, char::len_utf8) } else { 0 };
+        match verbatim {
+            Some((code, _)) if c != '|' && code.contains('|') => out.push_str(&format!("\\verb{c}{code}{c}")),
+            Some((code, _)) => out.push_str(&format!("|{code}|")),
+            None => out.push_str(&rest[..len]),
+        }
+        rest = verbatim.map_or(&rest[len..], |(_, after)| after);
     }
     out
 }
@@ -76,10 +108,21 @@ fn dropped(name: &str) -> bool {
     DROP.contains(&name) || name.starts_with("Describe") || name.starts_with("Special")
 }
 
+/// Adds a piece of code to `out`, to the piece before it where nothing stands between them.
+fn push_code(out: &mut String, code: bool, piece: &str) {
+    if code || piece.is_empty() {
+        out.push_str(piece);
+    } else if out.ends_with('`') {
+        out.truncate(out.len() - 1);
+        out.push_str(&format!("{piece}`"));
+    } else {
+        out.push_str(&format!("`{piece}`"));
+    }
+}
+
 /// `s` as text: Markdown when `code` is false, the plain characters of a
 /// usage line when it is true.
 pub fn render(s: &str, code: bool) -> String {
-    let tick = if code { "" } else { "`" };
     let mut out = String::new();
     let mut rest = s;
     while let Some(c) = rest.chars().next() {
@@ -87,23 +130,29 @@ pub fn render(s: &str, code: bool) -> String {
         match c {
             '|' if rest.contains('|') => {
                 let (verb, after) = rest.split_once('|').unwrap_or_default();
-                out.push_str(&format!("{tick}{verb}{tick}"));
+                push_code(&mut out, code, verb);
                 rest = after;
             }
+            '`' | '\'' if rest.starts_with(c) => {
+                out.push(if c == '`' { '“' } else { '”' });
+                rest = &rest[1..];
+            }
+            // a "`" in the text is always one of code
+            '`' if !code => out.push('‘'),
+            // it closes a quotation, or is an apostrophe
+            '\'' if out.rfind('‘') > out.rfind('’') && !rest.starts_with(char::is_alphanumeric) => out.push('’'),
             '\\' => rest = command(rest, code, &mut out),
             '~' => out.push(' '),
             '{' | '}' | '$' => {}
             _ => out.push(c),
         }
     }
-    let out = out.replace("``", "“").replace("''", "”");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Renders the command `rest` starts with, after its backslash, into `out`;
 /// what follows it.
 fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
-    let tick = if code { "" } else { "`" };
     let len = rest.chars().take_while(char::is_ascii_alphabetic).count();
     if len == 0 {
         let Some(c) = rest.chars().next() else { return rest };
@@ -120,7 +169,7 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
     match name {
         "cs" | "tn" | "cmd" => {
             let (a, rest) = arg(rest);
-            out.push_str(&format!("{tick}\\{}{tick}", a.trim().trim_start_matches('\\')));
+            push_code(out, code, &format!("\\{}", a.trim().trim_start_matches('\\')));
             rest
         }
         "meta" | "prm" => {
@@ -143,7 +192,7 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
         }
         "texttt" | "pkg" | "env" | "cls" | "opt" | "file" | "key" | "ref" | "pageref" => {
             let (a, rest) = arg(rest);
-            out.push_str(&format!("{tick}{}{tick}", render(a, true)));
+            push_code(out, code, &render(a, true));
             rest
         }
         "emph" | "textit" | "textbf" if !code => {
@@ -154,7 +203,7 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
         "verb" => {
             let Some(d) = rest.chars().next() else { return rest };
             let (verb, after) = rest[d.len_utf8()..].split_once(d).unwrap_or((rest, ""));
-            out.push_str(&format!("{tick}{verb}{tick}"));
+            push_code(out, code, verb);
             after
         }
         _ if dropped(name) => arguments(rest).1,
@@ -177,7 +226,7 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
         // A command the class defines (`\tikzname`, `\xcolor`) is shown, not lost from the sentence.
         // One with an argument (`\Meta{x}`) stands for it.
         _ if !code && !rest.starts_with('{') => {
-            out.push_str(&format!("`\\{name}`"));
+            push_code(out, code, &format!("\\{name}"));
             rest
         }
         _ => rest,
@@ -248,7 +297,7 @@ pub fn sentence(text: &str) -> Option<String> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let end = chars
         .windows(3)
-        .find(|w| ".!?".contains(w[0].1) && w[1].1 == ' ' && (w[2].1.is_uppercase() || w[2].1 == '`'))
+        .find(|w| ".!?".contains(w[0].1) && w[1].1 == ' ' && (w[2].1.is_uppercase() || "`‘".contains(w[2].1)))
         .map_or(text.len(), |w| w[1].0);
     let mut s = text[..end].trim().to_string();
     if s.len() > MAX {
@@ -325,7 +374,7 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
 /// placeholder or emphasis) and ends as one (`.`, `!`, `?`, `:` or a cut).
 /// A fragment (`in the THEN case`, `kernel`, `New macro`) does not.
 pub fn is_sentence(s: &str) -> bool {
-    let starts = s.chars().next().is_some_and(|c| c.is_uppercase() || "`⟨*\\".contains(c));
+    let starts = s.chars().next().is_some_and(|c| c.is_uppercase() || "`‘⟨*\\".contains(c));
     starts && s.trim_end().ends_with(['.', '!', '?', ':', '…']) && s.split_whitespace().count() > 1
 }
 
@@ -479,7 +528,7 @@ fn sectioning(file: &Path, text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut class = loaded(text, "\\documentclass");
     for _ in 0..8 {
-        let Some(path) = class.and_then(|c| super::kept::class(root, format!("{c}.cls"))) else { break };
+        let Some(path) = class.and_then(|c| super::kept::class(root, class_file(c))) else { break };
         let Some(code) = super::read(&path).ok().and_then(|bytes| String::from_utf8(bytes).ok()) else { break };
         let mut cache = crate::util::lock(&CLASSES);
         names.extend(
@@ -606,6 +655,22 @@ mod tests {
         assert_eq!(sentence(&text).as_deref(), Some("Errors, for the LaTeX core (*cf.* `\\q_nil`)."));
     }
 
+    /// booktabs.dtx: `=` and `"` stand for `|`, which it takes back for its tables.
+    #[test]
+    fn verbatim_text_stands_between_the_marks_the_manual_names() {
+        let doc = "\\MakeShortVerb{\\=}\n\\MakeShortVerb{\\|}\n% a =\\toprule\\midrule= or ={|}= \\=o =\n\\DeleteShortVerb{\\|}";
+        let read = |doc: &str| render(&lines(Path::new("a.dtx"), doc)[2], false);
+        assert_eq!(read(doc), "a `\\toprule\\midrule` or `{|}` o =");
+        assert_eq!(read(&format!("{doc}\\DeleteShortVerb{{\\=}}")), "a =`\\toprule\\midrule`= or =|= o =");
+    }
+
+    #[test]
+    fn code_beside_code_is_one_piece_and_quotes_are_none() {
+        assert_eq!(render("|\\a||\\b|\\c ``x'' and `y'", false), "`\\a\\b\\c` “x” and ‘y’");
+        assert_eq!(render("the `writer's cut' of its authors' text", false), "the ‘writer's cut’ of its authors' text");
+        assert_eq!(render("|''|", false), "`''`");
+    }
+
     #[test]
     fn a_line_comment_joins_the_next_line() {
         let lines = lines(Path::new("a.dtx"), "% |\\x{|^^A\n%  \\meta{y}|}|\n\\code\n%% meta\n");
@@ -620,15 +685,9 @@ mod broken_input {
     /// Every reader of documentation markup takes any text, closed or not.
     #[test]
     fn no_markup_is_too_broken() {
-        const OWN: [&str; 24] = [
-            "\\",
-            "{",
-            "}",
-            "[",
-            "]",
+        const OWN: [&str; 18] = [
             "(",
             ")",
-            "%",
             "|",
             "`",
             "'",

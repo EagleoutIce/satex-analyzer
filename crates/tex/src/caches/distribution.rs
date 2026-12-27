@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::caches::format::{content_hash, default_cache_dir, digest};
 use crate::plugins::{Platform, Provider};
+use crate::util::kpathsea::Format;
 use crate::util::stamp::Stamp;
 
 const TEXMF_VARIABLES: [&str; 8] =
@@ -63,18 +64,10 @@ impl Distribution {
         *self.input_levels.get_or_init(|| {
             let request = &self.installation.request;
             let said = request.provider.filter(|_| request.use_kpsewhich).map(|provider| {
-                let (locator, env) = (provider.locator(), &request.kpse_env);
-                let topic = format!("levels-{program}-{:08x}", digest(format!("{env:?}").as_bytes()));
-                let ask = || {
-                    let said = std::process::Command::new(locator)
-                        .args([format!("-progname={program}"), "-var-value=max_in_open".into()])
-                        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
-                        .output();
-                    said.map(|o| vec![String::from_utf8_lossy(&o.stdout).trim().to_string()]).unwrap_or_default()
-                };
-                probed_under(locator, &topic, request.cache_dir().as_deref(), || cnf_files(locator), ask)
+                let arguments = [format!("-progname={program}"), "-var-value=max_in_open".into()];
+                request.asked(provider.locator(), &arguments, Vec::new())
             });
-            let set = said.and_then(|said| said.first()?.parse::<usize>().ok());
+            let set = said.and_then(|said| said.parse::<usize>().ok());
             set.map_or(MAX_IN_OPEN, |n| n.clamp(INF_MAX_IN_OPEN, SUP_MAX_IN_OPEN))
         })
     }
@@ -140,6 +133,10 @@ pub struct Request {
     pub platform: Platform,
     pub cache: bool,
     pub cache_dir: Option<PathBuf>,
+    /// The tree of the packages satex downloaded itself ([`downloads`]), searched after every other.
+    pub downloads: Option<PathBuf>,
+    /// Whether that tree is the whole installation (`texmf.packages: downloaded`).
+    pub downloads_only: bool,
     /// The kpathsea search-path variables satex resolved ([`crate::project::paths::effective`]), passed to `kpsewhich`
     /// as its own environment so its lookups honor the same search.
     pub kpse_env: Vec<(String, String)>,
@@ -149,6 +146,22 @@ impl Request {
     /// Where its answers are kept.
     fn cache_dir(&self) -> Option<PathBuf> {
         self.cache.then(|| self.cache_dir.clone().or_else(default_cache_dir)).flatten()
+    }
+
+    /// What `locator` prints for `arguments`, empty for no answer. Kept, the empty one too, while the `texmf.cnf`
+    /// files and the files of `read` stand.
+    fn asked(&self, locator: &str, arguments: &[String], read: Vec<PathBuf>) -> String {
+        let env = &self.kpse_env;
+        let topic = format!("asked-{:08x}", digest(format!("{arguments:?} {env:?}").as_bytes()));
+        let ask = || {
+            let output = std::process::Command::new(locator)
+                .args(arguments)
+                .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+                .output();
+            output.map(|o| vec![String::from_utf8_lossy(&o.stdout).trim().to_string()]).unwrap_or_default()
+        };
+        let settings = || cnf_files(locator).into_iter().chain(read).collect();
+        probed_under(locator, &topic, self.cache_dir().as_deref(), settings, ask).concat()
     }
 }
 
@@ -200,6 +213,24 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
     names
 }
 
+/// kpathsea's database of a tree's files.
+const LS_R: &str = "ls-R";
+
+impl Distribution {
+    /// The file `name` of `format` in the trees: as kpathsea says where it named them, else from the format's folder.
+    pub fn find(&self, format: Format, name: &str) -> Option<PathBuf> {
+        let request = &self.installation.request;
+        let provider = request.provider.filter(|_| self.discovery == Discovery::Kpsewhich);
+        let said = provider.and_then(Provider::kpsewhich).zip(format.asked()).map(|(locator, kind)| {
+            let databases = self.roots.iter().map(|root| root.join(LS_R)).collect();
+            PathBuf::from(request.asked(locator, &[format!("--format={kind}"), name.to_string()], databases))
+        });
+        // kpathsea looks in the working directory first, and knows no tree that satex adds
+        let ours = said.filter(|path| self.roots.iter().any(|root| path.starts_with(root)) && path.is_file());
+        ours.or_else(|| file_under(&self.roots, format, name))
+    }
+}
+
 /// Where the installation's `tex` tree has the file `name`.
 pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
     let whole = match roots {
@@ -211,11 +242,11 @@ pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
     index.tex.get(name).find(there)
 }
 
-/// Where the first of `roots` has the file `name` under `dir`.
-pub fn file_under(roots: &[PathBuf], dir: &str, name: &str) -> Option<PathBuf> {
+/// Where the first of `roots` has the file `name` in the folder of `format`.
+fn file_under(roots: &[PathBuf], format: Format, name: &str) -> Option<PathBuf> {
     roots.iter().find_map(|root| {
         let mut tree = HashMap::default();
-        walk(&root.join(dir), &mut tree, |_| ());
+        walk(&root.join(format.folder()), &mut tree, |_| ());
         tree.remove(name).map(|(_, path)| path)
     })
 }
@@ -284,7 +315,28 @@ pub fn discover(request: &Request) -> Trees {
 
 type Roots = (Vec<PathBuf>, Discovery);
 
+/// The TeX tree of the packages satex downloaded itself, under its cache folder `cache`, else the default one.
+pub fn downloads(cache: Option<&Path>) -> Option<PathBuf> {
+    Some(cache.map(Path::to_path_buf).or_else(default_cache_dir)?.join("packages").join("texmf-dist"))
+}
+
 fn roots_for(request: &Request, cache: Option<&Path>) -> Roots {
+    let own = request.downloads.as_ref().filter(|tree| tree.is_dir());
+    if request.downloads_only {
+        return match own {
+            Some(tree) => (vec![tree.clone()], Discovery::Configured),
+            None => (Vec::new(), Discovery::None),
+        };
+    }
+    let (mut roots, discovery) = installed_roots(request, cache);
+    if let Some(tree) = own.filter(|tree| !roots.contains(tree)) {
+        roots.push(tree.clone());
+    }
+    let discovery = if discovery == Discovery::None && !roots.is_empty() { Discovery::Configured } else { discovery };
+    (roots, discovery)
+}
+
+fn installed_roots(request: &Request, cache: Option<&Path>) -> Roots {
     let Some(bundle) = request.bundle.as_ref().filter(|b| b.is_dir()) else {
         return roots_without_bundle(request, cache);
     };
@@ -527,7 +579,7 @@ impl Mark {
 impl TreeStamp {
     /// Whether the tree is as it was indexed.
     pub fn stands(&self) -> bool {
-        self.ls_r.stands(&Path::new(&self.root).join("ls-R"))
+        self.ls_r.stands(&Path::new(&self.root).join(LS_R))
             && self.directories.iter().all(|(directory, then)| then.stands(Path::new(directory)))
     }
 }
@@ -597,8 +649,8 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
         let mut listed: HashMap<String, PathBuf> = HashMap::default();
         // Stamped before it is read: what changes meanwhile shows at the next check.
         let mut stamp =
-            TreeStamp { root: root.display().to_string(), ls_r: Mark::of(&root.join("ls-R")), directories: Vec::new() };
-        match crate::util::open(root.join("ls-R")).and_then(std::io::read_to_string) {
+            TreeStamp { root: root.display().to_string(), ls_r: Mark::of(&root.join(LS_R)), directories: Vec::new() };
+        match crate::util::open(root.join(LS_R)).and_then(std::io::read_to_string) {
             Ok(text) => {
                 read_ls_r(root, &text, &mut tree, &mut listed);
             }
@@ -904,6 +956,30 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
 mod tests {
     use super::*;
 
+    /// A file kpathsea finds outside the trees is not the installation's, and a downloaded one is.
+    #[test]
+    fn a_file_is_found_in_the_trees_only() {
+        let Some(provider) = Provider::detect().filter(|provider| provider.kpsewhich().is_some()) else { return };
+        let dir = crate::util::TestDir::new("find");
+        let (downloads, elsewhere) = (dir.join("downloads"), dir.join("elsewhere"));
+        for (folder, name) in [(downloads.join("bibtex/bst"), "own.bst"), (elsewhere.clone(), "plain.bst")] {
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join(name), "").unwrap();
+        }
+        let request = Request {
+            use_kpsewhich: true,
+            provider: Some(provider),
+            downloads: Some(downloads.clone()),
+            // searched before the trees, as the working directory is
+            kpse_env: vec![("BSTINPUTS".to_string(), format!("{}:", elsewhere.display()))],
+            ..Request::default()
+        };
+        let distribution = discover(&request).distribution;
+        assert_eq!(distribution.find(Format::Bst, "own.bst"), Some(downloads.join("bibtex/bst/own.bst")));
+        let plain = distribution.find(Format::Bst, "plain.bst").expect("an installed style");
+        assert!(distribution.roots.iter().any(|root| plain.starts_with(root)), "{plain:?}");
+    }
+
     /// `max_in_open` is the installation's setting, within tex.ch's bounds, and 15 where none is asked for.
     #[test]
     fn max_in_open_is_read_from_the_installation() {
@@ -920,8 +996,7 @@ mod tests {
     /// Bug: stamps alone decided, so a restored TeX Live voided the index and every stored run.
     #[test]
     fn a_tree_stands_by_content_when_its_times_changed() {
-        let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("marks");
         let (listed, walked) = (dir.join("listed"), dir.join("walked"));
         std::fs::create_dir_all(listed.join("tex/latex/x")).unwrap();
         std::fs::create_dir_all(walked.join("tex/latex/y")).unwrap();
@@ -947,14 +1022,12 @@ mod tests {
         assert!(!stamps[1].stands(), "a file that came does not");
         let gone = TreeStamp { root: dir.join("never").display().to_string(), ..stamps[0].clone() };
         assert!(!gone.stands(), "a tree that is gone does not");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A tree's `ls-R` naming a deleted file does not hide a later tree's file: kpathsea passes over it, and so does the index.
     #[test]
     fn a_file_an_ls_r_names_but_that_is_gone_falls_through_to_the_next_tree() {
-        let dir = std::env::temp_dir().join(format!("satex-trees-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("trees");
         let (stale, real) = (dir.join("local"), dir.join("dist"));
         std::fs::create_dir_all(stale.join("tex/latex/gone")).unwrap();
         std::fs::write(stale.join("ls-R"), "./tex/latex/gone:\nx.sty\n").unwrap();
@@ -963,23 +1036,21 @@ mod tests {
         std::fs::write(real.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
         let trees = discover(&Request { roots: vec![stale, real.clone()], ..Request::default() });
         assert_eq!(trees.get("x.sty"), Some(real.join("tex/latex/x/x.sty")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Pins a false missing-graphic on Elsevier's CAS class, which loads its e-mail icon that way; a name that climbs
     /// out (`../x`) stays no tree's.
     #[test]
     fn a_name_with_folders_is_found_under_them() {
-        let dir = std::env::temp_dir().join(format!("satex-under-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("under");
         let at = dir.join("tex/latex/pack/thumbnails");
         std::fs::create_dir_all(&at).unwrap();
         std::fs::write(at.join("x.jpeg"), "").unwrap();
-        let trees = discover(&Request { roots: vec![dir.clone()], ..Request::default() });
+        let trees = discover(&Request { roots: vec![dir.to_path_buf()], ..Request::default() });
         assert_eq!(trees.get_under("thumbnails/x.jpeg"), Some(at.join("x.jpeg")));
         assert_eq!(trees.get_under("pack/thumbnails/x.jpeg"), Some(at.join("x.jpeg")));
         assert_eq!(trees.get_under("nails/x.jpeg"), None);
         assert_eq!(trees.get_under("../thumbnails/x.jpeg"), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Held by tests that count on the few indexes kept: another's would put theirs out.
@@ -989,13 +1060,12 @@ mod tests {
     #[test]
     fn a_kept_index_is_checked_at_the_next_run() {
         let _held = crate::util::lock(&KEEPS);
-        let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("kept");
         let (deep, other) = (dir.join("tex/latex/a/b/x.sty"), dir.join("tex/generic/c/x.sty"));
         [&deep, &other].iter().for_each(|f| std::fs::create_dir_all(f.parent().unwrap()).unwrap());
         // a folder's time moves with the system's clock, whose ticks are up to 16 ms apart
         let tick = || std::thread::sleep(std::time::Duration::from_millis(50));
-        let look = || discover(&Request { roots: vec![dir.clone()], ..Request::default() });
+        let look = || discover(&Request { roots: vec![dir.to_path_buf()], ..Request::default() });
         let first = look();
         assert!(first.get("x.sty").is_none() && Arc::ptr_eq(&first.index, &look().index));
         tick();
@@ -1007,7 +1077,6 @@ mod tests {
         tick();
         std::fs::remove_file(&deep).unwrap();
         assert_eq!(look().get("x.sty").as_ref(), Some(&other));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Pins that every name, first, last and between, is found with its directories in search order, that a name merely
@@ -1031,8 +1100,7 @@ mod tests {
     /// Pins that a font added to a tree without `ls-R` is found, and that the first tree wins.
     #[test]
     fn fonts_come_from_the_kept_index_and_from_trees_without_a_list() {
-        let dir = std::env::temp_dir().join(format!("satex-fonts-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("fonts");
         let (own, listed) = (dir.join("own"), dir.join("dist"));
         for (tree, name) in [(&own, "mine.tfm"), (&listed, "cmr10.tfm"), (&listed, "mine.tfm")] {
             std::fs::create_dir_all(tree.join("fonts/tfm/x")).unwrap();
@@ -1056,7 +1124,6 @@ mod tests {
         let all = fonts_with(&roots, ".tfm");
         assert_eq!(all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cmr10.tfm", "mine.tfm", "new.tfm"]);
         assert_eq!(all[1].1, own.join("fonts/tfm/x/mine.tfm"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Bug: a process served a kept run indexed all of TeX Live anew for the first file it looked up, and once more for a
@@ -1064,8 +1131,7 @@ mod tests {
     #[test]
     fn a_stored_index_serves_a_process_that_made_none() {
         let _held = crate::util::lock(&KEEPS);
-        let dir = std::env::temp_dir().join(format!("satex-stored-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("stored");
         let roots = [dir.join("own"), dir.join("dist")];
         for tree in &roots {
             std::fs::create_dir_all(tree.join("tex")).unwrap();
@@ -1093,13 +1159,12 @@ mod tests {
         std::fs::write(roots[0].join("tex/b.sty"), "").unwrap();
         assert!(!index_for(&roots, None).1, "the tree changed");
         assert!(tex_file(&roots, "b.sty").is_some());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Bug: an older release first on the path was analysed against the newest's files.
     #[test]
     fn the_fallback_takes_the_installation_on_the_path() {
-        let dir = std::env::temp_dir().join(format!("satex-onpath-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("onpath");
         let bin = dir.join("2019/bin/x86_64-linux");
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(dir.join("2019/texmf-dist")).unwrap();
@@ -1113,18 +1178,16 @@ mod tests {
         assert!(!fallback_roots(Some(2022), Platform::Linux, tree.clone()).contains(&dir.join("2019/texmf-dist")));
         assert!(fallback_roots(Some(2019), Platform::Linux, tree).contains(&dir.join("2019/texmf-dist")));
         assert_eq!(installation_of(Path::new("/usr/bin/tex")), None);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A tree whose path names no year takes it from TeX Live's release file.
     #[test]
     fn the_release_file_names_the_year() {
-        let dir = std::env::temp_dir().join(format!("satex-release-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("release");
         std::fs::create_dir_all(dir.join("tex")).unwrap();
         std::fs::write(dir.join("release-texlive.txt"), "TeX Live (https://tug.org/texlive) version 2026\n").unwrap();
-        let trees = discover(&Request { roots: vec![dir.clone()], ..Request::default() });
+        let trees = discover(&Request { roots: vec![dir.to_path_buf()], ..Request::default() });
         assert_eq!(trees.distribution.year, Some(2026));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -1145,7 +1208,7 @@ mod broken_input {
     /// An `ls-R`, a `latex.ltx` or a `texmf.cnf` answer in any state is read without ending the run.
     #[test]
     fn no_installation_file_is_too_broken() {
-        const OWN: [&str; 20] = [
+        const OWN: [&str; 16] = [
             "./",
             ":",
             "\n",
@@ -1159,10 +1222,6 @@ mod broken_input {
             ".tfm",
             "\\fmtversion",
             "\\def\\patch@level",
-            "{",
-            "}",
-            "%",
-            "\\",
             "20",
             "-",
             "=",

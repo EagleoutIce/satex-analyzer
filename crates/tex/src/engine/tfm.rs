@@ -355,27 +355,58 @@ pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<P
     crate::engine::loader::font_file(roots, &file)
 }
 
-/// What fontconfig knows: per family, full or PostScript name (lowercase), each face's file and
-/// style (`Bold Italic`). A full or PostScript name names one face, a family all of its faces.
-type Installed = HashMap<String, Vec<(PathBuf, String)>>;
+/// What fontconfig knows: per family, full or PostScript name (lowercase), each of its faces.
+/// A full or PostScript name names one face, a family all of its faces.
+type Installed = HashMap<String, Vec<FontFace>>;
+
+/// A font file with fontconfig's reading of its `OS/2` and `post` tables:
+/// weight (80 regular, 200 bold), slant (0 upright) and width (100 normal).
+#[derive(Clone)]
+struct FontFace {
+    file: PathBuf,
+    weight: i64,
+    slant: i64,
+    width: i64,
+}
+
+/// The face of a family for `\/B` (`bold`) and `\/I` (`italic`): first of the weight class and slant asked
+/// for, then of normal width, then the nearest weight.
+fn pick_face(faces: &[FontFace], bold: bool, italic: bool) -> Option<&FontFace> {
+    let wanted = if bold { 200 } else { 80 };
+    faces.iter().min_by_key(|face| {
+        let mismatches = u8::from((face.weight >= 180) != bold) + u8::from((face.slant != 0) != italic);
+        (mismatches, (face.width - 100).abs(), (face.weight - wanted).abs())
+    })
+}
 
 fn with_installed<T>(f: impl FnOnce(&Installed) -> T) -> Option<T> {
     INSTALLED.with(|cell| {
         let mut cell = cell.borrow_mut();
         let installed = cell.get_or_insert_with(|| {
             let output = std::process::Command::new("fc-list")
-                .args(["--format", "%{family}\t%{fullname}\t%{postscriptname}\t%{file}\t%{style}\n"])
+                .args([
+                    "--format",
+                    "%{family}\t%{fullname}\t%{postscriptname}\t%{file}\t%{weight}\t%{slant}\t%{width}\n",
+                ])
                 .output()
                 .ok()
                 .filter(|o| o.status.success())?;
             let mut out = Installed::default();
             for line in String::from_utf8_lossy(&output.stdout).lines() {
-                let [family, full, ps, file, style] = line.split('\t').collect::<Vec<_>>()[..] else { continue };
-                // fontconfig lists a style per language: the first is the face's own
-                let style = style.split(',').next().unwrap_or_default().trim().to_string();
+                let [family, full, ps, file, weight, slant, width] = line.split('\t').collect::<Vec<_>>()[..] else {
+                    continue;
+                };
+                // a variable font gives a range (`[40 200]`): its default face is the regular one
+                let number = |value: &str, regular: i64| value.parse::<f64>().map_or(regular, |v| v.round() as i64);
+                let face = FontFace {
+                    file: PathBuf::from(file),
+                    weight: number(weight, 80),
+                    slant: number(slant, 0),
+                    width: number(width, 100),
+                };
                 let names = [family, full, ps].into_iter().flat_map(|n| n.split(','));
                 for name in names.map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()) {
-                    out.entry(name).or_default().push((PathBuf::from(file), style.clone()));
+                    out.entry(name).or_default().push(face.clone());
                 }
             }
             Some(out)
@@ -393,24 +424,12 @@ pub fn installed_font(name: &str) -> Option<bool> {
 /// Whether fontconfig answered and knows no font file by the name `file`, with its extension or without.
 pub fn system_lacks(file: &str) -> bool {
     let is = |s: Option<&std::ffi::OsStr>| s.is_some_and(|s| s.eq_ignore_ascii_case(file));
-    with_installed(|i| !i.values().flatten().any(|(at, _)| is(at.file_name()) || is(at.file_stem()))) == Some(true)
+    with_installed(|i| !i.values().flatten().any(|f| is(f.file.file_name()) || is(f.file.file_stem()))) == Some(true)
 }
 
-/// The face XeTeX opens for a fontconfig name (`DejaVu Serif/BI`): the style the `/B`, `/I`
-/// asks for, else upright of normal weight (`Book` before `Condensed`).
+/// The face XeTeX opens for a fontconfig name (`DejaVu Serif/BI`), by the faces' weight and slant ([`pick`]).
 pub fn installed_font_file(name: &str, bold: bool, italic: bool) -> Option<PathBuf> {
-    with_installed(|i| {
-        let faces = i.get(&name.to_lowercase())?;
-        let rank = |style: &str| {
-            let s = style.to_lowercase();
-            let b = s.contains("bold") || s.contains("black") || s.contains("heavy");
-            let it = s.contains("italic") || s.contains("oblique");
-            let plain = ["regular", "book", "roman", "normal", "medium"].iter().any(|w| s == *w);
-            ((b != bold) as u8 + (it != italic) as u8, !(plain || s == "bold" || s == "italic" || s == "bold italic"))
-        };
-        faces.iter().min_by_key(|(_, style)| rank(style)).map(|(file, _)| file.clone())
-    })
-    .flatten()
+    with_installed(|i| Some(pick_face(i.get(&name.to_lowercase())?, bold, italic)?.file.clone())).flatten()
 }
 
 /// A font name as luaotfload compares it (`sanitize_fontname` in
@@ -505,7 +524,7 @@ fn family_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     if named.names.contains(&wanted) {
         with_installed(|i| {
             let faces = i.iter().filter(|(n, _)| sanitized(n) == wanted).flat_map(|(_, faces)| faces);
-            files.extend(faces.map(|(file, _)| file.clone()));
+            files.extend(faces.map(|face| face.file.clone()));
         });
     }
     files.sort_unstable();
@@ -732,5 +751,29 @@ mod broken_input {
                 font.param(k, 655_360);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod faces {
+    use super::*;
+
+    /// A face is picked by its weight and slant, whatever its style is called in the font's language.
+    #[test]
+    fn the_weight_and_slant_pick_the_face() {
+        let face = |file: &str, weight, slant, width| FontFace { file: PathBuf::from(file), weight, slant, width };
+        let family = [
+            face("Mager", 40, 0, 100),
+            face("Buch", 80, 0, 100),
+            face("Schmal", 80, 0, 75),
+            face("Fett", 200, 0, 100),
+            face("Kursiv", 80, 100, 100),
+            face("FettKursiv", 200, 100, 100),
+        ];
+        let got = |bold, italic| pick_face(&family, bold, italic).map(|f| f.file.display().to_string());
+        assert_eq!(
+            [got(false, false), got(true, false), got(false, true), got(true, true)],
+            ["Buch", "Fett", "Kursiv", "FettKursiv"].map(|f| Some(f.to_string()))
+        );
     }
 }

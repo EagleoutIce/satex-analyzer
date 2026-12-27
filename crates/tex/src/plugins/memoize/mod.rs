@@ -1,11 +1,5 @@
-//! memoize (<https://ctan.org/pkg/memoize>): a picture is typeset once as an extra page of the
-//! document, its extern. Later runs include that page from the PDF instead of running the picture's code.
-//! The analysis needs nothing of its own: memoize finds a memo only by the md5 sum of the code
-//! (memoize.sty `\mmz@cmemo@path`), so an edited picture is compiled again.
-//!
-//! The build extracts the externs (`compile.memoize`) with memoize's own TeX method
-//! (`\mmz@tex@extraction@systemcall`) run between passes. So no shell escape or Perl or Python
-//! module is needed, and memoize is told not to extract.
+//! memoize (<https://ctan.org/pkg/memoize>) keeps a picture as an extra page, its extern, under the md5 sum of its
+//! code. The build extracts externs between passes with memoize's TeX method, so it needs no shell escape.
 
 use std::path::Path;
 
@@ -102,8 +96,11 @@ pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> 
             })
     };
     let fits = least > 0 && bodies.len() >= least && !command && !all.contains("memoize");
-    let installed =
-        || std::process::Command::new("kpsewhich").arg("memoize.sty").output().is_ok_and(|o| !o.stdout.is_empty());
+    let installed = || {
+        let locator = crate::plugins::provider::Provider::kpsewhich_of(None);
+        let said = locator.map(|locator| std::process::Command::new(locator).arg("memoize.sty").output());
+        said.is_some_and(|said| said.is_ok_and(|o| !o.stdout.is_empty()))
+    };
     (fits && !PLACED.iter().any(|p| all.contains(p)) && !bodies.iter().any(inside) && installed())
         .then_some(bodies.len())
 }
@@ -197,8 +194,7 @@ mod tests {
         if std::process::Command::new("kpsewhich").arg("memoize.sty").output().map_or(true, |o| o.stdout.is_empty()) {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("satex-memo-auto-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("memo-auto");
         let fls = dir.join("doc.fls");
         std::fs::write(&fls, "INPUT /usr/share/texmf/tex/latex/pgf/frontendlayer/tikz.sty\n").unwrap();
         let picture = |body: &str| format!("\\begin{{tikzpicture}}{body}\\end{{tikzpicture}}\n");
@@ -224,7 +220,6 @@ mod tests {
             assert_eq!(auto_in(&doc(body, least), &fls, &dir, least), None, "{body}");
         }
         assert_eq!(auto_in(&doc("\\node{N};", least), &fls, &dir, least), Some(least), "labels no picture names");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -235,24 +230,8 @@ mod broken_input {
     /// The `.fls`, `.aux` and `.mmz` of an earlier build may be cut anywhere.
     #[test]
     fn no_memoize_record_is_too_broken() {
-        const OWN: [&str; 16] = [
-            "INPUT ",
-            "OUTPUT ",
-            "PWD ",
-            "/",
-            ".aux",
-            "\\newlabel",
-            "\\mmzNewExtern",
-            "{",
-            "}",
-            "pt",
-            "..",
-            ".pdf",
-            "\n",
-            "\\",
-            "%",
-            "=",
-        ];
+        const OWN: [&str; 12] =
+            ["INPUT ", "OUTPUT ", "PWD ", "/", ".aux", "\\newlabel", "\\mmzNewExtern", "pt", "..", ".pdf", "\n", "="];
         for text in crate::util::broken(&OWN, 14, 3000) {
             labels(&text, Path::new("/nowhere"));
             defined(&text);

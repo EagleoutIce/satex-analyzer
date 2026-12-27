@@ -172,8 +172,7 @@ mod broken_input {
     /// A URL or path an editor sends is read, whatever is escaped or cut in it.
     #[test]
     fn no_url_is_too_broken() {
-        const OWN: [&str; 14] =
-            ["file://", "/", "\\", ":", "c:", "C%3A", "%", "%2", "%FF", "//?/", "UNC/", "localhost", "?", "#"];
+        const OWN: [&str; 12] = ["file://", "/", ":", "c:", "C%3A", "%2", "%FF", "//?/", "UNC/", "localhost", "?", "#"];
         for text in crate::util::broken(&OWN, 8, 10_000) {
             for syntax in [UNIX, WINDOWS] {
                 path_in(&text, syntax);

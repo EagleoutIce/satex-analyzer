@@ -32,6 +32,17 @@ pub struct Latexmkrc {
 pub const COMMANDS: [(&str, Engine); 4] =
     [("pdflatex", Engine::PdfTeX), ("lualatex", Engine::LuaTeX), ("xelatex", Engine::XeTeX), ("latex", Engine::PdfTeX)];
 
+/// The variable `$pdf_mode = mode` runs (latexmk(1)), with its engine: DVI modes run `$latex`.
+pub fn command_of(mode: &str) -> (&'static str, Engine) {
+    let [pdf, lua, xe, dvi] = COMMANDS;
+    match mode {
+        "1" => pdf,
+        "4" => lua,
+        "5" => xe,
+        _ => dvi,
+    }
+}
+
 /// The options that let `\write18` through (pdftex(1), `-shell-escape`,
 /// `-enable-write18`).
 pub const SHELL_ESCAPE: [&str; 4] = ["-shell-escape", "--shell-escape", "-enable-write18", "--enable-write18"];
@@ -77,12 +88,7 @@ impl Latexmkrc {
     /// `$pdf_mode` is not set here, leaving the choice to latexmk's command line.
     pub fn selected(&self) -> Option<(&'static str, Engine)> {
         let mode = self.setting("pdf_mode")?;
-        Some(match mode.value.as_str() {
-            "1" => COMMANDS[0],
-            "4" => COMMANDS[1],
-            "5" => COMMANDS[2],
-            _ => COMMANDS[3],
-        })
+        Some(command_of(&mode.value))
     }
 
     /// The command lines in force for the engines this build may run: the selected one, or
@@ -248,10 +254,8 @@ mod broken_input {
     /// A latexmkrc is any Perl: what no setting can be read from is passed over.
     #[test]
     fn no_build_file_line_is_too_broken() {
-        const OWN: [&str; 18] = [
-            "$", "=", "'", "\"", "\\", "#", ";", "(", ")", "q{", "qw(", "{", "}", ",", ".=", "pdflatex", "out_dir",
-            "%O %S",
-        ];
+        const OWN: [&str; 15] =
+            ["$", "=", "'", "\"", "#", ";", "(", ")", "q{", "qw(", ",", ".=", "pdflatex", "out_dir", "%O %S"];
         for text in crate::util::broken(&OWN, 12, 10_000) {
             perl_code(&text);
             statements(&text);

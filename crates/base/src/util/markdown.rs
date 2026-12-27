@@ -153,7 +153,7 @@ mod broken_input {
     /// Text of any shape a document holds is put into Markdown.
     #[test]
     fn no_markdown_is_too_broken() {
-        const OWN: [&str; 12] = ["`", "``", "```", "\\", "[", "]", "<", "~", "&", "#", "*", "_"];
+        const OWN: [&str; 9] = ["`", "``", "```", "<", "~", "&", "#", "*", "_"];
         for text in crate::util::broken(&OWN, 14, 20_000) {
             prose(&text);
             code(&text);

@@ -143,7 +143,7 @@ mod tests {
     /// Bug: only the kernel's cache was checked, so a flipped bit in any other that still decoded was believed.
     #[test]
     fn a_kept_value_is_read_back_whole_or_not_at_all() {
-        let dir = std::env::temp_dir().join(format!("satex-seal-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("seal");
         let (file, other) = (dir.join("kept-a.postcard"), dir.join("kept-b.postcard"));
         // past one block, and not a whole number of them
         let value: Vec<u32> = (0..BLOCK as u32).collect();
@@ -166,7 +166,6 @@ mod tests {
         assert!(keep(&file, &value) && whole(&file), "a damaged file is replaced");
         std::fs::remove_file(&file).and_then(|()| std::fs::create_dir(&file)).expect("a folder");
         assert!(keep(&file, &value) && whole(&file), "and a folder in its place");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

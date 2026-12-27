@@ -1,11 +1,5 @@
-//! kpathsea search-path variables (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`,
-//! `TFMFONTS`, `ENCFONTS`), resolved as a real build sees them: the environment,
-//! then the `latexmkrc` or Makefile, then `satex.yaml`'s `paths.*` (kpathsea
-//! manual, "Path sources"; latexmk manual, "ensure_path"). [`effective`] expands
-//! the syntax against the build's working directory.
-//!
-//! [`crate::engine::loader::Resolver`] searches the expanded directories;
-//! [`env_vars`] hands the raw value to a `kpsewhich` child, which resolves it itself.
+//! kpathsea search-path variables, taken from the environment, the latexmkrc or Makefile, then `paths.*` of
+//! `satex.yaml`, and expanded against the build's working directory.
 
 use crate::fixed::HashSet;
 use std::path::{Path, PathBuf};
@@ -389,13 +383,11 @@ mod tests {
 
     #[test]
     fn trailing_slash_slash_recurses_into_subdirectories() {
-        let dir = std::env::temp_dir().join("satex-paths-recurse-test");
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::util::TestDir::new("paths-recurse-test");
         std::fs::create_dir_all(dir.join("tex/sub")).unwrap();
         let dirs: Vec<PathBuf> = parse("tex//").iter().flat_map(|c| expand(c, &dir, &mut { u64::MAX })).collect();
         assert!(dirs.contains(&dir.join("tex")));
         assert!(dirs.contains(&dir.join("tex/sub")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -553,11 +545,9 @@ mod broken_input {
     /// A path or a project file line of any spelling is read.
     #[test]
     fn no_project_text_is_too_broken() {
-        for text in crate::util::broken(
-            &["/", "\\", ":", ";", "{", "}", ",", "!!", "//", "~", "$", "*", "?", "[", "]", "..", "\\input{", "%"],
-            10,
-            10_000,
-        ) {
+        for text in
+            crate::util::broken(&["/", ":", ";", ",", "!!", "//", "~", "$", "*", "?", "..", "\\input{"], 10, 10_000)
+        {
             parse(&text);
             parse_in(&text, crate::util::url::WINDOWS);
             glob(&text);

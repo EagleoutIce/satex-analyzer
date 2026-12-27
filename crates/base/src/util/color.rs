@@ -76,7 +76,7 @@ mod broken_input {
     /// A colour special of any spelling names a colour or none.
     #[test]
     fn no_colour_special_is_too_broken() {
-        const OWN: [&str; 10] = ["[", "]", "rg", "rgb", "color push", "0", "0.5", "NaN", "inf", "pdf: bc"];
+        const OWN: [&str; 8] = ["rg", "rgb", "color push", "0", "0.5", "NaN", "inf", "pdf: bc"];
         for text in crate::util::broken(&OWN, 10, 10_000) {
             if let Some(rgb) = driver_rgb(&text) {
                 hex(rgb);

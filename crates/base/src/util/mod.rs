@@ -3,9 +3,11 @@ pub mod names;
 pub mod building;
 pub mod color;
 pub mod digest;
+pub mod ends;
 pub mod equiv;
 pub mod guard;
 pub mod keys;
+pub mod kpathsea;
 pub mod markdown;
 pub mod nearest;
 pub mod process;
@@ -37,8 +39,14 @@ pub fn scrambled(seed: u64, pieces: &[&str], most: usize) -> String {
     (0..below(most + 1)).map(|_| pieces[below(pieces.len())]).collect()
 }
 
-/// What no reader of outside text expects, mixed into [`broken`]'s pieces.
-const HOSTILE: [&str; 16] = [
+/// What no reader of outside text expects, TeX's marks among it, mixed into [`broken`]'s pieces.
+const HOSTILE: [&str; 22] = [
+    "\\",
+    "{",
+    "}",
+    "[",
+    "]",
+    "%",
     "",
     " ",
     "\n",
@@ -274,6 +282,79 @@ pub fn fresh_dir(target: &std::path::Path) -> std::io::Result<std::path::PathBuf
 #[allow(clippy::disallowed_methods)] // its name is new and its folder this user's
 pub fn fresh_temp(name: &str) -> std::io::Result<std::path::PathBuf> {
     fresh_dir(&std::env::temp_dir().join(name))
+}
+
+/// A new folder for this user alone under `root`, `<process>-<its start>-<name>-<count>`. Those of processes that
+/// ended without removing theirs go first, where `/proc` tells: a killed process cleans up nothing.
+pub fn process_folder(root: &std::path::Path, name: &str) -> std::io::Result<std::path::PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    private_dir(root)?;
+    remove_ended(root);
+    let pid = std::process::id();
+    let start = started(pid).unwrap_or_default();
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = root.join(format!("{pid}-{start}-{name}-{n}"));
+        match new_dir(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| path),
+        }
+    }
+}
+
+/// When the process `pid` started, in the system's ticks: with its number it names one process for good.
+fn started(pid: u32) -> Option<String> {
+    let stat = read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // field 22; the command before it, in parentheses, may hold spaces
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19).map(str::to_string)
+}
+
+/// Removes the [`process_folder`]s under `root` whose process has ended. Other names are not ours.
+fn remove_ended(root: &std::path::Path) {
+    if !std::path::Path::new("/proc/self").exists() {
+        return;
+    }
+    for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let mut fields = name.to_str().unwrap_or_default().splitn(3, '-');
+        let (Some(Ok(pid)), Some(start)) = (fields.next().map(str::parse::<u32>), fields.next()) else { continue };
+        if started(pid).as_deref() != Some(start) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// A test's folder among the temporary files, removed when dropped, also by a panic.
+#[doc(hidden)]
+pub struct TestDir(std::path::PathBuf);
+
+impl TestDir {
+    /// A [`process_folder`], so a killed test's goes with the next test run. Not hidden: a search passes over hidden
+    /// folders.
+    #[allow(clippy::disallowed_methods)] // its name is new and its folder this user's
+    pub fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join("satex-testdirs");
+        Self(process_folder(&root, name).expect("a folder for the test"))
+    }
+}
+
+impl std::ops::Deref for TestDir {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TestDir {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Writes `bytes` to `target` whole or not at all: to a [`fresh_beside`] it, renamed over the name. No reader sees
@@ -579,7 +660,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_write_never_goes_through_a_link() {
-        let dir = super::fresh_temp("satex-through").unwrap();
+        let dir = super::TestDir::new("through");
         let (theirs, from) = (dir.join("theirs"), dir.join("from"));
         std::fs::write(&from, "ours\n").unwrap();
         type Way<'a> = (&'a str, &'a dyn Fn(&std::path::Path) -> bool);
@@ -603,7 +684,6 @@ mod tests {
                 assert_eq!(wrote, !at.is_symlink(), "{name}: written in the link's place, or refused");
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder satex makes is this user's alone, and one an older satex left open is closed.
@@ -612,14 +692,13 @@ mod tests {
     fn own_folders_are_private() {
         use std::os::unix::fs::PermissionsExt;
         let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        let dir = super::fresh_temp("satex-private").unwrap();
+        let dir = super::TestDir::new("private");
         assert_eq!(mode(&dir), 0o700);
         let old = dir.join("old");
         std::fs::create_dir(&old).unwrap();
         std::fs::set_permissions(&old, PermissionsExt::from_mode(0o755)).unwrap();
         super::own_dir(&old).unwrap();
         assert_eq!(mode(&old), 0o700);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A temporary's name gives its file's back, and no other name does.
