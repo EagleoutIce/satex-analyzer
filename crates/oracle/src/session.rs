@@ -215,7 +215,7 @@ impl<'c> Session<'c> {
     pub fn open(doc: &Doc, dir: &Path, cfg: &'c Config) -> std::io::Result<Session<'c>> {
         tell(|| format!("{} opened", doc.id));
         write(dir, &doc.files)?;
-        let mut checkpoints = Checkpoints::new(cfg);
+        let mut checkpoints = Checkpoints::new(cfg).checked();
         let main = dir.join(&doc.main);
         let build = || Machine::build(&mut checkpoints, &doc.files[&doc.main], &main, cfg, true);
         let analysis = Rc::new(crate::analysis::machine::counting(build));
@@ -262,7 +262,7 @@ impl<'c> Session<'c> {
 
     fn run(&mut self) -> Step {
         let files = self.now().clone();
-        let mut checkpoints = std::mem::replace(&mut self.checkpoints, Checkpoints::new(self.cfg));
+        let mut checkpoints = std::mem::replace(&mut self.checkpoints, Checkpoints::new(self.cfg).checked());
         let last = self.last.take();
         let (analysis, rows, kept) = self.unsaved(&files, |text, main| {
             let analysis = Rc::new(Machine::build(&mut checkpoints, text, main, self.cfg, true));
@@ -305,7 +305,7 @@ impl<'c> Session<'c> {
     pub fn overtaken(&mut self, edits: &[Edit], asks: u32) -> bool {
         tell(|| format!("overtaken at question {asks}: {edits:?}"));
         let files = apply(self.now(), edits);
-        let mut checkpoints = std::mem::replace(&mut self.checkpoints, Checkpoints::new(self.cfg));
+        let mut checkpoints = std::mem::replace(&mut self.checkpoints, Checkpoints::new(self.cfg).checked());
         let asked = Cell::new(0);
         let stale = Box::new(move || asked.replace(asked.get() + 1) >= asks);
         let stopped = self.unsaved(&files, |text, main| {
@@ -357,7 +357,7 @@ impl Runner for Session<'_> {
     fn fresh(&mut self) -> Step {
         let files = self.now().clone();
         self.unsaved(&files, |text, main| {
-            let mut checkpoints = Checkpoints::new(self.cfg);
+            let mut checkpoints = Checkpoints::new(self.cfg).checked();
             let build = || Machine::build(&mut checkpoints, text, main, self.cfg, true);
             let analysis = crate::analysis::machine::counting(build);
             step(&self.dir, &analysis, &crate::linter::lint_document(&analysis), &checkpoints)
