@@ -41,11 +41,13 @@ largest over the smallest. --growth F fails the run (exit 1) where the steps gro
 both see the same load. Per document: the median of the paired CPU ratios, its 95 % bootstrap interval and a
 sign test. "no significant change" unless the interval excludes 0 and the sign test has p < 0.05. A change
 that is real but under --min-effect percent is named so, and counts as none.
+--max-ratio F asks one thing only: did a document get dearer than F times what OLD needs? It counts instructions, or CPU
+time where Linux does not count them. Two releases may find other things, so results are not compared.
 
 The release run fails (exit 1, the entry is still written) on an identity failure, or when a document and
 kernel that reached the end in the newest entry of another version in `--baseline` no longer does, or takes
 more than STEPS_FACTOR times its steps there (entries of the same scenario only)."""
-import argparse, ctypes, fcntl, hashlib, json, math, os, platform, random, re, shutil, statistics, struct, subprocess, sys, time
+import argparse, ctypes, fcntl, functools, hashlib, json, math, os, platform, random, re, shutil, statistics, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -113,10 +115,17 @@ def counter():
     return fd if fd >= 0 else None
 
 
+@functools.cache
+def fail_never(satex):
+    """The option that ends a run with findings well. A release from before it had it ends with 1, which counts as an end too."""
+    known = subprocess.run([str(satex), "lint", "--help"], capture_output=True, text=True).stdout
+    return ["--fail-on", "never"] if "--fail-on" in known else []
+
+
 def run(slot, doc, args, timeout):
     """One `satex lint` of `doc` in its folder: time, counts and identity."""
     wait_background(slot.cache)
-    cmd = [str(slot.satex), "lint", "--fail-on", "never", "--stats-json", "--format", "json", "--color", "never", *args, *slot.extra, "-f", doc.name]
+    cmd = [str(slot.satex), "lint", *fail_never(slot.satex), "--stats-json", "--format", "json", "--color", "never", *args, *slot.extra, "-f", doc.name]
     env = {**os.environ, "SATEX_NO_SETUP": "1", "SATEX_CACHE": str(slot.cache), "LC_ALL": "C"}
     out, err = doc.with_suffix(".bench-out"), doc.with_suffix(".bench-err")
     count, started = counter(), time.perf_counter()
@@ -336,12 +345,29 @@ def ab(a, docs, guard):
         print(f"note: {a.pairs} pairs cannot show a significant change (the sign test needs 6)", file=sys.stderr)
     print(f"old {slots[0].satex} (cache {slots[0].cache})\nnew {slots[1].satex} (cache {slots[1].cache})"
           f"{' with ' + ' '.join(a.args_new) if a.args_new else ''}\nload {os.getloadavg()[0]:.1f}, at most {guard.max:g}", flush=True)
-    results, failed = [], []
+    results, failed, dearer = [], [], []
+    docs = list(docs)
+    if not docs:
+        sys.exit("no document to compare: is the list of --docs there?")
     for doc, skipped in docs:
         for kernel in (k for k in a.kernels if k not in skipped):
             (old, new), problems = measure(slots, doc, kernel, a, guard, a.pairs, a.timeout)
             name = str(a.names.get(doc, doc))
             c = compare(old, new, a)
+            if a.max_ratio:
+                # a run that stopped early did other work: no ratio
+                whole = all(r["end"] for r in old + new)
+                what = "instructions" if c["instructions"] else "cpu"
+                ratio = statistics.median(n[what] / o[what] for o, n in zip(old, new))
+                if whole:
+                    print(f"{name} ({kernel}): {ratio:.2f} times the {what} of the old one", flush=True)
+                if whole and ratio > a.max_ratio:
+                    dearer.append(f"{name} ({kernel}): {ratio:.2f}")
+                failed += problems
+                for x in old + new:
+                    del x["_items"]
+                results.append({"doc": name, "kernel": kernel, **c, "problems": problems, "old": old, "new": new})
+                continue
             diff = differs(old[0], new[0], RESULT) + [d for d in differs(old[0], new[0], EFFORT) if d.split()[0] not in a.allow]
             problems += [f"{name} ({kernel}): new against old: {d}" for d in diff]
             # which findings: the first few only in one of the two
@@ -372,6 +398,8 @@ def ab(a, docs, guard):
     print(f"\n{' '.join(f'{v}: {sum(r['verdict'] == v for r in results)}' for v in dict.fromkeys(r['verdict'] for r in results))}; runs in {out}")
     if guard.seen:
         print(f"warning: {len(guard.seen)} starts above load {guard.max:g} (up to {max(guard.seen)}): the pairs share the load, the times are not absolute")
+    if dearer:
+        sys.exit(f"DEARER than {a.max_ratio:g} times the old binary:\n  " + "\n  ".join(dearer))
     if failed:
         sys.exit("NOT COMPARABLE: a time is only compared between runs that do the same\n  " + "\n  ".join(failed))
 
@@ -641,6 +669,7 @@ def main():
     ap.add_argument("--scenario", choices=list(SCENARIOS), default="build")
     ap.add_argument("--allow", default="", help="--ab: steps,runs when the change means to change them")
     ap.add_argument("--min-effect", type=float, default=1.0, help="--ab: percent a change needs to count")
+    ap.add_argument("--max-ratio", type=float, default=0, help="--ab: fail where NEW needs more than this many times OLD's work, whatever either finds")
     ap.add_argument("--serial", action="store_true", help="--ab: a pair's runs one after the other")
     ap.add_argument("--args", default="", help="more satex arguments for every run, in one string")
     ap.add_argument("--args-new", default="", help="--ab: more satex arguments for NEW only")

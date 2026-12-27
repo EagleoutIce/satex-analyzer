@@ -31,7 +31,7 @@ jobs:
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    container: texlive/texlive:latest
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     outputs:
       version: ${{ steps.bench.outputs.version }}
     steps:
@@ -75,7 +75,7 @@ jobs:
   compile:
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    container: texlive/texlive:latest
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
       - name: Install the build tools
         run: |

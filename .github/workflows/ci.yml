@@ -84,7 +84,7 @@ jobs:
     if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    container: texlive/texlive:TL2025-historic
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
     steps:
       # Lua and LPeg are compiled from C; the TeX Live image has no compiler.
       - name: Install a C toolchain
@@ -110,10 +110,14 @@ jobs:
       # workspace path), so the paths compiled into them hold there too.
       - name: Build
         run: |
-          cargo build --locked --profile ci -p satex-analyzer -p satex-docs --bin satex --bin satex-doc
-          cargo test --locked --profile ci --workspace --no-run --test it --lib --bins --test library --test apart --message-format=json \
-            | jq -r 'select(.profile.test == true and .executable != null) | "\(if .target.name == "it" then "test" else "lib" end) \(.executable)"' > bins.txt
+          # The tests' features (crates/core's dev-dependencies) for the programs too: without them each crate is
+          # compiled a second time, which the last lines refuse.
+          cargo build --locked --profile ci --workspace --bins --features satex-tex/counts,satex-cli/default --message-format=json > programs.json
+          cargo test --locked --profile ci --workspace --no-run --test it --lib --bins --test library --test apart --message-format=json > tests.json
+          jq -r 'select(.profile.test == true and .executable != null) | "\(if .target.name == "it" then "test" else "lib" end) \(.executable)"' tests.json > bins.txt
           cat bins.txt
+          twice=$(cat programs.json tests.json | jq -r 'select(.reason == "compiler-artifact" and .profile.test == false and .fresh == false and (.target.name | startswith("satex"))) | "\(.target.kind[0]) \(.target.name)"' | sort | uniq -d)
+          if [ -n "$twice" ]; then echo "::error::compiled twice, the programs' features differ from the tests': $twice"; exit 1; fi
           cp "$(awk '$1 == "test" {print $2}' bins.txt)" target/ci/it-bin
           mkdir -p target/ci/lib-bins && awk '$1 == "lib" {print $2}' bins.txt | xargs cp -t target/ci/lib-bins
 
@@ -170,7 +174,7 @@ jobs:
     timeout-minutes: 60
     # The TeX Live image already holds a full installation, which the
     # engine-dependent tests need; installing one with apt takes minutes.
-    container: texlive/texlive:TL2025-historic
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +233,12 @@ jobs:
         if: matrix.shard == 'compliance'
         run: target/ci/satex-doc --check
 
+      - name: Check citations against the live upstream commit
+        if: matrix.shard == 'compliance' && needs.changes.outputs.citations == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: target/ci/satex-doc --check-citations
+
       # The known-red tests: the shards leave them out (an open one may hang), here they run
       # time-boxed and non-blocking, and one that passes now is named.
       - name: Known reds (non-blocking)
@@ -242,28 +252,67 @@ jobs:
         run: |
           ! grep -E 'has overflowed its stack|\(signal: (4|6|7|8|11),|memory allocation of [0-9]+ bytes failed' "${CI_LOG_DIR:-target}/ci-test-reds.log"
 
+  # The work of one build against the last release, on small public documents (benches/ab.txt). A change that
+  # makes every document dearer fails here on the day it lands, not at the next release. Test builds
+  # (profile ci) need far more instructions for the same code, so this one builds as a release does.
+  speed:
+    name: Speed against the last release
+    needs: changes
+    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git ca-certificates curl python3
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: bench
+
+      - run: cargo build --locked --release --bin satex
+
+      - name: The last release
+        env:
+          SATEX_VERSION: latest
+        run: bash scripts/action/install.sh
+
+      # A runner counts no instructions, so this is CPU time: the limit leaves room for its noise
+      - name: Compare
+        run: python3 scripts/bench.py --ab "$RUNNER_TEMP/satex-bin/satex" target/release/satex --max-ratio 1.15 --pairs 3 --on-load warn
+
   # The newest TeX Live, reported but not blocking: the main jobs pin
   # TL2025-historic, and this shows how far satex is from the current kernel.
   newest-texlive:
     name: Test newest TeX Live (non-blocking)
-    needs: changes
+    needs: [changes, build-linux]
     if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     continue-on-error: true
     container: texlive/texlive:latest
     steps:
-      - name: Install a C toolchain
-        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential poppler-utils
+      - name: Install poppler
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends poppler-utils
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - name: Restore the binaries
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: quick-linux
-          save-if: false
-          cache-on-failure: true
+          path: |
+            target/ci/satex
+            target/ci/satex-doc
+            target/ci/it-bin
+            target/ci/lib-bins
+          key: tests-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - run: mkdir -p target/ci/tmp
       # A failure here is drift in upstream packages, not a broken PR: it
       # shows as a warning, never as a red check.
       - name: Test
@@ -271,6 +320,7 @@ jobs:
         continue-on-error: true
         env:
           SATEX_REQUIRE_TEX: '1'
+          IT_BIN: ${{ github.workspace }}/target/ci/it-bin
         run: "bash scripts/ci-test.sh quick latex:: documents:: termination::"
       - name: Report drift
         if: steps.test.outcome == 'failure'
@@ -418,11 +468,11 @@ jobs:
         tl: [current, TL2022, TL2019]
         include:
           - tl: current
-            container: texlive/texlive:TL2025-historic
+            container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
           - tl: TL2022
-            container: texlive/texlive:TL2022-historic
+            container: texlive/texlive:TL2022-historic@sha256:f8890035b91886f7f1e4db113a51e2253af9cc8ed7ff5d586961f7ce69be1d38
           - tl: TL2019
-            container: texlive/texlive:TL2019-historic
+            container: texlive/texlive:TL2019-historic@sha256:88a8fa8c322df335db5415f93bb465bad9c245c6bcfba363ac05cdbb2ee7b4d9
         shard: ['1/8', '2/8', '3/8', '4/8', '5/8', '6/8', '7/8', '8/8', compliance]
     steps:
       - name: Install a C toolchain
@@ -520,12 +570,14 @@ jobs:
         run: |
           scripts/ci-fetch.sh https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz "$RUNNER_TEMP/deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/deny.tar.gz" --strip-components=1 -C "$RUNNER_TEMP"
-      - run: '"$RUNNER_TEMP/cargo-deny" check advisories licenses sources'
+      - run: '"$RUNNER_TEMP/cargo-deny" check advisories licenses sources bans'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - run: npm audit --package-lock-only --audit-level=high
         working-directory: editors/vscode
+      # the vendored Lua and LPeg are the upstream releases plus SATEX.patch
+      - run: scripts/check-vendor.sh
 
   site-check:
     name: Type-check and unit-test the site
@@ -537,7 +589,7 @@ jobs:
         with:
           node-version: 22
       # views.test.mjs bundles the TypeScript with esbuild, as the Pages build does
-      - run: npm install --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 && echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
+      - run: npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 && echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
       - run: ./scripts/typecheck-site.sh
       - run: node --check doc/site/playground.js
       - run: node doc/site/views.test.mjs
@@ -611,7 +663,8 @@ jobs:
   citation-drift:
     name: Check citations against upstream
     needs: changes
-    if: needs.changes.outputs.citations == 'true'
+    # Where the tests run, their build has the program: the compliance shard checks them.
+    if: needs.changes.outputs.citations == 'true' && (needs.changes.outputs.rust != 'true' || (github.event_name != 'push' && github.event_name != 'pull_request'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -40,7 +40,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run compile
       - run: npm test
@@ -59,7 +59,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: editors/vscode/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm run compile
 
   publish:
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       # The release's own binaries. The files are uploaded one after another: it is whole when every checksum matches.
       - name: Wait for the release's binaries
         env:

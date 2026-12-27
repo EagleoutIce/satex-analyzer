@@ -24,6 +24,8 @@ permissions:
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
   PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+  # The profile is read only by the rustc it was taken with: one for the training and every build.
+  RUST_VERSION: '1.98.1'
 
 jobs:
   check:
@@ -70,11 +72,53 @@ jobs:
           name: gui-pages
           path: gui-pages.zip
 
+  # The profile the x86_64 Linux build is optimized with (scripts/pgo.sh): lints of the public documents of
+  # benches/pgo.txt. The other targets name their symbols differently, so it would fit nothing there.
+  # Without it that build succeeds, with a warning, so no step here may fail the job and skip what follows.
+  profile:
+    name: Take the profile
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+    steps:
+      - name: Install a C toolchain
+        continue-on-error: true
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        continue-on-error: true
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        continue-on-error: true
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: llvm-tools
+
+      - name: Train
+        continue-on-error: true
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          mapfile -t docs < <(sed 's/#.*//; s/ .*//' benches/pgo.txt | grep .)
+          PGO_TRAIN_ONLY=1 TRAIN_SECONDS=600 scripts/pgo.sh "${docs[@]}"
+          cp target/pgo/satex.profdata .
+
+      # not `satex-*`: those are the release's files
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        continue-on-error: true
+        with:
+          name: pgo-profile
+          path: satex.profdata
+          if-no-files-found: warn
+
   build:
     name: Build ${{ matrix.target }}
-    needs: [check, gui]
+    needs: [check, gui, profile]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       matrix:
         include:
@@ -98,29 +142,45 @@ jobs:
         with:
           name: gui-pages
 
+      # absent where the training failed: release-build.sh says so
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        continue-on-error: true
+        with:
+          name: pgo-profile
+
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: ${{ env.RUST_VERSION }}
           targets: ${{ matrix.target }}
 
       - name: Install cross (aarch64-linux only)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
-          tool: cross
+          # its image is pinned in Cross.toml
+          tool: cross@0.2.5
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.target }}
-
+      # No build cache here: what another run left in one would go into the released binary.
       - name: Build release
         run: |
           if [ "${{ matrix.target }}" = "aarch64-unknown-linux-gnu" ]; then
-            cross build --locked --release --target ${{ matrix.target }}
+            scripts/release-build.sh ${{ matrix.target }} cross
           else
-            cargo build --locked --release --target ${{ matrix.target }}
+            scripts/release-build.sh ${{ matrix.target }}
           fi
         shell: bash
+
+      # The released Linux binary against the same build without the profile: a difference stops the release.
+      - name: The profile changes no finding
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          [ -f target/profiled ] || exit 0
+          . scripts/rustflags.sh
+          RUSTFLAGS="$REMAP" CARGO_TARGET_DIR=target/plain cargo build --locked --release --target ${{ matrix.target }} --bin satex
+          docker run --rm -v "$PWD:$PWD" -w "$PWD" texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5 \
+            scripts/pgo-smoke.sh target/plain/${{ matrix.target }}/release/satex target/${{ matrix.target }}/release/satex
 
       - name: Strip binary (Unix)
         if: runner.os != 'Windows'
@@ -199,7 +259,7 @@ jobs:
         include:
           - texlive: latest
             scheme: full
-            image: texlive/texlive:latest
+            image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -236,7 +296,7 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [build, kernels]
+    needs: [build, releases, kernels]
     # a release without a kernel archive is complete: such a run builds its kernel
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
@@ -245,20 +305,48 @@ jobs:
     permissions:
       contents: write
       actions: write
+      # the signed statement of which run built the files (`gh attestation verify FILE --repo OWNER/REPO`)
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ env.TAG }}
 
-      # Only the binaries: the container job's build record (`*.dockerbuild`) does not extract.
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          path: dist
-          pattern: satex-*
-          merge-multiple: true
+      # Each artifact by its exact name, and of it only the file its job makes: a job that uploads another
+      # name, or more files, adds nothing to the release.
+      - name: Take the files of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASES: ${{ needs.releases.outputs.list }}
+        run: |
+          VERSION="${TAG#v}"
+          mkdir dist
+          take() { # ARTIFACT FILE
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "$1" --dir "$RUNNER_TEMP/in/$1" &&
+              cp "$RUNNER_TEMP/in/$1/"$2 dist/
+          }
+          for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin; do
+            take "satex-$target" "satex-$VERSION-$target.tar.gz"
+          done
+          take satex-x86_64-pc-windows-msvc "satex-$VERSION-x86_64-pc-windows-msvc.zip"
+          kernels() { # TEXLIVE SCHEME
+            take "satex-kernels-$1-$2" "satex-kernels-tl20[0-9][0-9]-$2.bin" || echo "::warning::no kernels of TeX Live $1 $2"
+          }
+          for tl in $(jq -r '.[]' <<< "$RELEASES"); do kernels "$tl" small; done
+          kernels latest full
+
+      # the crates the binaries are built from, for who audits them
+      - name: SBOM
+        run: python3 scripts/sbom.py "dist/satex-${TAG#v}.cdx.json"
 
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS
+
+      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        if: env.PUBLISH == 'true'
+        with:
+          subject-path: dist/*
 
       - name: Release notes
         id: notes
@@ -356,8 +444,6 @@ jobs:
           push: ${{ env.PUBLISH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
   # `cargo publish` builds the crate, running every dependency's build script: here, where there is no
   # token to take. The dry run of a branch ends here.
