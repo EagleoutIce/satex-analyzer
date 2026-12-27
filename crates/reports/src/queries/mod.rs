@@ -6,8 +6,10 @@ pub mod interface;
 pub mod knowledge;
 pub mod languages;
 pub mod library;
+pub mod outline;
 pub mod picture;
 pub mod pretty;
+#[cfg_attr(not(test), deny(clippy::disallowed_methods))]
 pub mod preview;
 pub mod published;
 pub mod query;
