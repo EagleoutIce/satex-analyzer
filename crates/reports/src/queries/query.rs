@@ -6314,13 +6314,15 @@ pub fn arg_letters(analysis: &Analysis, sym: Sym) -> Option<String> {
     letters_of(&call_items(analysis, sym, false)?)
 }
 
-/// `read`, all a call reads, in the letters of [`arg_letters`].
+/// `read`, all a call reads, in the letters of [`arg_letters`]. Text up to the brace of the next argument
+/// (`\\def\\textcolor#1#{…}`) may be empty, so a call leaves it out as it does an optional argument: `o`.
 pub fn letters_of(read: &[crate::engine::tex::ArgType]) -> Option<String> {
     use crate::engine::tex::ArgType as A;
-    (read.iter())
-        .map(|i| match i {
+    (read.iter().enumerate())
+        .map(|(at, i)| match i {
             A::Mandatory => Some('m'),
             A::Optional(_) | A::Delimited { open: '[', close: ']', required: false, .. } => Some('o'),
+            A::Until(end) if end == "{" && matches!(read.get(at + 1), Some(A::Mandatory)) => Some('o'),
             A::Star => Some('s'),
             _ => None,
         })

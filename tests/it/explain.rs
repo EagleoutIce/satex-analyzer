@@ -1617,6 +1617,19 @@ fn colors_read_as_color_names() {
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
 
+/// Text up to the next argument's brace may be empty, so a call needs only the braces. Bug: `\textcolor`, defined so by
+/// color and xcolor, had no `args`, and completion wrote it without braces: the next letter joined its name.
+#[test]
+fn text_up_to_a_brace_is_left_out_of_a_call() {
+    let analysis = analyze_kernel(
+        "\\makeatletter\\def\\hue#1#{\\@hue{#1}}\\def\\@hue#1#2#3{\\message{#1}\\message{#2}#3}\\def\\upto#1#{\\message{#1}}\\makeatother",
+    );
+    let args = |name| explain_one(&analysis, name).get("args").and_then(|a| a.as_str()).map(str::to_string);
+    assert_eq!(args("hue").as_deref(), Some("omm"));
+    // the brace is left for no argument: what the call needs is not known
+    assert_eq!(args("upto"), None);
+}
+
 /// A macro that calls itself on its own argument still takes that one argument: the recursive call
 /// `\cnt{\numexpr#1-1\relax}` is a use, no second parameter. u09 saw `takes 2` and `signature ms`.
 #[test]
