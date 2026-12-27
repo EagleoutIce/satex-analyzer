@@ -1,0 +1,201 @@
+### fire : the issue
+This is a sentence.⟦!⟧% this a space-gobbling comment
+And this is its continuation!
+### fire : a word and a word
+A word⟦!⟧% gobbling
+next to it.
+### fire : an empty comment behind a period
+A sentence.⟦!⟧%
+And the next.
+### fire : an empty comment behind a comma
+A word,⟦!⟧%
+and the next.
+### fire : an empty comment behind a question
+Is it?⟦!⟧%
+It is.
+### fire : an empty comment behind an exclamation
+It is!⟦!⟧%
+Really.
+### fire : an empty comment behind a semicolon
+It is;⟦!⟧%
+so we go.
+### fire : a colon and a note
+We see:⟦!⟧% note
+it works.
+### fire : a comma and a note
+We see,⟦!⟧% note
+it works.
+### fire : a space in the comment only
+We see it.⟦!⟧% 
+Next.
+### fire : an indented next line
+We see it.⟦!⟧% note
+   Next one.
+### fire : two comment lines
+We see it.⟦!⟧% note
+% more
+Next one.
+### fire : an indented comment line between
+We see it.⟦!⟧% note
+   % more
+Next one.
+### fire : text struck out
+The quick⟦!⟧% brown and
+fox jumps.
+### fire : behind a group
+The \emph{quick}⟦!⟧% note
+fox jumps.
+### fire : before a group
+The quick⟦!⟧% note
+\emph{fox} jumps.
+### fire : before two groups
+The quick⟦!⟧% note
+\emph{\textbf{fox}} jumps.
+### fire : behind two groups
+The \textbf{\emph{quick}}⟦!⟧% note
+fox jumps.
+### fire : a closing parenthesis
+We see (it)⟦!⟧% note
+and go.
+### fire : a closing quote
+We see ``it''⟦!⟧% note
+and go.
+### fire : in a footnote
+Text.\footnote{One.⟦!⟧% note
+Two.}
+### fire : in a caption
+\begin{figure}x\caption{One.⟦!⟧% note
+Two.}\end{figure}
+### fire : in an item
+\begin{itemize}
+\item One.⟦!⟧% note
+Two.
+\end{itemize}
+### fire : in a quotation
+\begin{quote}One.⟦!⟧% note
+Two.\end{quote}
+### fire : twice
+One.⟦!⟧% a
+Two.⟦!⟧% b
+Three.
+### fire : several percent signs
+One.⟦!⟧%%% a
+Two.
+### fire : German
+\usepackage[ngerman]{babel}
+\begin{document}
+Ein Satz.⟦!⟧% Notiz
+Und der zweite.
+\end{document}
+### fire : in an own macro
+\newcommand\two{One.⟦!⟧% note
+Two.}\begin{document}
+\two
+\end{document}
+### fire : in a minipage
+\begin{minipage}{5cm}One.⟦!⟧% note
+Two.\end{minipage}
+### quiet : a space before the comment
+A sentence. % note
+And the next.
+### quiet : a word and a space
+A word % note
+next.
+### quiet : an empty comment joins a word
+A long%
+word.
+### quiet : percent signs alone join a word
+A long%%%
+word.
+### quiet : a paragraph follows
+A sentence.% note
+
+And the next.
+### quiet : a comment line alone
+A sentence.
+% note
+And the next.
+### quiet : a command follows that starts a paragraph
+A sentence.% note
+\par And the next.
+### quiet : a forced line end
+A sentence.\\% note
+And the next.
+### quiet : a space command behind it
+A sentence.% note
+\ And the next.
+### quiet : a quad behind it
+A sentence.% note
+\quad And the next.
+### quiet : a tie behind it
+A sentence.% note
+~And the next.
+### quiet : a period in a file name
+The file main.%
+tex is read.
+### quiet : initials
+By J.%
+Smith.
+### quiet : digits
+The year 20% note
+24 it is.
+### quiet : math
+So $a% note
+b$ it is.
+### quiet : verbatim
+\begin{verbatim}
+One.% note
+Two.
+\end{verbatim}
+### quiet : typewriter
+Use \texttt{one.% note
+two} here.
+### quiet : a printed percent sign
+We have 5\% note
+and more.
+### quiet : a macro body of commands
+\newcommand\x[1]{%
+\textbf{#1}% note
+}\begin{document}
+A \x{b} c.
+\end{document}
+### quiet : a call over lines
+A \textbf{% note
+word} here.
+### quiet : the end of the text
+A sentence.% note
+### quiet : a footnote follows
+A sentence.% note
+\footnote{A note.} More.
+### quiet : a label follows
+\section{One}% note
+\label{a}
+Text.
+### quiet : an item follows
+\begin{itemize}
+\item One.% note
+\item Two.
+\end{itemize}
+### quiet : a list follows
+We see:% note
+\begin{itemize}\item One.\end{itemize}
+### quiet : cells
+\begin{tabular}{ll}one% note
+& two\end{tabular}
+### quiet : a hyphen
+A well-% note
+known thing.
+### quiet : a parenthesis opens
+A word (% note
+in it).
+### quiet : a macro never used
+\newcommand\two{One.% note
+Two.}\begin{document}
+Text.
+\end{document}
+### quiet : a formula follows
+A word% note
+$x$ here.
+### quiet : boxes apart
+\mbox{One.}% note
+\mbox{Two.}

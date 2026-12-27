@@ -243,6 +243,51 @@ Fix by moving the space to the other side of the parenthesis.",
         engines: &[],
         run: parenthesis_spacing,
     },
+    Rule {
+        code: "comment-eats-space",
+        since: "0.2.11",
+        category: Category::Style,
+        severity: Severity::Warning,
+        summary: "line end lost to a comment",
+        explanation: "\
+A line end is a space, but a `%` drops the rest of its line, the end
+included (The TeXbook, chapter 8).  With `sentence.% a note` the next line
+begins right against the period.
+
+The rule reports it where the run set two pieces of prose against each other
+across the comment: a word and a word when the comment holds text, a mark
+(`.`, `,`, `;`, `!`, `?`) and a word also when it is empty.  An empty `%`
+between letters joins one word on purpose and is left alone.
+
+Fix by putting a space before the `%`.",
+        references: &[Ref { source: Source::TeXbook, at: "chapter 8" }],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: comment_eats_space,
+    },
+    Rule {
+        code: "footnote-before-punctuation",
+        since: "0.2.11",
+        category: Category::Style,
+        severity: Severity::Info,
+        summary: "footnote mark before a punctuation mark",
+        explanation: "\
+In English a footnote's mark stands after the punctuation (The Chicago Manual
+of Style, 17th ed., 14.26): `word.\\footnote{…}`, not `word\\footnote{…}.`, which leaves a
+gap below the raised mark.
+
+The rule follows the commands of `conventions.ties.footnote` and your own
+macros around one, in the languages of
+`lints.footnote-before-punctuation.languages` (by `\\languagename`).  Others have
+rules of their own: French sets the mark first, German by what the note is
+about.
+
+Fix by moving the punctuation in front of the command.",
+        references: &[],
+        fixes: &[Applicability::Unsafe],
+        engines: &[],
+        run: footnote_before_punctuation,
+    },
 ];
 
 /// The `)` of a call `name(a, b)` whose `(` stands at `open`: right after a name, around a list of
@@ -962,5 +1007,115 @@ fn parenthesis_spacing(report: &mut Report) {
     }
     for finding in findings {
         report.rewrite(finding);
+    }
+}
+
+/// Where the comment starts that alone stands between the characters at `from` and `to`, a later line's, and
+/// whether it holds text. Closing braces may stand before it, and commands' opening ones before `to`.
+fn comment_between(source: &Text, from: Span, to: Span) -> Option<(u32, bool)> {
+    let line = source.columns(from.line);
+    let at = (from.col as usize..line.len()).find(|&c| line[c] != '}')?;
+    let comment = |l: &[char]| l.iter().find(|c| !c.is_whitespace()) == Some(&'%');
+    if line[at] != '%' || !(from.line + 1..to.line).all(|l| comment(&source.columns(l))) {
+        return None;
+    }
+    let ahead: String = source.columns(to.line).iter().take(to.col as usize - 1).collect();
+    // `\emph{\textbf{`: each command opens the group the character stands in
+    let opens = |call: &str| call.strip_prefix('\\').is_some_and(|n| n.chars().all(char::is_alphabetic));
+    let calls = ahead.trim_start();
+    let only_opens = calls.is_empty() || calls.strip_suffix('{').is_some_and(|c| c.split('{').all(opens));
+    only_opens.then(|| (at as u32 + 1, line[at + 1..].iter().any(|c| c.is_alphanumeric())))
+}
+
+fn comment_eats_space(report: &mut Report) {
+    let view = report.text();
+    let mut findings = Vec::new();
+    for i in 1..view.len() {
+        let (Some(from), Some(to)) = (view.span(i - 1), view.span(i)) else { continue };
+        if from.file != to.file || to.line <= from.line || !view.beside(i) {
+            continue;
+        }
+        let (Some(last), Some(next)) = (view.text_char(i - 1), view.text_char(i)) else { continue };
+        if !next.is_alphabetic() || !view.is_word_prose(i - 1) || !view.is_word_prose(i) {
+            continue;
+        }
+        let Some((path, source)) = report.edits().text(from.file) else { continue };
+        let Some((at, text)) = comment_between(&source, from, to) else { continue };
+        // an empty comment joins what belongs together: a word, a file name, initials
+        let ends = match last {
+            '.' => next.is_uppercase() && view.word_before(i - 1).chars().count() > 1,
+            c => ",;!?".contains(c),
+        };
+        let apart = last.is_alphabetic() || PUNCTUATION.contains(last) || CLOSERS.contains(last);
+        if !(ends || text && apart) {
+            continue;
+        }
+        let word = view.word_range_before(if last.is_alphanumeric() { i } else { i - 1 });
+        let set = view.shown(word.start..view.word_range_after(i).end);
+        findings.push((Span { col: at, ..from }, path, set));
+    }
+    for (at, path, set) in findings {
+        report.add_fix(
+            at,
+            "comment",
+            format!("the comment takes the line end with it: the run set `{set}` without a space"),
+            Fix::new("put a space before the `%`", Applicability::Unsafe, Some(write_over(&path, at, 0, " "))),
+        );
+    }
+}
+
+fn footnote_before_punctuation(report: &mut Report) {
+    use crate::engine::tex::{Catcode, Tok};
+    let (analysis, view) = (report.analysis, report.text());
+    let languages = &analysis.settings.lints.footnote_before_punctuation.languages;
+    let mut findings = Vec::new();
+    // a listed command the document defines anew is what its own text does
+    let anew: HashSet<String> = (analysis.facts.defs.iter())
+        .filter(|d| view.document(d.span.file))
+        .map(|d| analysis.interner.cs(d.name))
+        .collect();
+    for (span, name, runs) in sites(analysis, view, &[], &[&analysis.settings.conventions.ties.footnote], true) {
+        if name == runs && anew.contains(&name) {
+            continue;
+        }
+        let Some((path, source, mut scan, call)) = report.edits().command(span) else { continue };
+        // the arguments touch the command and each other
+        let mut end = call.end;
+        while let Some(next) = scan.peek().filter(|l| l.start == end) {
+            let argument = match next.tok {
+                Tok::Chr(_, Catcode::Begin) => scan.group(),
+                Tok::Chr('[', _) => scan.optional(),
+                _ => break,
+            };
+            let Some(argument) = argument else { break };
+            end = argument.end;
+        }
+        let line = source.columns(end.line);
+        let char = |line: &[char], col: u32| line.get((col as usize).wrapping_sub(1)).copied();
+        let Some(mark) = char(&line, end.col).filter(|c| PUNCTUATION.contains(*c)) else { continue };
+        // `.5`, `...` and `.''` are more than a mark that ends a clause
+        if char(&line, end.col + 1).is_some_and(|c| !c.is_whitespace() && !matches!(c, '%' | '~' | '}' | '\\')) {
+            continue;
+        }
+        // a word or what closes one touches the command
+        let before = char(&source.columns(span.line), span.col.wrapping_sub(1));
+        if !before.is_some_and(|c| c.is_alphanumeric() || CLOSERS.contains(c) || matches!(c, '}' | '$')) {
+            continue;
+        }
+        let at = Span { file: span.file, line: end.line, col: end.col };
+        let Some(i) = view.at_span(at).filter(|i| view.is_word_prose(*i)) else { continue };
+        let language = view.font(i).map(|f| f.language.trim());
+        if language.is_some_and(|l| languages.iter().any(|c| c.eq_ignore_ascii_case(l))) {
+            findings.push((span, at, path, name, mark));
+        }
+    }
+    for (span, at, path, name, mark) in findings {
+        let moved = write_over(&path, span, 0, &mark.to_string()).into_iter().chain(write_over(&path, at, 1, ""));
+        report.add_fix(
+            span,
+            "footnote",
+            format!("the mark of `{name}` stands before the `{mark}`: English sets it after the punctuation"),
+            Fix::new(format!("write the `{mark}` in front of `{name}`"), Applicability::Unsafe, Some(moved.collect())),
+        );
     }
 }
