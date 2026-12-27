@@ -1,0 +1,162 @@
+### fire : the ordinal 1st
+We took the ⟦!⟧1st sample.
+### fire : the ordinal 2nd
+We took the ⟦!⟧2nd sample.
+### fire : the ordinal 3rd
+We took the ⟦!⟧3rd sample.
+### fire : the ordinal 4th
+We took the ⟦!⟧4th sample.
+### fire : the ordinal 10th
+We took the ⟦!⟧10th sample.
+### fire : the ordinal 11th
+We took the ⟦!⟧11th sample.
+### fire : the ordinal 12th
+We took the ⟦!⟧12th sample.
+### fire : the ordinal 13th
+We took the ⟦!⟧13th sample.
+### fire : the ordinal 20th
+We took the ⟦!⟧20th sample.
+### fire : the ordinal 21st
+We took the ⟦!⟧21st sample.
+### fire : the ordinal 22nd
+We took the ⟦!⟧22nd sample.
+### fire : the ordinal 23rd
+We took the ⟦!⟧23rd sample.
+### fire : the ordinal 101st
+We took the ⟦!⟧101st sample.
+### fire : the ordinal 111th
+We took the ⟦!⟧111th sample.
+### fire : the ordinal 112th
+We took the ⟦!⟧112th sample.
+### fire : the ordinal 1003rd
+We took the ⟦!⟧1003rd sample.
+### fire : a wrong ending is one too
+We took the ⟦!⟧22th sample.
+### fire : a teen with the wrong ending
+We took the ⟦!⟧11st sample.
+### fire : at the start of the text
+⟦!⟧2nd place went to us.
+### fire : at the end of a sentence
+We came ⟦!⟧3rd.
+### fire : before a comma
+We came ⟦!⟧3rd, they came ⟦!⟧4th.
+### fire : in parentheses
+We won (⟦!⟧1st).
+### fire : before a hyphen
+A ⟦!⟧19th-century house.
+### fire : behind a hyphen
+A mid-⟦!⟧19th century house.
+### fire : in a heading
+\section{The ⟦!⟧2nd Part}
+Text.
+### fire : in a caption
+\begin{figure}x\caption{The ⟦!⟧3rd step.}\end{figure}
+### fire : in a footnote
+Text.\footnote{The ⟦!⟧5th note.}
+### fire : in emphasis
+The \emph{⟦!⟧6th} item.
+### fire : in a list
+\begin{itemize}\item The ⟦!⟧7th one.\end{itemize}
+### fire : in a table
+\begin{tabular}{l}⟦!⟧8th\end{tabular}
+### fire : under american babel
+\usepackage[american]{babel}
+\begin{document}
+The ⟦!⟧9th one.
+\end{document}
+### fire : with nth loaded the call is still better
+\usepackage{nth}
+\begin{document}
+The \nth{1} and the ⟦!⟧2nd one.
+\end{document}
+### fire : after a tie
+Day~⟦!⟧2nd in May.
+### fire : a possessive behind it
+The ⟦!⟧2nd's lead.
+### fire : in quotes
+The ``⟦!⟧2nd'' one.
+### fire lints.hand-set-ordinal.languages=[ngerman] : in a language of the list
+\usepackage[ngerman]{babel}
+\begin{document}
+The ⟦!⟧2nd one.
+\end{document}
+### fire : in an own macro
+\newcommand\heat{the ⟦!⟧2nd heat}\begin{document}
+In \heat.
+\end{document}
+### quiet : nth sets it
+\usepackage{nth}
+\begin{document}
+The \nth{2} one.
+\end{document}
+### quiet : a raised ending
+The 2\textsuperscript{nd} one.
+### quiet : math
+The $2^{nd}$ one and $2nd$.
+### quiet : code
+Use \texttt{2nd} here.
+### quiet : verb
+Use \verb|2nd| here.
+### quiet : a verbatim body
+\begin{verbatim}
+2nd
+\end{verbatim}
+### quiet : a url
+\usepackage{url}
+\begin{document}
+See \url{http://x.org/2nd}.
+\end{document}
+### quiet : a label
+\section{A}\label{2nd} Text.
+### quiet : a comment
+Text. % the 2nd one
+### quiet : German text
+\usepackage[ngerman]{babel}
+\begin{document}
+Der 2nd Level Support.
+\end{document}
+### quiet : French text
+\usepackage[french]{babel}
+\begin{document}
+Le 2nd tour.
+\end{document}
+### quiet : a longer word
+The 2nds and 4thly and 3rdparty.
+### quiet : a name with digits in it
+The A4th and x2nd parts.
+### quiet : a separator
+The 1,000th visitor.
+### quiet : a decimal
+The 3.5th one.
+### quiet : a fraction
+A 1/4th part.
+### quiet : a leading zero
+On 04th May.
+### quiet : uppercase
+THE 2ND ONE
+### quiet : a space between
+The 2 nd one.
+### quiet : units
+It took 2ns, 4s, 3t and 5r.
+### quiet : spelled out
+The second and third one.
+### quiet : a counter sets the digits
+\newcounter{n}\begin{document}\setcounter{n}{4}The \arabic{n}th one.\end{document}
+### quiet : a braced ending
+The 2{nd} one, no edit fits it.
+### quiet lints.hand-set-ordinal.languages=[] : switched off
+The 2nd one.
+### quiet : decades
+In the 1980s and 90s.
+### quiet : digits alone
+We saw 2 and 3 and 21.
+### quiet : other endings
+The 5e, 2do, 3er and 2nde.
+### quiet : too long for a number
+The 12345678901th one.
+### quiet : an apostrophe in front
+Since '90th or so.
+### quiet : a macro never used
+\newcommand\heat{the 2nd heat}\begin{document}
+Text.
+\end{document}
