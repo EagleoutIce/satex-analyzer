@@ -1073,7 +1073,7 @@ mod tests {
         }
         let cache = dir.join("cache");
         std::fs::create_dir_all(&cache).unwrap();
-        let forget = || cache_entries().lock().unwrap().retain(|(known, _)| !known[0].starts_with(&dir));
+        let forget = || cache_entries().lock().unwrap().retain(|(known, _)| !known.iter().any(|k| k.starts_with(&dir)));
         assert!(!index_for(&roots, Some(&cache)).1);
         forget();
         assert!(!index_for(&roots, None).1, "nobody said where it lies");
@@ -1082,7 +1082,12 @@ mod tests {
         // one tree's file is found in the index of all, and is that tree's
         let one = |root: &PathBuf| tex_file(std::slice::from_ref(root), "a.sty");
         assert_eq!([one(&roots[0]), one(&roots[1])], [0, 1].map(|i| Some(roots[i].join("tex/a.sty"))));
-        let held = cache_entries().lock().unwrap().iter().filter(|(known, _)| known[0].starts_with(&dir)).count();
+        let held = cache_entries()
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(known, _)| known.iter().any(|k| k.starts_with(&dir)))
+            .count();
         assert_eq!(held, 1, "an index of its own");
         forget();
         std::fs::write(roots[0].join("tex/b.sty"), "").unwrap();
