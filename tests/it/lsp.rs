@@ -28,6 +28,8 @@ pub(crate) struct Server {
     /// Everything the server says on stderr, drained on a thread so a full pipe never blocks it.
     stderr: Option<std::thread::JoinHandle<String>>,
     next_id: i64,
+    /// Responses that came before they were waited for: a server answers in any order.
+    early: std::collections::HashMap<i64, Value>,
 }
 
 impl Drop for Server {
@@ -115,7 +117,7 @@ impl Server {
             let _ = pipe.read_to_string(&mut text);
             text
         }));
-        Server { child, stdin: Some(stdin), messages, stderr, next_id: 1 }
+        Server { child, stdin: Some(stdin), messages, stderr, next_id: 1, early: Default::default() }
     }
 
     /// What the server said on stderr, once it has exited.
@@ -161,11 +163,21 @@ impl Server {
     /// Reads messages until one matches `id`, the way a client ignores
     /// notifications interleaved with the response it is waiting for.
     pub(crate) fn response(&mut self, id: i64) -> Value {
+        if let Some(msg) = self.early.remove(&id) {
+            return msg;
+        }
         loop {
             let msg = self.read();
             if msg.get("id").and_then(Value::as_i64) == Some(id) {
                 return msg;
             }
+            self.keep_early(msg);
+        }
+    }
+
+    fn keep_early(&mut self, msg: Value) {
+        if let (Some(id), None) = (msg.get("id").and_then(Value::as_i64), msg.get("method")) {
+            self.early.insert(id, msg);
         }
     }
 
@@ -176,6 +188,7 @@ impl Server {
             if msg.get("method").and_then(Value::as_str) == Some(method) {
                 return msg;
             }
+            self.keep_early(msg);
         }
     }
 

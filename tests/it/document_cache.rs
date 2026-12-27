@@ -368,6 +368,8 @@ fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
     ];
     for (name, source, came, text, stands) in cases {
         let dir = project(&format!("beside-{name}"));
+        // settings of its own make the folder a project, whose folders below are searched
+        std::fs::write(dir.join("satex.yaml"), "project:\n  depth: 8\n").unwrap();
         let cfg = config(&dir);
         let doc = dir.join("doc.tex");
         let put = |text: &str| {

@@ -56,7 +56,8 @@ fn answered(name: &str, answer: &str, change: impl Fn(&mut Config), broken: bool
     let dir = scratch(name);
     let mut cfg = config(&dir, broken);
     change(&mut cfg);
-    let analysis = Machine::analyze(DOC, None, &cfg);
+    // of the tests' own cache, which holds the kernel: that of `dir` is new and holds no package either
+    let analysis = Machine::analyze(DOC, None, &crate::support::config());
     let (global, mut out) = (dir.join("satex.yaml"), Vec::new());
     let again = offer(&analysis, &cfg, true, Some(&global), &mut Cursor::new(answer), &mut out);
     let tree = dir.join("cache/packages/texmf-dist/tex/latex");

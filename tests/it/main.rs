@@ -45,6 +45,7 @@ mod bibdb_outside;
 mod bounds;
 mod budgets;
 mod build_lints;
+mod build_tools;
 mod cache_agreement;
 mod cache_background;
 mod cache_ci;

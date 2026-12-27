@@ -433,14 +433,15 @@ fn a_zip_entry_is_as_long_as_it_says() {
 #[test]
 fn constants_expand_within_a_bound() {
     use satex::plugins::bib::database;
-    let title = |bib: &str| database([bib], &[("J".into(), "style".into())]).0.remove(0).title;
+    let by = satex::project::config::Config::default().bib.backend;
+    let title = |bib: &str| database([bib], by, &[("J".into(), "style".into())]).0.remove(0).title;
     assert_eq!(title("@string{a = \"x\"}\n@string{A = a # \"y\"}\n@book{k, title = a # j # { z}}"), "xystyle z");
     assert_eq!(title(&doubling(60)), "s60", "kept as written");
     assert_eq!(title(&doubling(4)).len(), 16 * 16);
     let start = crate::support::worked();
     let mut many: String = (0..60000).map(|i| format!("@string{{n{i} = \"v{i}\"}}\n")).collect();
     (0..2000).for_each(|i| many += &format!("@book{{k{i}, title = n{i} # n{}}}\n", 59999 - i));
-    assert_eq!(database([many.as_str()], &[]).0[1].title, "v1v59998");
+    assert_eq!(database([many.as_str()], by, &[]).0[1].title, "v1v59998");
     let took = crate::support::worked() - start;
     assert!(took.as_secs() < 5, "{took:?}");
 }

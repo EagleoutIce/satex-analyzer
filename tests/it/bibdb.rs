@@ -253,6 +253,29 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     );
 }
 
+/// A field commented out with `%`: biber reads on (exit 0, no warning), BibTeX says `You're missing a field name` and
+/// skips the rest. Pins an entry biber reads whole reported as broken.
+#[test]
+fn a_commented_field_breaks_an_entry_for_bibtex_alone() {
+    let bib = "@misc{note,\n  title = {50% off},\n% url = {a},\n  author = {A. Uthor}, % old\n  year = 2020\n}\n";
+    let (bst, bl) = (lint("comment", false, &cite(&["note"]), bib), lint("comment", true, &cite(&["note"]), bib));
+    if !crate::support::installed() {
+        return;
+    }
+    let code = "malformed-bibliography-entry";
+    assert_eq!(said(&bl, code), [], "biber");
+    assert_eq!(said(&bst, code).len(), 1, "BibTeX: {bst:?}");
+    // biblatex's own option decides, not the package
+    let source = |backend: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage[backend={backend}]{{biblatex}}\n\\addbibresource{{refs.bib}}\n\
+             \\begin{{document}}\n\\cite{{note}}\\printbibliography\n\\end{{document}}\n"
+        )
+    };
+    let broken = |backend| said(&folder("comment-backend", &source(backend), &[("refs.bib", bib)]), code).len();
+    assert_eq!((broken("biber"), broken("bibtex")), (0, 1));
+}
+
 /// A broken entry loses what follows its break, and that is one fault, said by
 /// `malformed-bibliography-entry`. Its fields are not also missing: pins `journal` and `year`
 /// written below a lone key, or below a title without its comma, reported as lacking, and

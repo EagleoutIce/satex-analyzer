@@ -174,6 +174,28 @@ fn a_checked_definition_gets_no_move() {
     assert!(found[0].2.is_empty(), "{found:?}");
 }
 
+/// The other order is promised only where a run of it keeps pkga's version. Bug pinned: breqn and physics, subfig and
+/// subfigure, hyperref and natbib were told to swap, and the later package's version held all the same.
+#[test]
+fn an_order_that_keeps_nothing_is_not_promised() {
+    if !installed() {
+        return;
+    }
+    let promised = |name, a, b| {
+        let found = load_order(name, a, b, "\\greet");
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        found[0].1.contains("keeps") || !found[0].2.is_empty()
+    };
+    let (a, b) = ("\\def\\greet{A}", "\\def\\greet{B}");
+    assert!(promised("swap", a, b));
+    assert!(!promised("gives-way", "\\@ifundefined{greet}{\\def\\greet{A}}{}", b));
+    let later = "\\def\\ran{}\\def\\greet{B}";
+    let fails = "\\def\\greet{A}\\ifdefined\\ran\\PackageError{pkga}{too late}{}\\fi";
+    assert!(!promised("fails", fails, later));
+    let warns = "\\def\\greet{A}\\ifdefined\\ran\\PackageWarning{pkga}{too late}\\fi";
+    assert!(!promised("warns", warns, later));
+}
+
 /// No finding where pkgb adapts pkga on purpose (it asks `\@ifpackageloaded{pkga}`), nor for a
 /// name the document never uses.
 #[test]

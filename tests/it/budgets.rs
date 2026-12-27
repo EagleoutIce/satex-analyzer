@@ -101,6 +101,7 @@ fn kernel_build() {
     let dir = fresh("kernel");
     let cfg = satex::project::config::Config {
         cache: Cache { dir: Some(dir.clone()), rebuild: true, ..Default::default() },
+        timings: true,
         ..crate::support::config()
     };
     let analysis = Machine::analyze("", Some(&dir.join("kernel.tex")), &cfg);
@@ -110,6 +111,8 @@ fn kernel_build() {
     let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::LineBudgetCut).collect();
     assert!(cut.is_empty(), "the kernel build was cut: {cut:?}");
     within("kernel", format.steps, KERNEL);
+    // Bug: with `timings` the full machine built the whole kernel, four times as long.
+    assert!(format.fast > format.steps / 10 * 9, "the fast tier ran {} of {} steps", format.fast, format.steps);
 }
 
 /// Past `limits.list_items` the run stops recording lines and sizes. The loss was

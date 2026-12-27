@@ -317,6 +317,22 @@ fn a_package_whose_command_reads_a_file_is_used() {
     }
 }
 
+/// fontenc forgets its load, so LaTeX reads it again with the new options: no clash, no duplicate. Pins the error on
+/// a document pdflatex compiles. Control: graphicx, which LaTeX loads once.
+#[test]
+fn a_package_that_forgets_its_load_may_be_loaded_again() {
+    if !installed() {
+        return;
+    }
+    let twice = |package: &str, options: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\usepackage[{options}]{{{package}}}\n{BODY}"
+        );
+        reported(&format!("loaded-again-{package}"), &source, "option-clash")
+    };
+    assert_eq!((twice("fontenc", "T1"), twice("graphicx", "draft")), (0, 1));
+}
+
 #[test]
 fn option_clash_moves_the_options_to_the_first_load() {
     if !installed() {

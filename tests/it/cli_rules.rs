@@ -749,6 +749,30 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
 }
 
+/// `satex -f t.tex` in a folder of unrelated trees (`/tmp`) analyzes `t.tex`. Bug pinned: every folder below was
+/// walked, and a vignette five folders down became the root as it had the letter `t` in braces.
+#[test]
+fn a_document_in_a_folder_below_is_no_root_by_a_word_it_has() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("root-below"));
+    let text = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    std::fs::create_dir_all(dir.join("a/b/doc")).unwrap();
+    std::fs::write(dir.join("a/b/doc/vignette.Rnw"), text("$\\mathrm{t}$ \\input{t}")).unwrap();
+    std::fs::write(dir.join("beside.tex"), text("$\\mathrm{t}$ % \\input{t}")).unwrap();
+    std::fs::write(dir.join("t.tex"), "\\relax\n").unwrap();
+    let out = crate::support::satex()
+        .args(["trace", "-f", "t.tex", "--format", "json"])
+        .current_dir(&dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!stderr.contains("its root") && !stderr.contains("not searched"), "{stderr}");
+    assert!(stdout.contains("\\\\relax"), "{stdout}");
+}
+
 /// A copy of the project in a folder below (a backup, a build copy) names the same files, yet
 /// reads its own. Bug pinned: `satex lint -f part.tex` took the copy's document as the root, which
 /// does not read this `part.tex`, and gave up on it. The root that spells the file's path from its
