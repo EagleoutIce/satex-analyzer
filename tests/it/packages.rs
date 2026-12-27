@@ -1,4 +1,5 @@
 use crate::support::{codes, marks};
+use satex::analysis::facts::Code;
 
 use crate::support::{defined, installed, last_body as body};
 use satex::analysis::machine::{Analysis, Machine};
@@ -495,7 +496,7 @@ fn a_theme_is_read_after_the_class_it_expects() {
     let cfg = crate::support::config();
     let found = Machine::analyze(source, Some(&path), &cfg);
     assert_eq!(undefined(&found), 0);
-    assert!(found.facts.diagnostics.iter().any(|d| d.code == "expected-load" && d.message.contains("beamer")));
+    assert!(found.facts.diagnostics.iter().any(|d| d.code == Code::ExpectedLoad && d.message.contains("beamer")));
     let off = Config { load: Load { expect_detect: false, ..cfg.load.clone() }, ..cfg };
     assert!(undefined(&Machine::analyze(source, Some(&path), &off)) > 0);
 }
@@ -511,7 +512,7 @@ fn alone(name: &str) -> Option<(Analysis, Vec<String>)> {
     let mut cfg = crate::support::config();
     cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
-    let said = analysis.facts.diagnostics.iter().filter(|d| d.code == "expected-load");
+    let said = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::ExpectedLoad);
     let said = said.map(|d| d.message.clone()).collect();
     Some((analysis, said))
 }
@@ -573,7 +574,7 @@ fn a_test_needs_a_class_only_where_an_error_follows() {
     let error = "\\PackageError{needsdemo}{Load another class}{}";
     let chapters = read(&format!("\\ifx\\chapter\\undefined{error}\\fi\n"));
     assert!(defined(&chapters, "chapter"), "{:?}", classes(&chapters));
-    let said = chapters.facts.diagnostics.iter().find(|d| d.code == "expected-load").map(|d| d.message.as_str());
+    let said = chapters.facts.diagnostics.iter().find(|d| d.code == Code::ExpectedLoad).map(|d| d.message.as_str());
     assert!(said.is_some_and(|m| m.contains("It may also be")), "{said:?}");
     assert_eq!(classes(&read(&format!("\\@ifclassloaded{{memoir}}{{}}{{{error}}}\n"))), ["memoir"]);
     assert_eq!(classes(&read("\\ifx\\chapter\\undefined\\def\\needsdemo{}\\fi\n")), ["article"]);
@@ -665,7 +666,7 @@ fn soul_underlines_a_named_operator_on_one_path() {
         "\\documentclass{article}\\usepackage{amsmath,soul}\\begin{document}Some \\ul{$\\min$} end.\\end{document}",
     );
     assert_eq!(analysis.forks, 0);
-    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
     assert!(raised.is_empty(), "{raised:?}");
 }
 
@@ -704,7 +705,7 @@ fn soul_underlines_letters_around_a_radical_on_one_path() {
             "\\documentclass{{article}}\\usepackage{{amsmath,soul}}\\begin{{document}}Some \\ul{{{word}}} end.\\end{{document}}"
         ));
         assert_eq!(analysis.forks, 0, "{word}");
-        let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+        let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
         assert!(raised.is_empty(), "{word}: {raised:?}");
     }
 }
@@ -848,6 +849,6 @@ fn a_rule_row_leaves_the_widths_of_a_longtable_known() {
                   \\begin{longtable}{lrr} G & N & S \\\\ \\endhead \\midrule \\endfoot \\bottomrule \\endlastfoot \
                   S & 98 & 0 \\\\ \\end{longtable}\n\\end{document}\n";
     let analysis = analyze(source);
-    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "raised-error").collect();
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
     assert!(raised.is_empty(), "{raised:?}");
 }

@@ -247,3 +247,20 @@ fn an_unreadable_database_leaves_its_citations_unknown() {
     assert!(diagnostics.contains("bib-unreadable"), "{diagnostics}");
     assert!(!typeset.contains("\"detail\": \"See [1]."), "a citation of an unreadable database is not sure: {typeset}");
 }
+
+/// The control entry's options are found by what `\blx@ctrl`, which writes it, puts in each place: a release
+/// that lists one more before them is read the same.
+#[test]
+fn a_longer_control_entry_is_read_by_what_writes_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let bib = "@book{a, author={Al Ni}, title={Fine}, year={2018}}\n";
+    let doc = biber("\\cite{a}", "authoryear").replace("backend=biber", "backend=bibtex").replace(
+        "\\begin{document}",
+        "\\usepackage{etoolbox}\n\\makeatletter\n\
+         \\patchcmd\\blx@ctrl{\\iftoggle}{0:\\iftoggle}{}{\\fail}\n\\makeatother\n\\begin{document}",
+    );
+    let got = typeset("longer-control", &doc, bib);
+    assert_eq!(got[0], "Ni 2018.", "{got:?}");
+}

@@ -26,7 +26,7 @@ analysis/machine/start.rs project
 analysis/observe.rs plugins
 analysis/probe.rs project
 analysis/roles.rs project
-engine/builtins.rs project
+engine/builtins/probe.rs project
 engine/commands.rs analysis
 engine/commands.rs caches
 engine/commands.rs plugins

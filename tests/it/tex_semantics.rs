@@ -5,6 +5,7 @@
 //! by their parameter value or by the group structure they leave.
 
 use crate::support::{analyze_plain, assert_r};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::Machine;
 use satex::plugins::Kernel;
 use satex::project::config::{
@@ -918,7 +919,7 @@ fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     let paragraph = r"\hsize10pt \noindent\hbox{}\hskip0pt minus1fil\hbox{}\par";
     let said = |source: &str| {
         let analysis = analyze_plain(source);
-        analysis.facts.diagnostics.iter().filter(|d| d.code == "infinite-shrinkage").count()
+        analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InfiniteShrinkage).count()
     };
     assert_eq!(said(split), 1, "a split box");
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {split}")), 0, "a split box, ignored");
@@ -1742,7 +1743,7 @@ fn a_joined_box_keeps_the_breaks_of_either() {
     // One break or thirty-four: more ways than satex follows, and it says so.
     let analysis =
         analyze_plain(&format!("{ZERO_OR_ONE}{}", used(r"\hbox{}\penalty-10000 ", &format!("{MANY}{MANY}"))));
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "page-breaks-cut"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::PageBreaksCut));
 }
 
 #[test]
@@ -2306,7 +2307,7 @@ fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::ana
 /// second `}` also ended the `\edef` around the `\input`, which leaked its group.
 #[test]
 fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-file-end-{}", std::process::id())));
+    let dir = satex::util::TestDir::new("file-end");
     std::fs::write(dir.join("end.tex"), r"\detokenize%").unwrap();
     let source = format!("{}\\edef\\R{{[\\input end {{a}}]}}", crate::support::PRELUDE);
     let cfg = Config { kernel: Some(Kernel::None), ..crate::support::bare() };
@@ -2318,8 +2319,9 @@ fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
 fn an_unknown_token_list_that_runs_is_an_assumption() {
     let source = r"\count1=\pdfuniformdeviate 1000 \def\r#1{\ifnum#1<\count1 \everypar\expandafter{\the\everypar\csname x#1\endcsname}\expandafter\r\expandafter{\the\numexpr#1+1\relax}\fi}\r{0}\noindent x";
     let analysis = analyze_plain(source);
-    let rows: Vec<_> =
-        (analysis.facts.diagnostics.iter()).filter(|d| satex::analysis::facts::NOT_RUN.contains(&d.code)).collect();
+    let rows: Vec<_> = (analysis.facts.diagnostics.iter())
+        .filter(|d| d.code.meaning().reach == satex::analysis::facts::Reach::NotRun)
+        .collect();
     assert!(!rows.is_empty() && rows.iter().all(|d| d.rest().is_some()), "{:?}", analysis.facts.diagnostics);
 }
 

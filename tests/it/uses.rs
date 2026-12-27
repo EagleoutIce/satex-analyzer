@@ -1,6 +1,7 @@
 //! A use is what the run saw it do: the occurrence it made, the argument that spells its key, the text it set.
 //! A wrapper or an alias of a command is then the command, and text a conditional skips is no use at all.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 use satex::project::config::{Config, Load};
@@ -36,7 +37,7 @@ fn found(analysis: &Analysis, code: &str) -> usize {
 }
 
 fn unread(analysis: &Analysis) -> usize {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == "file-not-read").count()
+    analysis.facts.diagnostics.iter().filter(|d| d.code == Code::FileNotRead).count()
 }
 
 const CHAPTER: (&str, &[u8]) = ("ch2.tex", b"\\def\\inch{3}\n");
@@ -81,6 +82,53 @@ fn text_a_stopped_run_never_reached_names_its_inputs() {
     listed.lints.early.inputs.push("chapterfile".to_string());
     let analysis = run_with("cut-listed", &source("\\chapterfile"), &[CHAPTER], listed).unwrap();
     assert_eq!(unread(&analysis), 1, "a listed command reads its file");
+}
+
+/// Preamble-only commands all mean `\@notprerr` after the preamble. Bug pinned: one of them that had read a file made
+/// all of them readers, `\addbibresource` too, and the unread database withheld every finding about citations.
+#[test]
+fn a_switched_off_command_is_no_other_name_of_one_that_read() {
+    for (name, off) in [
+        ("preamble-only", "\\@onlypreamble\\load\\@onlypreamble\\data"),
+        ("relaxed", "\\let\\load\\relax\\let\\data\\relax"),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\makeatletter\n\\def\\load#1{{\\input{{#1}}}}\\def\\data#1{{}}\n\\load{{ch2}}\\data{{refs.bib}}\n\
+             {off}\n\\begin{{document}}\nx\n"
+        );
+        let Some(analysis) = run_with(name, &source, &[CHAPTER, ("refs.bib", b"")], config()) else { return };
+        assert_eq!(unread(&analysis), 0, "{name}");
+    }
+}
+
+/// A name in text the run never reached reads a file if it means what a command meant when it did, not by what a
+/// command of that history means by now. TeX gives up in `\spin`.
+#[test]
+fn a_reader_is_told_by_what_it_meant_when_it_read() {
+    let cut = "\\def\\spin{\\spin x}\\spin\n";
+    for (name, before, call, said) in [
+        // what read once reads no more
+        ("gone", "\\def\\load#1{\\input{#1}}\\load{setup}\\let\\load\\relax\n", "\\load{ch2}", 0),
+        // the other way round: the reader was changed, a name kept what it meant
+        ("kept", "\\let\\myinput\\input\\myinput{setup}\\def\\myinput{}\\let\\other\\input\n", "\\other{ch2}", 1),
+    ] {
+        let source =
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n{before}{cut}{call}\n\\end{{document}}\n");
+        let files = [CHAPTER, ("setup.tex", b"".as_slice())];
+        let Some(analysis) = run_with(name, &source, &files, config()) else { return };
+        assert_eq!(unread(&analysis), said, "{name}");
+    }
+}
+
+/// A reader met on one path of an undecided conditional only is a reader after it.
+#[test]
+fn a_reader_met_on_the_second_path_is_one_after_the_join() {
+    // `\spin` is widened, so the check runs; no call of `\never` is made, so `ch2` stays unread
+    let source = "\\documentclass{article}\n\\def\\load#1{\\input{#1}}\n\\def\\never{\\load{ch2}}\n\\begin{document}\n\
+                  \\ifodd\\pdfuniformdeviate100 x\\else\\load{setup}\\fi\n\\def\\spin{\\spin x}\\spin\n\\end{document}\n";
+    let files = [CHAPTER, ("setup.tex", b"".as_slice())];
+    let Some(analysis) = run_with("second-path", source, &files, config()) else { return };
+    assert_eq!(unread(&analysis), 1);
 }
 
 /// A reference by number is one whatever spells it: starred, with a space before its argument, or
@@ -429,5 +477,20 @@ fn a_file_not_read_leaves_the_font_and_the_lengths_open() {
             assert!(!before.contains(known), "{tag}: {before} holds no {known}");
         }
         assert!(after.starts_with("[85.35826pt]"), "{tag}: a length set later is known: {after}");
+    }
+}
+
+/// A float of a `\newfloat` kind is a float as `figure` is: a reference that names it wrongly is reported.
+#[test]
+fn a_new_float_kind_is_compared_like_a_figure() {
+    for (name, word, hits) in [("wrong", "Table", 1), ("right", "Program", 0)] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{float}}\n\\newfloat{{program}}{{tbp}}{{lop}}\n\
+             \\floatname{{program}}{{Program}}\n\
+             \\begin{{document}}\n\\begin{{program}}x\\caption{{One}}\\label{{p}}\\end{{program}}\n\
+             See {word}~\\ref{{p}}.\n\\end{{document}}\n"
+        );
+        let Some(analysis) = run(&format!("newfloat-{name}"), &source) else { return };
+        assert_eq!(found(&analysis, "reference-name-mismatch"), hits, "{word}");
     }
 }

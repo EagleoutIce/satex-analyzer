@@ -303,10 +303,14 @@ fn gui_questions_start_no_run() {
 
 #[test]
 fn gui_runs_the_shown_document_first_and_no_other_unasked() {
-    // documents named before `main.tex`: a folder of them must not run them all, nor start from the first
-    let doc = |n: &str| format!("\\documentclass{{article}}\\begin{{document}}\\undefined{n}\\end{{document}}\n");
+    // Documents that sort before `main.tex`: a folder of them must not run them all, nor start from the first.
+    // `main.tex` has the longest name in its text, so it is the longest document.
+    let doc = |n: &str| {
+        let stem = n.trim_end_matches(".tex");
+        format!("\\documentclass{{article}}\\begin{{document}}\\undefined{stem}\\end{{document}}\n")
+    };
     let names = ["a.tex", "b.tex", "c.tex", "d.tex", "main.tex"];
-    let texts: Vec<String> = names.iter().map(|n| doc(&n[..1])).collect();
+    let texts: Vec<String> = names.iter().map(|n| doc(n)).collect();
     let files: Vec<(&str, &str)> = names.iter().zip(&texts).map(|(n, t)| (*n, t.as_str())).collect();
     let gui = Gui::start("order", &files);
     let local: serde_json::Value = serde_json::from_str(&gui.page("GET", "/__satex/local", "").1).unwrap();
@@ -318,7 +322,7 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
     gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
     let uri = |n: &str| format!("file://{}", gui.dir.join(n).to_string_lossy());
     let open = |n: &str| {
-        let doc = serde_json::json!({ "uri": uri(n), "languageId": "latex", "version": 1, "text": doc(&n[..1]) });
+        let doc = serde_json::json!({ "uri": uri(n), "languageId": "latex", "version": 1, "text": doc(n) });
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }));
     };
     // The files published, in the order their runs ended: streamed lines first, then the replies.
@@ -416,7 +420,7 @@ fn gui_names_say_what_was_loaded_and_read_verbatim() {
     if !crate::support::installed() {
         return;
     }
-    let main = "\\documentclass{article}\n\\usepackage{fancyvrb,url,mathtools}\n\\usepackage[most]{tcolorbox}\n\\newenvironment{mine}{\\verbatim}{\\endverbatim}\n\\begin{document}\n\\section{S}\nA \\Verb|a{b| B \\url{a%b} C \\textbf{d}\n\\begin{mine}\n\\foo{\n\\end{mine}\n\\begin{tcblisting}{}\n\\foo{\n\\end{tcblisting}\n\\end{document}\n";
+    let main = "\\documentclass{article}\n\\usepackage{fancyvrb,url,mathtools,alltt}\n\\usepackage[most]{tcolorbox}\n\\newenvironment{mine}{\\verbatim}{\\endverbatim}\n\\begin{document}\n\\section{S}\nA \\Verb|a{b| B \\url{a%b} C \\textbf{d}\n\\begin{mine}\n\\foo{\n\\end{mine}\n\\begin{tcblisting}{}\n\\foo{\n\\end{tcblisting}\n\\begin{alltt}\na\n\\end{alltt}\n\\end{document}\n";
     let gui = Gui::start("verbatim", &[("main.tex", main)]);
     gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": [], "cwd": gui.dir }).to_string());
     gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
@@ -433,6 +437,8 @@ fn gui_names_say_what_was_loaded_and_read_verbatim() {
     assert!(has(&sent["loaded"], "amsmath") && has(&sent["loaded"], "mathtools"), "{}", sent["loaded"]);
     let (envs, commands) = (&sent["verbatim"]["envs"], &sent["verbatim"]["commands"]);
     assert!(has(envs, "mine") && has(envs, "tcblisting") && !has(envs, "document"), "{envs}");
+    let lines = &sent["verbatim"]["lines"];
+    assert!(has(lines, "alltt") && !has(lines, "document"), "{lines}");
     assert!(has(commands, "Verb") && !has(commands, "section") && !has(commands, "textbf"), "{commands}");
 }
 
@@ -554,6 +560,11 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     assert_eq!(taken("newcommand", None), 2);
     assert_eq!(taken("subsection", Some("article")), 1);
     assert_eq!(taken("includegraphics", Some("graphicx")), 1);
+    // an environment (`CompletionItemKind.Module`) gets its braces the same way
+    let params = serde_json::json!({ "label": "tabular", "kind": 9, "data": { "fill": true, "uri": uri } });
+    let out =
+        gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 8, "method": "completionItem/resolve", "params": params }));
+    assert_eq!(out.iter().find(|m| m["id"] == 8).expect("an answer")["result"]["data"]["insert"], "{$1}");
     let analyze = |params: serde_json::Value| {
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": params }))
     };

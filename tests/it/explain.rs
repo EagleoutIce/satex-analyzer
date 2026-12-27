@@ -1088,7 +1088,7 @@ fn every_builtin_primitive_has_a_description() {
     missing.dedup();
     assert!(
         missing.is_empty(),
-        "{} primitives lack a line in crates/reports/src/data/describe.tsv:\n{}",
+        "{} primitives have no description in their entry (crates/tex/src/engine/engines):\n{}",
         missing.len(),
         missing.join("\n")
     );

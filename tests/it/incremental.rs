@@ -2,7 +2,9 @@
 //! ([`satex::analysis::machine::Checkpoints`]).
 
 use crate::support::installed;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Checkpoints, Machine};
+use satex::engine::builtins::OccKind;
 use satex_oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
 use satex_oracle::mutate::Corpus;
 use satex_oracle::session::{self, Checked, Session, Tally, at, first_difference, said};
@@ -115,6 +117,48 @@ fn a_resumed_run_says_what_a_full_run_says() {
         }
     }
     assert!(resumed >= 5, "only {resumed} runs resumed from a checkpoint");
+}
+
+/// A written line that waits for its first command waits in a kept state too: an edit behind the line, before and
+/// after the command's definition and the reading, each resumes with it.
+#[test]
+fn a_run_resumed_past_a_waiting_line_declares_its_key() {
+    if !installed() {
+        return;
+    }
+    let mut text = r"\documentclass{article}
+\begin{document}
+\makeatletter\newwrite\w\immediate\openout\w=\jobname.lst
+\newcommand\mylabel[1]{\immediate\write\w{\string\entry{#1}}}
+\mylabel{alpha}\immediate\closeout\w
+
+One.
+
+\def\entry#1{\global\@namedef{r@#1}{{1}{1}}}
+
+Two.
+
+\input{\jobname.lst}
+
+Three.
+
+See~\ref{alpha}.
+\end{document}
+"
+    .to_string();
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("incremental-waiting"));
+    let main = dir.join("main.tex");
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg).every(1);
+    for (from, to) in [("One", "One"), ("Three", "Four"), ("Two", "Five"), ("One", "Six")] {
+        text = text.replacen(from, to, 1);
+        std::fs::write(&main, &text).unwrap();
+        let resumed = checkpoints.analyze(&text, &main);
+        let full = Machine::analyze_once(&text, Some(&main), &cfg);
+        assert_eq!(first_difference(&said(&resumed), &said(&full)), None, "{from} to {to}");
+        let label = resumed.facts.occurrences.iter().find(|o| o.kind == OccKind::Label);
+        assert_eq!(label.map(|o| &*o.key), Some("alpha"), "{from} to {to}");
+    }
 }
 
 /// XeTeX reads the lines after `\XeTeXinputencoding` in that encoding, and a file opened under `\XeTeXdefaultencoding`
@@ -301,8 +345,14 @@ fn summed_as(between: &str, rejoin: bool, steady: bool) -> (Option<String>, u64)
 /// [`summed_as`], with the sum lines in a file of their own that the main file `\input`s when `inputs`: the
 /// `\input` call is open where the build file is read.
 fn summed_in(between: &str, rejoin: bool, steady: bool, inputs: bool) -> (Option<String>, u64) {
+    let (_, sum, skipped) = summed_build(between, rejoin, steady, inputs);
+    (sum, skipped)
+}
+
+/// [`summed_in`], with the build itself.
+fn summed_build(between: &str, rejoin: bool, steady: bool, inputs: bool) -> (Analysis, Option<String>, u64) {
     let dir = crate::support::tmp_root().join(format!(
-        "incremental-rejoin-{rejoin}-{steady}-{inputs}-{}-{}",
+        "incremental-rejoin-{steady}-{inputs}-{}-{}",
         between.len(),
         std::process::id()
     ));
@@ -348,7 +398,7 @@ Text.
     let _ = std::fs::remove_dir_all(&dir);
     assert!(analysis.build_runs > 1, "the build ran once");
     let sum = analysis.written.iter().find(|(name, _)| name.ends_with(".sum")).and_then(|(_, text)| text.clone());
-    (sum, checkpoints.skipped)
+    (analysis, sum, checkpoints.skipped)
 }
 
 /// Bug: a thesis ran 150M preamble steps again in runs 2 and 3 (16 s each).
@@ -368,6 +418,32 @@ fn a_rerun_rejoins_the_last_run_where_the_preamble_left_the_build_file_alone() {
     let (sum, skipped) = summed(read, true);
     assert!(skipped < most, "the rerun skipped a stretch that read the build file's sum");
     assert_eq!((sum, 0), summed(read, false));
+}
+
+/// Bug: a package load's end forgot when each definition was last made again, so no rerun rejoined before a load that
+/// made one again (a thesis ran 84M steps again in each of its last two runs).
+#[test]
+fn a_rerun_rejoins_the_last_run_before_a_package_load() {
+    if !installed() {
+        return;
+    }
+    let build = |rest: &str, rejoin| {
+        let between = format!("\\def\\hold#1{{\\def\\held{{#1}}}}\\hold{{1}}\\def\\copied{{none}}\n{rest}");
+        let (a, sum, skipped) = summed_build(&between, rejoin, false, false);
+        ((held(&a), said_but_steps(&a), graph_and_facts(&a), sum), skipped)
+    };
+    let (_, without) = build("", true);
+    // Beside the load's own definitions, one of the document's is made again behind it.
+    let load = "\\usepackage{xcolor}\n\\hold{2}";
+    let ((full, none), (joined, skipped)) = (build(load, false), build(load, true));
+    assert_eq!((&joined, 0), (&full, none), "a rejoined rerun says what a full one says");
+    assert_eq!(joined.0.last().and_then(|d| d.0.as_deref()), Some("2"));
+    assert!(skipped > 2 * without, "the rerun ran the load again: {skipped} steps skipped, {without} without a load");
+    // One made again from the build file's sum runs again.
+    let read = "\\usepackage{xcolor}\n\\expandafter\\hold\\expandafter{\\notesum}";
+    let (joined, fewer) = build(read, true);
+    assert!(fewer < skipped, "the rerun skipped a definition that read the sum");
+    assert_eq!((joined, 0), build(read, false));
 }
 
 /// Bug: only a found file took a number, so the file that appeared shifted every later number and no rerun could rejoin
@@ -488,6 +564,32 @@ Text.
     (analysis, checkpoints.skipped, sum)
 }
 
+/// The texts of the definitions of `\held` in `a`, and whether each is certain.
+fn held(a: &Analysis) -> Vec<(Option<String>, bool)> {
+    let name = a.interner.lookup("held").expect("defined");
+    let text = |m: &satex::engine::tex::MacroDef| satex::engine::tex::detokenize(&m.replacement_text, &a.interner);
+    let sites = a.facts.defs.iter().filter(|d| d.name == name);
+    sites.map(|d| (d.mac.as_deref().map(text), d.certain)).collect()
+}
+
+/// Bug: a rejoined run kept its own texts per path and went on with the last run's path ids, so a later path had the id
+/// of an earlier one and replaced its text. Here the third run meets two more undecided tests than the second did.
+#[test]
+fn a_rejoined_run_gives_no_path_id_twice() {
+    if !installed() {
+        return;
+    }
+    let build = |rejoin| {
+        let two = r"\immediate\write\@auxout{\string\newlabel{two}{{\ifx\r@one\undefined 0\else 1\fi}{1}}}
+\def\fork#1{\ifodd\pdfuniformdeviate 7 \else{\def\held{#1}}\fi}
+\ifx\r@two\undefined\else\ifnum\expandafter\@firstoftwo\r@two=1 \fork{a}\fork{b}\fi\fi\fork{c}";
+        labeled(two, r"\ifx\r@two\undefined\fi\fork{d}", rejoin)
+    };
+    let (full, joined) = (build(false), build(true));
+    assert!(joined.1 > 0, "the last run rejoined");
+    assert_eq!(held(&joined.0), held(&full.0));
+}
+
 /// Bug: a rerun rejoined the last run only in the preamble, so every rerun ran its whole body again (a thesis: 498M
 /// steps, 210 s of its second run, the third never reached).
 #[test]
@@ -567,19 +669,87 @@ fn a_rejoined_run_has_the_latest_text_of_a_definition_made_again() {
     if !installed() {
         return;
     }
-    let held = |rejoin| {
+    let build = |rejoin| {
         let read = "\\newcommand\\hold[1]{{\\def\\held{#1}}}\\expandafter\\ifx\\csname r@late\\endcsname\\relax\\else\\edef\\n{\\getrefnumber{late}}\\expandafter\\hold\\expandafter{\\n}\\let\\n\\relax\\fi\n\n";
         let (a, _) = settled_report(4, read, "\\hold{1}\n\n", rejoin);
-        let name = a.interner.lookup("held").expect("defined");
-        let texts = a.facts.defs.iter().filter(|d| d.name == name).map(|d| {
-            let text = d.mac.as_ref().map(|m| satex::engine::tex::detokenize(&m.replacement_text, &a.interner));
-            (text, d.certain)
-        });
-        (texts.collect::<Vec<_>>(), said_but_steps(&a), graph_and_facts(&a))
+        (held(&a), said_but_steps(&a), graph_and_facts(&a))
     };
-    let (full, joined) = (held(false), held(true));
+    let (full, joined) = (build(false), build(true));
     assert_eq!(full.0.last().and_then(|d| d.0.as_deref()), Some("1"), "{:?}", full.0);
     assert_eq!(joined, full);
+}
+
+/// Builds a document in one session with each pair of `places` in turn, some pages apart and after `before`. The second
+/// run must meet the first, and each must say what a fresh run says of `\held`.
+fn held_after_edits(name: &str, before: &str, places: &[(&str, &str)]) {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("incremental-held-{name}")));
+    let main = dir.join("main.tex");
+    let filler = "A paragraph of some words that only fills the page.\n\n".repeat(60);
+    let cfg = crate::support::config();
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    for (i, (here, then)) in places.iter().enumerate() {
+        let document = format!(
+            "\\documentclass{{article}}\n\
+             \\def\\hold#1{{{{\\def\\held{{#1}}}}}}\n\
+             \\def\\gobble#1{{}}\n\
+             \\def\\sure{{\\hold{{0}}}}\n\
+             \\def\\none{{\\gobble{{0}}}}\n\
+             \\def\\pick#1#2{{\\ifodd\\pdfuniformdeviate 7 \\else#1\\fi#2\\gobble{{x}}}}\n\
+             \\begin{{document}}\n\
+             First {before}.\n\n{filler}Here {here}.\n\n{filler}Then {then}.\n\n{filler}\
+             \\end{{document}}\n"
+        );
+        std::fs::write(&main, &document).unwrap();
+        let a = Machine::build(&mut checkpoints, &document, &main, &cfg, true);
+        let met = checkpoints.converged.is_some();
+        let full = Machine::build(&mut Checkpoints::new(&cfg), &document, &main, &cfg, true);
+        assert_eq!((held(&a), said(&a)), (held(&full), said(&full)), "{name}: run {i}");
+        assert!(i != 1 || met, "{name}: the second run ran its rest again");
+    }
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Bug: the times of the run before stood in the spliced end, so a definition made before the meeting counted as made
+/// after it and kept its old text.
+#[test]
+fn an_edit_after_a_shortening_edit_gives_a_definition_its_new_text() {
+    if !installed() {
+        return;
+    }
+    let long = format!("\\gobble{{{}}}\\hold{{1}}", "x".repeat(2000));
+    let places = [(&*long, ""), ("\\gobble{x}\\hold{1}", ""), ("\\gobble{x}\\hold{2}", "")];
+    held_after_edits("shorter", "\\hold{0}", &places);
+}
+
+/// Bug: a spliced end kept the last run's texts per path, so a definition made on a path counted as made on every one
+/// and lost the text the third run gave it before.
+#[test]
+fn an_edit_before_a_definition_on_a_path_keeps_both_texts() {
+    if !installed() {
+        return;
+    }
+    // `\pick` runs its first argument on one of two paths, its second on both.
+    let (on_both, on_one) = ("\\pick\\none\\sure", "\\pick\\sure\\none");
+    let places = [("\\hold{0}", on_both), ("\\hold{0}", on_one), ("\\hold{9}", on_one)];
+    held_after_edits("on-a-path", &format!("{on_one}{on_both}"), &places);
+}
+
+/// Bug: a definition the rest made again with the text it had was taken for one the rest left alone.
+#[test]
+fn an_edit_leaves_a_definition_the_text_a_later_call_repeats() {
+    if !installed() {
+        return;
+    }
+    held_after_edits("repeated", "", &[("\\hold{1}", "\\hold{1}"), ("\\hold{2}", "\\hold{1}")]);
+}
+
+#[test]
+fn an_edit_leaves_a_definition_the_text_a_later_call_gives() {
+    if !installed() {
+        return;
+    }
+    held_after_edits("given", "", &[("\\hold{3}", "\\hold{1}"), ("\\hold{2}", "\\hold{1}")]);
 }
 
 #[test]
@@ -593,14 +763,6 @@ fn an_edit_leaves_the_latest_text_of_a_definition_made_again() {
     let text = format!(
         "\\documentclass{{article}}\n\\begin{{document}}\nFirst \\newcommand\\hold[1]{{{{\\def\\held{{#1}}}}}}\\hold{{1}}.\n\n{filler}Then \\hold{{1}}.\n\n{filler}\\end{{document}}\n"
     );
-    let held = |a: &Analysis| {
-        let name = a.interner.lookup("held").expect("defined");
-        let texts = a.facts.defs.iter().filter(|d| d.name == name).map(|d| {
-            let text = d.mac.as_ref().map(|m| satex::engine::tex::detokenize(&m.replacement_text, &a.interner));
-            (text, d.certain)
-        });
-        texts.collect::<Vec<_>>()
-    };
     let cfg = crate::support::config();
     let mut checkpoints = Checkpoints::new(&cfg).every(64);
     std::fs::write(&main, &text).unwrap();
@@ -2803,6 +2965,27 @@ fn a_replay_writes_the_users_text_where_its_call_has_it() {
     }
 }
 
+/// The call reads a macro of the kernel and one of the user's, whose definition then stands a line further down.
+#[test]
+fn a_replay_follows_the_users_definition_beside_the_kernels() {
+    if !installed() {
+        return;
+    }
+    let take = "\\def\\take{\\upto{300}\\global\\let\\theirs\\quad\\global\\let\\mine\\held}\n";
+    let text = |uses: &str| {
+        format!("\\documentclass{{article}}\n{COUNTING}{take}\\begin{{document}}\n{uses}\n\\end{{document}}\n")
+    };
+    let first = "\\def\\held{b}\\take\\take";
+    let (on, off) = memo_on_off(&text(&format!("{first}\n{first}")));
+    assert!(on.call_memo[1] > 1, "the call replays: {:?}", on.call_memo);
+    for name in ["mine", "theirs"] {
+        assert!(!text_places(&off, name).is_empty(), "\\{name} holds text");
+        assert_eq!(text_places(&on, name), text_places(&off, name), "\\{name}");
+    }
+    let once = Machine::analyze(&text(first), None, &crate::support::config());
+    assert_ne!(text_places(&on, "mine"), text_places(&once, "mine"), "the second definition's place, not the first's");
+}
+
 /// Each occurrence with all it says of its place, the vertex it lies within by its site.
 fn placed_occurrences(a: &Analysis) -> Vec<String> {
     let name = |s: satex::engine::tex::Sym| a.interner.name(s).to_string();
@@ -3562,7 +3745,7 @@ fn exact_runs(mut cfg: satex::project::config::Config) -> satex::project::config
 
 /// Whether the build said that its last run read joins (`build-widened`).
 fn widened(a: &Analysis) -> bool {
-    a.facts.diagnostics.iter().any(|d| d.code == "build-widened")
+    a.facts.diagnostics.iter().any(|d| d.code == Code::BuildWidened)
 }
 
 fn labeled_config() -> satex::project::config::Config {
@@ -4859,10 +5042,10 @@ enum Said {
     Ends(Vec<String>, Tally),
 }
 
-/// [`each_document`] over part `k` of the corpus.
-fn each_of_part(k: usize, check: Check) -> (Vec<String>, Tally) {
+/// [`each_document`] over part `k` of `of` of the corpus.
+fn each_of_part(k: usize, of: usize, check: Check) -> (Vec<String>, Tally) {
     let corpus = Arc::new(corpus());
-    let docs = crate::part(corpus.docs.iter().cloned(), k).collect();
+    let docs = corpus.docs.iter().skip(k).step_by(of).cloned().collect();
     // a cold cache has a run build kernels and packages first
     each_document(&corpus, docs, crate::support::under_load(Duration::from_secs(60)), check)
 }
@@ -4969,7 +5152,7 @@ fn mutants_on_the_kept_state(k: usize) {
         return;
     }
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, 2 * crate::PARTS, |doc, corpus, cfg| {
         let (picked, fresh) = shares();
         let mut checked = opened(doc, "one", cfg, fresh);
         let base = checked.runner.analysis.clone();
@@ -4981,7 +5164,10 @@ fn mutants_on_the_kept_state(k: usize) {
     });
     conclude("edit and undo", &tally, start, &wrong);
 }
-parts!(a_mutant_on_the_kept_state_says_what_a_fresh_run_says => mutants_on_the_kept_state);
+// twice as many parts as the others: one of eight took half an hour
+parts!(a_mutant_on_the_kept_state_says_what_a_fresh_run_says => mutants_on_the_kept_state:
+    part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7, part_8 8, part_9 9,
+    part_10 10, part_11 11, part_12 12, part_13 13, part_14 14, part_15 15);
 
 /// Mutants a chain takes at most.
 const CHAIN: usize = 4;
@@ -4993,7 +5179,7 @@ fn chains(k: usize) {
         return;
     }
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, crate::PARTS, |doc, corpus, cfg| {
         let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
         if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
@@ -5072,7 +5258,7 @@ fn typed(k: usize) {
     // stopped at once, at the next question, and later in the run or in the build's next one
     const ASKS: [u32; 4] = [0, 1, 7, 40];
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, crate::PARTS, |doc, corpus, cfg| {
         let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
         if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
@@ -5346,7 +5532,7 @@ Some words40 here.
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, text).unwrap();
     let first = Machine::build(&mut checkpoints, text, &main, &cfg, true);
-    let joined = |a: &Analysis| a.facts.diagnostics.iter().any(|d| d.code == "build-widened");
+    let joined = |a: &Analysis| a.facts.diagnostics.iter().any(|d| d.code == Code::BuildWidened);
     assert!(joined(&first), "the build ends on a join: {} runs", first.build_runs);
     for typed in ["x", "xy"] {
         let (run, ran) = typed_behind(&mut checkpoints, &main, text, "words40", typed);
@@ -5555,7 +5741,7 @@ fn settled(start: &str) -> (u32, bool, bool) {
     let a = Machine::analyze_build(&text, Some(&main), &cfg);
     satex::project::overlay::clear();
     let _ = std::fs::remove_dir_all(&dir);
-    let widened = a.facts.diagnostics.iter().any(|d| d.code == "build-widened");
+    let widened = a.facts.diagnostics.iter().any(|d| d.code == Code::BuildWidened);
     (a.build_runs, widened, a.limits.iter().any(|l| l.key == "build_runs"))
 }
 

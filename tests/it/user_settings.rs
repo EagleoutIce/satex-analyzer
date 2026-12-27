@@ -119,7 +119,7 @@ fn nested(key: &str, value: &str, part: Spelling) -> String {
 /// Bug: `cache+: {dir: ...}` and `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
 #[test]
 fn no_spelling_lets_a_project_set_a_user_setting() {
-    let default = own(&Config::default());
+    let (default, schema) = (own(&Config::default()), schema(""));
     let spellings: [(&str, Spelling); 6] = [
         ("plain", &|k| k.to_string()),
         // the `-` a rule's option may still be written with
@@ -137,8 +137,12 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
             serde_json::Value::Object(_) => "{evil: evil}".into(),
             serde_json::Value::String(s) if s.parse::<bytesize::ByteSize>().is_ok() => "4711".into(),
             _ if key == "lsp.port" => "4711".into(),
-            _ if key == "cache.background" => "no".into(),
-            _ => "evil".into(),
+            // one of the values it takes, else free text
+            _ => {
+                let setting = key.split('.').fold(&schema, |node, part| &node["properties"][part]);
+                let values = setting["enum"].as_array().into_iter().flatten();
+                values.rev().find(|value| *value != was).and_then(|value| value.as_str()).unwrap_or("evil").into()
+            }
         };
         // the value is one the setting takes: the user's own way in sets it
         let mut cfg = Config::default();
@@ -219,9 +223,8 @@ fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
 }
 
 /// A folder outside the tests' own, where `ignore_other_configs` leaves the user's config out.
-fn outside(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("satex-user-settings-{name}-{}", std::process::id()));
-    crate::support::scratch_dir(dir)
+fn outside(name: &str) -> satex::util::TestDir {
+    satex::util::TestDir::new(&format!("user-settings-{name}"))
 }
 
 /// Runs `satex` in `dir` on a small document cut after two steps (a logged gap), with `own` as the user's config. Returns its stderr.

@@ -2,6 +2,7 @@
 //! `\edef`, `\csname`, `\expanded`, `\message`, number and keyword scans, delimited arguments,
 //! skipped conditionals, undecided loops, groups and `\scantokens`.
 
+use satex::analysis::facts::Code;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -143,7 +144,7 @@ fn a_loop_counting_past_its_unknown_bound_converges() {
         .facts
         .diagnostics
         .iter()
-        .map(|d| d.code)
+        .map(|d| d.code.as_str())
         .filter(|c| c.contains("budget") || c.contains("limit"))
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
@@ -207,7 +208,7 @@ mod repeated_failures {
             .facts
             .diagnostics
             .iter()
-            .filter(|d| d.code == code && d.severity == Severity::Unsupported)
+            .filter(|d| code == d.code && d.severity == Severity::Unsupported)
             .map(|d| d.count)
             .collect()
     }
@@ -258,7 +259,7 @@ mod repeated_failures {
 /// cut it; now `limits.recursion_depth` rounds cut it, as for a repeated gap (`repeated-failure`).
 mod self_referential_macros {
     use super::{CUT_STEPS, REPEAT_CUT_STEPS};
-    use satex::analysis::facts::Severity;
+    use satex::analysis::facts::{Code, Severity};
     use satex::analysis::machine::{Analysis, Machine};
     use satex::plugins::Kernel;
     use satex::project::config::{Config, Engine};
@@ -276,7 +277,7 @@ mod self_referential_macros {
             .facts
             .diagnostics
             .iter()
-            .filter(|d| d.code == code && d.severity == Severity::Imprecision)
+            .filter(|d| code == d.code && d.severity == Severity::Imprecision)
             .map(|d| d.message.clone())
             .collect()
     }
@@ -295,7 +296,7 @@ mod self_referential_macros {
         let widened = messages(&analysis, "recursion-widened");
         assert_eq!(widened.len(), 1, "{widened:?}");
         assert!(widened[0].contains("\\q: it meets the state it was in before"), "{widened:?}");
-        let endless = analysis.facts.diagnostics.iter().filter(|d| d.code == "endless-loop").count();
+        let endless = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::EndlessLoop).count();
         assert_eq!(endless, 1);
     }
 
@@ -372,7 +373,7 @@ fn a_walk_over_unknown_text_reaches_its_end_marker() {
         None,
         &cfg(400_000),
     );
-    let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "line-budget-cut").collect();
+    let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::LineBudgetCut).collect();
     assert!(cut.is_empty(), "the walk ran into the line budget: {} steps", analysis.steps);
     assert!(crate::support::defined(&analysis, "done"));
 }
@@ -401,7 +402,8 @@ fn unknown_marker_through_expandafter_terminates_with_tex_errors() {
         None,
         &cfg,
     );
-    let gaps: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).filter(|&c| c != "no-format").collect();
+    let gaps: Vec<_> =
+        analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).filter(|&c| c != Code::NoFormat).collect();
     assert_eq!(gaps, vec!["missing-number", "missing-paren"], "{gaps:?}");
 }
 
@@ -513,7 +515,7 @@ fn converge(pick: impl Fn(&str) -> bool) {
                     .facts
                     .diagnostics
                     .iter()
-                    .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code))
+                    .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code.as_str()))
                     .map(|d| format!("{} {}", d.code, d.message))
                     .collect();
                 // A recursion widened at its depth ran as a loop too.
@@ -521,7 +523,7 @@ fn converge(pick: impl Fn(&str) -> bool) {
                     .facts
                     .diagnostics
                     .iter()
-                    .any(|d| ["undecided-loop", "recursion-widened"].contains(&d.code));
+                    .any(|d| ["undecided-loop", "recursion-widened"].contains(&d.code.as_str()));
                 let _ = done.send((analysis.steps, limits, looped));
             })
             .unwrap();
@@ -551,7 +553,7 @@ fn digit_consuming_recursion_with_an_accumulator_converges() {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code))
+        .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code.as_str()))
         .map(|d| d.message.as_str())
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
@@ -575,7 +577,7 @@ fn char_loop_over_text_that_may_be_empty_ends() {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code))
+        .filter(|d| ["budget-exhausted", "limit-reached", "repeated-failure"].contains(&d.code.as_str()))
         .map(|d| d.message.as_str())
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
@@ -605,7 +607,7 @@ fn reentry_deeper_on_the_input_stack_is_cut_early() {
           \let\t\p\message{\p}",
     ] {
         let analysis = Machine::analyze(source, None, &cfg(200_000));
-        let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(!codes.contains(&"limit-reached"), "{source}: {codes:?}");
         assert!(
             analysis.facts.diagnostics.iter().any(|d| d.message.contains("nested deeper each time")),
@@ -623,7 +625,7 @@ fn reentry_deeper_on_the_input_stack_is_cut_early() {
 fn a_cut_inside_each_round_hides_no_outer_nesting() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \def\b{\b x}\def\a{\b\a y}\edef\c{\a}";
     let analysis = Machine::analyze(source, None, &cfg(200_000));
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
     assert!(analysis.facts.diagnostics.iter().any(|d| d.message.contains("TeX stops here")), "{codes:?}");
     assert!(analysis.steps < CUT_STEPS, "{} steps", analysis.steps);
@@ -635,7 +637,7 @@ fn reentry_deeper_while_assigning_runs_to_its_end() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \count1=0
         \def\a{\advance\count1 1 \ifnum\count1<40 \a x\fi}\setbox0\hbox{\a}";
     let analysis = Machine::analyze(source, None, &cfg(200_000));
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"recursion-widened"), "{codes:?}");
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
 }
@@ -671,8 +673,8 @@ fn a_join_never_folds_code_into_data() {
         .iter()
         .filter(|d| {
             d.message.contains("extra }")
-                || d.code == "budget-exhausted"
-                || (d.code == "limit-reached"
+                || d.code == Code::BudgetExhausted
+                || (d.code == Code::LimitReached
                     && ["limits.steps", "limits.seconds"].iter().any(|l| d.message.contains(l)))
         })
         .map(|d| format!("{} {}", d.code, d.message))
@@ -696,8 +698,11 @@ fn text_a_cut_left_raises_no_extra_brace() {
         let source = format!("{prelude}{tail}\\def\\after{{}}");
         let analysis = Machine::analyze(&source, None, &cfg(200_000));
         let ds = &analysis.facts.diagnostics;
-        assert!(ds.iter().any(|d| d.code == "recursion-widened"), "no cut: {source}");
-        assert!(!ds.iter().any(|d| d.message.contains("extra }") || d.code == "runaway-argument"), "{source}: {ds:?}");
+        assert!(ds.iter().any(|d| d.code == Code::RecursionWidened), "no cut: {source}");
+        assert!(
+            !ds.iter().any(|d| d.message.contains("extra }") || d.code == Code::RunawayArgument),
+            "{source}: {ds:?}"
+        );
         for name in ["result", "after"] {
             assert!(analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == name), "{name}: {source}");
         }
@@ -724,7 +729,7 @@ fn a_cut_in_an_expansion_leaves_no_code_of_its_caller() {
         // Reached before the line's budget.
         config.limits.expansion_depth = 64;
         let a = Machine::analyze(source, None, &config);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&end), "no {end}: {codes:?}");
         let result = crate::support::last_body(&a, "result");
         assert!(!result.is_empty() && !result.trim_end().ends_with(','), "{result}");
@@ -756,7 +761,7 @@ fn an_argument_end_no_path_takes_leaves_the_expansion_unknown() {
             config.limits.choices = *choices;
             let a = Machine::analyze(&source, None, &config);
             let errors = ["extra-right-brace", "runaway-argument", "argument-ends-in-unknown"];
-            if let Some(d) = a.facts.diagnostics.iter().find(|d| errors.contains(&d.code)) {
+            if let Some(d) = a.facts.diagnostics.iter().find(|d| errors.contains(&d.code.as_str())) {
                 return Some(format!("{}: {}", d.code, d.message));
             }
             let result = crate::support::last_body(&a, "result");
@@ -797,7 +802,7 @@ fn a_summarized_loop_leaves_the_rest_of_the_document_read() {
     };
     crate::support::seed_kernel(&cfg);
     let analysis = Machine::analyze(&source, None, &cfg);
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"analysis-ended-early"), "{codes:?}");
     // Its groups widen to any number: it may meet a fixpoint, not a summary.
     let ends = codes.iter().any(|c| matches!(*c, "recursion-widened" | "undecided-loop"));
@@ -833,7 +838,7 @@ Plain text after the loop.
     };
     crate::support::seed_kernel(&cfg);
     let analysis = Machine::analyze(source, None, &cfg);
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     // Its groups widen to any number: it may meet a fixpoint, not a summary.
     let ends = codes.iter().any(|c| matches!(*c, "recursion-widened" | "undecided-loop"));
     assert!(ends, "the loop is joined or summarized: {codes:?}");
@@ -877,7 +882,7 @@ mod line_guard {
     fn check(defs: &str, call: &str) {
         for alone in [false, true] {
             let a = run(defs, call, alone);
-            let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+            let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
             let defined = |name: &str| a.facts.defs.iter().any(|d| a.interner.name(d.name) == name);
             assert!(defined("Next"), "the next line is read ({alone}): {codes:?}");
             assert!(!a.exhausted, "{codes:?}");
@@ -936,6 +941,7 @@ mod line_guard {
 /// abstraction (exact `\relax` for a `\csname` that can spell no defined name) or the per-site
 /// fork budget, never by running out of steps.
 mod convergence {
+    use satex::analysis::facts::Code;
     use satex::analysis::machine::{Analysis, Machine};
     use satex::project::config::Config;
 
@@ -963,10 +969,11 @@ mod convergence {
             .diagnostics
             .iter()
             .filter(|d| {
-                d.code == "budget-exhausted"
-                    || d.code == "line-budget-cut"
-                    || (d.code == "limit-reached" && budgets.iter().any(|b| d.message.contains(b)))
-                    || (d.code == "analysis-ended-early" && d.severity != satex::analysis::facts::Severity::Imprecision)
+                d.code == Code::BudgetExhausted
+                    || d.code == Code::LineBudgetCut
+                    || (d.code == Code::LimitReached && budgets.iter().any(|b| d.message.contains(b)))
+                    || (d.code == Code::AnalysisEndedEarly
+                        && d.severity != satex::analysis::facts::Severity::Imprecision)
             })
             .map(|d| format!("{} {}", d.code, d.message))
             .collect();
@@ -1264,7 +1271,7 @@ Some text with microtype protrusion and expansion.
         const SITE_FORKS: u32 = 64;
         (l.call_summary_after, l.site_expansions, l.site_forks) = (0, u32::MAX, SITE_FORKS);
         let a = Machine::analyze(source, None, &cfg);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"site-forks-widened"), "{codes:?}");
         assert!(!codes.contains(&"line-budget-cut"), "{codes:?}");
         assert!(crate::support::defined(&a, "Next"), "{codes:?}");
@@ -1283,7 +1290,7 @@ Some text with microtype protrusion and expansion.
         let mut cfg = super::cfg(1_000_000);
         cfg.limits.site_forks = 4;
         let a = Machine::analyze(source, None, &cfg);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(!codes.contains(&"site-forks-widened"), "{codes:?}");
         assert_eq!(crate::support::body(&a, "R"), "100", "{codes:?}");
     }
@@ -1303,7 +1310,7 @@ Some text with microtype protrusion and expansion.
         (l.widen_after, l.cycle_after, l.recursion_depth) = (u16::MAX, u16::MAX, u16::MAX);
         (l.call_summary_after, l.site_expansions, l.site_forks) = (0, u32::MAX, 4);
         let a = Machine::analyze(source, None, &cfg);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"site-forks-widened"), "{codes:?}");
         assert_eq!(crate::support::body(&a, "Check"), "12", "{codes:?}");
     }
@@ -1322,7 +1329,7 @@ Some text with microtype protrusion and expansion.
         (l.widen_after, l.cycle_after, l.recursion_depth) = (u16::MAX, u16::MAX, u16::MAX);
         (l.call_summary_after, l.site_expansions, l.site_forks) = (0, u32::MAX, 4);
         let a = Machine::analyze(source, None, &cfg);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"site-forks-widened"), "{codes:?}");
         assert_eq!(crate::support::body(&a, "Check"), "y", "{codes:?}");
     }
@@ -1366,7 +1373,7 @@ Some text with microtype protrusion and expansion.
             .diagnostics
             .iter()
             .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
-            .map(|d| d.code)
+            .map(|d| d.code.as_str())
             .collect();
         assert_eq!(unsupported, Vec::<&str>::new());
     }
@@ -1394,7 +1401,8 @@ Some text with microtype protrusion and expansion.
             return;
         };
         let read_on = ["runaway-argument", "file-ended", "unbalanced-file", "unbalanced-conditional", "missing-end"];
-        let found: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).filter(|c| read_on.contains(c)).collect();
+        let found: Vec<&str> =
+            a.facts.diagnostics.iter().map(|d| d.code.as_str()).filter(|c| read_on.contains(c)).collect();
         assert_eq!(found, Vec::<&str>::new());
         assert!(crate::support::defined(&a, "SatexReachedEnd"));
     }
@@ -1429,7 +1437,7 @@ Some text with microtype protrusion and expansion.
     }
 
     fn assumed(a: &Analysis) -> usize {
-        a.facts.diagnostics.iter().filter(|d| d.code == "message-output-only").count()
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::MessageOutputOnly).count()
     }
 
     #[test]
@@ -1478,7 +1486,7 @@ Some text with microtype protrusion and expansion.
         let mut cfg = super::cfg(20_000_000);
         cfg.limits.site_forks = 1;
         let a = Machine::analyze(source, None, &cfg);
-        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"undecided-condition"), "{codes:?}");
         assert!(!codes.contains(&"line-budget-cut"), "{codes:?}");
         assert!(crate::support::defined(&a, "Next"), "{codes:?}");
@@ -1511,7 +1519,7 @@ fn look_ahead_cut(calls: usize) -> (Vec<String>, Vec<(u32, u32)>) {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| d.code == "line-budget-cut")
+        .filter(|d| d.code == Code::LineBudgetCut)
         .map(|d| (d.span.line, d.span.col))
         .collect();
     (never, cuts)
@@ -2408,7 +2416,8 @@ fn work_on_waiting_paths_counts_against_the_line_budget() {
         (cfg.limits.walk_per_step, cfg.limits.line_steps) = (walk_per_step, line_steps);
         Machine::analyze(source, None, &cfg)
     };
-    let cut = |a: &satex::analysis::machine::Analysis| a.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut");
+    let cut =
+        |a: &satex::analysis::machine::Analysis| a.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut);
     let free = run(u64::MAX, 0);
     assert!(!cut(&run(u64::MAX, free.steps)), "steps alone stay within the budget");
     assert!(cut(&run(1, free.steps)), "the walks of the waiting paths are charged to the line");
@@ -2428,7 +2437,8 @@ fn a_hash_with_no_parameter_stays_a_character() {
 \\def\\loop#1{\\edef\\n{\\meaning#1}\\ifx\\n\\empty\\expandafter\\loop\\fi#1}\\expandafter\\loop\\b
 ";
     let analysis = Machine::analyze(source, None, &cfg(20_000_000));
-    let cut: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).filter(|c| c.contains("budget")).collect();
+    let cut: Vec<_> =
+        analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).filter(|c| c.contains("budget")).collect();
     assert!(cut.is_empty(), "{cut:?}");
     let m = satex::analysis::machine::macro_text(&analysis, "m");
     assert_eq!(m.as_deref(), Some("macro parameter character #"));
@@ -2480,7 +2490,7 @@ fn a_loop_walking_unknown_text_ends_within_the_line_goal() {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| ["budget-exhausted", "limit-reached", "analysis-ended-early"].contains(&d.code))
+        .filter(|d| ["budget-exhausted", "limit-reached", "analysis-ended-early"].contains(&d.code.as_str()))
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
     assert!(limits.is_empty(), "{limits:?}");
@@ -2502,7 +2512,8 @@ fn a_put_into_a_joined_prop_raises_no_error() {
         .diagnostics
         .iter()
         .filter(|d| {
-            ["runaway-argument", "extra-right-brace", "missing-number", "extra-fi", "extra-else"].contains(&d.code)
+            ["runaway-argument", "extra-right-brace", "missing-number", "extra-fi", "extra-else"]
+                .contains(&d.code.as_str())
         })
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
@@ -2526,7 +2537,7 @@ fn a_kernel_build_that_nesting_cuts_ends_at_the_cut() {
     cfg.cache.dir = Some(dir.join("cache"));
     (cfg.limits.nesting, cfg.limits.format_steps) = (NESTING, STEPS);
     let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"nesting-widened") && codes.contains(&"format-truncated"), "{codes:?}");
     assert!(a.exhausted, "a run without a kernel went on");
     assert!(!a.limits.iter().any(|l| l.key == "format_steps"), "the kernel was read on past the cut");
@@ -2559,7 +2570,7 @@ fn a_kernel_line_past_its_budget_ends_the_kernel() {
     let a = Machine::analyze("\\documentclass{article}\\begin{document}x\\end{document}\n", None, &cfg);
     let hit: Vec<&str> = a.limits.iter().map(|l| l.key).collect();
     assert_eq!(hit, ["format_line_steps"]);
-    let said = a.facts.diagnostics.iter().find(|d| d.code == "format-truncated").map(|d| d.message.as_str());
+    let said = a.facts.diagnostics.iter().find(|d| d.code == Code::FormatTruncated).map(|d| d.message.as_str());
     assert!(a.exhausted && said.is_some_and(|said| said.contains("the document itself is not analyzed")), "{said:?}");
     let verdict = satex::cli::render::lint_end(&a, &[]);
     assert!(verdict.contains("nor the document analyzed"), "{verdict}");
@@ -2590,7 +2601,7 @@ const ASK: &str = "\\def\\ask#1{\\immediate\\write16{! LaTeX Error: File `#1' no
 #[test]
 fn a_file_the_kernel_lacks_is_said_and_its_kernel_not_kept() {
     let (a, kept) = on_kernel("kernel-lacks", &format!("{ASK}\n\\ask{{data.tex}}\n\\def\\later{{}}"));
-    let said = a.facts.diagnostics.iter().find(|d| d.code == "kernel-file-missing").expect("the file is named");
+    let said = a.facts.diagnostics.iter().find(|d| d.code == Code::KernelFileMissing).expect("the file is named");
     assert!(said.message.contains("`data.tex`"), "{}", said.message);
     assert!(crate::support::defined(&a, "later") && crate::support::defined(&a, "mine"), "the run ended");
     assert_eq!(kept, 0, "a kernel without its file was kept");
@@ -2603,7 +2614,7 @@ fn a_file_the_kernel_lacks_is_said_and_its_kernel_not_kept() {
 fn a_missing_file_prompt_that_never_ends_is_left() {
     const FOREVER: &str = "\\def\\again#1{\\ask{#1}\\again{.tex}}";
     let prompts = |a: &satex::analysis::machine::Analysis| {
-        a.facts.diagnostics.iter().filter(|d| d.code == "missing-file-prompt").count()
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::MissingFilePrompt).count()
     };
     let (a, kept) = on_kernel("kernel-asks", &format!("{ASK}{FOREVER}\n\\again{{data.tex}}\n\\def\\later{{}}"));
     assert_eq!((prompts(&a), a.limits.len(), kept), (1, 0, 0));
@@ -2633,7 +2644,7 @@ fn a_recursion_through_a_test_whose_arms_the_caller_holds_is_widened() {
     );
     let a = Machine::analyze(&source, None, &cfg);
     let widened: Vec<&str> =
-        a.facts.diagnostics.iter().filter(|d| d.code == "recursion-widened").map(|d| d.message.as_str()).collect();
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::RecursionWidened).map(|d| d.message.as_str()).collect();
     assert!(matches!(widened[..], [m] if m.contains("decides a recursion")), "{widened:?}");
     // one head per level, and the one that met them all
     assert!(a.loop_heads <= usize::from(cfg.limits.recursion_depth) + 1, "{} loop heads", a.loop_heads);
@@ -2669,7 +2680,7 @@ fn definitions_pay_for_the_numbered_names_they_look_at() {
         crate::support::PRELUDE
     );
     let a = Machine::analyze(&source, None, &cfg);
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(a.steps < cfg.limits.line_steps, "{} steps: the loop's steps alone stay under the budget", a.steps);
     assert!(codes.contains(&"line-budget-cut"), "the looks are paid: {codes:?}");
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
@@ -2694,7 +2705,7 @@ fn other_definitions_look_at_no_numbered_name() {
         crate::support::PRELUDE
     );
     let a = Machine::analyze(&source, None, &cfg);
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"unknown-name"), "numbered names were made: {codes:?}");
     assert!(!codes.contains(&"line-budget-cut"), "{codes:?}");
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
@@ -2746,7 +2757,7 @@ fn argument_reads_nest_no_deeper_than_limits_nesting() {
         crate::support::PRELUDE
     );
     let a = Machine::analyze(&source, None, &cfg);
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"argument-nesting-widened"), "{codes:?}");
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
@@ -2801,7 +2812,7 @@ fn a_call_site_decided_on_known_values_still_ends_a_loop_on_unknowns() {
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\countdef\\n=9 \\n=3 \\def\\a{\\ifnum\\count1<\\n \\advance\\count1 1 \\expandafter\\a\\fi}\\a\n\
         \\n=\\pdfelapsedtime \\count1=0 \\a\n\\def\\after{}";
     let analysis = Machine::analyze(source, None, &cfg(200_000));
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"analysis-ended-early"), "{codes:?}");
     assert!(analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == "after"), "{codes:?}");
 }
@@ -2977,7 +2988,7 @@ fn input_levels_end_where_tex_ends_them() {
         for text in [files, texts] {
             let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
             let run = satex::analysis::machine::Machine::analyze(&text, Some(&dir.join("main.tex")), &cfg);
-            let said = run.facts.diagnostics.iter().any(|d| d.code == "capacity-exceeded");
+            let said = run.facts.diagnostics.iter().any(|d| d.code == Code::CapacityExceeded);
             assert_eq!((said, run.exhausted), (ends, false), "{levels} levels of {text}: {:?}", run.facts.diagnostics);
         }
     }
@@ -2991,7 +3002,7 @@ fn a_counting_scan_over_unknown_text_converges() {
       \def\e\fi#1\s#2\stop#3{\fi\ifodd\numexpr#2\relax\def\odd{}\fi}
       \expandafter\s\expandafter{\expandafter0\expandafter}\x"\tail"\stop{}\def\R{done}"##;
     let analysis = Machine::analyze(source, None, &cfg(2_000_000));
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
     assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
     assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
@@ -3004,7 +3015,7 @@ fn an_input_of_an_unknown_name_ends_in_few_steps() {
     let analysis = crate::support::analyze_kernel(
         "\\count1=\\pdfuniformdeviate 9 \\read\\count1 to\\x\n\\input{mt-\\x.cfg}\n\\def\\R{done}",
     );
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
     assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
     assert!(analysis.steps < 3_000_000, "{} steps", analysis.steps);
@@ -3038,7 +3049,7 @@ fn a_walk_over_ever_longer_names_is_cut_on_an_arm() {
         \expandafter\walk\csname\expandafter\drop\string#1'\endcsname}
       \ifodd\pdfuniformdeviate 9 \walk\x\fi\def\R{done}";
     let analysis = Machine::analyze(source, None, &cfg(100_000_000));
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(crate::support::definition(&analysis, "R").is_some(), "{codes:?}");
     assert!(analysis.steps < 2_000_000, "{} steps: {codes:?}", analysis.steps);
 }

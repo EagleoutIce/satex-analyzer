@@ -1,6 +1,7 @@
 //! The answer does not depend on what is cached: a building run and a reading run report the same
 //! diagnostics, in the same order, with the same spans, messages and counts.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
 use crate::support::installed;
@@ -66,7 +67,7 @@ fn rows(analysis: &Analysis) -> Vec<String> {
 }
 
 fn count_of(analysis: &Analysis, code: &str) -> usize {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == code).count()
+    analysis.facts.diagnostics.iter().filter(|d| code == d.code).count()
 }
 
 /// The first row two runs disagree on, for a readable failure.
@@ -207,7 +208,7 @@ fn what_the_kernel_build_diagnosed_is_reported_on_both_paths() {
         a.facts
             .diagnostics
             .iter()
-            .filter(|d| d.code == "invalid-code" && a.file_name(d.span.file).ends_with("preload.tex"))
+            .filter(|d| d.code == Code::InvalidCode && a.file_name(d.span.file).ends_with("preload.tex"))
             .count()
     };
     assert_eq!(from_preload(&built), 6, "{:?}", rows(&built));
@@ -668,7 +669,8 @@ fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_fou
     (bites.pretex, bites.search_paths) = ("\\def\\pre{}".into(), vec![stock.join("lib")]);
     let kernel = |a: &Analysis| a.format.as_ref().and_then(|f| f.cache.clone()).expect("a kernel cache");
     let built = |a: &Analysis| a.format.as_ref().is_some_and(|f| !f.cached);
-    let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code, d.span, d.count)).collect::<Vec<_>>();
+    let codes =
+        |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code.as_str(), d.span, d.count)).collect::<Vec<_>>();
     let undefined = |a: &Analysis| crate::support::undefined(a, "shadowed");
     let first = analyze(&stock, "\\relax\n", &bites);
     assert!(built(&first), "the test's own cache held a kernel");
@@ -927,7 +929,8 @@ fn a_kernel_is_the_same_under_every_limit_of_the_document() {
     let after = analyze(&shared, &source, &cut(&shared));
     let alone = analyze(&fresh, &source, &cut(&fresh));
     let steps = |a: &Analysis| a.steps - a.load_steps;
-    let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code, d.span, d.count)).collect::<Vec<_>>();
+    let codes =
+        |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code.as_str(), d.span, d.count)).collect::<Vec<_>>();
     let kernel = |a: &Analysis| a.format.as_ref().and_then(|f| f.cache.clone()).expect("a kernel cache");
     let bytes = |a: &Analysis| std::fs::read(kernel(a)).expect("the kernel cache");
     assert_eq!(kernel(&after), kernel(&first), "a limit of the document keys the kernel");

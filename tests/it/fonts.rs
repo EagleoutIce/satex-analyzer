@@ -2,6 +2,7 @@
 //! `pdftex -ini`, `xetex -ini` answered for the same input (TeX Live 2026).
 
 use crate::support::installed;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load, Texmf};
 
@@ -599,7 +600,7 @@ fn a_font_without_metrics_leaves_the_node_type_unknown() {
         let certain: Vec<bool> =
             analysis.facts.defs.iter().filter(|d| analysis.interner.name(d.name) == "L").map(|d| d.certain).collect();
         assert_eq!(certain, [false, false], "{engine:?}: both arms may run");
-        assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "font-not-loadable"), "{engine:?}");
+        assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::FontNotLoadable), "{engine:?}");
     }
 }
 

@@ -1,5 +1,6 @@
 use crate::support::{PRELUDE, analyze_kernel, analyze_plain as analyze, depth_of, diagnosed, last_body, names};
 use crate::support::{body, definition};
+use satex::analysis::facts::Code;
 use satex::analysis::facts::MeaningKind;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
@@ -1097,7 +1098,11 @@ fn a_recursive_conditional_leaves_the_outer_skip_unsure() {
     let analysis =
         analyze_with_library("recursive-skip", &[("r.tex", "\\def\\r#1#2{\\ifnum#1>0 #2\\else}\n")], &source);
     let crossed = diagnosed(&analysis, "conditional-crosses-file");
-    assert!(!crossed.is_empty(), "{:?}", analysis.facts.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>());
+    assert!(
+        !crossed.is_empty(),
+        "{:?}",
+        analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect::<Vec<_>>()
+    );
 }
 
 /// A library's macro ends in a decided test, as `\FPifgt` does, and the document writes the arms. Bug: the fast tier
@@ -1564,7 +1569,7 @@ fn out_agrees_with_tex() {
 }
 
 /// Which gaps make an expansion give up on the text it assembled, and which keep it.
-/// `WIDEN_ON` in crates/core/src/analysis/machine.rs lists them.
+/// `Meaning::widens` in crates/tex/src/code.rs marks them.
 ///
 /// A gap satex invented (`\stop` meets a `}` after text it could not follow) is a guess, so
 /// the text is unknown.
@@ -1959,7 +1964,7 @@ fn a_join_of_joined_switches_is_a_conditional() {
 fn identical_diagnostics_are_counted_not_repeated() {
     let rows = |source: &str| -> Vec<(Option<satex::engine::tex::Span>, u32)> {
         let analysis = analyze(source);
-        let found = analysis.facts.diagnostics.iter().filter(|d| d.code == "extra-fi");
+        let found = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::ExtraFi);
         found.map(|d| (d.origin, d.count)).collect()
     };
     let one = rows(r"\def\a{\fi}\def\b{\a\a\a\a}\b");
@@ -2803,6 +2808,17 @@ fn a_fontdimen_assigned_an_unknown_value_is_not_the_font_files() {
     assert!(defined.contains(&"same".to_string()) && defined.contains(&"other".to_string()), "{defined:?}");
 }
 
+/// Each `\parshape` line spans its indent and length (tex.web § 889). Bug: lines of unlike lengths left a box's width
+/// unknown, though all end at one place, as listings' broken lines do, and tcolorbox's listings forked on it.
+#[test]
+fn a_box_of_unlike_parshape_lines_is_as_wide_as_they_reach() {
+    let shaped =
+        |lines: &str, then: &str| out(&format!(r"\setbox0\vbox{{\parshape 2 {lines} \noindent\hbox{{}}\par}}{then}"));
+    assert_eq!(shaped("0pt 300pt 20pt 280pt", r"\edef\out{\the\wd0}"), "300.0pt");
+    let within = r"\def\out{within}\ifdim\wd0<300pt \def\out{less}\fi\ifdim\wd0>310pt \def\out{more}\fi";
+    assert_eq!(shaped("0pt 300pt 20pt 290pt", within), "within");
+}
+
 /// `\parshape` says how many ⟨dimen⟩ pairs follow (tex.web § 1248): a count
 /// satex could not pin down leaves the shape unknown, not empty.
 #[test]
@@ -2913,7 +2929,7 @@ fn a_scan_that_cannot_find_its_delimiter_does_not_run_out_the_site_budget() {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| matches!(d.code, "extra-right-brace" | "argument-ends-in-unknown"))
+        .filter(|d| matches!(d.code, Code::ExtraRightBrace | Code::ArgumentEndsInUnknown))
         .map(|d| d.count)
         .sum();
     assert!(raised > 0, "the scan does run into the end of its group");
@@ -2926,7 +2942,7 @@ fn a_scan_that_cannot_find_its_delimiter_does_not_run_out_the_site_budget() {
 #[test]
 fn a_recursion_that_only_assigns_is_bounded_before_the_stall() {
     let analysis = analyze(r"\def\spin{\count255=1 \spin}\spin");
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"recursion-widened"), "the loop is widened where it is found: {codes:?}");
     assert!(!codes.contains(&"line-budget-cut"), "and not left to the line guard: {codes:?}");
 }
@@ -2973,7 +2989,7 @@ fn file_mod_date_keeps_its_form() {
         r"\def\T#1#2#3#4#5#6#7\nil{\def\time{#1#2}}",
         r"\expandafter\expandafter\expandafter\D\pdffilemoddate{Cargo.toml}\nil",
     ));
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"unbalanced-conditional"), "{codes:?}");
     assert_eq!(last_body(&analysis, "after"), "ok");
     assert!(names(&analysis).iter().any(|n| n == "time"), "the time part is parsed");
@@ -2994,7 +3010,7 @@ fn digit_reversal_over_unknown_digits_converges() {
     );
     let cfg = crate::support::unknown_positions(crate::support::bare());
     let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     for code in ["runaway-argument", "recursion-widened", "limit-reached", "extra-right-brace"] {
         assert!(!codes.contains(&code), "{code}: {codes:?}");
     }
@@ -3267,7 +3283,7 @@ fn digit_reversal_past_the_choices_limit_is_not_empty() {
             &cfg,
         );
         let q = last_body(&analysis, "q");
-        let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(!q.is_empty(), "choices {choices}: \\q is empty, {codes:?}");
         assert!(q.contains("one of") || q.contains("unknown"), "choices {choices}: \\q is {q}");
     }
@@ -4117,7 +4133,7 @@ fn typed_digits_before_a_one_of_fraction_read_on_into_it() {
         r"\edef\x{\the\numexpr\pdfuniformdeviate 100\relax\ifnum\pdfuniformdeviate 2>0 .5\fi}
 \ifdim\x pt<\dimen0 \def\a{}\fi\def\after{}",
     );
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"missing-number"), "{codes:?}");
     assert!(crate::support::defined(&analysis, "after"));
 }
@@ -4180,7 +4196,7 @@ fn a_prefixed_unknown_name_may_redefine_a_name_it_spells() {
 fn an_unknown_name_past_the_bound_is_assumed_fresh_and_says_so() {
     let source = "\\def\\xi{\\errmessage{boom}}\n\\expandafter\\let\\csname\\romannumeral\\pdfuniformdeviate 12\\endcsname\\relax\n";
     let rows = analyze(source).facts.diagnostics;
-    assert!(rows.iter().any(|d| d.code == "unknown-name-defines-fresh"), "{rows:?}");
+    assert!(rows.iter().any(|d| d.code == Code::UnknownNameDefinesFresh), "{rows:?}");
 }
 
 /// A `\write` to a stream from 0..3 never reaches the shell, and a `\write18` on one arm runs in

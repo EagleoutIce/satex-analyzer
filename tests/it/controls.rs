@@ -1,5 +1,6 @@
 //! `satex query controls`: what a switch governs.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, EVERY_SWITCH, Load};
 use satex::queries::query;
@@ -72,7 +73,7 @@ fn an_undecided_test_at_a_line_start_in_a_paragraph_runs_both_arms() {
     let defined =
         |name: &str| analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == name && d.mac.is_some());
     assert!(defined("x") && defined("y"), "both arms define their macro");
-    let widened = analysis.facts.diagnostics.iter().any(|d| d.code == "undecided-condition");
+    let widened = analysis.facts.diagnostics.iter().any(|d| d.code == Code::UndecidedCondition);
     assert!(!widened, "the test parts the run instead of being widened");
 }
 

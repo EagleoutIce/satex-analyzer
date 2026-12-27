@@ -181,7 +181,7 @@ fn breaks(name: &str, files: &Files, keep: &dyn Fn(&Record) -> bool, applies: bo
 #[test]
 fn a_safe_fix_keeps_what_the_page_reads() {
     let rows = triggers();
-    let safe = satex::linter::all().filter(|r| r.fixes.contains(&Applicability::Safe)).map(|r| r.code);
+    let safe = satex::linter::all().filter(|r| r.fixes.contains(&Applicability::Safe)).map(|r| r.code.as_str());
     let untried: Vec<&str> = safe.filter(|code| !rows.iter().any(|(rule, _)| rule == code)).collect();
     assert!(untried.is_empty(), "no document for the safe fix of {untried:?}");
     if !crate::support::installed() {

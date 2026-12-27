@@ -35,7 +35,8 @@ crates/core/src/caches/*          package_cache:: cache_agreement:: cache_semant
 crates/tex/src/caches/*          package_cache:: cache_agreement:: cache_semantics:: document_cache:: distribution_guard::
 crates/core/src/util/timing.rs    budgets::
 crates/base/src/util/progress.rs  budgets::
-crates/tex/src/engine/builtins.rs primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
+crates/tex/src/engine/builtins/*  primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
+crates/tex/src/engine/engines/*   primitives:: semantics:: tex_semantics:: engine:: semantics_coverage::
 semantics/*           semantics_coverage::
 crates/tex/src/engine/value.rs   semantics:: join:: termination:: monotonicity::
 crates/core/src/engine/exec.rs    documents:: budgets:: termination:: no_hang:: semantics:: primitives::

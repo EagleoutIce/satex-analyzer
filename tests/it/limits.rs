@@ -4,6 +4,7 @@
 
 use crate::support::PRELUDE;
 use crate::support::body;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::{Primitive, initial_meanings};
 use satex::engine::tex::Meaning;
@@ -44,7 +45,7 @@ fn expand(engine: Engine, source: &str, text: &str) -> String {
 
 /// How many diagnostics of `code` the run raised.
 fn raised(engine: Engine, source: &str, code: &str) -> usize {
-    analyze(engine, source).facts.diagnostics.iter().filter(|d| d.code == code).map(|d| d.count as usize).sum()
+    analyze(engine, source).facts.diagnostics.iter().filter(|d| code == d.code).map(|d| d.count as usize).sum()
 }
 
 /// Whether satex gave a widened answer rather than one confident value,
@@ -893,12 +894,12 @@ fn an_outer_name_in_an_argument_abandons_the_call_once() {
             format!("\\outer\\def\\zo{{}}{long}\\def\\za#1{{\\def\\zR{{taken}}}}\\def\\zR{{dropped}}\\za{{x\\zo}}");
         let run = analyze(Engine::PdfTeX, &source);
         assert_eq!(body(&run, "zR"), "dropped", "{long}");
-        let codes: Vec<_> = run.facts.diagnostics.iter().map(|d| (d.code, d.message.as_str())).collect();
+        let codes: Vec<_> = run.facts.diagnostics.iter().map(|d| (d.code.as_str(), d.message.as_str())).collect();
         assert!(
-            codes.iter().any(|(c, m)| *c == "forbidden-outer" && m.starts_with("Forbidden control sequence")),
+            codes.iter().any(|(c, m)| *c == Code::ForbiddenOuter && m.starts_with("Forbidden control sequence")),
             "{codes:?}"
         );
-        assert!(!codes.iter().any(|(c, _)| *c == "runaway-argument"), "{long}: {codes:?}");
+        assert!(!codes.iter().any(|(c, _)| *c == Code::RunawayArgument), "{long}: {codes:?}");
     }
 }
 
@@ -913,7 +914,7 @@ fn a_run_degrades_its_precision_once_past_the_soft_limit() {
         cfg.limits.seconds = 20;
         cfg.limits.degrade_at_percent = percent;
         let analysis = Machine::analyze(source, None, &cfg);
-        analysis.facts.diagnostics.iter().filter(|d| d.code == "precision-degraded").count()
+        analysis.facts.diagnostics.iter().filter(|d| d.code == Code::PrecisionDegraded).count()
     };
     assert_eq!(run(1), 1);
     assert_eq!(run(100), 0);
@@ -990,7 +991,7 @@ fn a_full_expanding_scan_is_unknown_and_not_cut_short() {
             let analysis = Machine::analyze(&source, None, &cfg);
             let case = format!("{scan} arm_joins={arm_joins}");
             assert!(analysis.limits.iter().any(|l| l.key == "expansion_tokens"), "{case}: {:?}", analysis.limits);
-            let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+            let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
             assert!(!codes.contains(&"too-many-braces") && !codes.contains(&"file-ended"), "{case}: {codes:?}");
             let z = body(&analysis, "z");
             assert!(z.contains(WIDENED) && !z.contains("xx"), "{case}: {z:?}");

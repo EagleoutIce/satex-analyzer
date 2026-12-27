@@ -1,6 +1,7 @@
 //! `stubs:` in `satex.yaml`: an effect summary in place of a macro's
 //! internals, said once as an `assumption`.
 
+use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
@@ -39,7 +40,7 @@ fn run(name: &str, stubs: Vec<(&str, Stub)>, source: &str) -> Option<Analysis> {
 }
 
 fn stubbed(a: &Analysis) -> usize {
-    a.facts.diagnostics.iter().filter(|d| d.severity == Severity::Assumption && d.code == "stubbed").count()
+    a.facts.diagnostics.iter().filter(|d| d.severity == Severity::Assumption && d.code == Code::Stubbed).count()
 }
 
 #[test]

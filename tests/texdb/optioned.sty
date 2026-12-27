@@ -1,0 +1,9 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{optioned}[2026/01/02 v1.2 options that exclude each other]
+\newcommand*\optioned@size{small}
+\DeclareOption{small}{\renewcommand*\optioned@size{small}}
+\DeclareOption{large}{\renewcommand*\optioned@size{large}}
+\ExecuteOptions{small}
+\ProcessOptions\relax
+\newcommand*\optionedframe[2][red]{\fbox{#1: #2}}
+\endinput

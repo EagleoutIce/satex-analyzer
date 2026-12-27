@@ -1,6 +1,7 @@
 //! `.dtx` and `.ins` files: satex runs docstrip itself, so what it reads of a documented source is what
 //! docstrip writes, each line standing where the source holds it.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -814,7 +815,7 @@ fn a_source_no_batch_file_unpacks_is_read_under_a_named_assumption() {
     let found = lint_dtx(&directory, "lone.dtx", &source);
     assert!(found.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("loneundefinedmacro"))), "{found:?}");
     let run = Machine::analyze(&source, Some(&file), &reading("lone.sty"));
-    let noted = run.facts.diagnostics.iter().any(|d| d.code == "product-assumed");
+    let noted = run.facts.diagnostics.iter().any(|d| d.code == Code::ProductAssumed);
     assert!(noted, "the assumption is said: {:?}", run.facts.diagnostics);
 }
 

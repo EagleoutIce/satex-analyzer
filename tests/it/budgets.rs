@@ -4,6 +4,7 @@
 //! Document budgets count analysis steps on a warm kernel cache: the kernel
 //! (measured by `kernel_build`) and package loads are excluded.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Load};
 use std::path::PathBuf;
@@ -61,7 +62,7 @@ fn budget(name: &str, source: &str, measured: u64) -> Option<Analysis> {
 
 fn without(name: &str, analysis: &Analysis, codes: &[&str]) {
     for code in codes {
-        assert!(analysis.facts.diagnostics.iter().all(|d| d.code != *code), "{name}: {code}");
+        assert!(analysis.facts.diagnostics.iter().all(|d| *code != d.code), "{name}: {code}");
     }
 }
 
@@ -106,7 +107,7 @@ fn kernel_build() {
     let format = analysis.format.as_ref().expect("a format");
     assert!(!format.cached, "the kernel was read from a cache");
     assert!(format.complete(), "the kernel was not read to the end");
-    let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "line-budget-cut").collect();
+    let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::LineBudgetCut).collect();
     assert!(cut.is_empty(), "the kernel build was cut: {cut:?}");
     within("kernel", format.steps, KERNEL);
 }
@@ -121,7 +122,11 @@ fn recorded_lists_past_their_limit_are_reported() {
     let source = "\\documentclass{article}\n\\begin{document}\nSome words of a paragraph, enough of them to record.\n\\end{document}\n";
     let named = |cfg: &satex::project::config::Config| {
         let analysis = Machine::analyze_once(source, None, cfg);
-        analysis.facts.diagnostics.iter().any(|d| d.code == "limit-reached" && d.message.contains("limits.list_items"))
+        analysis
+            .facts
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Code::LimitReached && d.message.contains("limits.list_items"))
     };
     let mut cfg = crate::support::config();
     assert!(!named(&cfg), "the default limit was reached by one paragraph");
@@ -244,7 +249,7 @@ fn overfull_paragraph_height_is_exact() {
     }
     let src = "\\documentclass{article}\\begin{document}\\setbox0\\vbox{\\hsize14.2pt ~~\\par}\\ifdim\\ht0=12345pt \\UNDEF\\fi\\end{document}";
     let analysis = run("overfull-height", src);
-    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "assumed-compiles"));
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::AssumedCompiles));
 }
 
 /// A paragraph the breaker does not follow (a relation in inline math gives a break of
@@ -259,7 +264,7 @@ fn unbroken_paragraph_with_math_is_never_flat() {
         "\\documentclass{{article}}\\begin{{document}}\\setbox0\\vbox{{\\hsize5cm {text} $p=q$ This.}}\\ifdim\\ht0>0pt \\else\\UNDEF\\fi\\end{{document}}"
     );
     let analysis = run("flat-paragraph", &src);
-    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "undefined-control-sequence"));
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::UndefinedControlSequence));
 }
 
 #[test]
@@ -313,7 +318,8 @@ fn warm_steps(name: &str, source: &str) -> Option<u64> {
     without(name, &warm, &["line-budget-cut", "budget-exhausted"]);
     // A gap may repeat, never past the bound: a run paying per repeat is the real cost.
     let bound = cfg.limits.repeat_failures;
-    let over: Vec<_> = warm.facts.diagnostics.iter().filter(|d| d.count > bound).map(|d| (d.code, d.count)).collect();
+    let over: Vec<_> =
+        warm.facts.diagnostics.iter().filter(|d| d.count > bound).map(|d| (d.code.as_str(), d.count)).collect();
     assert_eq!(over, Vec::new(), "{name}: gaps past the bound of {bound}");
     Some(warm.steps - warm.served_steps)
 }
@@ -360,7 +366,7 @@ fn testphase_latest_loads_from_cache_warm() {
     let cfg = crate::support::warm_config("testphase-warm");
     let cold = Machine::analyze(source, None, &cfg);
     let warm = Machine::analyze(source, None, &cfg);
-    let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code, d.count)).collect::<Vec<_>>();
+    let codes = |a: &Analysis| a.facts.diagnostics.iter().map(|d| (d.code.as_str(), d.count)).collect::<Vec<_>>();
     assert_eq!(codes(&cold), codes(&warm), "cold and warm differ");
     assert_eq!(cold.facts.occurrences.len(), warm.facts.occurrences.len(), "cold and warm differ");
     assert_eq!(cold.served_steps, 0, "the cold run has no cache to replay");
@@ -408,7 +414,7 @@ fn an_unknown_font_size_does_not_multiply_paths() {
     let (known, unknown_steps) = (analysis_steps(&known), analysis_steps(&unknown));
     eprintln!("analysis steps: known {known} unknown {unknown_steps}");
     assert!(unknown_steps < known * 2, "{unknown_steps} vs {known}");
-    assert!(!unknown.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted"));
+    assert!(!unknown.facts.diagnostics.iter().any(|d| d.code == Code::BudgetExhausted));
 }
 
 /// A growing document stays under `limits.memory`: the run stops there (budget
@@ -537,7 +543,7 @@ fn a_build_stopped_in_its_second_run_reports_its_first() {
     (cfg.limits.steps, cfg.limits.seconds) = (1_000_000, 0);
     let analysis = Machine::analyze_build(source, Some(&main), &cfg);
     assert!(crate::support::defined(&analysis, "First"), "the report is not run 1's");
-    let said = |d: &satex::analysis::facts::Diagnostic| d.code == "budget-exhausted" && d.message.contains("run 2");
+    let said = |d: &satex::analysis::facts::Diagnostic| d.code == Code::BudgetExhausted && d.message.contains("run 2");
     assert!(analysis.facts.diagnostics.iter().any(said), "run 2 was not stopped: {:?}", analysis.limits);
 }
 
@@ -563,7 +569,7 @@ fn a_build_stopped_in_its_third_run_reports_its_second() {
     let analysis = Machine::analyze_build(source, Some(&main), &cfg);
     assert!(crate::support::defined(&analysis, "Second"), "the report is not run 2's: {:?}", analysis.limits);
     assert_eq!(analysis.build_runs, 2);
-    let said = |d: &satex::analysis::facts::Diagnostic| d.code == "budget-exhausted" && d.message.contains("run 3");
+    let said = |d: &satex::analysis::facts::Diagnostic| d.code == Code::BudgetExhausted && d.message.contains("run 3");
     assert!(analysis.facts.diagnostics.iter().any(said), "run 3 was not stopped: {:?}", analysis.limits);
 }
 
@@ -596,7 +602,8 @@ fn a_build_that_never_settles_ends_at_its_bound_widened_and_sound() {
     let build = counting_build("build-bound-counter", None);
     assert_eq!(satex::project::config::Config::default().limits.build_runs, 4, "the default bound");
     assert_eq!(build.build_runs, 4);
-    let widened = |d: &satex::analysis::facts::Diagnostic| d.code == "build-widened" && d.message.contains("doc.aux");
+    let widened =
+        |d: &satex::analysis::facts::Diagnostic| d.code == Code::BuildWidened && d.message.contains("doc.aux");
     assert!(build.facts.diagnostics.iter().any(widened), "the report does not say that it widened");
     // The run adds one to a number it read as any number: the sum wraps in the interval domain, so what it writes
     // is not within what it read, and the report says that the bound cut the build.
@@ -692,11 +699,11 @@ fn a_dropped_error_path_does_not_weigh_on_later_joins() {
     let codes = |a: &Analysis| {
         use satex::analysis::facts::Severity::{Unsupported, Warning};
         let faults = a.facts.diagnostics.iter().filter(|d| matches!(d.severity, Unsupported | Warning));
-        let mut codes: Vec<&str> = faults.map(|d| d.code).collect();
+        let mut codes: Vec<&str> = faults.map(|d| d.code.as_str()).collect();
         codes.sort_unstable();
         codes
     };
-    assert!(dropped.facts.diagnostics.iter().any(|d| d.code == "assumed-compiles"), "the error path is dropped");
+    assert!(dropped.facts.diagnostics.iter().any(|d| d.code == Code::AssumedCompiles), "the error path is dropped");
     assert_eq!(codes(&plain), codes(&dropped));
     eprintln!("joined slots: plain {} dropped {}", plain.joined_slots, dropped.joined_slots);
     assert!(
@@ -800,7 +807,11 @@ fn a_seconds_limit_stops_the_run() {
     let took = crate::support::worked() - started;
     assert!(took.as_secs() < 20, "ran {took:?}");
     assert!(
-        analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted" && d.message.contains("limits.seconds")),
+        analysis
+            .facts
+            .diagnostics
+            .iter()
+            .any(|d| d.code == Code::BudgetExhausted && d.message.contains("limits.seconds")),
         "{} steps in {took:?}: {:?}",
         analysis.steps,
         analysis.facts.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()

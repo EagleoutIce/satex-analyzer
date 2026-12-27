@@ -386,7 +386,7 @@ fn a_sibling_document_named_like_the_kernel_is_no_kernel() {
     let cfg =
         satex::project::config::Config { kernel: Some(satex::plugins::Kernel::Plain), ..crate::support::config() };
     let a = satex::analysis::machine::Machine::analyze(source, Some(&path), &cfg);
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"format-incomplete") && !crate::support::undefined(&a, "TeX"), "{codes:?}");
     let format = a.format.as_ref().map(|f| f.source.clone()).unwrap_or_default();
     assert!(!std::path::Path::new(&format).starts_with(&dir), "{format}");

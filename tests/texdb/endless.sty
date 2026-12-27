@@ -1,0 +1,6 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{endless}[2026/01/02 v1.0 a loop without an end]
+\newcount\endless@count
+\def\endless@loop{\advance\endless@count by 1 \endless@loop}
+\endless@loop
+\endinput

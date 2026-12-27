@@ -47,7 +47,7 @@ fn both(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>, Analysis)
     let analysis = Machine::analyze(&source, Some(&path), cfg);
     let last: Vec<Record> = satex::linter::lint_document(&analysis)
         .into_iter()
-        .filter(|r| satex::linter::settled(r["code"].as_str().unwrap_or_default()))
+        .filter(|r| r["code"].as_str().and_then(|c| c.parse().ok()).is_some_and(satex::linter::settled))
         .collect();
     (early, last, analysis)
 }
@@ -662,7 +662,9 @@ fn pass_one_shows_a_big_project_s_findings() {
     let source = std::fs::read_to_string(&path).unwrap();
     let document = |r: &Record| r["origin"] == "document";
     let sure = move |r: &Record| {
-        document(r) && satex::linter::decided(r) && satex::linter::certain(r["code"].as_str().unwrap_or_default())
+        document(r)
+            && satex::linter::decided(r)
+            && r["code"].as_str().and_then(|c| c.parse().ok()).is_some_and(satex::linter::certain)
     };
     let seen = std::rc::Rc::new(std::cell::RefCell::new((Vec::new(), None)));
     let then = {

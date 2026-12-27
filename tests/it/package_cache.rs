@@ -1,5 +1,6 @@
 //! A package read once is replayed from its cache on later runs, with the same report as a read.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
 use crate::support::{defined, installed, undefined};
@@ -207,7 +208,7 @@ fn diagnostics(analysis: &Analysis) -> Vec<(&'static str, String)> {
         .facts
         .diagnostics
         .iter()
-        .map(|d| (d.code, format!("{}:{}", analysis.file_name(d.span.file), d.span.line)))
+        .map(|d| (d.code.as_str(), format!("{}:{}", analysis.file_name(d.span.file), d.span.line)))
         .collect()
 }
 
@@ -449,7 +450,7 @@ fn a_replayed_load_counts_its_errors_toward_the_hundred() {
     let cold = run(&dir, &document);
     let warm = run(&dir, &document);
     assert_eq!(served(&warm, "erra"), Some(true), "{:?}", warm.package_caches);
-    let stops = |a: &Analysis| a.facts.diagnostics.iter().filter(|d| d.code == "too-many-errors").count();
+    let stops = |a: &Analysis| a.facts.diagnostics.iter().filter(|d| d.code == Code::TooManyErrors).count();
     assert_eq!(stops(&cold), 1, "a hundred errors in the cold run");
     assert_eq!(stops(&warm), stops(&cold), "the warm run counts the replayed errors");
 }
@@ -912,10 +913,20 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
     let open = "\\immediate\\openout3=aside";
     let read_back = "\\immediate\\closeout3 \\input{aside}";
     let held = "\\immediate\\openout3=aside \\write3{\\def\\string\\held{yes}}";
-    let table: [(&str, &str, &str, &str, bool, &str, &str); 10] = [
+    let table: [(&str, &str, &str, &str, bool, &str, &str); 13] = [
         ("quiet-file", "\\def\\M{q}", open, "", true, "M", "q"),
         ("quiet-held", "\\def\\M{q}", "\\write3{held}", "", true, "M", "q"),
         ("quiet-conditional", "\\def\\M{q}", "\\iftrue", "\\fi", true, "M", "q"),
+        // xcolor's color properties: the `\fi` is a token of an argument
+        (
+            "quiet-argument",
+            "\\def\\drop#1\\stop{}\\drop a\\else b\\fi c\\stop\n\\def\\M{q}",
+            "\\iftrue",
+            "\\fi",
+            true,
+            "M",
+            "q",
+        ),
         ("quiet-tail", "\\def\\M{q}", "\\kern3pt", "\\edef\\N{\\the\\lastkern}", true, "N", "3.0pt"),
         ("assigns", "\\parindent=5pt", "\\parindent=2pt", "\\edef\\N{\\the\\parindent}", true, "N", "5.0pt"),
         (
@@ -930,6 +941,8 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
         ("writes", "\\immediate\\write3{\\def\\string\\M{line}}", open, read_back, false, "M", "line"),
         ("ships", "\\shipout\\hbox{x}", held, read_back, false, "held", "yes"),
         ("level", "\\edef\\M{\\the\\currentiflevel}", "\\iftrue", "\\fi", false, "M", "*"),
+        ("type", "\\edef\\M{\\the\\currentiftype}", "\\iftrue", "\\fi", false, "M", "13"),
+        ("branch", "\\edef\\M{\\the\\currentifbranch}", "\\iftrue", "\\fi", false, "M", "-1"),
         ("last-item", "\\edef\\M{\\the\\lastkern}", "\\kern3pt", "", false, "M", "3.0pt"),
     ];
     for (name, text, before, after, serves, sym, body) in table {
@@ -995,14 +1008,21 @@ fn a_page_gone_and_a_register_made_do_not_key_the_packages_after() {
 
 #[test]
 fn a_package_that_closes_a_conditional_around_it_is_not_served_past_that() {
-    let dir = project("closes");
-    std::fs::write(dir.join("closer.sty"), "\\ProvidesPackage{closer}\n\\def\\A{a}\n\\fi\n\\def\\M{q}\n")
-        .expect("closer.sty");
-    let document = |open: &str| {
-        format!("\\documentclass{{article}}\n{open}\n\\usepackage{{closer}}\n\\begin{{document}}x\\end{{document}}\n")
-    };
-    for source in [document(""), document("\\iftrue"), document("\\iftrue\\iftrue"), document("")] {
-        same_facts(&run_cold(&dir, &source), &run(&dir, &source));
+    // An argument over joined text with no `.`: it ends in that text or at the `\fi`.
+    let joined = "\\edef\\two{\\ifnum\\pdfuniformdeviate2=0 0\\else 00\\fi}";
+    let argument = format!("{joined}\\def\\digit#1.#2\\stop{{}}\\expandafter\\digit\\two\\fi");
+    for (name, closer) in [("fi", "\\fi"), ("else", "\\else"), ("argument", &argument)] {
+        let dir = project(&format!("closes-{name}"));
+        let package = format!("\\ProvidesPackage{{closer}}\n\\def\\A{{a}}\n{closer}\n\\def\\M{{q}}\n");
+        std::fs::write(dir.join("closer.sty"), package).expect("closer.sty");
+        let document = |open: &str| {
+            format!(
+                "\\documentclass{{article}}\n{open}\n\\usepackage{{closer}}\n\\begin{{document}}x\\end{{document}}\n"
+            )
+        };
+        for source in [document(""), document("\\iftrue"), document("\\iftrue\\iftrue"), document("")] {
+            same_facts(&run_cold(&dir, &source), &run(&dir, &source));
+        }
     }
 }
 
@@ -3147,4 +3167,62 @@ fn a_function_that_hands_the_rest_on_takes_all_of_it() {
         }
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// A LuaLaTeX package's cache serves a document in another folder, unless its Lua was told the folder.
+#[test]
+fn a_lua_package_is_reused_in_another_folder() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("package-cache-lua-folders"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    // whether the package's cache served the run
+    let reused = |folder: &str, package: &str| {
+        let at = dir.join(folder);
+        std::fs::create_dir_all(&at).unwrap();
+        let doc = format!(
+            "%!TeX program = lualatex\n\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\begin{{document}}\nx\n\\end{{document}}\n"
+        );
+        std::fs::write(at.join("main.tex"), doc).unwrap();
+        let mut run = crate::support::satex();
+        run.args(["lint", "-v", "-f", "main.tex"])
+            .env("SATEX_CACHE", &cache)
+            .env("TEXINPUTS", format!("{}//:", dir.join("tree").display()));
+        let out = run.current_dir(&at).stdin(std::process::Stdio::null()).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        // only a rebuilt one is named, with its reason
+        let rebuilt = said.contains(&format!("cache package {package}: rebuilt"));
+        assert!(rebuilt || said.contains(&format!("{package} from its cache")), "{package} was not loaded: {said}");
+        !rebuilt
+    };
+    std::fs::create_dir_all(dir.join("tree")).unwrap();
+    let told = format!("satexfolder = '{}'", crate::support::tex_path(&dir.join("a")));
+    for (name, lua) in [("luaplain", "satexplain = 1"), ("luafolder", &told)] {
+        let text = format!("\\ProvidesPackage{{{name}}}\n\\directlua{{{lua}}}\n");
+        std::fs::write(dir.join(format!("tree/{name}.sty")), text).unwrap();
+        assert!(!reused("a", name), "{name} has no cache yet");
+    }
+    assert!(reused("b", "luaplain"), "its Lua says nothing of the folder");
+    assert!(!reused("c", "luafolder"), "its Lua was told the folder");
+}
+
+/// What a project's package read with means a reader after the document cut off, whether the package ran or came
+/// from its cache: text the run never reached names the same unread file both times.
+#[test]
+fn a_package_from_its_cache_keeps_what_it_read_with() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-pc-readers"));
+    let mine = "\\ProvidesPackage{mine}\n\\def\\load#1{\\input{#1}}\n\\load{setup}\n";
+    for (file, text) in [("mine.sty", mine), ("setup.tex", ""), ("ch2.tex", "")] {
+        std::fs::write(dir.join(file), text).expect(file);
+    }
+    let cut = "\\documentclass{article}\n\\usepackage{mine}\n\\begin{document}\n\\def\\spin{\\spin x}\\spin\n\
+               \\load{ch2}\n\\end{document}\n";
+    let unread = |a: &Analysis| a.facts.diagnostics.iter().filter(|d| d.code == Code::FileNotRead).count();
+    let (fresh, again) = (run(&dir, cut), run(&dir, cut));
+    assert_eq!(served(&again, "mine"), Some(true), "{:?}", again.package_caches);
+    assert_eq!((unread(&fresh), unread(&again)), (1, 1));
 }

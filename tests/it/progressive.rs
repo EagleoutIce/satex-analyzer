@@ -3,6 +3,7 @@
 //! A known bound must give exact results. An unknown one (`\pdfelapsedtime`) must cover
 //! etex's output, and the loop must end by widening, not at a limit.
 
+use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
@@ -290,7 +291,7 @@ fn unknown_bounds_converge_without_a_limit() {
                 .facts
                 .diagnostics
                 .iter()
-                .filter(|d| d.code == "limit-reached" || d.severity == Severity::Assumption)
+                .filter(|d| d.code == Code::LimitReached || d.severity == Severity::Assumption)
                 .map(|d| format!("{} {}", d.code, d.message))
                 .collect();
             (!bad.is_empty()).then(|| bad.join("; "))

@@ -591,7 +591,7 @@ fn marked_content_left_open_is_reported_where_it_opens() {
 fn a_skip_met_again_counts_where_it_is_met() {
     use satex::analysis::facts::{Diagnostic, Facts, Severity};
     let mut facts = Facts::default();
-    let row = |code: &'static str, after| Diagnostic {
+    let row = |code: satex::analysis::facts::Code, after| Diagnostic {
         severity: Severity::Imprecision,
         code,
         message: String::new(),
@@ -602,13 +602,13 @@ fn a_skip_met_again_counts_where_it_is_met() {
         after,
         uses: 0,
     };
-    facts.diagnostics.push(row("site-forks-widened", 2));
+    facts.diagnostics.push(row(satex::analysis::facts::Code::SiteForksWidened, 2));
     facts.skips = vec![2, 9].into();
     assert!(facts.skipped_between(5, 12), "the second skip lies after the opener");
     assert!(!facts.skipped_between(3, 8), "no skip between");
     assert!(facts.skipped_between(0, 2), "the first one counts as before");
     let mut summarized = Facts::default();
-    summarized.diagnostics.push(row("call-summarized", 4));
+    summarized.diagnostics.push(row(satex::analysis::facts::Code::CallSummarized, 4));
     assert!(summarized.skipped_between(4, 4), "a summarized call runs no body");
 }
 

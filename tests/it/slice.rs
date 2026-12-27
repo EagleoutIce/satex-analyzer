@@ -627,3 +627,24 @@ fn a_reconstruction_keeps_what_a_kept_call_reads() {
     let text = reconstruction(&analysis, source, &["sec:m"], None);
     assert!(text.contains("\\title{T}"), "{text}");
 }
+
+/// The stand-in of a picture is sized after the file the run found, here on `\graphicspath`.
+#[test]
+fn a_standalone_slice_sizes_the_picture_the_run_found() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("alone-graphicspath");
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0\xfd\xd4\x9as";
+    std::fs::create_dir_all(directory.join("img")).unwrap();
+    std::fs::write(directory.join("img/p.png"), png).unwrap();
+    let main = directory.join("main.tex");
+    let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\graphicspath{{img/}}\n\
+                  \\begin{document}\n\\includegraphics{p}\n\\end{document}\n";
+    std::fs::write(&main, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&main), &crate::support::discover(&directory));
+    let records = slice_at(&analysis, &["document"], None, Direction::Backward);
+    let text = query::reconstruct(&analysis, &records, source);
+    assert!(text.contains("{example-image}") && text.contains("bb=0 0"), "{text}");
+    let _ = std::fs::remove_dir_all(&directory);
+}

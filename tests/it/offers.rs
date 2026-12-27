@@ -94,8 +94,25 @@ fn written(item: &CompletionItem) -> String {
         CompletionTextEdit::Edit(e) => e.new_text.clone(),
         CompletionTextEdit::InsertAndReplace(e) => e.new_text.clone(),
     });
-    let raw = edit.or_else(|| item.insert_text.clone()).unwrap_or_else(|| item.label.clone());
-    Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(&raw, "").into_owned()
+    plain(&edit.or_else(|| item.insert_text.clone()).unwrap_or_else(|| item.label.clone()))
+}
+
+/// `snippet` without its fields.
+fn plain(snippet: &str) -> String {
+    Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(snippet, "").into_owned()
+}
+
+/// What taking the environment `item` writes. One that does not know its braces says so (`data.known`), and the
+/// client asks for them. No command goes with it: an editor that does not know it would report an error.
+fn taken(analysis: &Analysis, item: &CompletionItem) -> String {
+    let data = item.data.clone().unwrap_or_default();
+    if data["known"] != false {
+        return written(item);
+    }
+    assert!(item.command.is_none(), "{}", item.label);
+    let braces = satex::lsp::environment_insertion(analysis, &item.label, data["package"].as_str()).unwrap();
+    let name = format!("{}}}", item.label);
+    written(item).replacen(&name, &format!("{name}{}", plain(&braces)), 1)
 }
 
 /// How many mandatory braced arguments each name's declaration in the loaded files reads.
@@ -218,18 +235,15 @@ fn kind(i: &CompletionItem) -> String {
 enum Share {
     /// This many commands and a quarter as many environments, spread evenly over the alphabet.
     Sample(usize),
-    /// Every [`PARTS`]th from this one on, and what is offered inside the arguments of a sixth of them.
-    Part(usize),
+    /// Every `of`-th from the `at`-th on, and what is offered inside the arguments of a sixth of them.
+    Part { at: usize, of: usize },
 }
-
-/// How many tests share a full sweep of a document.
-const PARTS: usize = 8;
 
 impl Share {
     fn of<T>(self, all: Vec<T>, few: usize) -> Vec<T> {
         let (from, step) = match self {
             Share::Sample(n) => (0, all.len().div_ceil((n / few).max(1)).max(1)),
-            Share::Part(at) => (at, PARTS),
+            Share::Part { at, of } => (at, of),
         };
         all.into_iter().skip(from).step_by(step).collect()
     }
@@ -325,7 +339,7 @@ fn sweep(name: &str, share: Share) {
         for k in typed(n) {
             let (items, more) = ask(&format!("\\begin{{{}", &n[..k]), "}");
             match items.iter().find(|i| i.label == **n) {
-                Some(i) => seen.entry(written(i)).or_default().push(k),
+                Some(i) => seen.entry(taken(&analysis, i)).or_default().push(k),
                 None if more && k < n.len() => bad.entry("cut off").or_default().push(format!("{{{n}}}@{k}")),
                 None => bad.entry("missing").or_default().push(format!("{{{n}}}@{k}")),
             }
@@ -345,7 +359,7 @@ fn sweep(name: &str, share: Share) {
     for (kind, list) in &bad {
         eprintln!("== {name} {kind}: {}\n  {}", list.len(), list.join("\n  "));
     }
-    if matches!(share, Share::Part(_)) {
+    if matches!(share, Share::Part { .. }) {
         inside(name, &names, &analysis, &path, &text, |n| source.get(n).or(manual.get(n)).copied().unwrap_or(0));
     }
     let wrong =
@@ -406,19 +420,21 @@ fn koma() {
 /// Every name of the three documents, in the slow tier (tests/slow.txt).
 mod every {
     macro_rules! parts {
-        ($($doc:ident: $($part:ident $at:literal)*;)*) => {
+        ($($doc:ident of $of:tt: $($part:ident $at:literal)*;)*) => {
             $(mod $doc {
+                const OF: usize = $of;
                 $(#[test]
                 fn $part() {
-                    super::super::sweep(stringify!($doc), super::super::Share::Part($at));
+                    super::super::sweep(stringify!($doc), super::super::Share::Part { at: $at, of: OF });
                 })*
             })*
         };
     }
     parts! {
-        thesis: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
-        slides: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
-        koma: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+        thesis of 8: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+        slides of 8: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7;
+        koma of 16: part_0 0 part_1 1 part_2 2 part_3 3 part_4 4 part_5 5 part_6 6 part_7 7 part_8 8 part_9 9
+            part_10 10 part_11 11 part_12 12 part_13 13 part_14 14 part_15 15;
     }
 }
 

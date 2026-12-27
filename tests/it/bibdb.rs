@@ -878,3 +878,57 @@ fn a_copy_of_bibliography_loads_the_database() {
         }
     }
 }
+
+/// An undefined command has no meaning: `cite` in its name makes no citation of its argument.
+#[test]
+fn an_undefined_command_cites_nothing_whatever_its_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let found = lint("unknown-cite", false, "\\cite{a}\n\\mycitefoo{nokey}\n", "@misc{a, title={A}}\n");
+    let message = |r: &&Record| r["message"].as_str().unwrap_or_default().contains("nokey");
+    assert_eq!(found.iter().filter(message).count(), 0, "{found:?}");
+}
+
+/// A cited work that no list prints is reported, unless the run set a whole entry without one: through `\fullcite`,
+/// or a command of any name whose code reaches `\usedriver`.
+#[test]
+fn a_whole_entry_set_by_any_command_needs_no_list() {
+    let bib = "@book{oak,author={A. Oak},title={Trees},year={2000},date={2000}}\n";
+    let own = "\\newbibmacro{entire}{\\usedriver{}{\\thefield{entrytype}}}\n\
+               \\DeclareCiteCommand{\\entire}{}{\\usebibmacro{entire}}{}{}\n";
+    let rows = [
+        ("unlisted", "", "", "\\cite{oak}", 1),
+        ("bibtex", "[backend=bibtex]", "", "\\cite{oak}", 1),
+        ("full", "", "", "\\fullcite{oak}", 0),
+        ("own", "", own, "\\entire{oak}", 0),
+        ("absent", "", "", "\\fullcite{gone}", 0),
+    ];
+    for (name, options, preamble, body, expected) in rows {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{options}{{biblatex}}\n\
+             \\addbibresource{{refs.bib}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let found = folder(&format!("unprinted-{name}"), &source, &[("refs.bib", bib)]);
+        if !crate::support::installed() {
+            return;
+        }
+        let lacking = |r: &&Record| r["message"].as_str().is_some_and(|m| m.contains("lists it"));
+        let listed = found.iter().filter(lacking).count();
+        assert_eq!(listed, expected, "{name}: {found:#?}");
+    }
+}
+
+/// The 29th of February is a date in a leap year only.
+#[test]
+fn a_leap_day_is_a_date_in_a_leap_year() {
+    for (date, fits) in [("2000-02-29", true), ("2024-02-29", true), ("2001-02-29", false), ("1900-02-29", false)] {
+        let bib = format!("@book{{oak,author={{A. Oak}},title={{Trees}},date={{{date}}}}}\n");
+        let found = lint(&format!("leap-{date}"), true, "\\cite{oak}", &bib);
+        if found.is_empty() && !crate::support::installed() {
+            return;
+        }
+        let bad = keys(&found, "invalid-bibliography-field-value");
+        assert_eq!(bad.is_empty(), fits, "{date}: {bad:?}");
+    }
+}

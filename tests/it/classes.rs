@@ -4,6 +4,7 @@
 //! and raises no error of its own.
 
 use crate::support::{analyze_latex, broken_gaps, codes, installed, last_body as body};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 
 /// Cuts that end or blur a run: none may happen in a plain document.
@@ -35,7 +36,7 @@ fn check(class: &str, part: &str, pages: &str) {
         return;
     }
     let a = project(class, part);
-    let cuts: Vec<_> = a.facts.diagnostics.iter().filter(|d| CUTS.contains(&d.code)).collect();
+    let cuts: Vec<_> = a.facts.diagnostics.iter().filter(|d| CUTS.contains(&d.code.as_str())).collect();
     assert!(cuts.is_empty(), "{class}: cut {:?}", cuts.iter().map(|d| (&d.code, &d.message)).collect::<Vec<_>>());
     assert!(broken_gaps(&a).is_empty(), "{class}: {:?}", broken_gaps(&a));
     assert_eq!(body(&a, "depth"), "0", "{class}: map depth");
@@ -74,7 +75,7 @@ fn beamer() {
     let source = "\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{One}\\begin{itemize}\\item a\\end{itemize}\\end{frame}\n\
                   \\ExplSyntaxOn\\xdef\\depth{\\int_use:N\\g__kernel_prg_map_int}\\ExplSyntaxOff\n\\end{document}\n";
     let a = analyze_latex(source);
-    assert!(!a.facts.diagnostics.iter().any(|d| CUTS.contains(&d.code)), "beamer: cut");
+    assert!(!a.facts.diagnostics.iter().any(|d| CUTS.contains(&d.code.as_str())), "beamer: cut");
     assert_eq!(body(&a, "depth"), "0");
 }
 
@@ -93,7 +94,7 @@ fn a_rounded_shadow_box_on_a_second_slide_is_sized_as_on_the_first() {
                   \\end{document}\n";
     let a = analyze_latex(source);
     let codes = ["extra-else", "runaway-argument", "recursion-widened", "site-forks-widened"];
-    let found: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).filter(|c| codes.contains(c)).collect();
+    let found: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).filter(|c| codes.contains(c)).collect();
     assert!(found.is_empty(), "{found:?}");
 }
 
@@ -116,7 +117,7 @@ fn a_library_scan_past_the_end_says_the_analysis_ended_early() {
     let main = doc.join("main.tex");
     std::fs::write(&main, source).unwrap();
     let a = Machine::analyze(source, Some(&main), &crate::support::config());
-    let early: Vec<_> = a.facts.diagnostics.iter().filter(|d| d.code == "analysis-ended-early").collect();
+    let early: Vec<_> = a.facts.diagnostics.iter().filter(|d| d.code == Code::AnalysisEndedEarly).collect();
     assert!(early.iter().any(|d| d.message.contains("hide.tex")), "{:?}", codes(&a));
     assert!(!codes(&a).contains(&"missing-end".to_string()), "{:?}", codes(&a));
 }
@@ -140,6 +141,6 @@ fn a_scan_a_chapter_end_stopped_hides_no_missing_end() {
     let main = doc.join("main.tex");
     std::fs::write(&main, source).unwrap();
     let a = Machine::analyze(source, Some(&main), &crate::support::config());
-    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = a.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"missing-end") && !codes.contains(&"analysis-ended-early"), "{codes:?}");
 }

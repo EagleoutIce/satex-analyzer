@@ -2,7 +2,7 @@
 //! not known.
 
 use crate::support::{installed, scratch_dir, tmp_root};
-use satex::analysis::facts::PREAMBLE;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 use serde_json::Value;
@@ -57,7 +57,7 @@ fn a_chapter_alone_is_read_in_the_body_of_an_unknown_document() {
     let tool = found.iter().find(|f| f["name"] == "\\thetool").expect("the unknown command is noted");
     assert_eq!((&tool["severity"], &tool["category"]), (&"info".into(), &"precision".into()), "{tool:?}");
     // the assumption by name, once
-    assert_eq!(found.iter().filter(|f| f["name"] == PREAMBLE).count(), 1, "{found:?}");
+    assert_eq!(found.iter().filter(|f| f["name"] == Code::PreambleUnknown).count(), 1, "{found:?}");
     let text: String = analysis.facts.text.chars.chars().collect();
     assert!(text.contains("Intro") && text.contains("fast"), "{text}");
 }
@@ -109,7 +109,7 @@ fn a_chapter_in_a_project_is_read_through_its_document() {
     let codes = codes(&found);
     assert!(codes.contains(&"wrong-quote-character"), "{codes:?}");
     assert!(!codes.contains(&"undefined-control-sequence") && !codes.contains(&"undefined-reference"), "{found:?}");
-    assert!(!found.iter().any(|f| f["name"] == PREAMBLE), "{found:?}");
+    assert!(!found.iter().any(|f| f["name"] == Code::PreambleUnknown), "{found:?}");
 }
 
 /// A file that loads packages belongs above `\begin{document}`, where LaTeX allows `\usepackage`
@@ -189,5 +189,5 @@ fn the_footer_names_the_assumption() {
         .output()
         .unwrap();
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert_eq!(said.matches(PREAMBLE).count(), 1, "{said}");
+    assert_eq!(said.matches(Code::PreambleUnknown.as_str()).count(), 1, "{said}");
 }

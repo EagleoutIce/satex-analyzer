@@ -4,6 +4,7 @@
 
 use crate::support::{PRELUDE, analyze_plain as analyze, depth_of};
 use crate::support::{body, definition};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Engine, Load, Texmf};
 
@@ -453,7 +454,7 @@ fn a_plain_macros_argument_may_not_contain_par() {
     // argument; tex.web § 1035 signals a runaway argument.
     let analysis = analyze(r"\def\x#1{[#1]}\x{a\par b}");
     assert!(
-        analysis.facts.diagnostics.iter().any(|d| d.code == "runaway-argument"),
+        analysis.facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument),
         "no diagnostic was raised for \\par inside a non-\\long argument"
     );
 }
@@ -503,7 +504,7 @@ fn a_pdf_variable_is_a_quantity_of_the_level_its_name_says() {
           \def\after{reached}",
     );
     assert!(defined(&analysis, "after"));
-    let missing = |a: &Analysis| a.facts.diagnostics.iter().filter(|d| d.code == "missing-number").count();
+    let missing = |a: &Analysis| a.facts.diagnostics.iter().filter(|d| d.code == Code::MissingNumber).count();
     assert_eq!(missing(&analysis), 0, "a variable read as a number");
     let toks = analyze_with(Engine::LuaTeX, r"\count1=\pdfvariable pageattr \relax \def\after{reached}");
     assert!(missing(&toks) > 0, "a token list where a number is due must stay an error");
@@ -549,7 +550,7 @@ fn a_pdf_feedback_is_a_query_of_the_name_it_reads() {
           \def\after{reached}",
     );
     assert!(defined(&analysis, "after"));
-    let missing: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-number").collect();
+    let missing: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MissingNumber).collect();
     assert!(missing.is_empty(), "{missing:?}");
 }
 
@@ -739,7 +740,7 @@ fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
             satex::queries::query::typeset_each(&a, &mut |r| page += r["detail"].as_str().unwrap_or(""));
             assert!(page.replace('·', "").contains("Words"), "{engine:?}: the body is not on the page: {page}");
             let broken: Vec<String> = (a.facts.diagnostics.iter())
-                .filter(|d| d.severity == Severity::Unsupported || d.code == "missing-number")
+                .filter(|d| d.severity == Severity::Unsupported || d.code == Code::MissingNumber)
                 .map(|d| format!("{} {}:{} {}", d.code, a.file_name(d.span.file), d.span.line, d.message))
                 .collect();
             assert!(broken.is_empty(), "{engine:?}: {broken:#?}");
@@ -758,9 +759,9 @@ fn case_codes_past_255_are_valid_only_under_unicode_engines() {
     };
     let xetex = run(Engine::XeTeX);
     assert!(definition(&xetex, "ok").is_some());
-    assert!(!xetex.facts.diagnostics.iter().any(|d| d.code == "invalid-code"));
+    assert!(!xetex.facts.diagnostics.iter().any(|d| d.code == Code::InvalidCode));
     let pdftex = run(Engine::PdfTeX);
-    assert!(pdftex.facts.diagnostics.iter().any(|d| d.code == "invalid-code"));
+    assert!(pdftex.facts.diagnostics.iter().any(|d| d.code == Code::InvalidCode));
 }
 
 /// A Texinfo manual reads `\input texinfo` first and runs on plain TeX:

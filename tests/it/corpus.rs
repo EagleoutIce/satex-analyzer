@@ -5,6 +5,7 @@
 //! a bounded budget. The run must end without panicking and report what it gave
 //! up on, never silently produce nothing.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -51,9 +52,12 @@ fn check(paths: &[PathBuf]) {
         // carries an imprecision, never silence.
         if analysis.exhausted {
             assert!(
-                analysis.facts.diagnostics.iter().any(
-                    |d| d.severity == satex::analysis::facts::Severity::Imprecision || d.code == "budget-exhausted"
-                ),
+                analysis
+                    .facts
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.severity == satex::analysis::facts::Severity::Imprecision
+                        || d.code == Code::BudgetExhausted),
                 "{}: the run stopped early without saying so",
                 path.display()
             );

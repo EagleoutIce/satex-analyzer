@@ -225,6 +225,10 @@ fn a_database_no_one_prints_is_reported() {
     let files = [("doc.tex", &*source("numeric", "")), ("refs.bib", BIB)];
     let fixed = fix_files("qf-unprinted", &files, "missing-bibliography", true, false);
     assert_eq!(fixed.text, source("numeric", print));
+    let lint = |style: &str, end: &str| {
+        let files = [("doc.tex", &*source(style, end)), ("refs.bib", BIB)];
+        crate::fix::lint_files("qf-printed", &files, "missing-bibliography")
+    };
     // whatever the command is called: what counts is that biblatex sets a list, or an entry in full
     let quiet = [
         ("numeric", print),
@@ -237,7 +241,7 @@ fn a_database_no_one_prints_is_reported() {
         ("numeric", "\\bibbysection\n"),
     ];
     for (style, end) in quiet {
-        let (found, dir) = crate::fix::lint_codes("qf-printed", &source(style, end), "missing-bibliography");
+        let (found, dir) = lint(style, end);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(found.is_empty(), "{style} {end}: {found:?}");
     }
@@ -247,7 +251,7 @@ fn a_database_no_one_prints_is_reported() {
         "\\citeauthor{knuth1984}\n",
     ];
     for end in none {
-        let (found, dir) = crate::fix::lint_codes("qf-printed", &source("numeric", end), "missing-bibliography");
+        let (found, dir) = lint("numeric", end);
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.len(), 1, "{end}: {found:?}");
     }

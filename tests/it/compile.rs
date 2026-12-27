@@ -464,7 +464,8 @@ fn the_satex_build_drives_xetex_pages_once() {
 
 /// A build whose read files, searched directories and clock are as the last rested build left them
 /// runs no pass, as latexmk skips one. A file the document looked for and did not find is in no
-/// `.fls`, so its appearing must rebuild. Pins: a skip that keeps a PDF a plain build would not give.
+/// `.fls`, so its appearing must rebuild. Pins: a skip that keeps a PDF a plain build would not give,
+/// and a resumed snapshot that lost an `\input` to a descriptor the build was started with.
 #[test]
 fn the_satex_build_skips_only_what_cannot_change() {
     if !crate::support::installed()
@@ -478,7 +479,19 @@ fn the_satex_build_skips_only_what_cannot_change() {
     std::fs::write(dir.join("doc.tex"), doc).unwrap();
     // a fixed clock: the builds of this test fall in one minute or not, the skip may not tell
     let build = || {
-        let out = crate::support::satex()
+        let satex = crate::support::satex();
+        // a descriptor of the caller's, as `flock` or `make -j` hands one on
+        let mut command = std::process::Command::new(if cfg!(unix) { "sh".as_ref() } else { satex.get_program() });
+        if cfg!(unix) {
+            command.args(["-c", "exec \"$0\" \"$@\" 9<&0"]).arg(satex.get_program());
+        }
+        for (name, value) in satex.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let out = command
             .args(["compile", "-f", "doc.tex", "--format", "json", "--system", "satex"])
             .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
             .env("SOURCE_DATE_EPOCH", "1700000000")
@@ -1814,12 +1827,63 @@ fn a_long_main_file_edited_near_its_end_resumes_late() {
         let main = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}{last}\n\\end{{document}}\n");
         std::fs::write(dir.join("doc.tex"), main).unwrap();
     };
-    write("");
-    snap_start(&dir, &[&every_set]);
-    write("The new end.");
-    let (said, pdf) = snap_build(&dir, &[&every_set]);
+    // The system ends snapshots where memory runs short: then the build says so, and one more try counts.
+    const TRIES: usize = 5;
+    let resumed_last = || {
+        write("");
+        snap_start(&dir, &[&every_set]);
+        write("The new end.");
+        snap_build(&dir, &[&every_set])
+    };
+    let (mut said, mut pdf) = resumed_last();
+    for _ in 1..TRIES {
+        if !said.contains("no longer held") {
+            break;
+        }
+        (said, pdf) = resumed_last();
+    }
     let (k, n) = resumed_at(&said).unwrap_or_else(|| panic!("not resumed: {said}"));
-    assert!(n > lines / every && 2 * k > n, "resumed at {k}/{n}");
+    assert!(n > lines / every && 2 * k > n, "{said}");
+    assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
+}
+
+/// The system ends snapshots where memory runs short: the build resumes one of those left and says so.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_build_says_that_later_snapshots_are_gone() {
+    if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-gone")).join("proj");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |last: &str| {
+        let body = "A line of the text.\n".repeat(200);
+        let main = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}{last}\n\\end{{document}}\n");
+        std::fs::write(dir.join("doc.tex"), main).unwrap();
+    };
+    let every = "compile.snapshot_lines=50";
+    write("");
+    snap_start(&dir, &[every]);
+    let holders = || -> Vec<String> {
+        let log = std::fs::read_to_string(dir.join(".satex-build/snap-doc/log")).unwrap();
+        log.lines().filter_map(|l| Some(l.strip_prefix("P\t")?.split('\t').nth(1)?.to_string())).collect()
+    };
+    let first = holders();
+    let (left, gone) = first.split_at(2);
+    let end = |pids: &[String]| std::process::Command::new("kill").arg("-KILL").args(pids).status().unwrap().success();
+    assert!(end(gone));
+    write("The new end.");
+    let (said, pdf) = snap_build(&dir, &[every]);
+    assert!(said.contains(&format!("resumed at snapshot 2/{}", first.len())), "{said}");
+    assert!(said.contains(&format!(", {} after it no longer held", gone.len())), "{said}");
+    assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
+    // the build that resumed made the later ones anew
+    let second = holders();
+    assert_eq!(second[..2], *left);
+    assert!(end(&second));
+    write("Another end.");
+    let (said, pdf) = snap_build(&dir, &[every]);
+    assert!(said.contains(&format!("no snapshot resumed, {} no longer held", second.len())), "{said}");
     assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
 }
 

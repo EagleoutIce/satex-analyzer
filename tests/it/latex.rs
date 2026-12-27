@@ -3,6 +3,7 @@
 use crate::support::analyze_latex as analyze;
 use crate::support::{assert_body, broken_gaps, codes, marks, maybe_defined, undefined};
 use crate::support::{defined, installed, last_body as body};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 
@@ -1379,7 +1380,7 @@ Hidden \textbf{text} here.
         .iter()
         .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
         .collect();
-    assert!(gaps.is_empty(), "{:?}", gaps.iter().map(|d| d.code).collect::<Vec<_>>());
+    assert!(gaps.is_empty(), "{:?}", gaps.iter().map(|d| d.code.as_str()).collect::<Vec<_>>());
 }
 
 #[test]
@@ -1832,7 +1833,7 @@ x
 /// the latex-lab testphase files, and satex must come out with a bounded run
 /// and a bounded report, not one gap counted into the millions.
 mod document_metadata {
-    use satex::analysis::facts::Severity;
+    use satex::analysis::facts::{Code, Severity};
     use satex::analysis::machine::{Analysis, Machine};
     use satex::project::config::Config;
 
@@ -1858,7 +1859,7 @@ mod document_metadata {
             .diagnostics
             .iter()
             .filter(|d| d.severity == Severity::Unsupported)
-            .map(|d| (d.code, d.count))
+            .map(|d| (d.code.as_str(), d.count))
             .collect()
     }
 
@@ -1880,7 +1881,7 @@ mod document_metadata {
             .facts
             .diagnostics
             .iter()
-            .filter(|d| d.code == "budget-exhausted" || d.code == "limit-reached")
+            .filter(|d| d.code == Code::BudgetExhausted || d.code == Code::LimitReached)
             .map(|d| d.message.as_str())
             .collect();
         assert_eq!(exhausted, Vec::new(), "the run ran out of budget on `{options}`: {why:?}");
@@ -1956,7 +1957,7 @@ mod document_metadata {
 fn gaps_of(analysis: &satex::analysis::machine::Analysis) -> Vec<(&str, String)> {
     let unsupported =
         |d: &&satex::analysis::facts::Diagnostic| d.severity == satex::analysis::facts::Severity::Unsupported;
-    analysis.facts.diagnostics.iter().filter(unsupported).map(|d| (d.code, d.message.clone())).collect()
+    analysis.facts.diagnostics.iter().filter(unsupported).map(|d| (d.code.as_str(), d.message.clone())).collect()
 }
 
 /// A character of unknown text under `` ` `` has some code. It is no improper
@@ -2035,9 +2036,9 @@ x
         .facts
         .diagnostics
         .iter()
-        .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported && d.code != "repeated-failure")
+        .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported && d.code != Code::RepeatedFailure)
         .filter(|d| d.count > bound)
-        .map(|d| (d.code, d.count))
+        .map(|d| (d.code.as_str(), d.count))
         .collect();
     assert_eq!(over, Vec::new(), "gaps past the bound of {bound}");
     assert!(!analysis.exhausted, "the run was exhausted");
@@ -2065,7 +2066,7 @@ x
         .diagnostics
         .iter()
         .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
-        .map(|d| (d.code, d.count))
+        .map(|d| (d.code.as_str(), d.count))
         .collect();
     assert_eq!(found, Vec::new());
 }
@@ -2096,7 +2097,7 @@ x
         .diagnostics
         .iter()
         .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
-        .map(|d| (d.code, d.count))
+        .map(|d| (d.code.as_str(), d.count))
         .collect();
     assert_eq!(found, Vec::new());
 }
@@ -2135,7 +2136,7 @@ x
         .diagnostics
         .iter()
         .filter(|d| d.severity == satex::analysis::facts::Severity::Unsupported)
-        .map(|d| (d.code, d.count))
+        .map(|d| (d.code.as_str(), d.count))
         .collect();
     assert_eq!(found, Vec::new());
 }
@@ -2473,7 +2474,7 @@ x\label{after}
     let date = analysis.metadata.iter().find(|m| m.field == "date").map(|m| m.text.as_str());
     assert_eq!(date, Some("March 5, 2024"));
     assert!(broken_gaps(&analysis).is_empty(), "{:?}", broken_gaps(&analysis));
-    let clock = analysis.facts.diagnostics.iter().filter(|d| d.code == "clock-assumed").count();
+    let clock = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::ClockAssumed).count();
     assert_eq!(clock, 1);
 }
 
@@ -2503,8 +2504,8 @@ a \textsc{rq} b
         .facts
         .diagnostics
         .iter()
-        .filter(|d| matches!(d.code, "undecided-loop" | "paths-widened"))
-        .map(|d| d.code)
+        .filter(|d| matches!(d.code, Code::UndecidedLoop | Code::PathsWidened))
+        .map(|d| d.code.as_str())
         .collect();
     assert!(loops.is_empty(), "{loops:?}");
 }
@@ -2530,7 +2531,7 @@ x
     let today = crate::support::config().clock.resolve().unwrap().year().to_string();
     assert_eq!(body(&analysis, "runyear"), today);
     assert_eq!(body(&analysis, "kernelyear"), today);
-    assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == "clock-assumed").count(), 1);
+    assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == Code::ClockAssumed).count(), 1);
 }
 
 /// The kernel cache holds no date: two runs pinned to different dates sharing
@@ -2587,7 +2588,7 @@ x\label{after}
     for code in ["extra-fi", "extra-else", "budget-exhausted", "line-budget-cut", "repeated-failure"] {
         assert!(!gaps.iter().any(|g| g.starts_with(code)), "{gaps:?}");
     }
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "clock-assumed"));
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::ClockAssumed));
 }
 
 /// A written line is replayed in a sandbox at the state the run is in when the
@@ -2735,7 +2736,7 @@ fn an_error_in_the_document_is_recovered_like_tex() {
 \begin{document}x\end{document}",
     );
     let count = |code: &str| {
-        analysis.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| u64::from(d.count)).sum::<u64>()
+        analysis.facts.diagnostics.iter().filter(|d| code == d.code).map(|d| u64::from(d.count)).sum::<u64>()
     };
     assert!(count("missing-endcsname") >= 1 && count("extra-endcsname") >= 1, "{:?}", analysis.facts.diagnostics);
     assert!(count("too-many-errors") >= 1, "the hundredth error is reported");
@@ -2943,7 +2944,7 @@ fn resized_picture_keeps_the_shape_border_name() {
 \end{document}",
     );
     let gaps = broken_gaps(&analysis);
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "missing-endcsname"), "{gaps:?}");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::MissingEndcsname), "{gaps:?}");
 }
 
 #[test]
@@ -2986,7 +2987,7 @@ fn normalizing_an_unknown_width_ends_every_scan() {
 \setbox0\hbox{\the\pdfrandomseed}\edef\x{\strip@pt\wd0}\GPT@NormalizeNumber\x
 x\label{after}\end{document}",
     );
-    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
+    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| code == d.code).count();
     assert_eq!(count("argument-ends-in-unknown"), 0, "{:?}", analysis.facts.diagnostics);
     assert_eq!(keys(&analysis, OccKind::Label), vec!["after".to_string()]);
 }
@@ -3005,7 +3006,7 @@ fn a_resized_box_of_unknown_width_normalizes_its_scale() {
 \resizebox{\textwidth}{!}{$N$}
 x\label{after}\end{document}",
     );
-    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
+    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| code == d.code).count();
     for code in ["repeated-failure", "limit-reached", "argument-ends-in-unknown"] {
         assert_eq!(count(code), 0, "{code}: {:?}", analysis.facts.diagnostics);
     }
@@ -3041,7 +3042,7 @@ fn an_eps_image_converted_through_the_shell_has_its_bounding_box() {
         return;
     }
     use satex::project::config::ShellEscape;
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-eps-{}", std::process::id())));
+    let dir = satex::util::TestDir::new("eps");
     let eps = "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 10 -20 295 61\n%%HiResBoundingBox: 10.2 -19.5 294.8819 60.7874\n\
                %%EndComments\nnewpath 10 -20 moveto 284 0 rlineto 0 80 rlineto closepath fill\nshowpage\n%%EOF\n";
     std::fs::write(dir.join("logo.eps"), eps).unwrap();
@@ -3092,7 +3093,6 @@ fn an_eps_image_converted_through_the_shell_has_its_bounding_box() {
         assert!(raised(&analysis).is_empty(), "{mode:?}: {:?}", raised(&analysis));
         assert!(!codes(&analysis).contains(&"missing-number".to_string()), "{mode:?}");
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// tex.web §§ 424, 996, 1013: on the main vertical list `\lastskip` and
@@ -3530,7 +3530,7 @@ fn a_page_of_a_pdf_file_has_its_own_box() {
     if !installed() {
         return;
     }
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-pages-{}", std::process::id())));
+    let dir = satex::util::TestDir::new("pages");
     let pdf = pdf_file(&[
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [4 0 R 5 0 R 3 0 R 8 0 R] /Count 5 /MediaBox [0 0 439.363 666.131] >>",
@@ -3557,7 +3557,6 @@ fn a_page_of_a_pdf_file_has_its_own_box() {
     let doc = dir.join("doc.tex");
     std::fs::write(&doc, source).unwrap();
     let analysis = Machine::analyze(source, Some(&doc), &crate::support::config());
-    let _ = std::fs::remove_dir_all(&dir);
     for (page, want) in [
         ("Pi", "441.01062pt,668.62897pt;441.01062pt,668.62897pt"),
         ("Pii", "441.01062pt,668.62897pt;441.01062pt,668.62897pt"),
@@ -3752,7 +3751,7 @@ fn lastbox_after_unvbox_takes_the_row_the_box_ended_with() {
 \end{document}",
     );
     assert_eq!(body(&analysis, "Sb"), "Y");
-    let gaps: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-number").collect();
+    let gaps: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MissingNumber).collect();
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -4445,7 +4444,7 @@ fn a_group_a_cut_leaves_open_is_no_finding() {
     let mut cfg = crate::support::config();
     cfg.limits.text_line_steps = 100_000;
     let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "nothing was cut");
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut), "nothing was cut");
     let lints = satex::linter::lint(&analysis);
     assert!(!lints.iter().any(|r| r["code"] == "open-at-end"), "{lints:?}");
 }
@@ -4461,7 +4460,7 @@ fn text_beside_the_begin_of_the_document_has_the_budget_of_text() {
     let mut cfg = crate::support::config();
     cfg.limits.text_line_steps = 100_000;
     let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
-    let cut = analysis.facts.diagnostics.iter().find(|d| d.code == "line-budget-cut").expect("cut");
+    let cut = analysis.facts.diagnostics.iter().find(|d| d.code == Code::LineBudgetCut).expect("cut");
     assert_eq!(cut.span.line, 3);
 }
 
@@ -4481,7 +4480,7 @@ fn heavy_lines_after_a_cut_take_less_each() {
         let text = heavy.repeat(lines);
         let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{text}\\end{{document}}\n");
         let a = satex::analysis::machine::Machine::analyze(&source, None, &cfg);
-        assert_eq!(a.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), lines > 0);
+        assert_eq!(a.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut), lines > 0);
         a.steps
     };
     let spent = steps(5) - steps(0);
@@ -4528,7 +4527,7 @@ fn a_cell_end_from_a_macro_is_no_endtemplate_in_its_v_part() {
     let source = "\\documentclass{article}\n\\def\\amp{&}\n\\begin{document}\n\\setbox0\\vbox{\\halign{#\\edef\\x{\\amp}&#\\cr a\\amp b\\cr}}\n\\end{document}\n";
     let a = analyze(source);
     let outer: Vec<_> =
-        a.facts.diagnostics.iter().filter(|d| d.code == "forbidden-outer").map(|d| &d.message).collect();
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::ForbiddenOuter).map(|d| &d.message).collect();
     assert!(outer.is_empty(), "{outer:?}");
 }
 
@@ -5003,7 +5002,7 @@ fn a_loop_in_the_output_routine_ends_on_unknown_values() {
                   \\advance\\count1 1 \\ifdim\\dimen0>9sp \\repeat\\shipout\\box255 \\global\\let\\SatexOut\\relax}\nx\\par\\penalty-10000\n\\end{document}\n";
     let analysis = analyze(source);
     assert!(defined(&analysis, "SatexOut"), "the routine goes on after the loop");
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "the loop ends by itself");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut), "the loop ends by itself");
 }
 
 /// A document in two columns is a plain document: no error, no loop. Bug
@@ -5021,7 +5020,7 @@ fn two_columns_balance_without_an_error() {
         .filter(|r| r["severity"] == "error" || r["category"] == "precision")
         .collect();
     assert!(found.is_empty(), "{found:#?}");
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "the columns loop");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut), "the columns loop");
 }
 
 /// A chapter nobody has is the project's to create, a package the
@@ -5106,7 +5105,7 @@ fn pgfmath_keeps_the_signs_of_an_unknown_number_apart() {
 \pgfmathparse{\the\da*2}\xdef\R{\pgfmathresult}
 \end{document}",
     );
-    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
+    let count = |code: &str| analysis.facts.diagnostics.iter().filter(|d| code == d.code).count();
     assert_eq!(count("recursion-widened"), 0, "{:?}", codes(&analysis));
     assert!(count("undecided-loop") <= 2, "{:?}", codes(&analysis));
 }
@@ -5169,7 +5168,7 @@ fn a_build_that_fell_back_to_an_earlier_run_says_so() {
     assert!(analysis.exhausted);
     assert!(analysis.limits.iter().any(|l| l.key == "steps"), "{:?}", analysis.limits);
     assert!(
-        analysis.facts.diagnostics.iter().any(|d| d.code == "budget-exhausted" && d.message.contains("build run 2")),
+        analysis.facts.diagnostics.iter().any(|d| d.code == Code::BudgetExhausted && d.message.contains("build run 2")),
         "{:?}",
         analysis.facts.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
@@ -5655,7 +5654,7 @@ fn an_output_routine_never_closes_its_callers_conditional() {
     std::fs::write(&path, source).unwrap();
     let a = Machine::analyze(source, Some(&path), &crate::support::config());
     assert!(defined(&a, "after"));
-    let extra: Vec<_> = a.facts.diagnostics.iter().filter(|d| d.code == "extra-fi").collect();
+    let extra: Vec<_> = a.facts.diagnostics.iter().filter(|d| d.code == Code::ExtraFi).collect();
     assert!(extra.is_empty(), "{extra:?}");
     std::fs::remove_dir_all(root).ok();
 }
@@ -5844,8 +5843,7 @@ fn a_float_flushed_by_clearpage_leaves_the_map_depth_known() {
 /// `\include` flushes the float with its `\clearpage` from the output
 /// routine, the class's as well as the kernel's.
 fn include_float_depth(class: &str, tag: &str) -> String {
-    let dir =
-        crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-incl-{tag}-{}", std::process::id())));
+    let dir = satex::util::TestDir::new(&format!("incl-{tag}"));
     std::fs::write(dir.join("p.tex"), "\\begin{figure}[h!]\n\\end{figure}\n").unwrap();
     let source = format!(
         "\\documentclass{{{class}}}\\begin{{document}}\\include{{p}}\\ExplSyntaxOn\\xdef\\depth{{\\int_use:N\\g__kernel_prg_map_int}}\\ExplSyntaxOff\\end{{document}}"
@@ -6007,7 +6005,7 @@ fn short_keys_stay_labels_and_references() {
     if !installed() {
         return;
     }
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-keys-{}", std::process::id())));
+    let dir = satex::util::TestDir::new("keys");
     let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\nSee \\ref{a} and \\ref{b}.\n\\section{A}\\label{a}\\section{B}\\label{b}\n\\ref{a} and \\autoref{b}.\n\\end{document}\n";
     let doc = dir.join("doc.tex");
     std::fs::write(&doc, source).unwrap();
@@ -6912,7 +6910,7 @@ const WALKER: &str = r"\documentclass{article}
 ";
 
 fn learned(analysis: &Analysis) -> usize {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == "call-learned-effect").count()
+    analysis.facts.diagnostics.iter().filter(|d| d.code == Code::CallLearnedEffect).count()
 }
 
 /// Two runs on known digits teach the walker's effect: over a box's printed
@@ -6937,7 +6935,7 @@ fn a_walker_over_an_unknown_number_leaves_what_its_runs_left() {
     // The arms up to the cut, which all leave one effect.
     let arms = 1 << crate::support::config().limits.call_learn_forks;
     assert!(analysis.peak_paths <= arms, "{} paths", analysis.peak_paths);
-    let wrong: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-number").collect();
+    let wrong: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MissingNumber).collect();
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
@@ -8534,7 +8532,7 @@ fn a_programs_output_cannot_hold_the_marker_expl3_ends_it_with() {
 Text.
 \end{document}",
     );
-    let of = |code: &str| analysis.facts.diagnostics.iter().filter(|d| d.code == code).count();
+    let of = |code: &str| analysis.facts.diagnostics.iter().filter(|d| code == d.code).count();
     assert_eq!((of("argument-ends-in-unknown"), of("undecided-condition")), (0, 0));
 }
 

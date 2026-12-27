@@ -5,6 +5,7 @@
 
 use crate::support::PRELUDE;
 use crate::support::bare;
+use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::tex::Meaning;
@@ -116,7 +117,7 @@ fn afterassignment_fires_after_a_named_register_assignment() {
     );
     assert!(gaps(&analysis).is_empty(), "{:?}", gaps(&analysis));
     assert_eq!(body(&analysis, "after"), "yes");
-    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "runaway-argument"));
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::RunawayArgument));
 }
 
 #[test]
@@ -163,7 +164,7 @@ fn a_macro_whose_expansion_is_over_is_not_re_entered() {
     }
     let analysis = analyze(&source);
     assert!(
-        analysis.facts.diagnostics.iter().all(|d| d.code != "recursion-widened"),
+        analysis.facts.diagnostics.iter().all(|d| d.code != Code::RecursionWidened),
         "{:?}",
         analysis.facts.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()
     );
@@ -177,7 +178,7 @@ fn an_unknown_dimension_still_prints_its_unit() {
         r"{\catcode`\p=12 \catcode`\t=12 \gdef\geT#1pt{#1}}\newdimen\d
 \ifnum\pdfuniformdeviate2=0 \d=1pt\else\d=2pt\fi \edef\v{\expandafter\geT\the\d}",
     );
-    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != "runaway-argument"));
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::RunawayArgument));
     assert!(gaps(&analysis).is_empty(), "{:?}", gaps(&analysis));
 }
 

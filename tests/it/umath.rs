@@ -1,6 +1,7 @@
 //! LuaTeX's `\Umath` parameters. Expected values are what `luatex` (1.24, TeX Live 2026) printed.
 
 use crate::support::{PRELUDE, body, installed};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Engine, Load, Texmf};
 
@@ -152,7 +153,7 @@ fn an_unknown_style_leaves_every_parameter_unknown() {
     assert_ne!(value, "3.0pt");
     let source = r"\Umathquad 3pt \relax";
     let analysis = run(Engine::LuaTeX, source);
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "misused-command"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::MisusedCommand));
     assert_eq!(read(source, r"\the\Umathquad\displaystyle"), "3.0pt");
 }
 

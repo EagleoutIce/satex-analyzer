@@ -14,7 +14,14 @@ classes::beamer
 colors::beamers_color_lookups_are_no_undefined_colours
 compile::a_warm_engine_whose_build_directory_is_removed_still_ends
 compile::the_satex_build_equals_latexmk_across_edits
-compliance_matrix::the_stored_answers_are_the_engines
+compliance_matrix::the_stored_answers_are_the_engines::part_0
+compliance_matrix::the_stored_answers_are_the_engines::part_1
+compliance_matrix::the_stored_answers_are_the_engines::part_2
+compliance_matrix::the_stored_answers_are_the_engines::part_3
+compliance_matrix::the_stored_answers_are_the_engines::part_4
+compliance_matrix::the_stored_answers_are_the_engines::part_5
+compliance_matrix::the_stored_answers_are_the_engines::part_6
+compliance_matrix::the_stored_answers_are_the_engines::part_7
 corpus::documented_sources::part_0
 corpus::documented_sources::part_1
 corpus::documented_sources::part_2
@@ -209,7 +216,7 @@ coldwarm::a_graph_does_not_depend_on_what_the_cache_holds
 coldwarm::a_limit_a_served_load_reached_is_named_once
 coldwarm::a_load_that_was_cut_leaves_the_same_doubt_built_and_served
 coldwarm::a_run_that_builds_the_kernel_keeps_the_vertex_cap
-# Every name of three documents as completion offers it, eight parts each (offers::sweep).
+# Every name of three documents as completion offers it, in parts (offers::sweep).
 offers::every::koma::part_0
 offers::every::koma::part_1
 offers::every::koma::part_2
@@ -218,6 +225,14 @@ offers::every::koma::part_4
 offers::every::koma::part_5
 offers::every::koma::part_6
 offers::every::koma::part_7
+offers::every::koma::part_8
+offers::every::koma::part_9
+offers::every::koma::part_10
+offers::every::koma::part_11
+offers::every::koma::part_12
+offers::every::koma::part_13
+offers::every::koma::part_14
+offers::every::koma::part_15
 offers::every::slides::part_0
 offers::every::slides::part_1
 offers::every::slides::part_2

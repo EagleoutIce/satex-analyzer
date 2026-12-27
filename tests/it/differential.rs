@@ -2722,3 +2722,52 @@ fn each_arm_of_an_ifcase_is_a_text_of_its_own() {
     // the number may lie past both arms
     assert_eq!(arms("case-none", "3 Ada\\or Ada"), serde_json::json!(["Ada", "Ada", ""]));
 }
+
+/// A picture environment draws what it shows, also where it holds text: no environment name says which one is.
+#[test]
+fn a_picture_with_text_is_drawn_whatever_its_environment() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "Text.\n\n\\begin{mine}\n\\pgftext{Hi \\tikz\\draw (0,0) -- (1,1);}\n\
+                \\pgfpathcircle{\\pgfpointorigin}{1cm}\\pgfusepath{stroke}\n\\end{mine}";
+    let preamble = "\\usepackage{tikz}\n\\newenvironment{mine}{\\begin{pgfpicture}}{\\end{pgfpicture}}";
+    let rows = typeset_rows("pgfpicture-text", preamble, body);
+    let drawn = |r: &serde_json::Value| {
+        r["sketches"].as_array().cloned().unwrap_or_default().into_iter().chain([r["sketch"].clone()])
+    };
+    // one picture, the `\tikz` inside it part of it
+    assert_eq!(rows.iter().flat_map(drawn).filter(|p| p.is_object()).count(), 1, "{rows:?}");
+}
+
+/// An end of an environment is a picture's when the font at its own `\end` shows nothing, also where one
+/// environment stands in another of the same name.
+#[test]
+fn an_environment_draws_by_the_font_at_its_own_end() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-nullfont-ends"));
+    let main = dir.join("main.tex");
+    let ends = |body: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{pgf}}\n\\newenvironment{{x}}{{}}{{}}\n\
+             \\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        std::fs::write(&main, &source).unwrap();
+        let config = crate::support::discover(&dir);
+        let analysis = satex::analysis::machine::Machine::analyze(&source, Some(&main), &config);
+        let ends = analysis.facts.occurrences.iter().filter(|o| {
+            o.kind == satex::engine::builtins::OccKind::EndEnvironment && ["x", "pgfpicture"].contains(&o.key.as_str())
+        });
+        ends.map(|o| (o.key.clone(), o.draws)).collect::<Vec<_>>()
+    };
+    let end = |name: &str, draws| (name.to_string(), draws);
+    assert_eq!(ends("\\begin{pgfpicture}\\end{pgfpicture}"), [end("pgfpicture", true)]);
+    assert_eq!(ends("\\begin{x}\\begin{x}\\nullfont\\end{x}a\\end{x}"), [end("x", true), end("x", false)]);
+    assert_eq!(ends("\\begin{x}\\nullfont\\begin{x}\\normalfont a\\end{x}\\end{x}"), [end("x", false), end("x", true)]);
+    assert_eq!(
+        ends("\\begin{x}\\begin{pgfpicture}\\end{pgfpicture}a\\end{x}"),
+        [end("pgfpicture", true), end("x", false)]
+    );
+}

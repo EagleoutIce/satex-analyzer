@@ -7,6 +7,7 @@
 
 use crate::support::{PRELUDE, analyze_plain as analyze, diagnosed};
 use crate::support::{installed, last_body as body, last_definition as definition};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
 use satex::project::config::{Cache, Config, Engine, Load, Texmf};
@@ -113,11 +114,14 @@ fn a_skip_past_a_cut_ends_with_the_file_its_conditional_began_in() {
     std::fs::write(dir.join("chapter.tex"), "\\lib \\def\\a{1}\\else \\iftrue \\def\\b{1}\n").unwrap();
     let source = format!("{PRELUDE}\\input lib \\input chapter \\def\\after{{1}}\n\\fi\\def\\last{{1}}\n");
     let analysis = analyze_files(&source, &dir.join("main.tex"));
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"argument-ends-in-unknown"), "the cut drops the call: {codes:?}");
     assert_eq!(state(&analysis, &["a", "b", "after", "last"]), "a=1 b=? after=1 last=1");
-    let ended =
-        analysis.facts.diagnostics.iter().any(|d| d.code == "unbalanced-conditional" && d.message.contains("lib.tex"));
+    let ended = analysis
+        .facts
+        .diagnostics
+        .iter()
+        .any(|d| d.code == Code::UnbalancedConditional && d.message.contains("lib.tex"));
     assert!(ended, "the assumption is reported: {codes:?}");
 }
 
@@ -143,7 +147,7 @@ fn a_conditional_outlives_the_file_it_began_in() {
         state(&analysis, &["a", "one", "skipped", "two", "b", "three", "four", "level"]),
         "a=1 one=1 skipped=0 two=1 b=1 three=1 four=1 level=1"
     );
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"unbalanced-conditional") && !codes.contains(&"extra-or"), "{codes:?}");
 }
 

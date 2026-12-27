@@ -8,6 +8,7 @@
 //! site examples, the benchmark documents and the templates. The source a run died on stays in [`last`].
 
 use crate::support::{PRELUDE, bare, config, installed, satex, tmp_root};
+use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load};
@@ -220,7 +221,7 @@ fn runs_in_process(name: &str, cfg: Config, sources: Vec<(String, String)>) {
             if start.elapsed() > SLOW {
                 eprintln!("crash::{name} {label}: {:.1?}", start.elapsed());
             }
-            if analysis.facts.diagnostics.iter().any(|d| d.code == "internal-error") {
+            if analysis.facts.diagnostics.iter().any(|d| d.code == Code::InternalError) {
                 let keep = path.with_file_name(format!("crash-{name}-{}.tex", died.len()));
                 std::fs::write(&keep, &source).expect("the MWE is kept");
                 died.push(format!("{label}: {}", keep.display()));
@@ -340,11 +341,11 @@ fn a_nest_on_one_line_is_given_up_and_the_next_line_read() {
         let nest = open.repeat((NESTS * cfg.limits.nesting) as usize);
         let source = format!("{PRELUDE}\\count1=5 \\count1={nest}1\n\\def\\Next{{\\the\\count1}}\\edef\\R{{\\Next}}");
         let a = Machine::analyze(&source, None, &cfg);
-        let count = |code: &str| a.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| d.count).sum::<u32>();
+        let count = |code: &str| a.facts.diagnostics.iter().filter(|d| code == d.code).map(|d| d.count).sum::<u32>();
         assert_eq!((count("nesting-widened"), count("stalled-line-skipped")), (1, 1), "{open}");
         let said = a.facts.diagnostics.iter().filter(|d| d.severity == Severity::Warning);
         assert_eq!(
-            said.filter(|d| d.code != "stalled-line-skipped").count(),
+            said.filter(|d| d.code != Code::StalledLineSkipped).count(),
             0,
             "{open}: the operands ran as commands"
         );

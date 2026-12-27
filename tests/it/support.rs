@@ -24,7 +24,7 @@ pub fn fixpoint(analysis: &Analysis, cfg: &Config, keep: &dyn Fn(&Record) -> boo
     judged(apply::fixpoint(main, cfg, read, keep, unsafe_fixes))
 }
 
-/// `Config::default()` with `limits.seconds = 0`: tests are bounded only by step limits,
+/// `Config::default()` without its clocks: tests are bounded only by step limits,
 /// so machine load cannot change them. Use it for any config that drives an analysis.
 pub fn config() -> Config {
     bounded(Config::default())
@@ -56,7 +56,7 @@ pub fn user_config() -> PathBuf {
 /// are far above any test document, so a runaway run fails alone.
 fn bounded(mut cfg: Config) -> Config {
     user_config();
-    cfg.limits.seconds = 0;
+    (cfg.limits.seconds, cfg.limits.probe_seconds) = (0, 0);
     // The checkout's own `satex.yaml` stubs macros while their internals do
     // not run; a test judges the interpreter, not that stand-in.
     cfg.stubs.clear();
@@ -684,7 +684,7 @@ pub fn depth_of(analysis: &Analysis, name: &str) -> Option<u16> {
 
 /// The messages of the diagnostics with `code`.
 pub fn diagnosed(analysis: &Analysis, code: &str) -> Vec<String> {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| d.message.clone()).collect()
+    analysis.facts.diagnostics.iter().filter(|d| code == d.code).map(|d| d.message.clone()).collect()
 }
 
 /// Every broken gap of a run.
@@ -820,7 +820,13 @@ const MINI_PACKAGE: &str = "\\ProvidesPackage{demo}\n\
 /// installation, caches in `cache`.
 pub fn mini_config(tree: &Path, cache: &Path) -> Config {
     Config {
-        texmf: Texmf { roots: vec![tree.to_path_buf()], bundle: None, kpsewhich: false, fallback: false },
+        texmf: Texmf {
+            roots: vec![tree.to_path_buf()],
+            bundle: None,
+            kpsewhich: false,
+            fallback: false,
+            ..Default::default()
+        },
         cache: satex::project::config::Cache { dir: Some(cache.to_path_buf()), document: false, ..Default::default() },
         ..config()
     }

@@ -2,6 +2,7 @@
 //! print for each value, with no text of theirs left over that TeX would have read.
 
 use crate::support::installed;
+use satex::analysis::facts::Code;
 
 /// The values `\u` stands for in `printed`. `\v` is their last digit, `\w` as many points.
 const VALUES: [&str; 4] = ["0", "7", "10", "65535"];
@@ -217,7 +218,7 @@ fn a_register_number_read_on_into_an_endless_macro_is_said() {
             let source = format!("{}{DIGIT_WALK}{scan}", crate::support::PRELUDE);
             let analysis = satex::analysis::machine::Machine::analyze(&source, None, &cfg);
             assert!(!analysis.stopped(), "{scan}, {forks} choices: a budget ended the run");
-            let said = analysis.facts.diagnostics.iter().any(|d| d.code == "endless-loop");
+            let said = analysis.facts.diagnostics.iter().any(|d| d.code == Code::EndlessLoop);
             assert!(said, "{scan}, {forks} choices: the endless loop is not said");
         }
     }
@@ -348,10 +349,10 @@ fn covers_each_pass(rows: &[(&str, &str, &str)]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-#[test]
-fn a_loop_of_unknown_length_covers_each_length() {
-    covers_each_pass(&LOOPS.iter().map(|&(name, code)| (name, "", code)).collect::<Vec<_>>());
+fn loops_cover_each_length(k: usize) {
+    covers_each_pass(&crate::part(LOOPS, k).map(|&(name, code)| (name, "", code)).collect::<Vec<_>>());
 }
+parts!(a_loop_of_unknown_length_covers_each_length => loops_cover_each_length);
 
 #[test]
 fn a_calculation_with_an_unknown_number_covers_each_number() {

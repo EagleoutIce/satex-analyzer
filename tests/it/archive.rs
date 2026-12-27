@@ -28,7 +28,7 @@ fn config(dir: &Path) -> Config {
     cfg
 }
 
-fn tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
+pub(crate) fn tar(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     for (name, data) in entries {
         let mut head = [0u8; 512];
@@ -203,7 +203,7 @@ fn the_limits_of_archive_bound_what_unpacks() {
 }
 
 /// `data` as an `.xz` file of one block in stored chunks, its checksums left zero.
-fn xz(data: &[u8]) -> Vec<u8> {
+pub(crate) fn xz(data: &[u8]) -> Vec<u8> {
     let mut out = b"\xfd7zXZ\0\0\0\0\0\0\0".to_vec();
     out.extend([2, 0, 0x21, 1, 0x1c, 0, 0, 0, 0, 0, 0, 0]);
     for (i, chunk) in data.chunks(1 << 16).enumerate() {

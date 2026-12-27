@@ -1,0 +1,17 @@
+\ProvidesPackage{fmhook}
+\newif\iffmh@left
+\def\fmh@label{old}
+% code left for the end of the package, and two options that only share a register on their way
+\DeclareOption{late}{\AtEndOfPackage{\def\fmh@label{late}}}
+\DeclareOption{left}{\fmh@lefttrue}
+\DeclareOption{wide}{\count@=40 \edef\fmh@wideness{\the\count@}}
+\DeclareOption{tall}{\count@=50 \edef\fmh@tallness{\the\count@}}
+\newdimen\fmh@height \newdimen\fmh@width
+\DeclareOption{big}{\fmh@height 8pt \fmh@width 6pt }
+\DeclareOption{small}{\fmh@height 4pt \fmh@width 6pt }
+\DeclareOption{turned}{\dimen@\fmh@height \fmh@height\fmh@width \fmh@width\dimen@}
+\newif\iffmh@kept \fmh@kepttrue
+\DeclareOption{kept}{\fmh@kepttrue}
+\ProcessOptions\relax
+\RequirePackage{pgfkeys}
+\pgfkeys{/fmhook/.is family, /fmhook/name/.code={\def\fmh@name{#1}}, /fmhook/name/.value required}

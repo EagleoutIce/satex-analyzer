@@ -7,6 +7,7 @@
 //! no `bad` on any. Failing rows are the to-do list: never ignore them.
 
 use crate::support::PRELUDE;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::Config;
 
@@ -66,7 +67,8 @@ fn problems(analysis: &Analysis, text: &str) -> Option<String> {
     if !wrong.is_empty() {
         why.push(format!("not exact: {wrong:?} defined"));
     }
-    let cut: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).filter(|c| CUT.contains(c)).collect();
+    let cut: Vec<&str> =
+        analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).filter(|c| CUT.contains(c)).collect();
     if !cut.is_empty() || !analysis.limits.is_empty() {
         let keys: Vec<&str> = analysis.limits.iter().map(|h| h.key).collect();
         why.push(format!("ended by a limit: {cut:?} {keys:?}"));
@@ -403,7 +405,7 @@ fn expl3_variables() {
     let mut cfg = crate::support::config();
     cfg.load = satex::project::config::Load { packages: false, classes: false, ..Default::default() };
     let analysis = Machine::analyze(&probe.replace(r"\N", r"\pdfelapsedtime"), None, &cfg);
-    let summarized = |d: &satex::analysis::facts::Diagnostic| d.code == "recursion-widened";
+    let summarized = |d: &satex::analysis::facts::Diagnostic| d.code == Code::RecursionWidened;
     assert!(analysis.facts.diagnostics.iter().any(summarized), "the loop is summarized");
     let mut analysis = analysis;
     analysis.facts.diagnostics.retain(|d| !summarized(d));
@@ -445,7 +447,7 @@ fn refinement_kept(assume_compiles: bool) {
         |&(_, setup, body, use_, errs)| {
             let analysis = Machine::analyze(&refine_source(setup, body, use_), None, &cfg(assume_compiles));
             let defs = defined(&analysis);
-            let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+            let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
             let mut why = Vec::new();
             if !defs.iter().any(|d| d == "isdig") {
                 why.push("\\isdig never defined".to_string());
@@ -461,7 +463,7 @@ fn refinement_kept(assume_compiles: bool) {
                 .diagnostics
                 .iter()
                 // A runaway on an arm over unknown text is the approximation's, not the document's.
-                .filter(|d| d.code == "assumed-compiles" && !d.message.contains("Paragraph ended"))
+                .filter(|d| d.code == Code::AssumedCompiles && !d.message.contains("Paragraph ended"))
                 .map(|d| d.message.as_str())
                 .collect();
             if !dropped.is_empty() {
@@ -492,7 +494,7 @@ fn certain_error_is_kept() {
     );
     for on in [true, false] {
         let analysis = Machine::analyze(&src, None, &cfg(on));
-        let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+        let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"missing-number"), "assume_compiles={on}: not reported: {codes:?}");
         assert!(defined(&analysis).iter().any(|d| d == "okE"), "assume_compiles={on}: the path was dropped");
     }

@@ -1,0 +1,7 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{luaonly}[2026/01/02 v1.0 for one engine]
+\ifx\directlua\undefined
+  \PackageError{luaonly}{This package needs LuaTeX}{Use lualatex.}
+\fi
+\newcommand*\luaonlycount{1}
+\endinput

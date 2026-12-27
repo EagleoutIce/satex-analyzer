@@ -1,7 +1,9 @@
 //! What a run repeats although nothing it read changed. Each test pins the answer (the same with and without the
 //! shortcut) and a count (rules run, probes made, bytes held), never a time.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
+use satex::engine::builtins::OccKind;
 use satex::linter::lint_products;
 use satex::queries::query::{Filter, Record};
 
@@ -267,7 +269,7 @@ fn a_picture_under_luatex_leaves_protect_to_the_kernel() {
         let deep: Vec<_> = analysis.limits.iter().filter(|l| l.key == "expansion_depth").collect();
         assert!(deep.is_empty(), "{deep:?}");
         let cut: Vec<_> = (analysis.facts.diagnostics.iter())
-            .filter(|d| d.code == "recursion-widened" && d.message.starts_with("\\protect"))
+            .filter(|d| d.code == Code::RecursionWidened && d.message.starts_with("\\protect"))
             .map(|d| &d.message)
             .collect();
         assert!(cut.is_empty(), "{cut:?}");
@@ -311,7 +313,9 @@ fn lines_run(body: &str) -> (Analysis, u32, u32) {
 
 /// [`lines_run`] after `preamble`, with how many of the lines run start with `head`.
 fn lines_run_with(class: &str, preamble: &str, body: &str, head: &str) -> (Analysis, u32, u32) {
-    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cost-lines"));
+    // Tests run side by side.
+    let test = std::thread::current().name().unwrap_or("lines").replace("::", "-");
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(test));
     let main = dir.join("main.tex");
     let source = format!("\\documentclass{{{class}}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     std::fs::write(&main, &source).expect("main.tex");
@@ -343,11 +347,27 @@ fn a_written_line_without_a_key_is_not_run() {
     assert!(many <= 2 * few, "{few} lines run for a text, {many} for twice the text");
 }
 
+/// Bug: the lines of a `.idx` or `.glo` were run as TeX's too, a glossary's of 27k tokens each, though only makeindex
+/// reads them: nothing defines their first command.
+#[test]
+fn a_line_for_another_program_is_not_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (_, all, entries) = lines_run_with("article", "\\makeindex\n", "\\index{word}\\label{s}", "\\indexentry");
+    assert!(all > 0, "the label's line is run");
+    assert_eq!(entries, 0, "of {all} lines run");
+}
+
+/// The keys of `kind` the run found.
+fn keys(analysis: &Analysis, kind: OccKind) -> Vec<&str> {
+    analysis.facts.occurrences.iter().filter(|o| o.kind == kind).map(|o| &*o.key).collect()
+}
+
 /// A line that waits defines what a later one is made of: `\mk` comes from a line without a key, and `\mk{alpha}`
 /// declares its key only through it. Both run then, in the order written.
 #[test]
 fn a_line_that_waits_runs_before_one_that_needs_it() {
-    use satex::engine::builtins::OccKind;
     if !crate::support::installed() {
         return;
     }
@@ -357,11 +377,77 @@ fn a_line_that_waits_runs_before_one_that_needs_it() {
          \\declare{alpha}\\use{alpha}\\use{beta}",
     );
     assert!(all >= 2, "{all} lines run");
-    let keys = |kind: OccKind| -> Vec<&str> {
-        analysis.facts.occurrences.iter().filter(|o| o.kind == kind).map(|o| &*o.key).collect()
-    };
-    assert_eq!(keys(OccKind::Label), ["alpha"]);
-    assert_eq!(keys(OccKind::Ref), ["alpha", "beta"]);
+    assert_eq!(keys(&analysis, OccKind::Label), ["alpha"]);
+    assert_eq!(keys(&analysis, OccKind::Ref), ["alpha", "beta"]);
+}
+
+/// The labels of a text that writes `lines` for the key `alpha` to a file, runs `then`, where `\back` reads the file
+/// back, and refers to `alpha`.
+fn labels_read_back(lines: &str, then: &str) -> Vec<String> {
+    let (analysis, ..) = lines_run(&format!(
+        "\\makeatletter\\newwrite\\w\\immediate\\openout\\w=\\jobname.lst\n\
+         \\def\\back{{\\input{{\\jobname.lst}}}}\\def\\labels#1{{\\global\\@namedef{{r@#1}}{{{{1}}{{1}}}}}}\n\
+         \\newcommand\\mylabel[1]{{{lines}}}\n\
+         \\mylabel{{alpha}}\\immediate\\closeout\\w\n{then}\nSee~\\ref{{alpha}}."
+    ));
+    keys(&analysis, OccKind::Label).into_iter().map(str::to_string).collect()
+}
+
+/// A written line whose first command the text defines only later declares its key where the file is read back.
+#[test]
+fn a_line_waits_for_the_text_to_define_its_first_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    let entry = r"\immediate\write\w{\string\entry{#1}}";
+    let cases = [
+        ("read back", entry, r"\let\entry\labels \back"),
+        ("undefined again", entry, r"\let\entry\labels \back \let\entry\undefined"),
+        ("defined on one path", entry, r"\ifodd\pdfuniformdeviate2 \let\entry\labels \fi \back"),
+        ("read back on one path first", entry, r"\ifodd\pdfuniformdeviate2 \back \fi \let\entry\labels \back"),
+        ("never read back", entry, r"\let\entry\labels"),
+        ("a space first", r"\immediate\write\w{\space\string\entry{#1}}", r"\let\entry\labels \back"),
+        (
+            "defined by the line before",
+            r"\immediate\write\w{\string\set{#1}\string\entry}\immediate\write\w{\string\entry{#1}}",
+            r"\def\set#1#2{\global\let#2\labels}\back",
+        ),
+        (
+            "the definition its argument",
+            r"\immediate\write\w{\string\entry{#1}{\string\labels{#1}}}",
+            r"\def\entry#1#2{#2}\back",
+        ),
+    ];
+    for (case, lines, then) in cases {
+        assert_eq!(labels_read_back(lines, then), ["alpha"], "{case}");
+    }
+}
+
+/// As `pdflatex` says: "Undefined control sequence" where the file is read, then "Reference `alpha' undefined".
+#[test]
+fn a_command_defined_after_the_file_is_read_back_declares_nothing() {
+    if !crate::support::installed() {
+        return;
+    }
+    let labels = labels_read_back(r"\immediate\write\w{\string\entry{#1}}", r"\back \let\entry\labels");
+    assert!(labels.is_empty(), "{labels:?}");
+}
+
+/// The key may stand first in the name a line defines (`alpha@at`).
+#[test]
+fn a_name_that_starts_with_its_key_relates_label_and_use() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (analysis, ..) = lines_run_with(
+        "article",
+        "\\makeatletter\\def\\mk#1{\\global\\@namedef{#1@at}{}}\n",
+        "\\def\\declare#1{\\immediate\\write\\@auxout{\\string\\mk{#1}}}\\def\\use#1{\\csname #1@at\\endcsname}\n\
+         \\declare{alpha}\\use{alpha}\\use{beta}",
+        "\\mk",
+    );
+    assert_eq!(keys(&analysis, OccKind::Label), ["alpha"]);
+    assert_eq!(keys(&analysis, OccKind::Ref), ["alpha", "beta"]);
 }
 
 /// A note's label is written with the page, long after the note: the line that declares it is asked for at the end,
@@ -369,7 +455,6 @@ fn a_line_that_waits_runs_before_one_that_needs_it() {
 /// were run too, 6 % of a thesis' pass.
 #[test]
 fn a_written_line_after_the_last_one_asked_for_is_not_run() {
-    use satex::engine::builtins::OccKind;
     if !crate::support::installed_file_has("scrlayer-notecolumn.sty", "") {
         return;
     }

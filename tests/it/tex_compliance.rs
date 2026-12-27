@@ -2,6 +2,7 @@
 //! Each probe reads back the text of `\R` (set with `\edef`), as `\meaning\R`
 //! prints it. A known divergence stays red in tests/known-red.txt with its reason.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 
 const PRELUDE: &str =
@@ -599,14 +600,14 @@ fn self_nesting_number_scan_stops_instead_of_crashing() {
     // Widened, not exhausted: the run ends and reports the gap.
     let a = analyze(r"\def\a{\number\a}\a");
     assert!(!a.exhausted);
-    assert!(a.facts.diagnostics.iter().any(|d| d.code == "nesting-widened"));
+    assert!(a.facts.diagnostics.iter().any(|d| d.code == Code::NestingWidened));
 }
 
 #[test]
 fn scantokens_in_everyeof_runs_out_of_input_levels() {
     // TeX's own fatal error, not a budget of satex
     let a = analyze(r"\everyeof{\scantokens{}}\scantokens{}");
-    assert!(a.facts.diagnostics.iter().any(|d| d.code == "capacity-exceeded"), "{:?}", a.facts.diagnostics);
+    assert!(a.facts.diagnostics.iter().any(|d| d.code == Code::CapacityExceeded), "{:?}", a.facts.diagnostics);
     assert!(!a.exhausted);
 }
 
@@ -785,7 +786,7 @@ fn name_defined_on_one_path_may_be_undefined() {
 fn engine_error_after_unknown_text_is_a_gap() {
     let severity = |source: &str| {
         let a = analyze(source);
-        let d = a.facts.diagnostics.iter().find(|d| d.code == "missing-endcsname").expect("reported");
+        let d = a.facts.diagnostics.iter().find(|d| d.code == Code::MissingEndcsname).expect("reported");
         (d.severity, a.facts.raised.iter().any(|r| r.text == "Missing \\endcsname inserted"))
     };
     use satex::analysis::facts::Severity;
@@ -1033,7 +1034,7 @@ fn files_are_read_line_by_line_as_tex_reads_them() {
 fn a_token_parameter_is_copied_without_braces() {
     let copy = r"\everyvbox{A}\toks0\everyvbox \everyhbox=\everyvbox \everyhbox{B}\toks2=\everyhbox \toks4=\everycr";
     let analysis = analyze(&format!(r"{copy}\edef\R{{\the\toks0 |\the\toks2 |\the\toks4 |}}"));
-    let faults: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "missing-left-brace").collect();
+    let faults: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MissingLeftBrace).collect();
     assert!(faults.is_empty(), "{:?}", faults.iter().map(|d| &d.message).collect::<Vec<_>>());
     assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "A|B||");
 }
@@ -1043,7 +1044,7 @@ fn a_token_parameter_is_copied_without_braces() {
 #[test]
 fn a_text_without_its_brace_is_an_error_and_not_empty() {
     let analysis = analyze(r"\edef\R{\detokenize -y}}");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "missing-left-brace"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::MissingLeftBrace));
     assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "-y");
 }
 
@@ -1072,7 +1073,7 @@ fn a_cell_counts_each_brace_once() {
                 .iter()
                 .filter(|d| {
                     ["missing-left-brace", "too-many-braces", "mismatched-group", "extra-alignment-tab"]
-                        .contains(&d.code)
+                        .contains(&d.code.as_str())
                 })
                 .map(|d| &d.message)
                 .collect();

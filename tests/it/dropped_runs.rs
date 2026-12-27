@@ -3,6 +3,7 @@
 //! paths) instead of following one and losing the rest.
 
 use crate::support::definition;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine, Load, Texmf};
@@ -342,7 +343,7 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
         |head: &str, arm: &str| {
             let analysis = cut(&format!("{head}\\ifnum\\pdfuniformdeviate2=0 {arm}\\fi\n"), |l| l.choices = 0);
             analysis.facts.diagnostics.iter().any(|d| {
-                d.code == "joined-code-may-define" && d.severity == satex::analysis::facts::Severity::Unsupported
+                d.code == Code::JoinedCodeMayDefine && d.severity == satex::analysis::facts::Severity::Unsupported
             })
         };
     let takes = "\\def\\a#1#2{\\def\\b{#1}}";

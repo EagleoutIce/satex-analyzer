@@ -1,6 +1,7 @@
 //! A document's analysis is kept between runs: a rerun of an unchanged document is served,
 //! with facts byte for byte those of the run that stored them. A change to anything the run read runs it again.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
 use crate::support::installed;
@@ -842,7 +843,7 @@ fn a_run_the_stack_cut_is_not_stored() {
     // a register number read as a register's value, nested: a quantity inside a quantity
     let deep = format!("\\count0={}0\\relax\n\\bye\n", "\\count".repeat(5000));
     let first = analyze(&doc, &deep, &cfg);
-    assert!(first.facts.diagnostics.iter().any(|d| d.code == "nesting-widened"), "limits.nesting did not cut");
+    assert!(first.facts.diagnostics.iter().any(|d| d.code == Code::NestingWidened), "limits.nesting did not cut");
     assert!(served(&analyze(&doc, &deep, &cfg)), "a run limits.nesting cut was not stored");
     // a stack whose quarter holds a few levels
     cfg.limits.stack = bytesize::ByteSize::kib(256);

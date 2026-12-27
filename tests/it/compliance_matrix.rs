@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -932,6 +933,12 @@ fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: 
     by.iter().map(|group| format!("{}: {}", binary(engine), examples(group))).collect()
 }
 
+/// Part `k` of the batches of `cases`, as ranges of them.
+fn batches(cases: &[Case], k: usize) -> Vec<Range<usize>> {
+    let ranges = (0..cases.len()).step_by(BATCH).map(|at| at..(at + BATCH).min(cases.len()));
+    crate::part(ranges, k).collect()
+}
+
 /// Part `k` of every engine's cases, against the stored answers. satex answers as the engine installed, so where that is
 /// another release than the stored one, a batch that disagrees is asked of it.
 fn answers_match(k: usize) {
@@ -941,11 +948,11 @@ fn answers_match(k: usize) {
         let recorded = read_answers(engine, &cases);
         let stored = text(&format!("answers/{}.txt", binary(engine)));
         let other = banner(engine).is_some_and(|b| stored.lines().next() != Some(&format!("% {b}")));
-        let batches: Vec<usize> = crate::part(0..cases.len().div_ceil(BATCH), k).collect();
+        let batches = batches(&cases, k);
         let wrong = parallel(batches.len(), (cores() / crate::PARTS).max(1), |n| {
-            let at = batches[n] * BATCH;
-            let range = at..(at + BATCH).min(cases.len());
-            let tag = format!("{}-{}", binary(engine), batches[n]);
+            let range = batches[n].clone();
+            let at = range.start;
+            let tag = format!("{}-{}", binary(engine), at / BATCH);
             let mut found = check_batch(engine, &tag, &cases[range.clone()], &recorded[range.clone()]);
             if other && !found.is_empty() {
                 let cases = &cases[range];
@@ -964,45 +971,71 @@ parts! {
     satex_answers_as_the_engines_did => answers_match
 }
 
-/// The stored answers are the installed engine's. Another version of the engine is compared with satex on its own
-/// answers instead. `SATEX_COMPLIANCE=record` writes the files.
-#[test]
-fn the_stored_answers_are_the_engines() {
-    let write = std::env::var("SATEX_COMPLIANCE").is_ok_and(|v| v == "record");
-    for engine in ENGINES {
-        let Some(banner) = banner(engine) else { continue };
-        let cases = cases(engine);
-        let mut recorded = record(engine, &cases);
-        let file = data().join(format!("answers/{}.txt", binary(engine)));
-        if write {
-            let now = write_answers(&banner, &cases, &recorded);
-            std::fs::create_dir_all(data().join("answers")).expect("a directory");
-            std::fs::write(&file, now).expect("the answers");
-            continue;
+/// Writes `engine`'s answers to every case.
+fn renew(engine: Engine) {
+    let Some(banner) = banner(engine) else { return };
+    let cases = cases(engine);
+    let answers = write_answers(&banner, &cases, &record(engine, &cases));
+    std::fs::create_dir_all(data().join("answers")).expect("a directory");
+    std::fs::write(data().join(format!("answers/{}.txt", binary(engine))), answers).expect("the answers");
+}
+
+/// Part `k` of every engine's cases, asked of the installed engine. `SATEX_COMPLIANCE=record` writes the files.
+fn engines_answer(k: usize) {
+    if std::env::var("SATEX_COMPLIANCE").is_ok_and(|v| v == "record") {
+        // one part writes: a file holds every case
+        if k == 0 {
+            ENGINES.into_iter().for_each(renew);
         }
+        return;
+    }
+    let required = std::env::var("SATEX_COMPLIANCE").is_ok_and(|v| v == "required");
+    for engine in ENGINES {
+        let banner = banner(engine);
         let stored = text(&format!("answers/{}.txt", binary(engine)));
-        if stored.lines().next() == Some(&format!("% {banner}")) {
-            // a time may be the same in both runs by chance
-            for (now, stored) in recorded.iter_mut().zip(read_answers(engine, &cases)) {
-                if stored.answers.contains(&Answer::Volatile) {
-                    now.answers = stored.answers;
+        let of_stored = banner.as_ref().is_some_and(|b| stored.lines().next() == Some(&format!("% {b}")));
+        let found = banner.as_deref().unwrap_or("not installed");
+        assert!(of_stored || !required, "{}: {found}, not the release the answers are stored for", binary(engine));
+        let Some(banner) = banner else { continue };
+        let cases = cases(engine);
+        let batches = batches(&cases, k);
+        let threads = (cores() / crate::PARTS).max(1);
+        let recorded = parallel(batches.len(), threads, |n| {
+            let tag = format!("record-{}-{}", binary(engine), batches[n].start);
+            record_batch(engine, &tag, &cases[batches[n].clone()])
+        });
+        let file = data().join(format!("answers/{}.txt", binary(engine)));
+        if of_stored {
+            // the other parts' cases as stored, so the whole file is written again
+            let mut now = read_answers(engine, &cases);
+            for (i, mut fresh) in batches.iter().cloned().flatten().zip(recorded.into_iter().flatten()) {
+                // a time may be the same in both runs by chance
+                if now[i].answers.contains(&Answer::Volatile) {
+                    fresh.answers = std::mem::take(&mut now[i].answers);
                 }
+                now[i] = fresh;
             }
-            let now = write_answers(&banner, &cases, &recorded);
+            let now = write_answers(&banner, &cases, &now);
             let differs = stored.lines().zip(now.lines()).filter(|(a, b)| a != b).take(10);
             let differs: Vec<String> = differs.map(|(a, b)| format!("-{a}\n+{b}")).collect();
             assert!(stored == now, "{}: renew with\n  {RENEW}\n{}", file.display(), differs.join("\n"));
         } else {
-            let batches = cases.len().div_ceil(BATCH);
-            let wrong = parallel(batches, cores(), |n| {
-                let range = n * BATCH..((n + 1) * BATCH).min(cases.len());
-                let tag = format!("live-{}-{n}", binary(engine));
-                let found = check_batch(engine, &tag, &cases[range.clone()], &recorded[range]);
-                found.into_iter().map(|(i, w)| (n * BATCH + i, w)).collect::<Vec<_>>()
+            let wrong = parallel(batches.len(), threads, |n| {
+                let range = batches[n].clone();
+                let tag = format!("live-{}-{}", binary(engine), range.start);
+                let found = check_batch(engine, &tag, &cases[range.clone()], &recorded[n]);
+                found.into_iter().map(|(i, w)| (range.start + i, w)).collect::<Vec<_>>()
             });
-            report(engine, &cases, wrong.into_iter().flatten().collect(), cases.len());
+            let checked = batches.iter().map(ExactSizeIterator::len).sum();
+            report(engine, &cases, wrong.into_iter().flatten().collect(), checked);
         }
     }
+}
+
+parts! {
+    /// The stored answers are the installed engine's. Another version of the engine is compared with satex on its own
+    /// answers instead; CI's job `answers` sets `SATEX_COMPLIANCE=required`, which fails on any other version.
+    the_stored_answers_are_the_engines => engines_answer
 }
 
 /// A primitive has a probe or a reason why none can be, and one satex calls exact is compared by equality at least

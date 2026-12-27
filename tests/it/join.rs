@@ -4,6 +4,7 @@
 
 use crate::support::{PRELUDE, broken_gaps, engine_out, names, presence, table, undefined};
 use crate::support::{body, installed, last_body};
+use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Engine};
@@ -25,7 +26,7 @@ fn analyze_latex(source: &str) -> Analysis {
 
 /// Diagnostics with `code`, as `code: message`.
 fn with_code(analysis: &Analysis, code: &str) -> Vec<String> {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == code).map(|d| format!("{}: {}", d.code, d.message)).collect()
+    analysis.facts.diagnostics.iter().filter(|d| code == d.code).map(|d| format!("{}: {}", d.code, d.message)).collect()
 }
 
 /// Twelve undecided tests in one `\edef` body: 2^12 arm sequences, past any replay budget.
@@ -532,7 +533,7 @@ fn a_crossing_skip_is_refuted_only_while_the_document_may_compile() {
 
 /// Rows about `\argcs` other than the drop's own note.
 fn raised_on_arm(analysis: &Analysis) -> Vec<String> {
-    let rows = analysis.facts.diagnostics.iter().filter(|d| d.code != "assumed-compiles");
+    let rows = analysis.facts.diagnostics.iter().filter(|d| d.code != Code::AssumedCompiles);
     rows.filter(|d| d.message.contains("argcs")).map(|d| format!("{}: {}", d.code, d.message)).collect()
 }
 
@@ -592,7 +593,7 @@ fn loop_heads_left_behind_are_retired() {
 \def\l{{\count1=0 \i\relax}}\def\hook{{\ifnum\n>9 \begingroup\fi{calls}}}\hook"
     );
     let analysis = Machine::analyze(&source, None, &cfg);
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "undecided-loop"), "no loop ran");
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::UndecidedLoop), "no loop ran");
     assert!(analysis.loop_heads <= 8, "{} loop heads kept at once", analysis.loop_heads);
 }
 
@@ -614,7 +615,7 @@ fn alternating_heads_of_a_tail_loop_meet_again() {
 \def\u{\ifdimpos\lastskip{\unskip\u}{\ifnumpos\lastpenalty{\unpenalty\u}{}}}
 \indent x\hskip\n sp\penalty\n\hskip\n sp\penalty\n\hskip\n sp\penalty\n\u.";
     let analysis = Machine::analyze(source, None, &cfg);
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"limit-reached") && !codes.contains(&"budget-exhausted"), "{codes:?}");
     assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
 }
@@ -1086,7 +1087,7 @@ fn a_read_loop_flag_stays_with_its_stream_place() {
             .facts
             .diagnostics
             .iter()
-            .filter(|d| d.code == "terminal-read-fatal" && d.severity == satex::analysis::facts::Severity::Warning)
+            .filter(|d| d.code == Code::TerminalReadFatal && d.severity == satex::analysis::facts::Severity::Warning)
             .collect();
         assert!(certain.is_empty(), "{lines} lines: {:?}", with_code(&analysis, "terminal-read-fatal"));
         assert!(names(&analysis).contains(&"reached".to_string()), "{lines} lines: {:?}", names(&analysis));
@@ -2039,7 +2040,7 @@ fn a_joined_macro_is_expanded_by_every_scan() {
     read_as_either(&rows, Some(0));
     // The keyword `by` may be left out: no reading lacks a number.
     let source = r"\ifnum\pdfuniformdeviate2=0 \def\u{by}\else\def\u{}\fi\count2=5 \advance\count2 \u 3 ";
-    let lacks = analyze(source).facts.diagnostics.into_iter().find(|d| d.code == "missing-number");
+    let lacks = analyze(source).facts.diagnostics.into_iter().find(|d| d.code == Code::MissingNumber);
     assert!(lacks.is_none(), "{lacks:?}");
 }
 
@@ -2078,7 +2079,7 @@ fn infinite_shrink_of_one_arm_is_a_possible_error() {
         |r| {
             let found = |test: &str| {
                 let analysis = analyze(&r.1.replace('<', test));
-                let mut found = analysis.facts.diagnostics.iter().filter(|d| d.code == "infinite-shrinkage");
+                let mut found = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InfiniteShrinkage);
                 found.next().map(|d| d.severity)
             };
             let got = [r"\iftrue", r"\iffalse", r"\ifnum\pdfuniformdeviate2=0"].map(found);

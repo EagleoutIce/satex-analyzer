@@ -1,6 +1,7 @@
 //! PDF tagging: what `\DocumentMetadata` set up, read from the run (`satex::analysis::tagging`),
 //! and the lints that compare it with what a tagged PDF needs.
 
+use satex::analysis::facts::Code;
 use satex::analysis::machine::Analysis;
 use satex::analysis::tagging::{self, Val};
 
@@ -409,7 +410,7 @@ fn an_fp_eval_of_a_random_quotient_ends_as_unknown_text() {
     let few = 4 * u64::from(satex::project::config::Config::default().limits.scan_forks);
     assert!(a.forks <= few, "{} forks", a.forks);
     assert!(found(&a, "raised-error").is_empty(), "{:?}", found(&a, "raised-error"));
-    assert!(!a.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early"), "every path was dropped");
+    assert!(!a.facts.diagnostics.iter().any(|d| d.code == Code::AnalysisEndedEarly), "every path was dropped");
 }
 
 /// Soundness of the same document: `\fp_eval:n` of an unknown integer gives its digits (up to ten,
@@ -520,7 +521,7 @@ fn the_marks_of_a_tagged_page_are_walked_without_an_error() {
     let a = analyze(&metadata("lang=en,tagging=on", "", "\\section{Counts} Text"));
     let errors = ["extra-right-brace", "runaway-argument", "limit-reached"];
     let bad: Vec<_> =
-        a.facts.diagnostics.iter().filter(|d| errors.contains(&d.code)).map(|d| d.message.as_str()).collect();
+        a.facts.diagnostics.iter().filter(|d| errors.contains(&d.code.as_str())).map(|d| d.message.as_str()).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 
@@ -538,7 +539,8 @@ fn registers_allocated_after_document_metadata_are_told_apart() {
     assert_eq!(crate::support::last_body(&a, "minus"), "-1");
     let a = analyze(&metadata("", "\\usepackage{pgfcore}\n", "x"));
     let bad = ["unknown-write-stream", "limit-reached"];
-    let bad: Vec<_> = a.facts.diagnostics.iter().filter(|d| bad.contains(&d.code)).map(|d| &d.message).collect();
+    let bad: Vec<_> =
+        a.facts.diagnostics.iter().filter(|d| bad.contains(&d.code.as_str())).map(|d| &d.message).collect();
     assert!(bad.is_empty(), "{bad:?}");
 }
 
@@ -738,7 +740,7 @@ fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() 
 fn the_random_namespace_of_tagpdf_leaves_the_paragraphs_known() {
     let analysis =
         analyze(&metadata("lang=en, tagging=on", "\\usepackage{graphicx}\n", "One.\n\nTwo.\n\n\\includegraphics{a}"));
-    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(codes.contains(&"random-assumed"), "{codes:?}");
     for gap in ["argument-ends-in-unknown", "rest-or-next-argument", "undecided-loop"] {
         assert!(!codes.contains(&gap), "{gap}: {codes:?}");
@@ -752,7 +754,7 @@ fn a_random_number_of_the_document_is_any_number() {
     let analysis = analyze(
         "\\documentclass{article}\n\\begin{document}\n\\edef\\x{\\pdfuniformdeviate 10 }\\ifnum\\x<5 \\undefinedlow\\else\\undefinedhigh\\fi\n\\end{document}\n",
     );
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "random-assumed"));
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::RandomAssumed));
     let said = format!("{:?}", satex::linter::lint(&analysis));
     assert!(said.contains("undefinedlow") && said.contains("undefinedhigh"), "{said}");
 }
@@ -773,7 +775,7 @@ fn a_ref_to_no_label_leaves_the_marks_of_a_tagged_page_whole() {
     let marks = crate::support::last_body(&a, "l__tag_mc_firstmarks_seq");
     assert_eq!(marks.matches('{').count(), marks.matches('}').count(), "{marks}");
     let limits: Vec<&str> =
-        a.facts.diagnostics.iter().filter(|d| d.code == "limit-reached").map(|d| d.message.as_str()).collect();
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::LimitReached).map(|d| d.message.as_str()).collect();
     assert!(limits.is_empty(), "{limits:?}");
 }
 
@@ -918,4 +920,18 @@ fn a_figure_tagged_by_hand_needs_a_text() {
         let a = analyze(&metadata("lang=en,tagging=on", "\\newcommand\\kind{Figure}\n", &body));
         assert_eq!(found(&a, "graphic-without-alt").len(), expected, "{keys}");
     }
+}
+
+/// The warning is known by its name in latex-lab, so the words a release gives it do not matter.
+#[test]
+fn a_reworded_alt_text_warning_is_still_read() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let preamble = "\\usepackage{graphicx}\n\\ExplSyntaxOn\n\
+                    \\msg_gset:nnn{tag}{alt-text-missing}{No~words~describe~the~graphic.\\\\ It~shows~'#1'.}\n\
+                    \\ExplSyntaxOff\n";
+    let a = analyze(&metadata("lang=en,tagging=on", preamble, "\\includegraphics{a}"));
+    let msgs = found(&a, "graphic-without-alt");
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
 }

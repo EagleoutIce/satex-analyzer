@@ -5,6 +5,7 @@
 
 use crate::support::{analyze_plain as analyze, last_body, names};
 use crate::support::{body, installed};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 
@@ -1138,7 +1139,7 @@ fn an_out_of_range_register_number_touches_no_other_register() {
     assert!(crate::support::defined(&analysis, "zero"));
     assert!(crate::support::defined(&analysis, "kept"));
     assert!(crate::support::undefined(&analysis, "bad"), "\\count10 read a value no assignment gave it");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "bad-register-code"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::BadRegisterCode));
 }
 
 /// tex.web § 283: a group end undoes what was saved in it. Paths that part

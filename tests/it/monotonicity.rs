@@ -6,6 +6,7 @@
 //! fact, or leave more conditionals undecided.
 
 use crate::support::PRELUDE;
+use satex::analysis::facts::Code;
 use std::collections::BTreeSet;
 
 use crate::support::installed;
@@ -51,8 +52,8 @@ fn broken_gaps(analysis: &Analysis) -> BTreeSet<(&'static str, u16, u32)> {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| d.severity == Severity::Unsupported && !RESOURCE_EXEMPT.contains(&d.code))
-        .map(|d| (d.code, d.span.file, d.span.line))
+        .filter(|d| d.severity == Severity::Unsupported && !RESOURCE_EXEMPT.contains(&d.code.as_str()))
+        .map(|d| (d.code.as_str(), d.span.file, d.span.line))
         .collect()
 }
 
@@ -71,7 +72,7 @@ fn fact_keys(analysis: &Analysis) -> BTreeSet<(String, String, u16, u32)> {
 }
 
 fn undecided_count(analysis: &Analysis) -> u32 {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == "undecided-condition").map(|d| d.count).sum()
+    analysis.facts.diagnostics.iter().filter(|d| d.code == Code::UndecidedCondition).map(|d| d.count).sum()
 }
 
 const LIMIT_NAMES: &[&str] = &[

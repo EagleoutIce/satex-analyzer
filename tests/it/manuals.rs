@@ -100,7 +100,7 @@ fn descriptions_are_sentences_of_the_prose() {
             let Some(text) = &entry.text else { continue };
             let first = text.chars().next().unwrap_or(' ');
             assert!(
-                first.is_uppercase() || "`⟨*\\".contains(first),
+                first.is_uppercase() || "`‘“⟨*\\".contains(first),
                 "{file}: \\{} starts mid-sentence: {text:?}",
                 entry.name
             );

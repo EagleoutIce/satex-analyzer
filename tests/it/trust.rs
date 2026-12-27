@@ -117,7 +117,7 @@ const STARTS: &[&str] = &[
     "crates/reports/src/queries/preview.rs",
     "crates/rules/src/linter/correctness.rs",
     "crates/tex/src/caches/distribution.rs",
-    "crates/tex/src/engine/builtins.rs",
+    "crates/tex/src/engine/builtins/probe.rs",
     "crates/tex/src/engine/tfm.rs",
     "crates/tex/src/plugins/l3build/mod.rs",
     "crates/tex/src/plugins/links.rs",

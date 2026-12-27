@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Layer of a top-level module, lowest first. `lsp/plugins` counts as `lsp`.
 const LAYERS: &[&[&str]] = &[
-    &["fixed", "text", "util"],
+    &["code", "fixed", "text", "util"],
     &["engine"],
     &["analysis"],
     &["caches", "project", "plugins", "tlver"],
@@ -144,13 +144,13 @@ const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
     (
         "tex",
         "crates/tex",
-        &["analysis", "caches", "engine", "knowledge", "plugins", "project", "text", "tlver"],
+        &["analysis", "caches", "code", "engine", "knowledge", "plugins", "project", "text", "tlver"],
         &["base"],
     ),
     (
         "core",
         "crates/core",
-        &["analysis", "caches", "engine", "knowledge", "plugins", "project", "text", "tlver"],
+        &["analysis", "caches", "code", "engine", "knowledge", "plugins", "project", "text", "tlver"],
         &["base", "tex"],
     ),
     ("reports", "crates/reports", &["linter", "queries"], &["core"]),

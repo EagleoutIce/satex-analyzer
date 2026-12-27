@@ -2,6 +2,7 @@
 //! order: environment, `latexmkrc`, Makefile, `satex.yaml` (`--set` included). Also paths a
 //! document writes itself, like `../template/`.
 
+use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
 use crate::support::{defined, installed};
@@ -107,7 +108,7 @@ fn gaps(analysis: &Analysis) -> Vec<(&'static str, u32)> {
         .diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Unsupported)
-        .map(|d| (d.code, d.count))
+        .map(|d| (d.code.as_str(), d.count))
         .collect()
 }
 
@@ -208,7 +209,7 @@ fn a_class_that_cannot_be_found_is_recorded_as_a_gap() {
         .facts
         .diagnostics
         .iter()
-        .find(|d| d.code == "unresolved-class")
+        .find(|d| d.code == Code::UnresolvedClass)
         .map(|d| d.message.clone())
         .unwrap_or_default();
     assert!(message.contains("nosuchcls.cls"), "{message}");
@@ -334,17 +335,14 @@ fn config_output_directory_is_the_fallback() {
 /// `source` run as `doc.tex` in a fresh directory holding `files`, the
 /// modeled primitives and the files there only.
 fn analyze_beside(name: &str, files: &[(&str, &str)], source: &str, cfg: Config) -> Analysis {
-    let dir =
-        crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-beside-{name}-{}", std::process::id())));
+    let dir = satex::util::TestDir::new(&format!("beside-{name}"));
     for (file, text) in files {
         std::fs::write(dir.join(file), text).unwrap();
     }
     let doc = dir.join("doc.tex");
     let source = format!("{}{source}", crate::support::PRELUDE);
     std::fs::write(&doc, &source).unwrap();
-    let analysis = Machine::analyze(&source, Some(&doc), &cfg);
-    let _ = std::fs::remove_dir_all(&dir);
-    analysis
+    Machine::analyze(&source, Some(&doc), &cfg)
 }
 
 /// tex.web § 526: a file name takes every character token up to category
@@ -383,9 +381,7 @@ fn the_newer_of_two_files_is_known_by_their_dates() {
     let day = std::time::Duration::from_secs(24 * 60 * 60);
     let now = std::time::SystemTime::now();
     for (name, eps_at, newer) in [("newer", now - day, true), ("older", now - 3 * day, false)] {
-        let dir = crate::support::scratch_dir(
-            std::env::temp_dir().join(format!("satex-dated-{name}-{}", std::process::id())),
-        );
+        let dir = satex::util::TestDir::new(&format!("dated-{name}"));
         for (file, at) in [("a.eps", eps_at), ("b.pdf", now - 2 * day)] {
             std::fs::write(dir.join(file), "%!\n").unwrap();
             std::fs::File::options().write(true).open(dir.join(file)).unwrap().set_modified(at).unwrap();
@@ -394,7 +390,6 @@ fn the_newer_of_two_files_is_known_by_their_dates() {
         let source = format!("{}{probe}", crate::support::PRELUDE);
         std::fs::write(&doc, &source).unwrap();
         let analysis = Machine::analyze(&source, Some(&doc), &crate::support::bare());
-        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((defined(&analysis, "newer"), defined(&analysis, "older")), (newer, !newer), "{name}");
     }
 }
@@ -457,7 +452,7 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
 #[test]
 fn a_file_that_cannot_be_read_is_not_an_absent_one() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-refused-{}", std::process::id())));
+    let dir = satex::util::TestDir::new("refused");
     std::fs::create_dir_all(dir.join("paper")).unwrap();
     let locked = dir.join("locked.dat");
     std::fs::write(&locked, "data\n").unwrap();
@@ -474,7 +469,6 @@ fn a_file_that_cannot_be_read_is_not_an_absent_one() {
     };
     let (refused, missing) = (seen("../locked.dat"), seen("../missing.dat"));
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(missing, "1", "a missing file has no size");
     if binds {
         assert_ne!(refused, "1", "a refused file is not surely absent");
@@ -485,8 +479,7 @@ fn a_file_that_cannot_be_read_is_not_an_absent_one() {
 /// pdfTeX: empty in every run for `gone`, for `part` unless `\count1` is 1.
 #[test]
 fn a_file_that_is_one_of_two_absent_ones_is_absent() {
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-one-of-{}", std::process::id())));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = satex::util::TestDir::new("one-of");
     std::fs::write(dir.join("partB.dat"), "data\n").unwrap();
     let seen = |name: &str| {
         let source = format!(
@@ -499,7 +492,6 @@ fn a_file_that_is_one_of_two_absent_ones_is_absent() {
         crate::support::presence(&Machine::analyze(&source, Some(&doc), &crate::support::bare()), "absent")
     };
     let (gone, part) = (seen("gone"), seen("part"));
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!((gone, part), ("1", "?"));
 }
 
@@ -507,8 +499,7 @@ fn a_file_that_is_one_of_two_absent_ones_is_absent() {
 /// and a run that only stores them parts no path for. A known name is decided. pdfTeX: empty if the file is absent.
 #[test]
 fn a_file_of_an_unknown_name_may_be_absent() {
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-any-of-{}", std::process::id())));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = satex::util::TestDir::new("any-of");
     std::fs::write(dir.join("there.dat"), "data\n").unwrap();
     let run = |name: &str, code: &str| {
         let source = format!(
@@ -546,7 +537,6 @@ fn a_file_of_an_unknown_name_may_be_absent() {
             wrong.push(format!("{stored}: {forks} forks"));
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

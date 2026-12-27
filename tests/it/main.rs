@@ -11,25 +11,22 @@ static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Co
 /// Parts a long list of documents splits into: `parts!` makes one test per part.
 pub const PARTS: usize = 8;
 
-// `parts!` writes its tests out by hand.
+// `parts!` names its eight tests by hand.
 const _: () = assert!(PARTS == 8);
 
 /// `$name::part_0` … `part_7`: one test per part `k` of [`PARTS`], each calling `$run(k)`.
 /// Run one after another, a test of many documents took minutes alone at the
 /// end of the suite, so its parts run side by side. Filters by the old name
-/// still match every part.
+/// still match every part. A list of `test k` after `:` names another number of parts.
 macro_rules! parts {
     ($(#[$meta:meta])* $name:ident => $run:ident) => {
+        parts!($(#[$meta])* $name => $run:
+            part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7);
+    };
+    ($(#[$meta:meta])* $name:ident => $run:ident: $($part:ident $k:literal),*) => {
         $(#[$meta])*
         mod $name {
-            #[test] fn part_0() { super::$run(0) }
-            #[test] fn part_1() { super::$run(1) }
-            #[test] fn part_2() { super::$run(2) }
-            #[test] fn part_3() { super::$run(3) }
-            #[test] fn part_4() { super::$run(4) }
-            #[test] fn part_5() { super::$run(5) }
-            #[test] fn part_6() { super::$run(6) }
-            #[test] fn part_7() { super::$run(7) }
+            $(#[test] fn $part() { super::$run($k) })*
         }
     };
 }
@@ -129,11 +126,13 @@ mod luatex_primitives;
 mod malformed;
 mod manuals;
 mod math;
+mod missing;
 mod monotonicity;
 mod mutation;
 mod no_hang;
 mod no_installation;
 mod observed;
+mod odd_names;
 mod offers;
 mod oracle;
 mod outline;

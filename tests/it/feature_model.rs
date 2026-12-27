@@ -451,3 +451,64 @@ fn a_model_asked_again_runs_no_package_and_an_edit_runs_it() {
     let (edited, ran) = asked();
     assert!(ran && edited.contains("fmkept/second") && !edited.contains("fmkept/first"), "{edited}");
 }
+
+fn hooked() -> Vec<Record> {
+    let source = "\\documentclass{article}\\usepackage{fmhook}\\begin{document}\\end{document}";
+    model_of(source, "hooked.tex", Some("fmhook")).expect("the package is found")
+}
+
+/// An option runs while its file loads: what it leaves for the end of the load runs, and excludes nothing.
+#[test]
+fn an_option_is_tried_as_the_load_runs_it() {
+    let rows = hooked();
+    let late = row(&rows, "fmhook/late");
+    assert!(late["errors"].as_array().is_some_and(Vec::is_empty), "{late:#?}");
+    assert!(late["excludes"].as_array().is_some_and(Vec::is_empty), "{late:#?}");
+    assert!(late["changes"][0]["from"] == "old" && late["changes"][0]["to"] == "late", "{late:#?}");
+}
+
+/// A register each option sets and reads for itself is no state: the two override nothing of each other.
+#[test]
+fn a_scratch_register_makes_no_override() {
+    let rows = hooked();
+    let wide = row(&rows, "fmhook/wide");
+    assert!(!has(wide, "overrides", "fmhook/tall"), "{wide:#?}");
+}
+
+/// pgf stores a marker as the default of a key that needs a value: it is no default.
+#[test]
+fn a_required_value_is_said_not_given_as_a_default() {
+    let rows = hooked();
+    let name = row(&rows, "/fmhook/name");
+    assert!(name["value_required"] == true && name["default"].is_null(), "{name:#?}");
+}
+
+/// An option that writes what holds anyway is where the package starts, though no `\ExecuteOptions` ran it.
+#[test]
+fn an_option_that_changes_nothing_is_initial() {
+    let rows = hooked();
+    assert_eq!(row(&rows, "fmhook/kept")["initial"], true, "{rows:#?}");
+    assert_eq!(row(&rows, "fmhook/left")["initial"], false, "{rows:#?}");
+}
+
+/// Of two options that replace what the other set the later declared wins, whatever the order given; one that
+/// swaps what is there replaces nothing.
+#[test]
+fn the_later_declared_option_wins_and_a_transforming_one_rivals_none() {
+    let rows = hooked();
+    let small = row(&rows, "fmhook/small");
+    assert!(has(small, "overrides", "fmhook/big") && has(small, "beats", "fmhook/big"), "{small:#?}");
+    assert_eq!(small["wins"], "declared later", "{small:#?}");
+    assert!(!has(row(&rows, "fmhook/turned"), "overrides", "fmhook/big"), "{rows:#?}");
+}
+
+/// inputenc's `\DeclareOption*` reads the name of an encoding: tried with unknown text, its run raises "Missing
+/// number", which no document raises that names one. So the row claims no error and says why.
+#[test]
+fn an_error_of_an_unknown_value_is_not_claimed() {
+    let source = "\\documentclass{article}\\usepackage{inputenc}\\begin{document}\\end{document}";
+    let rows = model_of(source, "encoded.tex", Some("inputenc")).expect("the package is found");
+    let any = row(&rows, "inputenc/*");
+    assert!(any["errors"].as_array().is_some_and(Vec::is_empty), "{any:#?}");
+    assert!(any["note"].as_str().is_some_and(|note| note.contains("unknown value")), "{any:#?}");
+}

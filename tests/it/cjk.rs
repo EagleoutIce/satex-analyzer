@@ -6,7 +6,7 @@ use satex::plugins::Kernel;
 use satex::project::config::{Cache, Config, Engine, Load};
 
 fn fresh(engine: Engine) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("satex-cjk-{}-{}", engine.as_str(), std::process::id()));
+    let dir = crate::support::tmp_root().join(format!("cjk-{}", engine.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -176,7 +176,7 @@ fn luahbtex_says_what_it_is() {
 /// utarticle and jlreq were read as pdfLaTeX's, with an error per kanji.
 #[test]
 fn a_japanese_class_chooses_its_engine() {
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join("satex-cjk-classes"));
+    let dir = satex::util::TestDir::new("cjk-classes");
     for (class, engine) in [
         ("{jsarticle}", Engine::EPTeX),
         ("[uplatex]{jsarticle}", Engine::EUpTeX),
@@ -193,7 +193,7 @@ fn a_japanese_class_chooses_its_engine() {
         }
         let cfg = Config {
             engine: None,
-            cache: Cache { dir: Some(dir.clone()), ..Default::default() },
+            cache: Cache { dir: Some(dir.to_path_buf()), ..Default::default() },
             load: Load { packages: true, classes: true, ..Default::default() },
             ..crate::support::config()
         };
@@ -214,7 +214,7 @@ fn a_stored_japanese_run_keeps_its_columns() {
     if !crate::support::installed() || !crate::support::ships_what_it_loads(std::path::Path::new("."), source) {
         return;
     }
-    let dir = crate::support::scratch_dir(std::env::temp_dir().join("satex-cjk-stored"));
+    let dir = satex::util::TestDir::new("cjk-stored");
     std::fs::write(dir.join("doc.tex"), source).expect("doc.tex");
     let columns = || {
         let out = crate::support::satex()
@@ -228,7 +228,6 @@ fn a_stored_japanese_run_keeps_its_columns() {
         (of("label"), of("ref"))
     };
     assert_eq!((columns(), columns()), ((Some(13), Some(23)), (Some(13), Some(23))));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// ptex-base.ch: a direction set in a group is the list's, and the list's end or the alignment entry's gives it back;

@@ -3,6 +3,7 @@
 //! dependencies, and catcode tables switch the regime.
 
 use crate::support::{analyze_latex, defined, undefined};
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::{LoadKind, OccKind};
 use satex::plugins::Kernel;
@@ -123,7 +124,7 @@ fn luacode_environments_keep_the_stream_in_step() {
         .diagnostics
         .iter()
         .filter(|d| d.span.file == analysis.main_file)
-        .filter(|d| matches!(d.code, "environment-mismatch" | "unbalanced-argument" | "unbalanced-file"))
+        .filter(|d| matches!(d.code.as_str(), "environment-mismatch" | "unbalanced-argument" | "unbalanced-file"))
         .map(|d| d.message.clone())
         .collect();
     assert!(mismatched.is_empty(), "{mismatched:?}");
@@ -182,7 +183,7 @@ fn a_chunk_runs_loops_tables_and_string_format() {
 #[test]
 fn a_test_of_an_unknown_value_is_unknown() {
     let analysis = primitives("\\directlua{local t = type(os.name) if t then tex.sprint(t) end}\\edef\\out{x}");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
     // The clock is unknown: neither `a` nor `b` is printed for sure, and
     // neither `==` nor `type` tells.
     let source = |test: &str| {
@@ -196,7 +197,7 @@ fn a_test_of_an_unknown_value_is_unknown() {
     for name in ["a", "b"] {
         assert!(!undefined(&analysis, name) && !defined(&analysis, name), "\\{name}");
     }
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
     // A test of it has both outcomes, a run each (`status.cs_count` is not known either).
     for test in ["os.clock() + 1", "os.clock() == 0", "not os.clock()", "os.clock() < 2", "status.cs_count"] {
         let analysis = primitives(&source(test));
@@ -259,7 +260,7 @@ fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
         for name in ["a", "b"] {
             assert!(!undefined(&analysis, name) && !defined(&analysis, name), "{call}: \\{name}");
         }
-        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"), "{call}");
+        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput), "{call}");
     }
     // A field LuaTeX does not have is nil, as there.
     let analysis =
@@ -293,7 +294,7 @@ fn a_register_number_past_etex_names_one_register() {
     assert!(defined(&analysis, "ok"));
     assert!(defined(&analysis, "zero"));
     assert!(defined(&analysis, "kept"));
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "bad-register-code"));
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::BadRegisterCode));
 }
 
 /// LuaTeX's case codes reach the whole of Unicode (LuaTeX manual § 2.2),
@@ -306,7 +307,7 @@ fn a_case_code_past_255_is_valid_under_luatex() {
     );
     assert!(defined(&analysis, "ok"));
     assert!(defined(&analysis, "still"));
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"invalid-code"), "{codes:?}");
 }
 
@@ -319,7 +320,7 @@ fn lua_run_off_leaves_the_output_unknown() {
     cfg.lua.run = false;
     let analysis = Machine::analyze(&format!("\\catcode`\\{{=1 \\catcode`\\}}=2 {source}"), None, &cfg);
     assert!(!undefined(&analysis, "a") && !defined(&analysis, "a"), "it may define it");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
 }
 
 /// Bug: fontspec asks luaotfload whether a font has a script, SaTeX stopped the chunk, and the flag the answer sets
@@ -628,7 +629,7 @@ fn runs_that_stop_alike_look_through_the_memory_once() {
         let mut cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
         cfg.limits.line_steps = 500_000;
         let analysis = Machine::analyze(&source, None, &cfg);
-        analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut" && d.span.line == 2)
+        analysis.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut && d.span.line == 2)
     };
     assert!(!cut(""), "nothing was written between them");
     assert!(cut(r"\directlua{put(0)}"), "each look is paid");
@@ -684,7 +685,7 @@ lua.get_functions_table()[1] = function() tex.sprint('7') end}\luadef\seven=1 \l
 \ifnum\seven=7 \def\kept{}\fi \edef\x{\later}",
     );
     assert!(defined(&analysis, "kept"));
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-function"), "the new one is not known");
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaFunction), "the new one is not known");
 }
 
 /// The statement a function stands in ran before it: `luacmd('tex_Ucharcat:D', function() … end)` of expl3.lua makes a
@@ -752,7 +753,7 @@ fn files_after_a_change_of_directory_are_not_known() {
     for lua in moves {
         let analysis = run(lua);
         assert!(!defined(&analysis, "top") && !defined(&analysis, "missing"), "{lua}");
-        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-directory"), "{lua}: says so");
+        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaDirectory), "{lua}: says so");
     }
 }
 
@@ -783,7 +784,7 @@ fn a_printed_unknown_value_is_unknown_text_and_the_chunk_goes_on() {
 \ifnum\directlua{{tex.print(n)}}=1 \def\after{{}}\fi"
         ));
         assert!(defined(&analysis, "before") && defined(&analysis, "after"), "{print}");
-        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "lua-output"), "{print}: a gap is told");
+        assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput), "{print}: a gap is told");
     }
     // The text may be any the chunk may print.
     let analysis = primitives(r"\directlua{local s = os.clock() .. '\string\\def\string\\made{}' tex.sprint(s)}");
@@ -1046,7 +1047,8 @@ fn a_package_with_blank_lines_in_its_lua_leaves_the_run_whole() {
     let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
     let source = "\\documentclass{article}\n\\usepackage{luatexbase}\n\\begin{document}\nA \\foox.\n\\end{document}\n";
     let analysis = Machine::analyze(source, None, &cfg);
-    let broken: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code.starts_with("missing-")).collect();
+    let broken: Vec<_> =
+        analysis.facts.diagnostics.iter().filter(|d| d.code.as_str().starts_with("missing-")).collect();
     assert!(broken.is_empty(), "{broken:?}");
     let lints = satex::linter::lint(&analysis);
     let errors: Vec<_> = lints.iter().filter(|r| r["severity"] == "error").map(|r| &r["code"]).collect();

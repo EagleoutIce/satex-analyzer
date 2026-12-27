@@ -5,6 +5,7 @@
 
 use crate::support::PRELUDE;
 use crate::support::defined;
+use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
@@ -48,7 +49,7 @@ fn everyeof_is_read_before_an_input_file_ends() {
     std::fs::write(&main, &source).unwrap();
     let analysis = run(&source, Some(&main), Some(Engine::PdfTeX));
     assert_eq!(body(&analysis, "got"), "ab ");
-    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "file-ended"));
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::FileEnded));
 }
 
 /// `\ifodd` asks the parity of the value it scans (tex.web § 504), and a register drawn from
@@ -79,7 +80,7 @@ fn a_name_from_unknown_text_keeps_its_prefix_and_suffix() {
     );
     let analysis = run(&source, None, Some(Engine::PdfTeX));
     assert!(crate::support::undefined(&analysis, "bad"), "an unrelated name is still undefined");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "unknown-name"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::UnknownName));
     // Undecided: `\maybe` is defined on one path only.
     assert!(crate::support::maybe_defined(&analysis, "maybe") && !defined(&analysis, "maybe"));
 }
@@ -416,7 +417,7 @@ fn an_unknown_dimension_prints_as_digits_point_digits_pt() {
     let point = |t: &satex::engine::tex::Token| matches!(t.tok, satex::engine::tex::Tok::Chr('.', _));
     assert!(!one.mac.as_ref().unwrap().replacement_text.iter().any(point));
     assert!(defined(&analysis, "after"));
-    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code).collect();
+    let codes: Vec<&str> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(
         !codes.iter().any(|c| ["missing-number", "runaway-argument", "line-budget-cut"].contains(&&**c)),
         "{codes:?}"
@@ -726,7 +727,11 @@ fn units_are_those_of_the_engine() {
     ] {
         let analysis = run(&source, None, Some(engine));
         assert_eq!(["x", "y", "z"].map(|name| body(&analysis, name)), expected, "{engine:?}");
-        assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == "illegal-unit").count(), wrong, "{engine:?}");
+        assert_eq!(
+            analysis.facts.diagnostics.iter().filter(|d| d.code == Code::IllegalUnit).count(),
+            wrong,
+            "{engine:?}"
+        );
     }
 }
 
@@ -824,7 +829,7 @@ fn vsplit_of_no_vbox_leaves_the_register() {
     );
     let analysis = run(&source, None, Some(Engine::PdfTeX));
     assert_eq!(body(&analysis, "R"), "VV[]HV");
-    assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == "misused-command").count(), 1);
+    assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MisusedCommand).count(), 1);
 }
 
 /// tex.web's `mlist_to_hlist` reads `\nulldelimiterspace`, `\delimiterfactor`, the muskips and their kin

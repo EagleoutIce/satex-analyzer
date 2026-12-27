@@ -89,7 +89,7 @@ fn wrong(case: &Case) -> Option<String> {
     let mut cfg =
         Config { load: Load { classes: true, packages: true, ..Default::default() }, ..crate::support::config() };
     // a rule that is off unless asked for is asked for
-    let number = satex::linter::all().find(|r| r.code == case.rule).map_or("", |r| r.number());
+    let number = satex::linter::all().find(|r| case.rule == r.code).map_or("", |r| r.number());
     cfg.lint_off.retain(|off| *off != case.rule && *off != number);
     for (key, value) in &case.sets {
         if let Err(why) = cfg.set(key, value) {

@@ -99,8 +99,13 @@ fn agree(rows: &[Row]) {
         let want = engine_error_lines(engine.to_str().unwrap(), &dir);
         let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
         let analysis = Machine::analyze(&source, Some(&dir.join("main.tex")), &cfg);
-        let cuts: Vec<_> =
-            analysis.facts.diagnostics.iter().filter(|d| CUTS.contains(&d.code)).map(|d| d.code).collect();
+        let cuts: Vec<_> = analysis
+            .facts
+            .diagnostics
+            .iter()
+            .filter(|d| CUTS.contains(&d.code.as_str()))
+            .map(|d| d.code.as_str())
+            .collect();
         let mut got: Vec<u32> = satex::linter::lint(&analysis)
             .iter()
             .filter(|r| r["severity"] == "error" && r["origin"] == "document")

@@ -2,6 +2,7 @@
 //! then a request per feature. The document skips the kernel (`load.format: false`, as `tests/it/engine.rs`) so runs
 //! take milliseconds, not a `latex.ltx` load.
 
+use satex::analysis::facts::Code;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc;
@@ -19,7 +20,7 @@ const FIXTURE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode
 /// fails its test instead of hanging the suite.
 const SILENCE: Duration = Duration::from_secs(600);
 
-struct Server {
+pub(crate) struct Server {
     child: Child,
     stdin: Option<ChildStdin>,
     /// The framed messages, read on a thread; `None` once stdout closed.
@@ -89,7 +90,7 @@ impl Server {
     }
 
     /// `satex lsp` as `command` says, on pipes.
-    fn spawn(mut command: std::process::Command) -> Server {
+    pub(crate) fn spawn(mut command: std::process::Command) -> Server {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -122,7 +123,7 @@ impl Server {
         self.stderr.take().map(|t| t.join().unwrap()).unwrap_or_default()
     }
 
-    fn write(&mut self, value: &Value) {
+    pub(crate) fn write(&mut self, value: &Value) {
         let body = serde_json::to_vec(value).unwrap();
         let stdin = self.stdin.as_mut().expect("stdin is open");
         write!(stdin, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
@@ -130,11 +131,11 @@ impl Server {
         stdin.flush().unwrap();
     }
 
-    fn notify(&mut self, method: &str, params: Value) {
+    pub(crate) fn notify(&mut self, method: &str, params: Value) {
         self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
 
-    fn request(&mut self, method: &str, params: Value) -> i64 {
+    pub(crate) fn request(&mut self, method: &str, params: Value) -> i64 {
         let id = self.next_id;
         self.next_id += 1;
         self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
@@ -159,7 +160,7 @@ impl Server {
 
     /// Reads messages until one matches `id`, the way a client ignores
     /// notifications interleaved with the response it is waiting for.
-    fn response(&mut self, id: i64) -> Value {
+    pub(crate) fn response(&mut self, id: i64) -> Value {
         loop {
             let msg = self.read();
             if msg.get("id").and_then(Value::as_i64) == Some(id) {
@@ -169,7 +170,7 @@ impl Server {
     }
 
     /// Reads messages until one is the named notification.
-    fn notification(&mut self, method: &str) -> Value {
+    pub(crate) fn notification(&mut self, method: &str) -> Value {
         loop {
             let msg = self.read();
             if msg.get("method").and_then(Value::as_str) == Some(method) {
@@ -190,7 +191,7 @@ impl Server {
     }
 
     /// Shuts the server down and returns what it said on stderr.
-    fn shutdown(mut self) -> String {
+    pub(crate) fn shutdown(mut self) -> String {
         let id = self.request("shutdown", Value::Null);
         let resp = self.response(id);
         assert!(resp.get("error").is_none(), "shutdown failed: {resp:?}");
@@ -890,7 +891,7 @@ fn an_old_style_tip_s_picture_holds_the_tip() {
     // the sheet is the run's cache's, never the user's (`~/.cache/satex`): a stale one there held cut tips
     let dir = analysis.settings.cache.dir.clone().expect("the tests' cache");
     let mut sheets = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
-    assert!(sheets.any(|n| n.starts_with("previews-v3-") && n.ends_with(".json")), "no sheet in {}", dir.display());
+    assert!(sheets.any(|n| n.starts_with("previews-v4-") && n.ends_with(".json")), "no sheet in {}", dir.display());
 }
 
 /// The pictures of a project's tips come from a TeX run on names the project chose, so it may start no program
@@ -930,6 +931,88 @@ fn a_preview_run_starts_no_program_and_ends() {
     assert!(!runs.is_empty() && runs.iter().all(|l| l.contains("-no-shell-escape")), "{asked}{run:?}");
     // a hang guard, far above the preview timeout of 1 s
     assert!(start.elapsed().as_secs() < 250, "{:?}", start.elapsed());
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A package whose command opens a picture of its own.
+const BADGE: &str = r"\RequirePackage{tikz}
+\pgfqkeys{/badge}{heavy/.code={\tikzset{line width=3pt}}, idle/.code={}, side/.code={\def\badgeside{#1}}}
+\newcommand\badge[1][]{\begin{tikzpicture}\pgfqkeys{/badge}{#1}\path[draw] (0,0) rectangle (1,1);\end{tikzpicture}}";
+
+/// A package whose command is set inside a picture.
+const SPOT: &str = r"\RequirePackage{tikz}
+\pgfkeys{/spot/.cd, big/.code={\def\spotradius{8pt}}, small/.code={\def\spotradius{2pt}}}
+\newcommand\spot[1][]{\def\spotradius{4pt}\pgfkeys{/spot/.cd,#1}\path[fill] (0,0) circle[radius=\spotradius];}";
+
+/// A fresh folder holding both packages.
+fn drawing_packages(name: &str) -> std::path::PathBuf {
+    let dir = crate::support::tmp_root().join(format!("satex-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (package, content) in [("satexbadge.sty", BADGE), ("satexspot.sty", SPOT)] {
+        std::fs::write(dir.join(package), content).unwrap();
+    }
+    dir
+}
+
+fn loading(packages: &str) -> String {
+    format!("\\documentclass{{article}}\n\\usepackage{{{packages}}}\n\\begin{{document}}\n\\end{{document}}\n")
+}
+
+/// A key of a command that hands its option to a family of its own and draws is shown by the command drawing
+/// with it, whatever the package, unless the picture is that of the bare command; and anew once the package changes.
+#[test]
+fn a_key_of_a_drawing_command_is_shown_by_the_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = drawing_packages("painted");
+    std::fs::write(dir.join("doc.tex"), loading("satexbadge,satexspot")).unwrap();
+    // the rows of `query previews`, and the name and picture of a key's row
+    let drawn = || -> Vec<serde_json::Value> {
+        let run = crate::support::satex()
+            .args(["--format", "json", "query", "previews", "-f", "doc.tex"])
+            .env("TEXINPUTS", format!("{}:", dir.display()))
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        serde_json::from_slice(&run.stdout).unwrap_or_else(|e| panic!("{e}: {run:?}"))
+    };
+    let row = |rows: &[serde_json::Value], path: &str| -> (String, String) {
+        let prefix = format!("key:{path}@");
+        let found = rows.iter().find(|r| r["name"].as_str().is_some_and(|n| n.starts_with(&prefix)));
+        let text = |field: &str| found.and_then(|r| r[field].as_str()).unwrap_or_default().to_string();
+        (text("name"), text("svg"))
+    };
+    let rows = drawn();
+    for path in ["/badge/heavy", "/spot/big", "/spot/small"] {
+        assert!(row(&rows, path).1.starts_with("<svg"), "{path}: {rows:?}");
+    }
+    assert!(row(&rows, "/spot/big").1 != row(&rows, "/spot/small").1);
+    // a key that changes nothing, and one that needs a value
+    assert!(row(&rows, "/badge/idle").1.is_empty() && row(&rows, "/badge/side").1.is_empty(), "{rows:?}");
+
+    std::fs::write(dir.join("satexbadge.sty"), BADGE.replace("line width=3pt", "line width=6pt")).unwrap();
+    let (before, after) = (row(&rows, "/badge/heavy"), row(&drawn(), "/badge/heavy"));
+    assert!(before.0 != after.0 && before.1 != after.1, "{before:?} {after:?}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The key pictures of a list are those of its own document, also for one analysed after another was freed.
+#[test]
+fn each_document_s_key_pictures_are_its_own() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = drawing_packages("own-pictures");
+    let paths = |package: &str| -> Vec<String> {
+        let main = dir.join(format!("{package}.tex"));
+        let source = loading(package);
+        std::fs::write(&main, &source).unwrap();
+        let analysis = satex::analysis::machine::Machine::analyze(&source, Some(&main), &crate::support::config());
+        satex::queries::preview::KeyPictures::new(&analysis).paths().map(str::to_string).collect()
+    };
+    assert_eq!(paths("satexbadge"), ["/badge/heavy", "/badge/idle"]);
+    assert_eq!(paths("satexspot"), ["/spot/big", "/spot/small"]);
     std::fs::remove_dir_all(dir).ok();
 }
 
@@ -1104,6 +1187,22 @@ fn begin_completion_closes_before_trailing_text() {
             "line {line}: {:?}",
             labels(&items)
         );
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The first list after a run writes the braces of what its author likely begins: `tabular` reads one argument, `align`
+/// none, though `\align` alone would grab two.
+#[test]
+fn begin_completion_writes_the_braces_an_environment_reads() {
+    let text = "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\begin{tab\n\\begin{ali\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("beginargs", text);
+    for (line, env, head) in [(3, "tabular", "tabular}{$1}\n"), (4, "align", "align}\n")] {
+        let items = complete(&mut server, &uri, line, 10);
+        let item = items.iter().find(|i| i["label"] == env);
+        let new_text = item.and_then(|i| i["textEdit"]["newText"].as_str()).unwrap_or_default();
+        assert!(new_text.starts_with(head), "{new_text:?}: {:?}", labels(&items));
     }
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
@@ -1518,7 +1617,7 @@ mod roots {
         let count = |code: &str| marks.iter().filter(|d| d.to_string().contains(code)).count();
         assert_eq!(count("wrong-quote-character"), 2, "{published}");
         assert_eq!(count("missing-character"), 0, "{published}");
-        assert_eq!(count(satex::analysis::facts::PREAMBLE), 1, "{published}");
+        assert_eq!(count(Code::PreambleUnknown.as_str()), 1, "{published}");
         let error = lsp_types::DiagnosticSeverity::ERROR;
         assert!(marks.iter().all(|d| d["severity"] != serde_json::to_value(error).unwrap()), "{published}");
     }
@@ -7705,6 +7804,11 @@ fn settled_findings_come_early_and_the_end_comes_after_the_findings() {
     let published = loop {
         let msg = server.read();
         if msg["method"] == "satex/settled" && msg["params"]["uri"] == uri.as_str() {
+            let actions = msg["params"]["actions"].as_array().expect("what each finding can be answered with");
+            for d in msg["params"]["diagnostics"].as_array().unwrap() {
+                let ignores = |a: &&Value| a["data"]["ignore"] == true && a["diagnostics"][0]["code"] == d["code"];
+                assert!(actions.iter().any(|a| ignores(&a)), "no way to ignore {d} before the run's end");
+            }
             early = Some(msg["params"]["diagnostics"].clone());
         } else if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["version"] == 2 {
             break msg["params"]["diagnostics"].clone();
@@ -8099,6 +8203,12 @@ fn a_session_goes_on_from_the_states_the_last_one_kept() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("satex lsp starts");
+        // read from the start: a full pipe would stop the server
+        let mut stderr = child.stderr.take().unwrap();
+        let log = std::thread::spawn(move || {
+            let mut said = String::new();
+            stderr.read_to_string(&mut said).map(|_| said)
+        });
         let mut stdin = child.stdin.take().unwrap();
         // the reply to `satex/keep` ends the session: a closed stdin would stop the run under way
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
@@ -8124,8 +8234,7 @@ fn a_session_goes_on_from_the_states_the_last_one_kept() {
             }
         }
         drop(stdin);
-        let mut said = String::new();
-        child.stderr.take().unwrap().read_to_string(&mut said).unwrap();
+        let said = log.join().unwrap().unwrap();
         child.wait().unwrap();
         let run = |l: &str| l.split_once(" of ")?.0.rsplit('(').next()?.parse::<u64>().ok();
         let steps: Vec<u64> = said.lines().filter(|l| l.contains(" steps run, ")).filter_map(run).collect();

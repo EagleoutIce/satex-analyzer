@@ -603,7 +603,7 @@ fn facts_file(engine: Engine) -> &'static str {
         Engine::PdfTeX => "etex",
         Engine::XeTeX => "xetex",
         Engine::LuaTeX => "luatex",
-        // the builds of LuaTeX have its primitives, and `builtins.rs` checks the pTeX family's
+        // the builds of LuaTeX have its primitives, and `engine/engines/tests.rs` checks the pTeX family's
         _ => unreachable!("{engine:?} has no facts file"),
     }
 }

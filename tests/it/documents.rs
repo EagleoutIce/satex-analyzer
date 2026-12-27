@@ -1,6 +1,7 @@
 //! Real documents, cut down: each must reach its `\end{document}`, read every
 //! file it inputs, and stay inside a step budget. Failures are the to-do list.
 
+use satex::analysis::facts::Code;
 use std::path::PathBuf;
 
 use crate::support::{defined, installed, undefined};
@@ -99,7 +100,7 @@ fn check_with(
         }
     }
     for d in &analysis.facts.diagnostics {
-        if CUT_CODES.contains(&d.code) {
+        if CUT_CODES.contains(&d.code.as_str()) {
             failures.push(format!("diagnostic {}: {}", d.code, d.message));
         }
     }
@@ -119,7 +120,7 @@ fn check_with(
         .diagnostics
         .iter()
         .filter(|d| !matches!(d.severity, Severity::Info | Severity::Imprecision | Severity::Assumption))
-        .filter(|d| !allowed.contains(&d.code))
+        .filter(|d| !allowed.contains(&d.code.as_str()))
         .filter(|d| own(&d.span) || d.origin.as_ref().is_some_and(own))
         .collect();
     for d in bad.iter().take(10) {
@@ -167,7 +168,7 @@ fn analyzed(
 
 /// How often `code` was diagnosed.
 fn count(analysis: &Analysis, code: &str) -> usize {
-    analysis.facts.diagnostics.iter().filter(|d| d.code == code).count()
+    analysis.facts.diagnostics.iter().filter(|d| code == d.code).count()
 }
 
 /// The files named by `\input{..}`, `\include{..}` and `\subfile{..}` in `source`.
@@ -547,7 +548,7 @@ fn gobble_lstinputlisting_of_missing_file_halts_the_run() {
     let cfg = crate::support::discover(&root);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     assert!(defined(&analysis, "BeforeMissing"));
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "terminal-read-fatal"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::TerminalReadFatal));
 }
 
 fixtures! {
@@ -570,7 +571,7 @@ fn xintexpr_loads_without_giving_up_nesting() {
     let source = std::fs::read_to_string(&path).expect("fixture source");
     let cfg = crate::support::discover(&root);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
-    let widened: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == "nesting-widened").collect();
+    let widened: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::NestingWidened).collect();
     assert!(widened.is_empty(), "{}", widened.iter().map(|d| d.message.as_str()).collect::<Vec<_>>().join("\n"));
 }
 
@@ -689,7 +690,7 @@ fn soul_hyphenated_word_then_clearpage_ends() {
         .facts
         .diagnostics
         .iter()
-        .filter(|d| d.code == "recursion-widened")
+        .filter(|d| d.code == Code::RecursionWidened)
         .filter(|d| a.files.get(d.span.file as usize).is_some_and(|f| f.short.ends_with("latex.ltx")))
         .map(|d| d.message.clone())
         .collect();
@@ -756,7 +757,7 @@ fn group_around_summarized_loop_closes_before_include() {
 fn cut_recursion_closes_macro_groups() {
     let edit = |cfg: &mut satex::project::config::Config| cfg.limits.expansion_depth = 64;
     let Some((a, ..)) = analyzed("loop_macro_groups", "mwe.tex", edit) else { return };
-    assert!(a.facts.diagnostics.iter().any(|d| d.code == "limit-reached"), "the recursion is cut");
+    assert!(a.facts.diagnostics.iter().any(|d| d.code == Code::LimitReached), "the recursion is cut");
     assert!(defined(&a, "SatexReachedEnd") && undefined(&a, "Leaked"));
 }
 
@@ -793,7 +794,7 @@ fn cut_inside_include_reads_the_later_chapters() {
         .diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Warning)
-        .filter(|d| d.code != "stalled-line-skipped")
+        .filter(|d| d.code != Code::StalledLineSkipped)
         .map(|d| format!("{} {}", d.code, d.message))
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
@@ -911,7 +912,7 @@ fn codes(a: &Analysis) -> Vec<String> {
     for d in &a.facts.diagnostics {
         match seen.iter_mut().find(|s| s.0 == d.code) {
             Some(s) => s.1 += 1,
-            None => seen.push((d.code, 1)),
+            None => seen.push((d.code.as_str(), 1)),
         }
     }
     seen.iter().map(|(c, n)| format!("{c} x{n}")).collect()
@@ -1223,7 +1224,8 @@ fn a_breakable_blanker_box_around_a_rule_of_unknown_height_ends() {
 #[test]
 fn a_breakable_blanker_box_of_unknown_height_is_no_loop_of_its_sibling_paths() {
     let Some((a, ..)) = analyzed("tcolorbox_unknown_height_hang", "main.tex", |_| {}) else { return };
-    let cuts: Vec<_> = a.facts.diagnostics.iter().filter(|d| CUT_CODES.contains(&d.code)).map(|d| &d.message).collect();
+    let cuts: Vec<_> =
+        a.facts.diagnostics.iter().filter(|d| CUT_CODES.contains(&d.code.as_str())).map(|d| &d.message).collect();
     assert!(cuts.is_empty(), "{cuts:?}");
     assert!(a.steps - a.load_steps < STEP_BUDGET, "{} steps", a.steps - a.load_steps);
     assert!(a.peak_paths <= SPLIT_BOX_PATHS, "{} paths", a.peak_paths);
@@ -1358,7 +1360,7 @@ fn a_choice_while_a_page_is_made_takes_one_arm_past_its_budget() {
         Machine::analyze(&source, Some(&path), &cfg)
     };
     let (on, off) = (run(true), run(false));
-    let named = |a: &Analysis| a.facts.diagnostics.iter().any(|d| d.code == "page-one-arm");
+    let named = |a: &Analysis| a.facts.diagnostics.iter().any(|d| d.code == Code::PageOneArm);
     assert!(defined(&on, "SatexReachedEnd"));
     assert!(named(&on));
     assert!(!named(&off));
@@ -1383,7 +1385,7 @@ fn underlines_at_saved_positions_cost_no_more_in_the_second_run() {
     let (one, two) = (run(1), run(2));
     assert_eq!(two.build_runs, 2, "the underlines' files send the build round again");
     assert!(defined(&two, "SatexReachedEnd"));
-    assert!(two.facts.diagnostics.iter().any(|d| d.code == "position-assumed"));
+    assert!(two.facts.diagnostics.iter().any(|d| d.code == Code::PositionAssumed));
     let gaps: Vec<_> = two.facts.diagnostics.iter().filter(|d| d.severity == Severity::Unsupported).collect();
     assert!(gaps.is_empty(), "{gaps:?}");
     // Run 2 draws each underline from the `.upb`, as pdfcomment's annotation.
@@ -1406,7 +1408,7 @@ fn a_nesting_cut_keeps_what_the_text_read_before_it_assigned() {
     let source = std::fs::read_to_string(&path).expect("fixture source");
     let cfg = crate::support::discover(&root);
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "nesting-widened"));
+    assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::NestingWidened));
     assert!(defined(&analysis, "SameAsBefore"), "{}", crate::support::presence(&analysis, "SameAsBefore"));
 }
 
@@ -1529,7 +1531,7 @@ fn pgfmath_rand_under_an_unknown_clock_reaches_the_end() {
     let a = Machine::analyze(source, None, &cfg);
     assert!(crate::support::maybe_defined(&a, "SatexReachedEnd"), "the true run's path reaches the end");
     let dropped: Vec<_> =
-        a.facts.diagnostics.iter().filter(|d| d.code == "unread-document").map(|d| &d.message).collect();
+        a.facts.diagnostics.iter().filter(|d| d.code == Code::UnreadDocument).map(|d| &d.message).collect();
     assert!(dropped.is_empty(), "{dropped:?}");
 }
 
@@ -1552,7 +1554,7 @@ fn a_build_ends_where_its_files_get_less_known() {
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 3);
     let build = Machine::analyze_build(&source, Some(&path), &cfg);
     // it settles within `limits.build_runs`, or ends early where a run wrote what it did not know
-    let unsettled = build.facts.diagnostics.iter().any(|d| d.code == "build-unsettled");
+    let unsettled = build.facts.diagnostics.iter().any(|d| d.code == Code::BuildUnsettled);
     let capped = build.limits.iter().any(|l| l.key == "build_runs");
     assert!(unsettled || !capped, "{} runs, never settled", build.build_runs);
 }

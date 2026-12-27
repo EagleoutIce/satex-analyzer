@@ -468,9 +468,15 @@ fn lsp_offers_one_action_for_all_fixes_of_a_rule() {
 
 /// `satex::linter::lint`'s findings of one `code` in a fresh project holding `doc.tex`. The caller removes the returned directory.
 pub(crate) fn lint_codes(name: &str, source: &str, code: &str) -> (Vec<Record>, PathBuf) {
+    lint_files(name, &[("doc.tex", source)], code)
+}
+
+/// What `code` reports on the `doc.tex` of `files`, and the folder they are in.
+pub(crate) fn lint_files(name: &str, files: &[(&str, &str)], code: &str) -> (Vec<Record>, PathBuf) {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    let dir = project(name, &[("doc.tex", source)]);
-    let analysis = Machine::analyze(source, Some(&dir.join("doc.tex")), &cfg);
+    let dir = project(name, files);
+    let path = dir.join("doc.tex");
+    let analysis = Machine::analyze(&std::fs::read_to_string(&path).unwrap(), Some(&path), &cfg);
     let records = satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == code).collect();
     (records, dir)
 }
@@ -1385,7 +1391,7 @@ fn a_request_tex_only_warns_about_is_a_finding() {
              \\documentclass{{article}}\n\\usepackage{{ownbox}}\n"
         )
     };
-    let rows: [(String, &str, &[(u64, &str)]); 11] = [
+    let rows: [(String, &str, &[(u64, &str)]); 12] = [
         ("\\documentclass[a4,twocolumn]{article}\n".into(), "Text.", &[(1, "[a4]")]),
         // the document's own words
         (
@@ -1415,6 +1421,14 @@ fn a_request_tex_only_warns_about_is_a_finding() {
         ),
         (own("own-box"), "Text.", &[(5, "`own-box'")]),
         (own("ownbox"), "Text.", &[]),
+        // one name quoted twice is no package under another path
+        (
+            "\\begin{filecontents*}[overwrite]{twice.sty}\n\\PackageWarning{twice}{`twice' after `twice' is ignored}\n\
+             \\end{filecontents*}\n\\documentclass{article}\n\\usepackage{twice}\n"
+                .into(),
+            "Text.",
+            &[(5, "`twice' after")],
+        ),
     ];
     for (i, (head, body, expected)) in rows.into_iter().enumerate() {
         let source = format!("{head}\\begin{{document}}\n{body}\n\\end{{document}}\n");

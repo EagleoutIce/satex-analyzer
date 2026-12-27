@@ -49,6 +49,19 @@ fn what_a_query_cannot_use_is_an_error() {
     }
 }
 
+/// Bug pinned: `\tex_aftergroup:D` had no description, and the site's build of the hover cards failed on it.
+#[test]
+fn a_copy_of_a_primitive_does_what_the_primitive_does() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = folder("primitive_copy", &[("a.tex", DOCUMENT)]);
+    let name = r"name=\tex_aftergroup:D";
+    let args = ["query", "scope", "--all", "-f", "a.tex", "--filter", name, "--format", "json"];
+    let (code, out, err) = satex(&dir, &args);
+    assert!(code == 0 && out.contains("after the current group"), "{code} {out}{err}");
+}
+
 /// A request is checked as the command line is. Bug pinned: an unknown filter field, a line past the end and a
 /// field of the wrong type each gave records and no error, and a wrong shape a message about something else.
 #[test]
