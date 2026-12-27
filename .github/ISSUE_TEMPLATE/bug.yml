@@ -1,0 +1,42 @@
+name: Bug
+description: A wrong or missing answer, a crash or a hang
+labels: [bug]
+body:
+  - type: textarea
+    id: document
+    attributes:
+      label: Document
+      description: The smallest document that shows it. `satex slice` cuts one down.
+      render: tex
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you ran
+      description: The command, or the editor and what you did there.
+      placeholder: satex lint -f main.tex
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened
+      description: The output, or the finding with its rule.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: Where TeX decides it, what the engine prints or typesets.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Output of `satex --version`
+      description: It names the version, the TeX installation and the settings in effect. Remove paths you do not want to share.
+      render: text
+    validations:
+      required: true

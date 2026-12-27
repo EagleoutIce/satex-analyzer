@@ -1,0 +1,21 @@
+name: Feature
+description: Something SaTeX cannot do yet
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What you want to do
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: A document and the answer SaTeX should give for it.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options: [Command line, Editor, Playground, GitHub Action]

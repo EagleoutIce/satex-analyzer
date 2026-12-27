@@ -1,0 +1,28 @@
+name: Lint rule
+description: A new rule, or one that reports too much or too little
+labels: [linting]
+body:
+  - type: input
+    id: rule
+    attributes:
+      label: Rule
+      description: Its name or code as `satex lint` prints it. Empty for a new one.
+  - type: textarea
+    id: report
+    attributes:
+      label: Must be reported
+      description: LaTeX the rule must find, and what to write instead.
+      render: tex
+  - type: textarea
+    id: silent
+    attributes:
+      label: Must stay silent
+      description: LaTeX that looks alike and is fine.
+      render: tex
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What goes wrong in the document, with a source where there is one.
+    validations:
+      required: true

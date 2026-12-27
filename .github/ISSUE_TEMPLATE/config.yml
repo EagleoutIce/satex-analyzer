@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://eagleoutice.github.io/satex-analyzer/
+    about: Lint rules, queries, editors and settings
