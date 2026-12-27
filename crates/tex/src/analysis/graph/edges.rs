@@ -216,7 +216,7 @@ impl<'de> serde::Deserialize<'de> for Edges {
 mod tests {
     use super::*;
 
-    /// Intuition: a rerun joining the last run's end keeps its own edges up to there, and the last
+    /// A rerun joining the last run's end keeps its own edges up to there, and the last
     /// run's rest. Here the last run read `1` at the meeting point, this run reads `2` (a build file
     /// read anew), and the rest added `3` and a kind to `1`'s edge. Bug pinned: a rerun whose edges
     /// differed was refused ("graph") and ran the whole preamble again. Taking the end's edges whole
@@ -236,7 +236,7 @@ mod tests {
         assert!(end == graph(&[(0, 2, r), (0, 1, x), (0, 3, x), (2, 3, r)]));
     }
 
-    /// Intuition: edges of the call being read are found by a stamp on their target, others by a
+    /// Edges of the call being read are found by a stamp on their target, others by a
     /// look through the slot or its index. All three must add alike, however often the call changes,
     /// past the index width, and after a splice replaced slots. Bug pinned: a stale stamp naming an
     /// edge no longer there loses the edge or gives its kind to another.

@@ -71,6 +71,7 @@ const TValue *luaT_gettmbyobj (lua_State *L, const TValue *o, TMS event) {
   Table *mt;
   switch (ttnov(o)) {
     case LUA_TTABLE:
+      satex_seen(hvalue(o)->satex_all);
       mt = hvalue(o)->metatable;
       break;
     case LUA_TUSERDATA:

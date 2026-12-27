@@ -172,6 +172,10 @@ typedef struct global_State {
   lua_Unsigned satex_writes;  /* satex: writes to state older than the run */
   unsigned int satex_epoch;  /* satex: the current run's epoch, 0 outside runs */
   unsigned int satex_epochs;  /* satex: the last epoch handed out */
+  unsigned int satex_stamp;  /* satex: which run a write is by */
+  unsigned int satex_lost;  /* satex: the last write no object tells */
+  l_mem satex_debt;  /* satex: 'GCdebt' and all memory, at 'satex_step' */
+  lu_mem satex_total;
   unsigned int satex_choices;  /* satex: outcomes of the run's tests of unknowns, bit i the i-th */
   unsigned int satex_nchoices;  /* satex: how many of them are given */
   unsigned int satex_chosen;  /* satex: how many of them were taken */
@@ -188,6 +192,7 @@ typedef struct global_State {
 struct lua_State {
   CommonHeader;
   unsigned int satex_epoch;  /* satex: the epoch it was made in */
+  unsigned int satex_stamp;  /* satex: which run resumed it last */
   unsigned short nci;  /* number of items in 'ci' list */
   lu_byte status;
   StkId top;  /* first free slot in the stack */
@@ -225,8 +230,27 @@ struct lua_State {
 #define satex_write(L,o)	(satex_fresh(L,o) ? cast_void(0) : satex_wrote(L))
 /* satex: a run that was given the outcome of a test ('satex_choose') runs
 ** once per outcome, so it stops before it stores into state it found. */
-#define satex_guard(L,o)	((G(L)->satex_chosen != 0 && !satex_fresh(L,o)) ? \
-                                 satex_unknown(L) : cast_void(0))
+#define satex_guard(L,o)	(((G(L)->satex_chosen != 0 || satex_since != UINT_MAX) && \
+                                  !satex_fresh(L,o)) ? satex_unknown(L) : cast_void(0))
+
+/* satex: a run on a path that lacks the state's last runs, those stamped
+** after 'satex_since' (UINT_MAX: a path that has all).  A write to state it
+** found carries the writing run's stamp.  Such a run stores into none
+** ('satex_guard'), and is stale once it read what a run it lacks wrote. */
+extern satex_threadlocal unsigned int satex_since;
+extern satex_threadlocal int satex_stale;
+#define satex_seen(stamp)	\
+	((satex_since != UINT_MAX && (stamp) > satex_since) ? \
+	 cast_void(satex_stale = 1) : cast_void(0))
+#define satex_store(L,t,slot,v) \
+	(satex_fresh(L,t) ? cast_void(0) : satex_stored(L, t, slot, ttisnil(v)))
+#define satex_uvstore(L,uv) \
+	(satex_fresh(L,uv) ? cast_void(0) : \
+	 (satex_wrote(L), cast_void((uv)->satex_stamp = G(L)->satex_stamp)))
+#define satex_lostat(L)	cast_void( \
+	G(L)->satex_lost < G(L)->satex_stamp ? \
+	(G(L)->satex_lost = G(L)->satex_stamp) : 0)
+#define satex_lose(L)	(satex_wrote(L), satex_lostat(L))
 
 
 /*

@@ -163,3 +163,49 @@ mod tests {
         assert_eq!(magics[0].key, "TeX program");
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Magic comments and `%` lines of any spelling are read without ending the run.
+    #[test]
+    fn no_magic_comment_is_too_broken() {
+        const OWN: [&str; 16] = [
+            "%",
+            "\\",
+            "!TeX ",
+            "!TEX",
+            "!BIB ",
+            "arara:",
+            "program",
+            "TS-program",
+            "=",
+            " = ",
+            "{",
+            "}",
+            ",",
+            "\\verb",
+            "|",
+            "[[",
+        ];
+        let cfg = MagicConfig { arara: true, prefixes: vec!["!TeX".into(), String::new(), "é".into()] };
+        for text in crate::util::broken(&OWN, 10, 8000) {
+            scan(&text);
+            scan_with(&text, &cfg);
+            head_and_key(&text);
+            crate::engine::tex::comment_start(&text);
+            crate::engine::tex::uncommented_text(&text);
+            crate::engine::tex::brace_group(&text);
+            crate::engine::tex::comma_split(&text);
+            crate::plugins::input_name(&text);
+            crate::plugins::code_words(&text);
+            crate::plugins::preload::requested(&text);
+            crate::plugins::preload::from_command(&text);
+            crate::plugins::preload::dumped_part(&text);
+            crate::plugins::discovery::is_document(&text);
+            crate::plugins::discovery::declared_root(std::path::Path::new("a.tex"), &text);
+            crate::analysis::roles::environment(&text, "a");
+        }
+    }
+}

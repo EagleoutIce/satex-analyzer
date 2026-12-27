@@ -124,9 +124,12 @@ fn scaled(units: (i64, i64), size: i64, upem: i64) -> Dim {
     Dim::range(lo, hi)
 }
 
-/// Text the default shaper sets glyph by glyph: Latin, digits, punctuation (no marks, ignorables or special scripts).
+/// Text the default shaper sets glyph by glyph: Latin, digits, punctuation, kana and Han with their full-width forms
+/// (no marks, ignorables, compatibility characters or special scripts, as Hangul is one).
 fn plain(c: u32) -> bool {
-    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x2010..=0x2027 | 0x2030..=0x205e)
+    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x2010..=0x2027 | 0x2030..=0x205e
+        | 0x3001..=0x3029 | 0x3041..=0x3096 | 0x309b..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
+        | 0xff01..=0xff9d | 0x20000..=0x2a6df | 0x2a700..=0x2ebef | 0x30000..=0x323af)
 }
 
 impl Shaping {
@@ -462,11 +465,11 @@ impl Shaping {
     /// The box of pending token `t` at `size`: exact for a plain glyph, the hull for a loose one.
     pub fn glyph_box(&self, t: u32, size: i64) -> GlyphBox {
         let upem = i64::from(self.map.units_per_em.max(1));
-        let Some(hull) = self.hull() else {
-            return GlyphBox { advance: None, width: Dim::ANY, height: Dim::ANY, depth: Dim::ANY };
-        };
-        let any = |(lo, hi): (i64, i64)| {
-            if hi == i64::MAX {
+        // A lookup may leave the hull unknown though none applied reads this glyph.
+        let hull = self.hull();
+        let any = |side: usize, open: bool| {
+            let Some((lo, hi)) = hull.map(|h| h[side]) else { return Dim::ANY };
+            if open || hi == i64::MAX {
                 Dim::range(scaled((lo, 0), size, upem).lo, Dim::ANY.hi)
             } else {
                 scaled((lo, hi), size, upem)
@@ -475,14 +478,13 @@ impl Shaping {
         let (Some(g), false) = (self.glyph(t), self.loose(t)) else {
             // HarfBuzz may stack a mark over what comes before.
             let marked = t & GLYPH == 0 && !plain(t & !LOOSE);
-            let up = |b: (i64, i64)| any(if marked { (b.0, i64::MAX) } else { b });
-            return GlyphBox { advance: None, width: any(hull[0]), height: up(hull[1]), depth: up(hull[2]) };
+            return GlyphBox { advance: None, width: any(0, false), height: any(1, marked), depth: any(2, marked) };
         };
         let adv = i64::from(self.map.advances.get(usize::from(g)).or(self.map.advances.last()).copied().unwrap_or(0));
         let (lo, hi) = self.bounds().get(usize::from(g)).copied().unwrap_or_default();
         let width = self.item(adv, size);
         if !self.glyph_heights {
-            return GlyphBox { advance: Some(adv), width, height: any(hull[1]), depth: any(hull[2]) };
+            return GlyphBox { advance: Some(adv), width, height: any(1, false), depth: any(2, false) };
         }
         // The depth is the bottom's negative, rounded as the bottom (`D2Fix`).
         let bottom = self.extent(lo.into(), size);
@@ -730,12 +732,12 @@ fn pair_second(p: &PairAdjustment, b: GlyphId) -> bool {
     }
 }
 
-/// The lookups `on` reaches in table `table` under every script and language system a word may use (`script`, else `latn`
-/// and the default script), with whether each is certainly applied.
+/// The lookups `on` reaches in table `table` under every script and language system a word may use (`script`, else those of
+/// [`plain`] text and the default script), with whether each is certainly applied.
 fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, language: Option<Tag>) -> Vec<(u16, On)> {
     let scripts = match script {
         Some(s) => vec![s],
-        None => vec![Tag::from_bytes(b"latn"), Tag::from_bytes(b"DFLT"), Tag::from_bytes(b"dflt")],
+        None => [b"latn", b"hani", b"kana", b"DFLT", b"dflt"].map(Tag::from_bytes).to_vec(),
     };
     let default_language = |l: Tag| l == Tag::from_bytes(b"dflt") || l == Tag::from_bytes(b"DFLT");
     let mut systems = Vec::new();
@@ -803,4 +805,22 @@ pub fn font_mapping(name: &str) -> Option<&str> {
         None if matches!(item, "+tlig" | "tlig" | "+trep" | "trep") => Some("tex-text"),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A font mapping file is any text.
+    #[test]
+    fn no_font_mapping_is_too_broken() {
+        const OWN: [&str; 20] = [
+            "pass(", ")", "Unicode", "<>", ">", "<", "U+", "UniDef", "[", "]", "{", "}", "|", "*", "+", "?", ";", "'",
+            "\"", "=",
+        ];
+        for text in crate::util::broken(&OWN, 14, 10_000) {
+            mapping_inputs(&text);
+            mapping_pairs(&text);
+        }
+    }
 }

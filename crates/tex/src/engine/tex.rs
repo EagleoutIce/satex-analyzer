@@ -27,6 +27,10 @@ impl Span {
     /// job's date or name), filled in when a package cache is served ([`crate::analysis::machine::AMBIENT`]).
     pub const TAG: u32 = 1 << 31;
 
+    /// A line with this bit set names a line of a build file by its text ([`Mouth::kept_lines`]), not by where it stands:
+    /// [`kept_line`] finds it in the file.
+    pub const KEPT: u32 = 1 << 31;
+
     pub fn tag(self) -> Option<u32> {
         (self.col & Self::TAG != 0).then_some(self.col & !Self::TAG)
     }
@@ -295,7 +299,7 @@ pub mod codec {
         fn pack(&self, to: &mut Packer) {
             let word = match self.tok {
                 Tok::Cs(sym) => to.sym(sym) << 2,
-                Tok::Chr(c, cat) => (u64::from(c) << 4 | cat as u64) << 2 | 1,
+                Tok::Chr(c, cat) => (u64::from(c) << 5 | cat as u64) << 2 | 1,
                 Tok::Param(n) => u64::from(n) << 2 | 2,
             };
             to.num(word);
@@ -307,7 +311,7 @@ pub mod codec {
             let word = from.num()?;
             let tok = match word & 3 {
                 0 => Tok::Cs(from.sym(word >> 2)),
-                1 => Tok::Chr(char::from_u32((word >> 6) as u32)?, Catcode::from_u8((word >> 2) as u8 & 15)?),
+                1 => Tok::Chr(char::from_u32((word >> 7) as u32)?, Catcode::from_stored((word >> 2) as u8 & 31)?),
                 _ => Tok::Param((word >> 2) as u8),
             };
             Some(Token { tok, span: from.span()? })
@@ -538,6 +542,40 @@ pub fn read_written_number(s: &[char]) -> Option<((i64, i64), usize)> {
     (s[end] == WRITTEN_NUMBER && lo < hi).then_some(((lo, hi), end + 1))
 }
 
+/// What a written line sets: its command with the first braced argument
+/// (`\newlabel{x}`), or its text before the first brace.
+pub fn line_key(l: &str) -> &str {
+    let Some(open) = l.find('{') else { return l };
+    let head = l[..open].trim();
+    let close = l[open..].find('}').map(|c| open + c + 1);
+    if head.starts_with('\\') && head.matches('\\').count() == 1 && !head.contains(' ') {
+        return close.map_or(l, |c| &l[..c]);
+    }
+    // A name argument with text after it (`\global\@namedef{x}{1pt}`) is what the line sets.
+    match close {
+        Some(c) if l[c..].starts_with('{') && !l[open + 1..c].contains('{') => &l[..c],
+        _ => head,
+    }
+}
+
+/// A name for each line of a build file's `text` that only what the line sets decides ([`line_key`]): the same in
+/// every run that reads the line, wherever it stands and whatever value it holds (a label's page). Lines that set
+/// the same thing are told apart by their order.
+pub fn kept_names(text: &str) -> impl Iterator<Item = u32> + '_ {
+    use std::hash::BuildHasher;
+    let mut nth: HashMap<&str, u32> = HashMap::default();
+    text.lines().map(move |l| {
+        let n = nth.entry(line_key(l)).or_default();
+        *n += 1;
+        NameHash.hash_one((line_key(l), *n)) as u32 | Span::KEPT
+    })
+}
+
+/// The line of `text` a place `named` by [`kept_names`] stands on, where the text still holds it.
+pub fn kept_line(text: &str, named: u32) -> Option<u32> {
+    kept_names(text).position(|n| n == named).map(|i| i as u32 + 1)
+}
+
 /// One letter (category 11) of unknown text.
 pub const UNKNOWN_LETTER: char = '\u{10FFFD}';
 
@@ -561,8 +599,16 @@ pub fn reserved(c: char) -> bool {
 
 /// The character of a code a document names, any character for a [`reserved`] one.
 pub fn char_of(code: i64) -> Option<char> {
-    let c = u32::try_from(code).ok().and_then(char::from_u32)?;
+    let c = match crate::engine::source::reads_kanji() && code > 0xFF {
+        true => crate::engine::kanji::char_of(code)?,
+        false => u32::try_from(code).ok().and_then(char::from_u32)?,
+    };
     Some(if reserved(c) { UNKNOWN_ANY } else { c })
+}
+
+/// The code of the character a token holds: [`char_of`] gives it back.
+pub fn code_of(c: char, cat: Catcode) -> Option<i64> {
+    if cat.is_kanji() { crate::engine::kanji::code_of(c) } else { Some(i64::from(u32::from(c))) }
 }
 
 /// What stands in a name for the control characters satex builds its own names with.
@@ -1413,7 +1459,7 @@ impl Interner {
 }
 
 /// The 16 category codes of The TeXbook § 232, assigned per character by a [`CatcodeTable`] before the [`Mouth`] tokenizes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum Catcode {
     Escape = 0,
@@ -1432,16 +1478,83 @@ pub enum Catcode {
     Active = 13,
     Comment = 14,
     Invalid = 15,
+    /// `\kcatcode`s of the pTeX family, whose tokens they make kanji: ideographs, kana, other characters, Hangul and
+    /// marks that join the character before them (01uptex_doc_utf8.txt, "kcatcode").
+    Kanji = 16,
+    Kana = 17,
+    Kother = 18,
+    Hangul = 19,
+    Modifier = 20,
+    /// `\kcatcode` 15: characters read as their UTF-8 bytes. No token has it.
+    Bytes = 21,
+    /// `\kcatcode` 14, upTeX's 16-bit Latin characters. No token has it.
+    LatinUcs = 22,
 }
 
+/// Categories, one bit each.
+pub type Cats = u32;
+/// Every category `\catcode` gives.
+pub const ANY_CAT: Cats = 0xFFFF;
+/// Every category `\kcatcode` gives.
+pub const ANY_KCAT: Cats = 0x7F_0000;
+
 impl Catcode {
-    const BY_CODE: [Catcode; 16] = {
+    const BY_CODE: [Catcode; 23] = {
         use Catcode::*;
-        [Escape, Begin, End, Math, Tab, Eol, Param, Sup, Sub, Ignored, Space, Letter, Other, Active, Comment, Invalid]
+        [
+            Escape, Begin, End, Math, Tab, Eol, Param, Sup, Sub, Ignored, Space, Letter, Other, Active, Comment,
+            Invalid, Kanji, Kana, Kother, Hangul, Modifier, Bytes, LatinUcs,
+        ]
     };
 
+    /// The category `\catcode` calls `n`.
     pub fn from_u8(n: u8) -> Option<Catcode> {
+        Self::from_stored(n).filter(|cat| *cat <= Catcode::Invalid)
+    }
+
+    /// The category kept as `n`.
+    pub fn from_stored(n: u8) -> Option<Catcode> {
         Self::BY_CODE.get(n as usize).copied()
+    }
+
+    /// The category `\kcatcode` calls `n`.
+    pub fn from_kcatcode(n: i64) -> Option<Catcode> {
+        match n {
+            14 => Some(Catcode::LatinUcs),
+            15 => Some(Catcode::Bytes),
+            16..=20 => Self::from_stored(n as u8),
+            _ => None,
+        }
+    }
+
+    /// What `\the\kcatcode` gives for it.
+    pub fn kcatcode(self) -> i64 {
+        match self {
+            Catcode::LatinUcs => 14,
+            Catcode::Bytes => 15,
+            cat => cat as i64,
+        }
+    }
+
+    /// Whether a character of it is a kanji token.
+    pub fn is_kanji(self) -> bool {
+        self >= Catcode::Kanji
+    }
+
+    /// Whether a token has it.
+    pub fn is_kanji_token(self) -> bool {
+        (Catcode::Kanji..=Catcode::Modifier).contains(&self)
+    }
+
+    /// Whether characters of it make the name of a control word: letters, in upTeX and pTeX also ideographs, kana and
+    /// Hangul (ptex-manual.pdf § 2.2).
+    pub fn is_word(self) -> bool {
+        matches!(self, Catcode::Letter | Catcode::Kanji | Catcode::Kana | Catcode::Hangul)
+    }
+
+    /// Whether a character of it only sets itself: a letter, another character or a kanji.
+    pub fn is_text(self) -> bool {
+        matches!(self, Catcode::Letter | Catcode::Other) || self.is_kanji()
     }
 }
 
@@ -1456,13 +1569,15 @@ pub struct CatcodeTable {
     /// Whether a format has classified the letters (`load-unicode-data.tex`): a character past 255 not in
     /// `wide` is 11 where Unicode calls it a letter, else 12 as in INITEX.
     letters: bool,
+    /// Whether a pTeX engine reads: a character past ASCII has the `\kcatcode` of [`crate::engine::kanji::key`].
+    kanji: bool,
     /// Characters whose category satex could not pin down, each with its possible categories, one bit each (all for
     /// the top). tex.web has no such state. [`CatcodeTable::cat`] has no answer for them.
-    unknown: Rc<std::collections::BTreeMap<char, u16>>,
+    unknown: Rc<std::collections::BTreeMap<char, Cats>>,
     /// The hull of the codes a `\catcode` through an unknown number may have named; `known` holds the ones assigned since.
     reach: Option<(u32, u32)>,
     /// The categories those writes may have stored, one bit each: a character in reach is its known category or one of these.
-    reach_cats: u16,
+    reach_cats: Cats,
     known: Rc<std::collections::BTreeSet<char>>,
     /// Characters given their category globally in a group: surely, or on some path only. Changed one at a time while a
     /// copy is kept (`load-unicode-data.tex` names a hundred thousand), so a change copies only its way down the tree.
@@ -1474,13 +1589,13 @@ pub struct CatcodeTable {
 pub struct SavedCat {
     pub cat: Catcode,
     /// [`CatcodeTable::may`] then.
-    pub may: u16,
+    pub may: Cats,
     /// Whether it was global then: surely, or on some path only.
     pub global: Option<bool>,
 }
 
 impl SavedCat {
-    fn cats(self) -> u16 {
+    fn cats(self) -> Cats {
         if self.may == 0 { 1 << self.cat as u8 } else { self.may }
     }
 
@@ -1505,6 +1620,7 @@ impl PartialEq for CatcodeTable {
         // Every entry, with no early end: the compiler compares sixteen at once.
         self.ascii.iter().zip(&other.ascii).fold(true, |same, (a, b)| same & (a == b))
             && self.letters == other.letters
+            && self.kanji == other.kanji
             && (Rc::ptr_eq(&self.wide, &other.wide) || self.wide == other.wide)
             && (Rc::ptr_eq(&self.unknown, &other.unknown) || self.unknown == other.unknown)
             && self.reach == other.reach
@@ -1523,20 +1639,21 @@ impl Default for CatcodeTable {
 impl CatcodeTable {
     /// A digest of all [`PartialEq`] compares, the same in every process.
     pub fn print(&self) -> u64 {
-        let CatcodeTable { ascii, wide, letters, unknown, reach, reach_cats, known, global } = self;
+        let CatcodeTable { ascii, wide, letters, kanji, unknown, reach, reach_cats, known, global } = self;
         let mut wide: Vec<_> = wide.iter().collect();
         wide.sort_unstable_by_key(|(c, _)| **c);
         let mut digest = crate::util::digest::Digest::new();
         digest.write(&ascii.map(|c| c as u8));
-        digest.put(&(wide, letters, &**unknown, reach, reach_cats, &**known));
+        digest.put(&(wide, letters, kanji, &**unknown, reach, reach_cats, &**known));
         digest.put(&global.iter().collect::<Vec<_>>());
         digest.0
     }
 
     /// Becomes a copy of `live`, keeping the shared maps it already holds.
     pub fn refresh(&mut self, live: &CatcodeTable) {
-        let CatcodeTable { ascii, wide, letters, unknown, reach, reach_cats, known, global } = self;
-        (*ascii, *letters, *reach, *reach_cats) = (live.ascii, live.letters, live.reach, live.reach_cats);
+        let CatcodeTable { ascii, wide, letters, kanji, unknown, reach, reach_cats, known, global } = self;
+        (*ascii, *letters, *kanji, *reach, *reach_cats) =
+            (live.ascii, live.letters, live.kanji, live.reach, live.reach_cats);
         if !Rc::ptr_eq(wide, &live.wide) {
             *wide = live.wide.clone();
         }
@@ -1568,12 +1685,18 @@ impl CatcodeTable {
             ascii,
             wide: Rc::default(),
             letters: false,
+            kanji: crate::engine::source::reads_kanji(),
             unknown: Rc::default(),
             reach: None,
             reach_cats: 0,
             known: Rc::default(),
             global: Rc::default(),
         }
+    }
+
+    /// Read kanji as the engine just settled does: a table made before it was known asked another one.
+    pub fn follow_engine(&mut self) {
+        self.kanji = crate::engine::source::reads_kanji();
     }
 
     /// What a string conversion yields (tex.web § 464): all characters other, the space a space.
@@ -1600,7 +1723,7 @@ impl CatcodeTable {
             table.set(c, cat);
         }
         table.letters = true;
-        if crate::engine::source::reads_unicode() {
+        if crate::engine::source::reads_unicode() && !table.kanji {
             for c in ('\u{80}'..='\u{ff}').filter(|c| c.is_alphabetic()) {
                 table.set(c, Catcode::Letter);
             }
@@ -1639,6 +1762,24 @@ impl CatcodeTable {
         (self.all_known() || !self.is_unknown(c)).then(|| self.get(c))
     }
 
+    /// The category of `c` as a file has it: in a pTeX engine a character past ASCII has its `\kcatcode`, while
+    /// [`CatcodeTable::cat`] is that of the byte `c`.
+    #[inline]
+    pub fn read(&self, c: char) -> Option<Catcode> {
+        if self.kanji && !c.is_ascii() { self.kcat(c) } else { self.cat(c) }
+    }
+
+    /// The category `\kcatcode` gives `c`.
+    pub fn kcat(&self, c: char) -> Option<Catcode> {
+        use crate::engine::kanji::{MODE, key};
+        let own = || key(c).map_or(Some(Catcode::Bytes), |key| self.cat(key));
+        match self.cat(MODE)? {
+            Catcode::Bytes => Some(Catcode::Bytes),
+            Catcode::Kother => own().map(|cat| if cat.is_kanji_token() { cat } else { Catcode::Kother }),
+            _ => own(),
+        }
+    }
+
     /// [`CatcodeTable::cat`], the last known one where it may be one of several: a guess, fit to print or compare only.
     pub fn get(&self, c: char) -> Catcode {
         let n = c as u32;
@@ -1648,6 +1789,11 @@ impl CatcodeTable {
     /// The category of a character past 255 that nothing gave one. Unicode calls a number letter (`ⅷ`)
     /// alphabetic, the loader does not.
     fn plain(&self, c: char) -> Catcode {
+        if self.kanji
+            && let Some(cat) = crate::engine::kanji::initial(c)
+        {
+            return cat;
+        }
         if self.letters && c.is_alphabetic() && !c.is_numeric() { Catcode::Letter } else { Catcode::Other }
     }
 
@@ -1684,7 +1830,7 @@ impl CatcodeTable {
     }
 
     /// The categories `c` may have, one bit each.
-    pub fn cats(&self, c: char) -> u16 {
+    pub fn cats(&self, c: char) -> Cats {
         match self.may(c) {
             0 => 1 << self.get(c) as u8,
             may => may,
@@ -1693,7 +1839,7 @@ impl CatcodeTable {
 
     /// [`CatcodeTable::cats`] where more than one, else 0: what the save
     /// stack keeps beside the category.
-    pub fn may(&self, c: char) -> u16 {
+    pub fn may(&self, c: char) -> Cats {
         let reach = self.reaches(c) && !self.known.contains(&c);
         let own = self.unknown.get(&c).copied().unwrap_or(1 << self.get(c) as u8);
         let cats = if reach { own | self.reach_cats } else { own };
@@ -1702,12 +1848,13 @@ impl CatcodeTable {
 
     /// `\catcode` got an unknown number: the character's category is anything from here on.
     pub fn set_unknown(&mut self, c: char) {
-        self.set_may(c, u16::MAX);
+        self.set_may(c, if crate::engine::kanji::initial(c).is_some() { ANY_KCAT } else { ANY_CAT });
     }
 
     /// The character's category is one of `cats`, one bit each.
-    pub fn set_may(&mut self, c: char, cats: u16) {
-        if let Some(cat) = (cats.count_ones() == 1).then(|| Catcode::from_u8(cats.trailing_zeros() as u8)).flatten() {
+    pub fn set_may(&mut self, c: char, cats: Cats) {
+        if let Some(cat) = (cats.count_ones() == 1).then(|| Catcode::from_stored(cats.trailing_zeros() as u8)).flatten()
+        {
             return self.set(c, cat);
         }
         Rc::make_mut(&mut self.unknown).insert(c, cats);
@@ -1718,7 +1865,7 @@ impl CatcodeTable {
 
     /// `\catcode` assigned one of `cats` through an unknown character number (tex.web § 1232): each
     /// character in `lo..=hi` is its old category or one of `cats`.
-    pub fn set_reach(&mut self, lo: u32, hi: u32, cats: u16) {
+    pub fn set_reach(&mut self, lo: u32, hi: u32, cats: Cats) {
         let reach = self.reach.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi)));
         self.reach = Some(reach);
         self.reach_cats |= cats;
@@ -1752,7 +1899,7 @@ impl CatcodeTable {
 
     /// Put back what [`Env`](crate::engine::env::Env)'s save stack saved: `may` as
     /// [`CatcodeTable::may`] gave it.
-    pub fn restore(&mut self, c: char, cat: Catcode, may: u16) {
+    pub fn restore(&mut self, c: char, cat: Catcode, may: Cats) {
         self.set(c, cat);
         if may != 0 {
             self.set_may(c, may);
@@ -1811,11 +1958,11 @@ impl CatcodeTable {
 
     /// The characters `other` says something else about, each with the categories it has here, one bit each:
     /// what [`CatcodeTable::apply_changes`] makes this table of `other` with.
-    pub fn changes(&self, other: &CatcodeTable) -> Vec<(char, u16)> {
+    pub fn changes(&self, other: &CatcodeTable) -> Vec<(char, Cats)> {
         self.disagreements(other).into_iter().map(|c| (c, self.cats(c))).collect()
     }
 
-    pub fn apply_changes(&mut self, changes: &[(char, u16)]) {
+    pub fn apply_changes(&mut self, changes: &[(char, Cats)]) {
         changes.iter().for_each(|&(c, cats)| self.set_may(c, cats));
     }
 
@@ -1892,7 +2039,7 @@ impl CatcodeTable {
 
     pub fn apply(&mut self, deltas: &[(char, u8)]) {
         for (c, code) in deltas {
-            if let Some(cat) = Catcode::from_u8(*code) {
+            if let Some(cat) = Catcode::from_stored(*code) {
                 self.set(*c, cat);
             }
         }
@@ -2353,6 +2500,11 @@ pub struct Mouth {
     line: u32,
     col: u32,
     state: LineState,
+    /// How many bytes were read of the character here, which a pTeX engine reads byte by byte.
+    bytes: u8,
+    /// Whether a kanji, or a name that ends in one, came last, braces behind it aside: the line's end is no space then
+    /// (ptex-manual.pdf § 2.3, `\ptexlineendmode` 0).
+    kanji: bool,
     /// Line `\endinput` appeared on, if any (tex.web § 362).
     force_eof: Option<u32>,
     /// The `\endlinechar` in force when the line was read: a change later on the line affects only later lines (tex.web § 362).
@@ -2430,7 +2582,7 @@ macro_rules! mouth_clone {
     };
 }
 
-mouth_clone!(src pos line col state force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts origins readings);
+mouth_clone!(src pos line col state bytes kanji force_eof line_end last_unknown undecided written digit number choices reduced file directives lines reading starts origins readings);
 
 impl std::fmt::Debug for Mouth {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -2440,6 +2592,8 @@ impl std::fmt::Debug for Mouth {
             line,
             col,
             state,
+            bytes,
+            kanji,
             force_eof,
             line_end,
             last_unknown,
@@ -2458,7 +2612,7 @@ impl std::fmt::Debug for Mouth {
             readings,
         } = self;
         let all: (&dyn std::fmt::Debug, &dyn std::fmt::Debug, &dyn std::fmt::Debug) = (
-            &(src.len().saturating_sub(*pos), line, col, state, force_eof, line_end),
+            &(src.len().saturating_sub(*pos), line, col, state, bytes, kanji, force_eof, line_end),
             &(last_unknown, undecided, written, digit, number, choices, reduced),
             &(file, directives, lines, reading, readings),
         );
@@ -2553,7 +2707,7 @@ impl Default for EndLineChar {
 
 impl Mouth {
     pub fn new(src: &str, file: FileId) -> Self {
-        Self::shared(src.chars().collect::<Vec<_>>().into(), 0, file)
+        Self::shared(crate::engine::source::joined(src).chars().collect::<Vec<_>>().into(), 0, file)
     }
 
     /// A mouth reading `src` inside a line, in `state`: no line starts here (tex.web § 360).
@@ -2582,6 +2736,8 @@ impl Mouth {
             number: None,
             choices: false,
             reduced: None,
+            bytes: 0,
+            kanji: false,
             file,
             directives: Vec::new(),
             lines: Vec::new(),
@@ -2615,13 +2771,14 @@ impl Mouth {
         self.col != 1
             && self.force_eof.is_none()
             && self.reduced.is_none()
+            && self.bytes == 0
             && self.peek_at(0).is_some_and(|c| {
                 if matches!(c, '\n' | '\r') {
                     return self.state == LineState::Middle
                         && self.line_end.char().is_some_and(|c| cats.cat(c) == Some(Catcode::Eol));
                 }
                 c < Self::PRIVATE
-                    && match cats.cat(c) {
+                    && match cats.read(c) {
                         Some(Catcode::Letter | Catcode::Other) => c != ' ',
                         Some(Catcode::Space) => self.state == LineState::Middle && !self.line_ends_at(self.pos),
                         _ => false,
@@ -2632,13 +2789,13 @@ impl Mouth {
     /// The character at source index `at` and its category, where the mouth gives it as it stands.
     fn cat_at(&self, cats: &CatcodeTable, at: usize) -> Option<(char, Catcode)> {
         let c = self.src.get(at).copied().filter(|c| (' '..Self::PRIVATE).contains(c))?;
-        Some((c, cats.cat(c)?)).filter(|c| c.1 != Catcode::Sup)
+        Some((c, cats.read(c)?)).filter(|c| c.1 != Catcode::Sup && !c.1.is_kanji())
     }
 
     /// The control sequence [`Mouth::next`] would give, if it is a name met before lying plain in this line:
     /// no unknown or private character, no `^^`, and no line end that may carry it on.
     pub fn looked(&self, cats: &CatcodeTable, it: &Interner) -> Option<Looked> {
-        if self.force_eof.is_some() || self.reduced.is_some() || self.line_choices().is_some() {
+        if self.force_eof.is_some() || self.reduced.is_some() || self.bytes > 0 || self.line_choices().is_some() {
             return None;
         }
         let plain = |at: usize| self.cat_at(cats, at);
@@ -2743,10 +2900,15 @@ impl Mouth {
     pub fn typed_run(&mut self, cats: &CatcodeTable, stop: &str, out: &mut String) -> u32 {
         let typed = |c: &char| {
             ('!'..Self::PRIVATE).contains(c)
-                && matches!(cats.cat(*c), Some(Catcode::Letter | Catcode::Other))
+                && matches!(cats.read(*c), Some(Catcode::Letter | Catcode::Other))
                 && !stop.contains(*c)
         };
-        if self.col == 1 || self.state != LineState::Middle || self.force_eof.is_some() || self.reduced.is_some() {
+        if self.col == 1
+            || self.state != LineState::Middle
+            || self.force_eof.is_some()
+            || self.reduced.is_some()
+            || self.bytes > 0
+        {
             return 0;
         }
         let spaced = cats.cat(' ') == Some(Catcode::Space);
@@ -2786,6 +2948,12 @@ impl Mouth {
             0 => true,
             n => read.windows(n).any(|w| w.iter().copied().eq(text.chars())),
         }
+    }
+
+    /// Whether `text` stands at `line`:`col` in what was read.
+    pub fn read_at(&self, line: u32, col: u32, text: &str) -> bool {
+        let mut read = self.chars_since(line, col).iter().copied();
+        text.chars().all(|c| read.next() == Some(c))
     }
 
     /// [`Mouth::text_since`] as the characters themselves.
@@ -2998,7 +3166,10 @@ impl Mouth {
         };
         match self.src[..held].iter().zip(fresh.src.iter()).position(|(a, b)| a != b) {
             None if fresh.src.len() >= held => {
-                Ok(Mouth { src: fresh.src.clone(), starts: Default::default(), ..self.clone() })
+                let read = Mouth { src: fresh.src.clone(), starts: Default::default(), ..self.clone() };
+                // Lines named by what they set are named from the new text.
+                let kept = read.origins.as_ref().is_some_and(|o| o.iter().any(|at| at.line & Span::KEPT != 0));
+                Ok(if kept { read.kept_lines() } else { read })
             }
             at => {
                 let at = at.unwrap_or(fresh.src.len());
@@ -3130,6 +3301,20 @@ impl Mouth {
         self
     }
 
+    /// The mouth reads a build file: each line is named by what it sets ([`kept_names`]), so a line the last run read
+    /// too stands where it stood, whatever came or went before it.
+    pub fn kept_lines(self) -> Self {
+        let text: String = self.src.iter().collect();
+        let file = self.file;
+        self.from_origins(kept_names(&text).map(|line| Span::new(file, line, 1)).collect())
+    }
+
+    /// The line `\inputlineno` gives: counted in the file, also where its lines are named by what they set.
+    pub fn tex_line(&self) -> u32 {
+        let (at, ended) = (self.tex_here(), self.tex_here() != self.here());
+        if at.line & Span::KEPT == 0 { at.line } else { self.line - u32::from(ended) }
+    }
+
     /// Where TeX's `l.` line stands: past a newline it is the newline's line, not the next (tex.web § 362).
     pub fn tex_here(&self) -> Span {
         let ended = self.col == 1 && self.line > 1 && self.pos > 0 && self.src.get(self.pos - 1) == Some(&'\n');
@@ -3216,7 +3401,7 @@ impl Mouth {
             // LuaTeX (textoken.w) 2, 4 or 6.
             let carets = (2..6).take_while(|n| line.get(loc + n - 1) == Some(&cur)).count() + 2;
             let digits = match encoding {
-                Encoding::Bytes => 2,
+                Encoding::Bytes | Encoding::Uptex | Encoding::Euc => 2,
                 Encoding::Utf8 => (2..=carets).rev().find(|n| *n == 2 || loc + 2 * n - 4 <= limit).unwrap_or(2),
                 Encoding::Lua => carets & !1,
             };
@@ -3313,14 +3498,43 @@ impl Mouth {
         }
     }
 
+    /// The character read next where the file has `c`, and its category: `c`, or its next byte where a pTeX engine
+    /// reads it as bytes, how many of which were read then.
+    fn char_here(&self, c: char, cats: &CatcodeTable) -> (char, Option<Catcode>, u8) {
+        match cats.read(c) {
+            Some(Catcode::Bytes) => {
+                let byte = char::from(c.encode_utf8(&mut [0; 4]).as_bytes()[usize::from(self.bytes)]);
+                (byte, cats.cat(byte), self.bytes + 1)
+            }
+            // upTeX makes one 16-bit character of it (01uptex_doc_utf8.txt, <7>), which satex does not follow.
+            Some(Catcode::LatinUcs) => (UNKNOWN_ANY, Some(Catcode::Other), 0),
+            cat => (c, cat, 0),
+        }
+    }
+
+    /// Reads [`Mouth::char_here`].
+    fn read_char(&mut self, cats: &CatcodeTable) -> Option<(char, Option<Catcode>)> {
+        let c = self.peek_at(0)?;
+        let (read, cat, bytes) = self.char_here(c, cats);
+        self.bytes = if usize::from(bytes) == c.len_utf8() { 0 } else { bytes };
+        if self.bytes == 0 {
+            self.bump();
+        }
+        Some((read, cat))
+    }
+
     /// Read control sequence name after escape (The TeXbook § 355).
     fn read_cs_name(&mut self, cats: &CatcodeTable, it: &mut Interner) -> Sym {
         self.read_cs_name_inner(cats, it).unwrap_or_else(|| it.intern(""))
     }
 
     fn read_cs_name_inner(&mut self, cats: &CatcodeTable, it: &mut Interner) -> Option<Sym> {
-        let first = match self.sup_escape_at(self.pos, cats, true) {
-            Some(reduced) => self.take_reduced(reduced),
+        self.kanji = false;
+        let (first, cat) = match self.sup_escape_at(self.pos, cats, true) {
+            Some(reduced) => {
+                let c = self.take_reduced(reduced);
+                (c, cats.cat(c))
+            }
             // An escape at a line's end names the appended `\endlinechar`, or nothing: `\csname\endcsname` (tex.web § 354).
             None if self.line_ends_at(self.pos) => {
                 self.skip_trailing_spaces();
@@ -3334,18 +3548,20 @@ impl Mouth {
                 self.state = LineState::New;
                 return Some(it.intern(named_char(appended).encode_utf8(&mut [0; 4])));
             }
-            None => self.bump()?,
+            None => self.read_char(cats)?,
         };
         // Whether the name goes on depends on `first`'s unknown category.
-        let Some(cat) = cats.cat(first).filter(|_| first != UNKNOWN_ANY) else {
+        let Some(cat) = cat.filter(|_| first != UNKNOWN_ANY) else {
             return Some(self.undecided_name(first, it));
         };
-        if cat != Catcode::Letter {
+        if !cat.is_word() {
+            self.kanji = cat.is_kanji();
             self.state = if cat == Catcode::Space { LineState::Skipping } else { LineState::Middle };
             let mut buf = [0u8; 4];
             return Some(it.intern(named_char(first).encode_utf8(&mut buf)));
         }
         let mut name = String::from(named_char(first));
+        self.kanji = cat.is_kanji();
         while let Some(c) = self.peek_at(0) {
             // A line's trailing spaces and newline are no text, whatever their category.
             if matches!(c, ' ' | '\n' | '\r') && self.line_ends_at(self.pos) {
@@ -3359,6 +3575,7 @@ impl Mouth {
                         Some(Catcode::Letter) => {
                             self.skip_trailing_spaces();
                             self.end_line();
+                            self.kanji = false;
                             name.push(named_char(appended));
                         }
                         Some(_) => {}
@@ -3367,9 +3584,11 @@ impl Mouth {
                 }
                 break;
             }
-            match cats.cat(c) {
-                Some(Catcode::Letter) => {
-                    self.bump();
+            let (c, cat, _) = self.char_here(c, cats);
+            match cat {
+                Some(cat) if cat.is_word() => {
+                    self.read_char(cats);
+                    self.kanji = cat.is_kanji();
                     name.push(named_char(c));
                     continue;
                 }
@@ -3378,7 +3597,10 @@ impl Mouth {
             }
             let Some(reduced) = self.sup_escape_at(self.pos, cats, true) else { break };
             match cats.cat(reduced.c) {
-                Some(Catcode::Letter) => name.push(named_char(self.take_reduced(reduced))),
+                Some(Catcode::Letter) => {
+                    self.kanji = false;
+                    name.push(named_char(self.take_reduced(reduced)));
+                }
                 Some(_) => {
                     self.reduced = Some((self.pos, reduced));
                     break;
@@ -3433,14 +3655,21 @@ impl Mouth {
             }
             self.skip_trailing_spaces();
             let span = self.here();
-            let (c, written) = match self.sup_escape_at(self.pos, cats, false) {
-                Some(reduced) => (self.take_reduced(reduced), false),
-                None => (self.bump()?, true),
+            let (c, cat, written) = match self.sup_escape_at(self.pos, cats, false) {
+                Some(reduced) => {
+                    let c = self.take_reduced(reduced);
+                    (c, cats.cat(c), false)
+                }
+                None => {
+                    let byte = self.char_here(self.peek_at(0)?, cats).2 > 0;
+                    let (c, cat) = self.read_char(cats)?;
+                    (c, cat, !byte)
+                }
             };
             // A line ends where the file says, whatever the catcode of 10 or 13: TeX sees the appended
             // `\endlinechar` (tex.web § 362). A written `^^J` is an ordinary character.
             let ends = written && matches!(c, '\n' | '\r');
-            let Some(cat) = (if ends { Some(Catcode::Eol) } else { cats.cat(c) }) else {
+            let Some(cat) = (if ends { Some(Catcode::Eol) } else { cat }) else {
                 return Some(self.undecided_char(c, span, it));
             };
             // Unknown text a run wrote reads back as that text where its categories still hold (tex.web § 343),
@@ -3473,6 +3702,7 @@ impl Mouth {
                 }
                 return Some(Token::new(Tok::Chr(c, Catcode::Other), span));
             }
+            let kanji = std::mem::replace(&mut self.kanji, cat.is_kanji());
             match cat {
                 Catcode::Ignored => continue,
                 // tex.web § 346: skipped after an error the machine raises where it runs directives
@@ -3529,8 +3759,10 @@ impl Mouth {
                     }
                     match std::mem::replace(&mut self.state, LineState::New) {
                         LineState::New => return Some(Token::new(Tok::Cs(it.intern("par")), span)),
-                        LineState::Middle => return Some(Token::new(Tok::Chr(' ', Catcode::Space), span)),
-                        LineState::Skipping => continue,
+                        LineState::Middle if !kanji => {
+                            return Some(Token::new(Tok::Chr(' ', Catcode::Space), span));
+                        }
+                        LineState::Middle | LineState::Skipping => continue,
                     }
                 }
                 Catcode::Space => match self.state {
@@ -3549,7 +3781,19 @@ impl Mouth {
                     let sym = self.read_cs_name(cats, it);
                     return Some(Token::new(Tok::Cs(sym), span));
                 }
+                // A mark joins the character before it into one of upTeX's own past Unicode.
+                Catcode::Modifier | Catcode::Kanji | Catcode::Kana | Catcode::Kother
+                    if cat == Catcode::Modifier
+                        || self.peek_at(0).is_some_and(|c| cats.read(c) == Some(Catcode::Modifier)) =>
+                {
+                    while self.peek_at(0).is_some_and(|c| cats.read(c) == Some(Catcode::Modifier)) {
+                        self.bump();
+                    }
+                    self.state = LineState::Middle;
+                    return Some(Token::new(Tok::Cs(it.intern(UNKNOWN_CS)), span));
+                }
                 cat => {
+                    self.kanji |= kanji && matches!(cat, Catcode::Begin | Catcode::End);
                     self.state = LineState::Middle;
                     return Some(Token::new(Tok::Chr(c, cat), span));
                 }
@@ -4068,6 +4312,16 @@ pub struct MacroDef {
 }
 
 impl MacroDef {
+    /// Whether a call of either does the same. A cached load gives its definitions and its bindings a copy each, so
+    /// asking whether they are one object tells a cold run from a warm one.
+    pub fn same_as(&self, other: &MacroDef) -> bool {
+        std::ptr::eq(self, other)
+            || self.parameter_text == other.parameter_text
+                && self.arg_spec == other.arg_spec
+                && (self.long, self.outer, self.protected) == (other.long, other.outer, other.protected)
+                && *self.replacement_text == *other.replacement_text
+    }
+
     /// Whether the macro takes no parameters: its text is all it is.
     pub fn plain(&self) -> bool {
         self.parameter_text.items.is_empty() && !self.parameter_text.brace_end && self.arg_spec.is_none()
@@ -4237,7 +4491,6 @@ impl<T: Packed> Packed for (T, T, u16, Option<T>) {
 mod register_names {
     use super::*;
 
-    /// Intuition: a format keeps its names' index, so a run finds them without rehashing.
     /// Pins that every name is found, a new one gets the next number, and a full or foreign index is refused.
     #[test]
     fn a_table_read_with_its_index_finds_every_name() {
@@ -4258,8 +4511,7 @@ mod register_names {
         }
     }
 
-    /// Intuition: `explain` lists the names a call creates. A non-UTF-8 byte shows as `^^^^fffd`, not a bare
-    /// replacement character (bug: `explain '\\pause'` listed one).
+    /// Bug: `explain '\\pause'` listed one).
     #[test]
     fn a_name_with_the_replacement_character_shows_it_escaped() {
         let mut interner = Interner::default();
@@ -4388,8 +4640,7 @@ mod from_names {
 mod interner_tests {
     use super::*;
 
-    /// Intuition: two runs number names alike up to the first they number apart. Pins [`Interner::alike`], which
-    /// scope rows use instead of comparing every name's text.
+    /// Pins [`Interner::alike`], which scope rows use instead of comparing every name's text.
     #[test]
     fn interners_number_names_alike_up_to_the_first_they_number_apart() {
         let mut a = Interner::from_names::<String>(vec!["x".into(), "y".into()]);
@@ -4404,8 +4655,6 @@ mod interner_tests {
         assert_eq!(a.alike(&c), a.lookup("y").unwrap().0 as usize);
     }
 
-    /// Intuition: a kept list of the names follows whichever run asks: the run it knows, one that went another way,
-    /// and one numbered anew.
     #[test]
     fn a_list_of_names_follows_the_run_that_asks() {
         let mut a = Interner::from_names::<String>(vec!["x".into(), "y".into()]);
@@ -4428,7 +4677,6 @@ mod interner_tests {
 mod keyed_tests {
     use super::*;
 
-    /// Intuition: a key names the symbol its name interns to, in every copy and in a rebuilt table (keys gone).
     /// Pins [`Interner::keyed`]: a stale symbol after a checkpoint swap would read another key's value.
     #[test]
     fn a_key_names_what_interning_its_name_gives_in_every_copy() {
@@ -4469,8 +4717,7 @@ mod keyed_tests {
 mod text_since_tests {
     use super::{Catcode, CatcodeTable, Interner, LineState, Mouth, Tok};
 
-    /// Intuition: reading a run of words at once is a faster way to read its characters. Pins that
-    /// [`Mouth::typed_run`] gives what [`Mouth::next`] gives one by one, also at `^^41`, comments and spaces.
+    /// Pins that [`Mouth::typed_run`] gives what [`Mouth::next`] gives one by one, also at `^^41`, comments and spaces.
     #[test]
     fn a_typed_run_reads_what_the_mouth_reads() {
         let text = "ab  cd e \n x=y, z^^41b% no\n\n  \\foo bär \u{4e2d}{g}\th?i\r\nlast  one";
@@ -4553,8 +4800,8 @@ mod quick_test_tests {
         assert!(plane().all(|c| table.saved(c).global == Some(true)));
     }
 
-    /// Intuition: saved starts and kept calls compare whole tables, all entries at once. Pins that a table differing
-    /// in one entry, at either end or between, is not taken for equal: a path would run with another's catcodes.
+    /// Pins that a table differing in one entry, at either end or between, is not taken for equal: a path would run
+    /// with another's catcodes.
     #[test]
     fn tables_that_differ_in_one_entry_are_not_equal() {
         let table = CatcodeTable::default();
@@ -4569,8 +4816,7 @@ mod quick_test_tests {
         }
     }
 
-    /// Intuition: a character is asked whether it stands for an unknown one by its code's size. Pins that a
-    /// stand-in below that bound reads as a plain character.
+    /// Pins that a stand-in below that bound reads as a plain character.
     #[test]
     fn every_stand_in_is_an_unknown_char() {
         for c in (0..=char::MAX as u32).filter_map(char::from_u32) {
@@ -4638,8 +4884,7 @@ mod token_texts {
         assert!(same(&with(&a, &long(700, 3)), &[long(0, 105), long(700, 3)].concat()) && same(&b, &third));
     }
 
-    /// Intuition: a text is one byte string, each place a step from the last. Pins that every token comes back with
-    /// its own place, also where the column runs backwards or the file changes.
+    /// Pins that every token comes back with its own place, also where the column runs backwards or the file changes.
     #[test]
     fn a_text_is_read_back_as_written_and_never_from_a_part() {
         let text = text();
@@ -4657,8 +4902,6 @@ mod token_texts {
         assert!(postcard::from_bytes::<Text>(&long).is_err());
     }
 
-    /// Intuition: a cache numbers names and files in its own tables, so a run numbering them otherwise reads the same text.
-    /// A place that moved is read where it stands now.
     #[test]
     fn a_text_is_renumbered_by_the_tables_of_the_run_that_reads_it() {
         let text = text();
@@ -4681,8 +4924,6 @@ mod token_texts {
         assert_eq!((back[0].span, back[1].span.col), (now, 3));
     }
 
-    /// Intuition: a recorded digest is compared with this run's: it must not depend on numbering, must change with
-    /// every name, character and place, and must not change where a project's own text only moved.
     #[test]
     fn a_digest_depends_on_names_and_places_and_not_on_numbers() {
         let digest = |names: &[&str], files: &[&str], own: bool, text: &[(Tok, Span)]| {
@@ -4712,8 +4953,7 @@ mod token_texts {
         assert_eq!(moved(9).1, [at(0, 9, 1)]);
     }
 
-    /// Intuition: a macro's digest is kept under the names the run gives its files. Pins that other names digest the
-    /// text again, so a build cut in two digests like the same build in one.
+    /// Pins that other names digest the text again, so a build cut in two digests like the same build in one.
     #[test]
     fn a_kept_digest_answers_only_where_files_are_named_as_by_the_run() {
         let span = Span { file: 0, line: 1, col: 1 };
@@ -4743,5 +4983,25 @@ mod comments {
         assert_eq!(uncommented("\\verbatiminput{a} % b"), "\\verbatiminput{a} ");
         let found = real_comments("x%y%z\nq", |line, col| line == 1 && col == 2);
         assert_eq!(found, [(1, 3, "x%y%z")]);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A line's groups, comments and verbatim spans are found however they are cut.
+    #[test]
+    fn no_source_line_is_too_broken() {
+        const OWN: [&str; 14] =
+            ["%", "\\", "{", "}", "[", "]", ",", "\\verb", "\\verb*", "|", "\\begin{verbatim}", "\\end{", "^^", "#"];
+        for text in crate::util::broken(&OWN, 12, 10_000) {
+            verb_end(&text);
+            brace_group(&text);
+            comment_start(&text);
+            uncommented(&text);
+            uncommented_text(&text);
+            comma_split(&text);
+        }
     }
 }

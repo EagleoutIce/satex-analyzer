@@ -338,8 +338,11 @@ impl TlDb for Db {
         let all = self.defining.get_or_init(|| {
             let mut all: HashMap<String, super::VerSet> = HashMap::new();
             for bounds in self.header.names.windows(2) {
-                let raw: Vec<(String, Vec<Raw>)> =
-                    unpack(&self.body[bounds[0] as usize..bounds[1] as usize]).unwrap_or_default();
+                let raw: Vec<(String, Vec<Raw>)> = self
+                    .body
+                    .get(bounds[0] as usize..bounds[1] as usize)
+                    .and_then(|b| unpack(b).ok())
+                    .unwrap_or_default();
                 for row in raw.into_iter().flat_map(|(_, rows)| rows) {
                     let Some(provider) = self.header.files.get(row.file as usize) else { continue };
                     let set = all.entry(base(&provider.file)).or_default();

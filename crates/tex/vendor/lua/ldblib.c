@@ -90,6 +90,7 @@ static int db_setuservalue (lua_State *L) {
 static lua_State *getthread (lua_State *L, int *arg) {
   if (lua_isthread(L, 1)) {
     *arg = 1;
+    satex_reading(lua_tothread(L, 1));  /* satex */
     return lua_tothread(L, 1);
   }
   else {

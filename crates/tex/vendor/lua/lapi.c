@@ -227,7 +227,7 @@ LUA_API void lua_copy (lua_State *L, int fromidx, int toidx) {
   api_checkvalidindex(L, to);
   setobj(L, to, fr);
   if (isupvalue(toidx) || toidx == LUA_REGISTRYINDEX)  /* satex: a C upvalue */
-    satex_wrote(L);
+    satex_lose(L);
   if (isupvalue(toidx))  /* function upvalue? */
     luaC_barrier(L, clCvalue(L->ci->func), fr);
   /* LUA_REGISTRYINDEX does not need gc barrier
@@ -707,6 +707,7 @@ LUA_API int lua_getmetatable (lua_State *L, int objindex) {
   obj = index2addr(L, objindex);
   switch (ttnov(obj)) {
     case LUA_TTABLE:
+      satex_seen(hvalue(obj)->satex_all);
       mt = hvalue(obj)->metatable;
       break;
     case LUA_TUSERDATA:
@@ -814,6 +815,7 @@ LUA_API void lua_rawset (lua_State *L, int idx) {
   slot = luaH_set(L, hvalue(o), L->top - 2);
   setobj2t(L, slot, L->top - 1);
   invalidateTMcache(hvalue(o));
+  satex_store(L, hvalue(o), slot, L->top - 1);
   luaC_barrierback(L, hvalue(o), L->top-1);
   L->top -= 2;
   lua_unlock(L);
@@ -827,6 +829,7 @@ LUA_API void lua_rawseti (lua_State *L, int idx, lua_Integer n) {
   o = index2addr(L, idx);
   api_check(L, ttistable(o), "table expected");
   luaH_setint(L, hvalue(o), n, L->top - 1);
+  satex_store(L, hvalue(o), luaH_getint(hvalue(o), n), L->top - 1);
   luaC_barrierback(L, hvalue(o), L->top-1);
   L->top--;
   lua_unlock(L);
@@ -843,6 +846,7 @@ LUA_API void lua_rawsetp (lua_State *L, int idx, const void *p) {
   setpvalue(&k, cast(void *, p));
   slot = luaH_set(L, hvalue(o), &k);
   setobj2t(L, slot, L->top - 1);
+  satex_store(L, hvalue(o), slot, L->top - 1);
   luaC_barrierback(L, hvalue(o), L->top - 1);
   L->top--;
   lua_unlock(L);
@@ -863,7 +867,10 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
   }
   switch (ttnov(obj)) {
     case LUA_TTABLE: {
-      satex_write(L, hvalue(obj));
+      if (!satex_fresh(L, hvalue(obj))) {
+        satex_wrote(L);
+        hvalue(obj)->satex_all = G(L)->satex_stamp;
+      }
       hvalue(obj)->metatable = mt;
       if (mt) {
         luaC_objbarrier(L, gcvalue(obj), mt);
@@ -872,7 +879,7 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
       break;
     }
     case LUA_TUSERDATA: {
-      satex_write(L, uvalue(obj));
+      if (!satex_fresh(L, uvalue(obj))) satex_lose(L);
       uvalue(obj)->metatable = mt;
       if (mt) {
         luaC_objbarrier(L, uvalue(obj), mt);
@@ -881,7 +888,7 @@ LUA_API int lua_setmetatable (lua_State *L, int objindex) {
       break;
     }
     default: {
-      satex_wrote(L);
+      satex_lose(L);
       G(L)->mt[ttnov(obj)] = mt;
       break;
     }
@@ -898,7 +905,7 @@ LUA_API void lua_setuservalue (lua_State *L, int idx) {
   api_checknelems(L, 1);
   o = index2addr(L, idx);
   api_check(L, ttisfulluserdata(o), "full userdata expected");
-  satex_write(L, uvalue(o));
+  if (!satex_fresh(L, uvalue(o))) satex_lose(L);
   setuservalue(L, uvalue(o), L->top - 1);
   luaC_barrier(L, gcvalue(o), L->top - 1);
   L->top--;
@@ -1256,7 +1263,7 @@ LUA_API const char *lua_setupvalue (lua_State *L, int funcindex, int n) {
   name = aux_upvalue(fi, n, &val, &owner, &uv);
   if (name) {
     L->top--;
-    if (uv) satex_write(L, uv); else satex_wrote(L);
+    if (uv) satex_uvstore(L, uv); else satex_lose(L);
     setobj(L, val, L->top);
     if (owner) { luaC_barrier(L, owner, L->top); }
     else if (uv) { luaC_upvalbarrier(L, uv); }
@@ -1301,7 +1308,7 @@ LUA_API void lua_upvaluejoin (lua_State *L, int fidx1, int n1,
   UpVal **up2 = getupvalref(L, fidx2, n2);
   if (*up1 == *up2)
     return;
-  satex_wrote(L);
+  satex_lose(L);
   luaC_upvdeccount(L, *up1);
   *up1 = *up2;
   (*up1)->refcount++;
@@ -1314,7 +1321,102 @@ LUA_API void lua_upvaluejoin (lua_State *L, int fidx1, int n1,
 
 /* satex: state that has no epoch was written. */
 LUA_API void satex_state_written (lua_State *L) {
+  if (satex_since != UINT_MAX) satex_unknown(L);
   satex_wrote(L);
+}
+
+
+/* satex: the table, userdata or coroutine at 'idx' is about to be written.
+** A userdata keeps no stamp. */
+LUA_API void satex_storing (lua_State *L, int idx) {
+  const TValue *o = index2addr(L, idx);
+  if (ttistable(o)) satex_guard(L, hvalue(o));
+  else if (ttisthread(o)) satex_guard(L, thvalue(o));
+  else if (ttisfulluserdata(o)) {
+    satex_guard(L, uvalue(o));
+    if (!satex_fresh(L, uvalue(o))) satex_lose(L);
+  }
+}
+
+
+/* satex: what coroutine 'co' did so far is read */
+LUA_API void satex_reading (lua_State *co) {
+  satex_seen(co->satex_stamp);
+}
+
+
+satex_threadlocal unsigned int satex_since = UINT_MAX;
+satex_threadlocal int satex_stale = 0;
+
+LUA_API int satex_is_stale (void) {
+  return satex_stale;
+}
+
+
+/* satex: 'userdata(metatable)', a lua_CFunction: a new one with nothing in it. */
+LUA_API int satex_userdata (lua_State *L) {
+  lua_settop(L, 1);
+  lua_newuserdata(L, 0);
+  lua_pushvalue(L, 1);
+  lua_setmetatable(L, 2);
+  return 1;
+}
+
+
+/* satex: 'step(stamp, since, stale)', a lua_CFunction: the stamp of the
+** writes from here on and the last run the path has, nil for all.  Returns
+** whether what was read since the last call is stale, and sets that.  No
+** finalizer, which is other paths' code, runs on a path that lacks runs. */
+LUA_API int satex_step (lua_State *L) {
+  global_State *g = G(L);
+  int stale = satex_stale, lacked = (satex_since != UINT_MAX);
+  g->satex_stamp = (unsigned int)lua_tointeger(L, 1);
+  satex_since = lua_isnil(L, 2) ? UINT_MAX : (unsigned int)lua_tointeger(L, 2);
+  satex_stale = lua_toboolean(L, 3) ||
+                (satex_since != UINT_MAX && g->satex_lost > satex_since);
+  if (!lacked && satex_since != UINT_MAX) {
+    g->satex_debt = g->GCdebt;
+    g->satex_total = gettotalbytes(g);
+    g->gcrunning = 0;
+  }
+  else if (lacked && satex_since == UINT_MAX) {
+    g->gcrunning = 1;
+    luaE_setdebt(g, g->satex_debt + ((l_mem)gettotalbytes(g) - (l_mem)g->satex_total));
+  }
+  lua_pushboolean(L, stale);
+  return 1;
+}
+
+
+/* satex: 'stamp(table [, key])', a lua_CFunction: a run on a path that lacks
+** the state's last ones may have written field 'key', any without one; without
+** a table, field 'key' of any table that has it.  The values are the others'. */
+LUA_API int satex_stampfield (lua_State *L) {
+  global_State *g = G(L);
+  unsigned int stamp = g->satex_stamp;
+  TString *key = (lua_type(L, 2) == LUA_TSTRING) ? tsvalue(index2addr(L, 2)) : NULL;
+  if (lua_istable(L, 1)) {
+    Table *t = hvalue(index2addr(L, 1));
+    const TValue *slot = (key != NULL) ? luaH_getstr(t, key) : NULL;
+    if (t->satex_open & SATEX_ENGINE) return 0;
+    if (slot == NULL) t->satex_all = stamp;
+    else if (slot == luaO_nilobject) t->satex_gone = stamp;
+    else cast(Node *, slot)->satex_stamp = stamp;
+  }
+  else if (key != NULL) {
+    GCObject *o = g->allgc;
+    int last = 0;
+    for (;; o = o->next) {
+      const TValue *slot;
+      if (o == NULL && !last) { last = 1; o = g->finobj; }
+      if (o == NULL) break;
+      if (o->tt == LUA_TTABLE && !isdead(g, o) &&
+          !(gco2t(o)->satex_open & (SATEX_FIXED | SATEX_ENGINE)) &&
+          (slot = luaH_getstr(gco2t(o), key)) != luaO_nilobject)
+        cast(Node *, slot)->satex_stamp = stamp;
+    }
+  }
+  return 0;
 }
 
 
@@ -1431,14 +1533,15 @@ LUA_API int satex_fields (lua_State *L) {
 }
 
 
-/* satex: 'upvalues(source, name, spoil)', a lua_CFunction: the values of the
-** upvalues 'name' of the functions whose chunk's name ends in 'source', as a
-** list.  With 'spoil' each may hold any value from here on. */
+/* satex: 'upvalues(source, name, spoil, stamp)', a lua_CFunction: the values
+** of the upvalues 'name' of the functions whose chunk's name ends in 'source',
+** as a list.  With 'spoil' each may hold any value from here on, with 'stamp'
+** on the path that runs ('satex_stampfield'). */
 LUA_API int satex_upvalues (lua_State *L) {
   size_t ls = 0, ln = 0;
   const char *source = lua_tolstring(L, 1, &ls);
   const char *name = lua_tolstring(L, 2, &ln);
-  int spoil = lua_toboolean(L, 3), pass, n = 0;
+  int spoil = lua_toboolean(L, 3), stamp = lua_toboolean(L, 4), pass, n = 0;
   lua_settop(L, 3);
   if (source == NULL || name == NULL) return 0;
   /* The first pass counts, so the second one needs no memory. */
@@ -1464,9 +1567,10 @@ LUA_API int satex_upvalues (lua_State *L) {
           api_incr_top(L);
           lua_rawseti(L, 4, ++k);
         }
-        if (spoil) {
+        if (stamp) u->satex_stamp = G(L)->satex_stamp;
+        else if (spoil) {
           setpvalue(u->v, (void *)&satex_unknown_tag);
-          satex_wrote(L);
+          satex_uvstore(L, u);
         }
       }
     }

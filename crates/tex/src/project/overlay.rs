@@ -735,7 +735,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: every question a run asks of the disk is noted while it is recorded, so each is asked here with
+    /// Every question a run asks of the disk is noted while it is recorded, so each is asked here with
     /// both logs open. Bug pinned: the print of `other_case` asked in turn while the log was held, and every
     /// document with a missing `\input` ended in "satex hit a bug".
     #[test]
@@ -764,7 +764,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a resumed run asks about every file it read, and a name no entry has is told apart
+    /// A resumed run asks about every file it read, and a name no entry has is told apart
     /// without resolving its directory (`held_key`). Pins that a same-named file elsewhere is not held,
     /// while every spelling of the held file is.
     #[test]
@@ -781,7 +781,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a run that looked for a file and found none says another thing than one that read an empty file.
+    /// A run that looked for a file and found none says another thing than one that read an empty file.
     /// Bug pinned: both had print 0, so an answer kept without the file stood when an empty one came.
     #[test]
     fn an_empty_file_is_another_answer_than_none() {
@@ -798,7 +798,7 @@ mod tests {
         assert!(!empty.holds() && none.holds(), "the file went");
     }
 
-    /// Intuition: a build's run keeps its state after it read a file of the build ([`own_read`]), however the read came
+    /// A build's run keeps its state after it read a file of the build ([`own_read`]), however the read came
     /// into its log. Bug pinned: one made inside [`logged`], or logged again from a kept answer, was in the log untold.
     #[test]
     fn an_own_read_is_told_however_it_came_into_the_log() {

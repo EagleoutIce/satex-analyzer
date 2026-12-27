@@ -199,9 +199,9 @@ conventions:  # how TeX is usually written, where the text alone does not say
     # symbols: {m: '\metre', g: '\gram', Hz: '\hertz', ...}  # unit symbols with siunitx's macro for each, the SI brochure's tables 1 to 4
       #! affects: output
       #! example: `symbols: {m: '\metre', px: '\pixel'}`
-    unprefixed: [min, h, d, ha, '%', °, °C]  # symbols no prefix may stand in front of
+    unprefixed: [min, h, d, ha, '%', °, °C, ℃, °F, ℉, °K, ′, ″, ‰, Å, Å, KiB, MiB, GiB, TiB, dBm, ppm, fps, px]  # symbols no prefix may stand in front of
       #! affects: output
-      #! example: `unprefixed+: [px]`
+      #! example: `unprefixed+: [au]`
     plural: 3  # digits from which a number before s is a plural such as 1980s, not seconds
       #! affects: output
       #! example: `plural: 4`
@@ -422,17 +422,17 @@ lints:  # what a single rule reads, under its code
       #! example: `network: true`: a \url to a page that is gone is reported
     private_hosts: false  # also ask hosts on this machine and its network (loopback, private, link-local addresses). Only your own config or --set turns it on
       #! affects: output
-    wait: 30  # seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint
+    wait: 30  # seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint. Only your own config sets it
       #! affects: output, speed
-    timeout: 10  # seconds one request may take
+    timeout: 10  # seconds one request may take. Only your own config sets it
       #! affects: output, speed
-    concurrency: 8  # requests at once
+    concurrency: 8  # requests at once. Only your own config sets it
       #! affects: speed
-    host_interval_ms: 500  # milliseconds between two requests to one host
+    host_interval_ms: 500  # milliseconds between two requests to one host. Only your own config sets it
       #! affects: speed
-    cache_days: 7  # days an answer is kept in the cache folder before the link is asked again
+    cache_days: 7  # days an answer is kept in the cache folder before the link is asked again. Only your own config sets it
       #! affects: output, speed
-    redirects: 5  # redirects followed before a link counts as giving no answer
+    redirects: 5  # redirects followed before a link counts as giving no answer. Only your own config sets it
       #! affects: output
     doi_resolver: https://doi.org/  # where a DOI is resolved, the DOI appended. Its host and subdomains mark a url that is a DOI's link. Only your own config sets it
       #! affects: output
@@ -457,6 +457,25 @@ lints:  # what a single rule reads, under its code
     languages: [german, ngerman, austrian, naustrian, swissgerman, nswissgerman]  # babel's names of the languages that want it
       #! affects: output
       #! example: `z.B.` under ngerman is reported, `z.\,B.` is not
+  count-mismatch:  # a number word before a list against the list's items
+    numbers: {english: [two, three, four, five, six, seven, eight, nine, ten, eleven, twelve], german: [zwei, drei, vier, fünf, sechs, sieben, acht, neun, zehn, elf, zwölf]}  # the number words from two up, per language
+      #! affects: output
+      #! example: `numbers+: {dutch: [twee, drie, vier]}`
+    words: 2  # words between the number and the colon at most
+      #! affects: output
+      #! range: 0..20
+      #! example: `four main reasons:` has two
+    loose: [of, or, and, to, least, most, than, about, the, these, those, both, our, with, for, after, within, every, step, phase, part, stage, round, day, week, chapter, section, level, case, version, type, von, oder, und, bis, mindestens, höchstens, als, etwa, die, der, den, diese, dieser, diesen, beide, mit, für, nach, alle, schritt, teil, tag, woche, kapitel, abschnitt, stufe, fall]  # words that, beside the number, leave the count open or count something else
+      #! affects: output
+      #! example: `two of these:` before three items is not reported
+  hand-set-ordinal:  # 2nd and 3rd typed by hand
+    languages: [english, american, british, USenglish, UKenglish, canadian, australian, newzealand]  # babel's names of the languages whose ordinals end in st, nd, rd and th
+      #! affects: output
+      #! example: `languages: []` keeps the rule silent
+  footnote-before-punctuation:  # a footnote's mark in front of a period or comma
+    languages: [english, american, british, USenglish, UKenglish, canadian, australian, newzealand]  # babel's names of the languages that set the mark after the punctuation
+      #! affects: output
+      #! example: `languages+: [ngerman]`
   microtype-available:
     characters: 2500  # justified text the body must set before microtype is suggested, about a page
       #! affects: output
@@ -590,7 +609,7 @@ profiles:  # the settings each kind of input (document, package, class, literate
     lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]  # rules that do not fit plain TeX
 
 # Detected when left out.
-# engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex or xetex
+# engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex
 #! affects: precision
 #! example: `engine: luatex`
 #! example: `\directlua` is known and `\pdfliteral` is not
@@ -635,11 +654,11 @@ texmf:  # where a run looks for the installation besides texlive
     #! affects: precision
     #! example: off: with no kpsewhich and no roots, no package is found
 
-archive:  # what a package given as an archive may unpack to (`satex lint pkg.zip`)
+archive:  # what a package given as an archive may unpack to (`satex lint pkg.zip`). A project you do not trust only lowers it
   max_size: 512MiB  # most bytes all files of an archive may have together once unpacked. A larger one is refused
     #! affects: soundness
     #! example: `max_size: 64MiB` refuses a bomb that unpacks to gigabytes
-  max_files: 20000  # most files an archive may hold
+  max_files: 20000  # most files and folders an archive may hold
     #! affects: soundness
     #! example: `max_files: 500` for a package that ships a handful of files
   max_file: 128MiB  # most bytes one file of an archive may have
@@ -692,6 +711,13 @@ cache:  # the interpreted kernel and packages kept between runs
       #! option: pdftex: pdfTeX, the default for LaTeX, 8-bit input
       #! option: luatex: LuaTeX, UTF-8 input and Lua
       #! option: xetex: XeTeX, UTF-8 input and system fonts
+      #! option: luahbtex: LuaHBTeX, LuaTeX with HarfBuzz, which `lualatex` runs in TeX Live
+      #! option: luajittex: LuaTeX with LuaJIT
+      #! option: luajithbtex: LuaHBTeX with LuaJIT
+      #! option: ptex: pTeX, Japanese in EUC-JP inside, without e-TeX
+      #! option: eptex: e-pTeX, which `platex` runs
+      #! option: uptex: upTeX, Chinese, Japanese and Korean in Unicode, without e-TeX
+      #! option: euptex: e-upTeX, which `uplatex` runs
       #! example: `engines: [pdftex, luatex]`
     class: article  # the class the prepared packages are loaded after
       #! affects: speed
@@ -924,7 +950,7 @@ compile:  # what satex compile runs and shows
     #! affects: output
     #! example: `system: arara`: the `% arara:` directives of the main file build it
     #! example: `system: satex`: a body edit is one pdfTeX pass from the dumped preamble, an unchanged build none
-  trust: false  # run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it
+  trust: false  # run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs, and let its settings raise a limit. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it
     #! affects: output
   explain: true  # explain the build's messages by a full analysis. false explains by rule only
     #! affects: speed
@@ -996,6 +1022,12 @@ lsp:  # how satex lsp serves an editor
   ahead_ms: 2000  # how long an idle server computes hovers ahead after a run, the most used names first. 0 computes none ahead
     #! affects: speed
     #! example: `0`: a laptop on battery computes a hover only when asked for it
+  probe_names: 32  # commands an idle server tries out at most per opened file, to know what they take. 0 tries none
+    #! affects: speed
+    #! example: `0`: a completion learns what a command takes only once it is chosen
+  probe_ms: 3000  # how long those trials take at most per opened file
+    #! affects: speed
+    #! example: `500`: an idle server stays quiet after half a second
   # port: 2087  # a TCP port to serve on instead of stdio. Only your own config sets it
     #! affects: output
 
@@ -1043,7 +1075,7 @@ stream:  # findings while a run goes on, marked provisional in the editor and pl
   share_percent: 5  # the share of a run's time the updates may take at most: after an update that took t, the next waits t * (100 - share) / share
     #! affects: speed
     #! example: `2`: a big document updates rarely, its run takes 2 % longer at most
-  command_line: false  # whether satex lint on the command line shows them too. Off, its rules run once, after the last run of the build
+  command_line: false  # show all of them on the command line, also piped. Off, a terminal lists the certain ones as they are found
     #! affects: speed
     #! example: `true`: a long lint lists the findings of the lines read so far
 
@@ -1385,7 +1417,7 @@ package_clones:  # what `satex query clones` reads and reports of the code packa
   rows: 20  # the most rows each part of the text report shows. --format json lists all
     #! affects: output
     #! example: `rows: 100` shows more without --all
-  jobs: 0  # threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too
+  jobs: 0  # threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too. Only your own config sets it
     #! affects: speed
     #! example: `jobs: 4` leaves the other cores free
 
@@ -1504,7 +1536,7 @@ keep_freed: true  # keep the memory a run frees for its next allocations instead
 # and records a diagnostic. Only choices, site_forks, digit_lengths, paths, meaning_splits, widen_after, recursion_depth,
 # call_summary_after, meaning_set and value_set trade precision for time, the rest stop a part of the run. What a stop
 # drops is reported, and what it could have assigned is no longer taken as known.
-limits:  # what bounds the analysis: reaching one stops that part of the run, so no input makes it loop
+limits:  # what bounds the analysis: reaching one stops that part of the run, so no input makes it loop. A project you do not trust only lowers a limit
   memory: 8GiB  # most memory one run may use. It stops cleanly beyond it, and satex ends where one step takes half of it more. 0 lifts the limit
     #! affects: memory
     #! example: `memory: 2GiB` stops a runaway run before it slows the machine
@@ -1535,7 +1567,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   checkpoint_meet_steps: 4194304  # after an edit far from every saved state, how many steps past the edit's line the old text is run again to save states around it
     #! affects: speed
     #! example: `checkpoint_meet_steps: 0` never runs the old text again, the run after an edit then goes on to the document's end
-  threads: 0  # threads any parallel work may use: file walks, cache builds, reading caches, comparing packages. 0 lets satex choose for each. The analysis itself uses one
+  threads: 0  # threads any parallel work may use: file walks, cache builds, reading caches, comparing packages. 0 lets satex choose for each. The analysis itself uses one. Only your own config sets it
     #! affects: speed
     #! example: `threads: 1` keeps satex on one core
   cache_size: 2GiB  # most disk the caches may take, the least recently used go first. 0 for no bound. Only your own config sets it
@@ -1547,6 +1579,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   probe_steps: 2000000  # tokens one trial run may read when a hover learns what a command does. Eight runs answer one question
     #! affects: speed, precision
     #! example: lower in a single-threaded host, where a trial blocks the next request
+  rule_steps: 4000000  # tokens the trial calls of one lint rule may read together, an even part for each command. What a part did not suffice for is said to be unchecked
+    #! affects: speed, precision
+    #! example: raise it to check every command of a package with hundreds of them
   feature_steps: 20000000  # tokens `satex query feature-model` may run through to set the options of its packages, alone and two at a time. Past them an option says what was left out
     #! affects: speed, precision
     #! example: raise it for a class with hundreds of keys
@@ -1600,6 +1635,9 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   seconds: 600  # most seconds one run may take. It stops cleanly after them, and satex ends where one step takes half of them more. 0 for no limit
     #! affects: speed
     #! example: `seconds: 30` for an editor that should never wait long
+  search_entries: 100000  # files and folders looked at below the `//` entries of one search path a project names, links followed. Past them the rest is not searched, which the run reports. The environment's own paths are searched whole. 0 for no limit
+    #! affects: speed, precision
+    #! example: `latexmkrc` with `ensure_path('TEXINPUTS', './shared//')`, `shared` a link to a whole disk
   lock_seconds: 60  # how long a run waits for another one building the same cache before it builds it itself
   probe_seconds: 20  # most seconds one probe document may take (a package tried for a command the run lacks). One it stops counts as untried. 0 = no limit
     #! affects: speed
@@ -1645,11 +1683,11 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   loop_steps: 4000000  # how many steps a loop whose undecided choices join within each pass is followed before it is summarized
     #! affects: precision, speed
     #! example: `\foreach \i in {1,...,40}{\ifodd\n \draw …\else …\fi}` with an unknown `\n` keeps each pass's `\i`
-  build_runs: 5  # how many LaTeX runs satex simulates to settle .aux, .toc and the rest. 1 runs once with no earlier files
+  build_runs: 4  # how many LaTeX runs satex simulates to settle .aux, .toc and the rest. 1 runs once with no earlier files
     #! affects: precision, speed
     #! example: `1`: `\ref` and `\tableofcontents` read nothing from an earlier run
     #! plugin: build
-  build_widen_after: 3  # the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens at the second run
+  build_widen_after: 2  # the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens at the second run
     #! affects: precision, speed
     #! example: `1`: a page number that run 2 moved is read as any digit in run 3, and the build ends there if run 3 writes one it covers
     #! plugin: build

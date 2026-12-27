@@ -162,7 +162,7 @@
       "x-example": "`answer: y`: docstrip's \"Overwrite it? [y/n]\" is answered yes, as when a batch file is run to unpack a .dtx"
     },
     "archive": {
-      "description": "what a package given as an archive may unpack to (`satex lint pkg.zip`)",
+      "description": "what a package given as an archive may unpack to (`satex lint pkg.zip`). A project you do not trust only lowers it",
       "properties": {
         "max_file": {
           "default": "128.0 MiB",
@@ -175,7 +175,7 @@
         },
         "max_files": {
           "default": 20000,
-          "description": "most files an archive may hold",
+          "description": "most files and folders an archive may hold",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -374,13 +374,27 @@
                   "tex",
                   "pdftex",
                   "luatex",
-                  "xetex"
+                  "xetex",
+                  "luahbtex",
+                  "luajittex",
+                  "luajithbtex",
+                  "ptex",
+                  "eptex",
+                  "uptex",
+                  "euptex"
                 ],
                 "enumDescriptions": [
                   "the original TeX engine, 8-bit input",
                   "pdfTeX, the default for LaTeX, 8-bit input",
                   "LuaTeX, UTF-8 input and Lua",
-                  "XeTeX, UTF-8 input and system fonts"
+                  "XeTeX, UTF-8 input and system fonts",
+                  "LuaHBTeX, LuaTeX with HarfBuzz, which `lualatex` runs in TeX Live",
+                  "LuaTeX with LuaJIT",
+                  "LuaHBTeX with LuaJIT",
+                  "pTeX, Japanese in EUC-JP inside, without e-TeX",
+                  "e-pTeX, which `platex` runs",
+                  "upTeX, Chinese, Japanese and Korean in Unicode, without e-TeX",
+                  "e-upTeX, which `uplatex` runs"
                 ],
                 "type": "string"
               },
@@ -664,7 +678,7 @@
         },
         "trust": {
           "default": false,
-          "description": "run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it",
+          "description": "run what each project's build files say (latexmkrc, arara directives, xindy styles), which are programs, and let its settings raise a limit. false: only in a folder trusted by satex compile --trust or a build in satex gui. Only your own config sets it",
           "type": "boolean",
           "x-affects": [
             "output"
@@ -4424,6 +4438,10 @@
                   "default": "\\bel",
                   "type": "string"
                 },
+                "Bit": {
+                  "default": "Bit",
+                  "type": "string"
+                },
                 "Bq": {
                   "default": "\\becquerel",
                   "type": "string"
@@ -4438,6 +4456,10 @@
                 },
                 "F": {
                   "default": "\\farad",
+                  "type": "string"
+                },
+                "GiB": {
+                  "default": "\\gibi\\byte",
                   "type": "string"
                 },
                 "Gy": {
@@ -4460,8 +4482,16 @@
                   "default": "\\kelvin",
                   "type": "string"
                 },
+                "KiB": {
+                  "default": "\\kibi\\byte",
+                  "type": "string"
+                },
                 "L": {
                   "default": "\\litre",
+                  "type": "string"
+                },
+                "MiB": {
+                  "default": "\\mebi\\byte",
                   "type": "string"
                 },
                 "N": {
@@ -4488,6 +4518,10 @@
                   "default": "\\tesla",
                   "type": "string"
                 },
+                "TiB": {
+                  "default": "\\tebi\\byte",
+                  "type": "string"
+                },
                 "V": {
                   "default": "\\volt",
                   "type": "string"
@@ -4500,8 +4534,16 @@
                   "default": "\\weber",
                   "type": "string"
                 },
+                "Wh": {
+                  "default": "Wh",
+                  "type": "string"
+                },
                 "bar": {
                   "default": "\\bar",
+                  "type": "string"
+                },
+                "bit": {
+                  "default": "\\bit",
                   "type": "string"
                 },
                 "cd": {
@@ -4512,8 +4554,16 @@
                   "default": "\\day",
                   "type": "string"
                 },
+                "dBm": {
+                  "default": "dBm",
+                  "type": "string"
+                },
                 "eV": {
                   "default": "\\electronvolt",
+                  "type": "string"
+                },
+                "fps": {
+                  "default": "fps",
                   "type": "string"
                 },
                 "g": {
@@ -4556,6 +4606,14 @@
                   "default": "\\mole",
                   "type": "string"
                 },
+                "ppm": {
+                  "default": "ppm",
+                  "type": "string"
+                },
+                "px": {
+                  "default": "px",
+                  "type": "string"
+                },
                 "rad": {
                   "default": "\\radian",
                   "type": "string"
@@ -4580,12 +4638,48 @@
                   "default": "\\degreeCelsius",
                   "type": "string"
                 },
+                "°F": {
+                  "default": "\\degree F",
+                  "type": "string"
+                },
+                "°K": {
+                  "default": "\\degree K",
+                  "type": "string"
+                },
+                "Å": {
+                  "default": "\\text{\\AA}",
+                  "type": "string"
+                },
                 "Ω": {
                   "default": "\\ohm",
                   "type": "string"
                 },
+                "‰": {
+                  "default": "\\text{\\textperthousand}",
+                  "type": "string"
+                },
+                "′": {
+                  "default": "\\arcminute",
+                  "type": "string"
+                },
+                "″": {
+                  "default": "\\arcsecond",
+                  "type": "string"
+                },
+                "℃": {
+                  "default": "\\degreeCelsius",
+                  "type": "string"
+                },
+                "℉": {
+                  "default": "\\degree F",
+                  "type": "string"
+                },
                 "Ω": {
                   "default": "\\ohm",
+                  "type": "string"
+                },
+                "Å": {
+                  "default": "\\text{\\AA}",
                   "type": "string"
                 }
               },
@@ -4603,7 +4697,24 @@
                 "ha",
                 "%",
                 "°",
-                "°C"
+                "°C",
+                "℃",
+                "°F",
+                "℉",
+                "°K",
+                "′",
+                "″",
+                "‰",
+                "Å",
+                "Å",
+                "KiB",
+                "MiB",
+                "GiB",
+                "TiB",
+                "dBm",
+                "ppm",
+                "fps",
+                "px"
               ],
               "description": "symbols no prefix may stand in front of",
               "items": {
@@ -4613,7 +4724,7 @@
               "x-affects": [
                 "output"
               ],
-              "x-example": "`unprefixed+: [px]`"
+              "x-example": "`unprefixed+: [au]`"
             }
           },
           "type": "object"
@@ -5069,12 +5180,19 @@
       "type": "object"
     },
     "engine": {
-      "description": "the engine whose primitives exist: tex, pdftex, luatex or xetex",
+      "description": "the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex",
       "enum": [
         "tex",
         "pdftex",
         "luatex",
-        "xetex"
+        "xetex",
+        "luahbtex",
+        "luajittex",
+        "luajithbtex",
+        "ptex",
+        "eptex",
+        "uptex",
+        "euptex"
       ],
       "type": "string",
       "x-affects": [
@@ -5280,7 +5398,7 @@
       "type": "object"
     },
     "limits": {
-      "description": "what bounds the analysis: reaching one stops that part of the run, so no input makes it loop",
+      "description": "what bounds the analysis: reaching one stops that part of the run, so no input makes it loop. A project you do not trust only lowers a limit",
       "properties": {
         "alike": {
           "default": 8,
@@ -5294,7 +5412,7 @@
           "x-example": "two paths at one `\\fi` that only differ in a later word are merged sooner when lower"
         },
         "build_runs": {
-          "default": 5,
+          "default": 4,
           "description": "how many LaTeX runs satex simulates to settle .aux, .toc and the rest. 1 runs once with no earlier files",
           "minimum": 0,
           "type": "integer",
@@ -5306,7 +5424,7 @@
           "x-plugin": "build"
         },
         "build_widen_after": {
-          "default": 3,
+          "default": 2,
           "description": "the build run after which a file whose lines two runs in a row changed is read as the join of both texts. 1 widens at the second run",
           "minimum": 0,
           "type": "integer",
@@ -6074,6 +6192,17 @@
           ],
           "x-example": "kvsetkeys walking a key list of unknown text"
         },
+        "rule_steps": {
+          "default": 4000000,
+          "description": "tokens the trial calls of one lint rule may read together, an even part for each command. What a part did not suffice for is said to be unchecked",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed",
+            "precision"
+          ],
+          "x-example": "raise it to check every command of a package with hundreds of them"
+        },
         "save_stack": {
           "default": 2000000,
           "description": "most assignments one group may have to undo, about 200 MiB",
@@ -6105,6 +6234,17 @@
             "speed"
           ],
           "x-example": "expl3's walker over an unknown file name widens instead of forking per token without end"
+        },
+        "search_entries": {
+          "default": 100000,
+          "description": "files and folders looked at below the `//` entries of one search path a project names, links followed. Past them the rest is not searched, which the run reports. The environment's own paths are searched whole. 0 for no limit",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed",
+            "precision"
+          ],
+          "x-example": "`latexmkrc` with `ensure_path('TEXINPUTS', './shared//')`, `shared` a link to a whole disk"
         },
         "seconds": {
           "default": 600,
@@ -6192,7 +6332,7 @@
         },
         "threads": {
           "default": 0,
-          "description": "threads any parallel work may use: file walks, cache builds, reading caches, comparing packages. 0 lets satex choose for each. The analysis itself uses one",
+          "description": "threads any parallel work may use: file walks, cache builds, reading caches, comparing packages. 0 lets satex choose for each. The analysis itself uses one. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -6529,6 +6669,142 @@
           },
           "type": "object"
         },
+        "count-mismatch": {
+          "description": "a number word before a list against the list's items",
+          "properties": {
+            "loose": {
+              "default": [
+                "of",
+                "or",
+                "and",
+                "to",
+                "least",
+                "most",
+                "than",
+                "about",
+                "the",
+                "these",
+                "those",
+                "both",
+                "our",
+                "with",
+                "for",
+                "after",
+                "within",
+                "every",
+                "step",
+                "phase",
+                "part",
+                "stage",
+                "round",
+                "day",
+                "week",
+                "chapter",
+                "section",
+                "level",
+                "case",
+                "version",
+                "type",
+                "von",
+                "oder",
+                "und",
+                "bis",
+                "mindestens",
+                "höchstens",
+                "als",
+                "etwa",
+                "die",
+                "der",
+                "den",
+                "diese",
+                "dieser",
+                "diesen",
+                "beide",
+                "mit",
+                "für",
+                "nach",
+                "alle",
+                "schritt",
+                "teil",
+                "tag",
+                "woche",
+                "kapitel",
+                "abschnitt",
+                "stufe",
+                "fall"
+              ],
+              "description": "words that, beside the number, leave the count open or count something else",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`two of these:` before three items is not reported"
+            },
+            "numbers": {
+              "description": "the number words from two up, per language",
+              "properties": {
+                "english": {
+                  "default": [
+                    "two",
+                    "three",
+                    "four",
+                    "five",
+                    "six",
+                    "seven",
+                    "eight",
+                    "nine",
+                    "ten",
+                    "eleven",
+                    "twelve"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "german": {
+                  "default": [
+                    "zwei",
+                    "drei",
+                    "vier",
+                    "fünf",
+                    "sechs",
+                    "sieben",
+                    "acht",
+                    "neun",
+                    "zehn",
+                    "elf",
+                    "zwölf"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`numbers+: {dutch: [twee, drie, vier]}`"
+            },
+            "words": {
+              "default": 2,
+              "description": "words between the number and the colon at most",
+              "maximum": 20,
+              "minimum": 0,
+              "type": "integer",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`four main reasons:` has two"
+            }
+          },
+          "type": "object"
+        },
         "early": {
           "description": "rules that need no run report on a sketch first, the run confirms or retracts",
           "properties": {
@@ -6733,6 +7009,33 @@
           ],
           "x-example": "`fail-on: warning` also fails on a warning"
         },
+        "footnote-before-punctuation": {
+          "description": "a footnote's mark in front of a period or comma",
+          "properties": {
+            "languages": {
+              "default": [
+                "english",
+                "american",
+                "british",
+                "USenglish",
+                "UKenglish",
+                "canadian",
+                "australian",
+                "newzealand"
+              ],
+              "description": "babel's names of the languages that set the mark after the punctuation",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`languages+: [ngerman]`"
+            }
+          },
+          "type": "object"
+        },
         "foreign-read": {
           "description": "what a document may read outside its project unreported",
           "properties": {
@@ -6785,6 +7088,33 @@
               "x-affects": [
                 "output"
               ]
+            }
+          },
+          "type": "object"
+        },
+        "hand-set-ordinal": {
+          "description": "2nd and 3rd typed by hand",
+          "properties": {
+            "languages": {
+              "default": [
+                "english",
+                "american",
+                "british",
+                "USenglish",
+                "UKenglish",
+                "canadian",
+                "australian",
+                "newzealand"
+              ],
+              "description": "babel's names of the languages whose ordinals end in st, nd, rd and th",
+              "items": {
+                "type": "string"
+              },
+              "type": "array",
+              "x-affects": [
+                "output"
+              ],
+              "x-example": "`languages: []` keeps the rule silent"
             }
           },
           "type": "object"
@@ -6870,7 +7200,7 @@
           "properties": {
             "cache_days": {
               "default": 7,
-              "description": "days an answer is kept in the cache folder before the link is asked again",
+              "description": "days an answer is kept in the cache folder before the link is asked again. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -6894,7 +7224,7 @@
             },
             "concurrency": {
               "default": 8,
-              "description": "requests at once",
+              "description": "requests at once. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -6937,7 +7267,7 @@
             },
             "host_interval_ms": {
               "default": 500,
-              "description": "milliseconds between two requests to one host",
+              "description": "milliseconds between two requests to one host. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -6964,7 +7294,7 @@
             },
             "redirects": {
               "default": 5,
-              "description": "redirects followed before a link counts as giving no answer",
+              "description": "redirects followed before a link counts as giving no answer. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -6973,7 +7303,7 @@
             },
             "timeout": {
               "default": 10,
-              "description": "seconds one request may take",
+              "description": "seconds one request may take. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -6983,7 +7313,7 @@
             },
             "wait": {
               "default": 30,
-              "description": "seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint",
+              "description": "seconds satex lint waits for the answers in all. An editor waits none and shows them at its next lint. Only your own config sets it",
               "minimum": 0,
               "type": "integer",
               "x-affects": [
@@ -8073,6 +8403,26 @@
             "output"
           ]
         },
+        "probe_ms": {
+          "default": 3000,
+          "description": "how long those trials take at most per opened file",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`500`: an idle server stays quiet after half a second"
+        },
+        "probe_names": {
+          "default": 32,
+          "description": "commands an idle server tries out at most per opened file, to know what they take. 0 tries none",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "speed"
+          ],
+          "x-example": "`0`: a completion learns what a command takes only once it is chosen"
+        },
         "provisional": {
           "default": true,
           "description": "a build run that another run follows publishes its findings at once, marked provisional (dimmed). The build's last run replaces them",
@@ -8338,7 +8688,7 @@
         },
         "jobs": {
           "default": 0,
-          "description": "threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too",
+          "description": "threads that read and compare. 0 takes limits.threads, and half the cores if that is 0 too. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -9386,7 +9736,7 @@
         },
         "command_line": {
           "default": false,
-          "description": "whether satex lint on the command line shows them too. Off, its rules run once, after the last run of the build",
+          "description": "show all of them on the command line, also piped. Off, a terminal lists the certain ones as they are found",
           "type": "boolean",
           "x-affects": [
             "speed"

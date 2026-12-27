@@ -485,6 +485,9 @@ pub struct Para {
     /// where that is not known or a word was set in another language: then each may break anywhere.
     #[serde(default)]
     pub language: Option<crate::engine::hyph::Language>,
+    /// `lines` as its last display ended: `items` are what follows it, a list of its own (tex.web § 1200).
+    #[serde(default)]
+    pub since: (u32, u32),
 }
 
 impl Para {
@@ -521,6 +524,8 @@ impl Para {
             wide: self.wide || other.wide,
             moved: Last::moved(self.moved, other.moved),
             language: self.language.filter(|_| self.language == other.language),
+            // No paragraph has so many lines.
+            since: if self.since == other.since { self.since } else { (u32::MAX, 0) },
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
             // One side not topped: the first box's own height or more.
             top: match (self.top, other.top) {
@@ -1010,7 +1015,14 @@ impl Natural {
         }
         let sums = states[items.len()] == (self.along, self.depth, self.first);
         let own = self.tail;
+        // What is folded says nothing of its last items ([`crate::engine::linebreak::fold_page`]).
+        let folded = |k: &Kp| matches!(k, Kp::Box { kind: crate::engine::linebreak::Kind::Lines, .. });
+        let shown = items.iter().rev().take_while(|k| !folded(k)).count();
         for (k, &mine) in own.iter().enumerate() {
+            if k >= shown && shown < items.len() {
+                self.undo[k..].fill(None);
+                break;
+            }
             // Past the list's first item: what was there before.
             let Some(at) = items.len().checked_sub(k + 1) else {
                 self.tail[k..].copy_from_slice(&base.tail[..TAIL - k]);
@@ -1027,8 +1039,8 @@ impl Natural {
                 }
                 Kp::Kern { w, .. } => Last::Kern(w),
                 Kp::Penalty(p) => Last::Penalty(p),
-                // a line is an hbox (§ 889)
-                Kp::Box { line: Some(_), .. } => Last::HBox(None),
+                Kp::Box { kind: crate::engine::linebreak::Kind::H, .. } => Last::HBox(None),
+                Kp::Box { kind: crate::engine::linebreak::Kind::V, .. } => Last::VBox,
                 _ => Last::Other,
             };
             self.undo[k] = sums.then_some((self.tail[k], [states[at], states[at + 1]]));

@@ -76,7 +76,8 @@
 
 static const Node dummynode_ = {
   {NILCONSTANT},  /* value */
-  {{NILCONSTANT, 0}}  /* key */
+  {{NILCONSTANT, 0}},  /* key */
+  0
 };
 
 
@@ -183,9 +184,41 @@ static unsigned int findindex (lua_State *L, Table *t, StkId key) {
 }
 
 
+/* satex: the node whose value 'slot' is, NULL in the array part. */
+static Node *satex_node (Table *t, const TValue *slot) {
+  Node *n = cast(Node *, slot);
+  return (!isdummy(t) && n >= t->node && n < t->node + sizenode(t)) ? n : NULL;
+}
+
+
+/* satex: 'slot' of 't', older than the run, is stored to, nil if 'gone'.
+** The registry is the host's, no state. */
+void satex_stored (lua_State *L, Table *t, const TValue *slot, int gone) {
+  unsigned int stamp = G(L)->satex_stamp;
+  Node *n;
+  if (t == hvalue(&G(L)->l_registry)) return;
+  satex_wrote(L);
+  if ((n = satex_node(t, slot)) != NULL) n->satex_stamp = stamp;
+  else t->satex_array = stamp;
+  if (gone) t->satex_gone = stamp;
+}
+
+
+/* satex: 'slot' was read; a slot is there or 'luaO_nilobject'. */
+#define satex_nodeseen(t,n)	\
+	(satex_seen((n)->satex_stamp), satex_seen((t)->satex_all))
+#define satex_arrayseen(t)	\
+	(satex_seen((t)->satex_array), satex_seen((t)->satex_all))
+#define satex_absent(t)	\
+	(satex_seen((t)->satex_gone), satex_seen((t)->satex_all))
+
+
 int luaH_next (lua_State *L, Table *t, StkId key) {
   unsigned int i = findindex(L, t, key);  /* find original element */
   unsigned int from = i;
+  satex_absent(t);
+  satex_seen(t->satex_moved);
+  if (i < t->sizearray) satex_arrayseen(t);
   for (; i < t->sizearray; i++) {  /* try first array part */
     if (!ttisnil(&t->array[i])) {  /* a non-nil value? */
       setivalue(key, i + 1);
@@ -195,6 +228,7 @@ int luaH_next (lua_State *L, Table *t, StkId key) {
     }
   }
   for (i -= t->sizearray; cast_int(i) < sizenode(t); i++) {  /* hash part */
+    satex_seen(gnode(t, i)->satex_stamp);
     if (!ttisnil(gval(gnode(t, i)))) {  /* a non-nil value? */
       satex_charge(L, i + t->sizearray - from);
       setobj2s(L, key, gkey(gnode(t, i)));
@@ -327,6 +361,7 @@ static void setnodevector (lua_State *L, Table *t, unsigned int size) {
     for (i = 0; i < (int)size; i++) {
       Node *n = gnode(t, i);
       gnext(n) = 0;
+      n->satex_stamp = 0;
       setnilvalue(wgkey(n));
       setnilvalue(gval(n));
     }
@@ -368,8 +403,12 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
     t->sizearray = nasize;
     /* re-insert elements from vanishing slice */
     for (i=nasize; i<oldasize; i++) {
-      if (!ttisnil(&t->array[i]))
+      if (!ttisnil(&t->array[i])) {
+        Node *n;
         luaH_setint(L, t, i + 1, &t->array[i]);
+        if ((n = satex_node(t, luaH_getint(t, i + 1))) != NULL)
+          n->satex_stamp = t->satex_array;
+      }
     }
     /* shrink array */
     luaM_reallocvector(L, t->array, oldasize, nasize, TValue);
@@ -380,7 +419,12 @@ void luaH_resize (lua_State *L, Table *t, unsigned int nasize,
     if (!ttisnil(gval(old))) {
       /* doesn't need barrier/invalidate cache, as entry was
          already present in the table */
-      setobjt2t(L, luaH_set(L, t, gkey(old)), gval(old));
+      TValue *slot = luaH_set(L, t, gkey(old));
+      Node *n = satex_node(t, slot);
+      if (n != NULL) n->satex_stamp = old->satex_stamp;
+      else if (t->satex_array < old->satex_stamp)
+        t->satex_array = old->satex_stamp;
+      setobjt2t(L, slot, gval(old));
     }
   }
   if (oldhsize > 0)  /* not the dummy node? */
@@ -431,6 +475,7 @@ Table *luaH_new (lua_State *L) {
   t->sizearray = 0;
   t->satex_epoch = G(L)->satex_epoch;
   t->satex_open = 0;
+  t->satex_array = t->satex_gone = t->satex_moved = t->satex_all = 0;
   setnodevector(L, t, 0);
   return t;
 }
@@ -510,6 +555,9 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
     }
   }
   setnodekey(L, &mp->i_key, key);
+  mp->satex_stamp = 0;
+  satex_store(L, t, gval(mp), key);
+  if (!satex_fresh(L, t)) t->satex_moved = G(L)->satex_stamp;
   luaC_barrierback(L, t, key);
   lua_assert(ttisnil(gval(mp)));
   return gval(mp);
@@ -521,19 +569,24 @@ TValue *luaH_newkey (lua_State *L, Table *t, const TValue *key) {
 */
 const TValue *luaH_getint (Table *t, lua_Integer key) {
   /* (1 <= key && key <= t->sizearray) */
-  if (l_castS2U(key) - 1 < t->sizearray)
+  if (l_castS2U(key) - 1 < t->sizearray) {
+    satex_arrayseen(t);
     return &t->array[key - 1];
+  }
   else {
     Node *n = hashint(t, key);
     for (;;) {  /* check whether 'key' is somewhere in the chain */
-      if (ttisinteger(gkey(n)) && ivalue(gkey(n)) == key)
+      if (ttisinteger(gkey(n)) && ivalue(gkey(n)) == key) {
+        satex_nodeseen(t, n);
         return gval(n);  /* that's it */
+      }
       else {
         int nx = gnext(n);
         if (nx == 0) break;
         n += nx;
       }
     }
+    satex_absent(t);
     return luaO_nilobject;
   }
 }
@@ -547,12 +600,16 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
   lua_assert(key->tt == LUA_TSHRSTR);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     const TValue *k = gkey(n);
-    if (ttisshrstring(k) && eqshrstr(tsvalue(k), key))
+    if (ttisshrstring(k) && eqshrstr(tsvalue(k), key)) {
+      satex_nodeseen(t, n);
       return gval(n);  /* that's it */
+    }
     else {
       int nx = gnext(n);
-      if (nx == 0)
+      if (nx == 0) {
+        satex_absent(t);
         return luaO_nilobject;  /* not found */
+      }
       n += nx;
     }
   }
@@ -566,12 +623,16 @@ const TValue *luaH_getshortstr (Table *t, TString *key) {
 static const TValue *getgeneric (Table *t, const TValue *key) {
   Node *n = mainposition(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
-    if (luaV_rawequalobj(gkey(n), key))
+    if (luaV_rawequalobj(gkey(n), key)) {
+      satex_nodeseen(t, n);
       return gval(n);  /* that's it */
+    }
     else {
       int nx = gnext(n);
-      if (nx == 0)
+      if (nx == 0) {
+        satex_absent(t);
         return luaO_nilobject;  /* not found */
+      }
       n += nx;
     }
   }
@@ -665,6 +726,8 @@ static lua_Unsigned unbound_search (Table *t, lua_Unsigned j) {
 */
 lua_Unsigned luaH_getn (Table *t) {
   unsigned int j = t->sizearray;
+  satex_absent(t);
+  satex_seen(t->satex_array);
   if (j > 0 && ttisnil(&t->array[j - 1])) {
     /* there is a boundary in the array part: (binary) search for it */
     unsigned int i = 0;

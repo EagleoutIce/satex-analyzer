@@ -2,6 +2,8 @@
 //! write which names are defined and every `\count`/`\dimen`; SaTeX's end
 //! state must allow each of them.
 
+#![forbid(unsafe_code)]
+
 use satex_core::{analysis, engine, plugins, project, text, util};
 use satex_reports::{linter, queries};
 

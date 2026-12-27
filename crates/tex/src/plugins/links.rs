@@ -328,7 +328,18 @@ fn address(url: &str, proxied: bool) -> Result<Option<SocketAddr>, (i32, String)
 fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, String)> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = std::process::Command::new("curl");
-    cmd.args(["-sS", "-o", null, "--proto", "=http,https", "--noproxy", "localhost,127.0.0.1,::1", "-A", "satex"]);
+    cmd.args([
+        "-sS",
+        "--globoff",
+        "-o",
+        null,
+        "--proto",
+        "=http,https",
+        "--noproxy",
+        "localhost,127.0.0.1,::1",
+        "-A",
+        "satex",
+    ]);
     cmd.args(["--max-time", &net.timeout.as_secs().max(1).to_string(), "-w", "%{http_code} %{redirect_url}"]);
     cmd.arg(if head { "-I" } else { "-r0-0" });
     if !net.private_hosts {
@@ -448,6 +459,30 @@ mod tests {
         assert!(fault("https://example.org/100%").contains("`%`"));
         for fine in ["https://example.org/a%20b?x=1#y", "mailto:a@example.org", "http://[::1]:8080/", "file:///srv/x"] {
             assert_eq!(url_fault(fine, true), None, "{fine}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A link a document wrote is judged, whatever it is.
+    #[test]
+    fn no_link_is_too_broken() {
+        const OWN: [&str; 20] = [
+            "https://", "http://", "doi:", "10.", "/", ":", "@", "[", "]", "%", "%2", "?", "#", "\\", "{", "}",
+            "doi.org/", "www.", "..", "=",
+        ];
+        for text in crate::util::broken(&OWN, 10, 10_000) {
+            doi(&text);
+            doi_key(&text);
+            valid_doi(&text);
+            host(&text);
+            doi_of_url(&text, "https://doi.org/");
+            doi_of_url(&text, &text);
+            url_fault(&text, false);
+            url_fault(&text, true);
         }
     }
 }

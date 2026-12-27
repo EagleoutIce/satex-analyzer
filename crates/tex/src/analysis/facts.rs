@@ -53,6 +53,19 @@ pub struct Definition {
     /// The defining command's site (`Machine::def_command`), which a cache replays so cold and
     /// served runs agree.
     pub key: Span,
+    /// The call read from a file that made it: one `\newif` makes three of these.
+    pub call: Option<Span>,
+    pub wrote: Wrote,
+}
+
+/// What of a definition's name stands in the arguments of its [`Definition::call`].
+#[derive(PartialEq, Eq, Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Wrote {
+    Nothing,
+    /// Text the name is built from (`\newcounter{x}`: `\c@x`).
+    Text,
+    /// The control sequence itself (`\newif\ifdraft`).
+    Name,
 }
 
 impl Definition {

@@ -272,6 +272,13 @@ impl Num {
         }
     }
 
+    /// No number at all, the lattice's bottom: joined or widened with it, a number stays as it is.
+    pub const EMPTY: Num = Num { lo: i64::MAX, hi: i64::MIN, nz: false };
+
+    pub fn is_empty(&self) -> bool {
+        self.lo > self.hi
+    }
+
     pub fn exact(n: i64) -> Num {
         Num { lo: n, hi: n, nz: false }
     }
@@ -318,19 +325,29 @@ impl Num {
 
     /// Least upper bound: the interval spanning both.
     pub fn join(&self, other: &Num) -> Num {
-        let nz = self.excludes_zero() && other.excludes_zero();
-        Num::without_zero(self.lo.min(other.lo), self.hi.max(other.hi), nz).expect("a join is never empty")
+        match (self.is_empty(), other.is_empty()) {
+            (true, _) => *other,
+            (_, true) => *self,
+            _ => self.spanning(other, self.lo.min(other.lo), self.hi.max(other.hi)),
+        }
     }
 
     /// Widening: a bound that grew goes to the end of TeX's 32-bit range, not `\maxdimen`, which
     /// `\advance` may pass (tex.web § 1238), so a loop that keeps advancing stays covered. A bound past that range, which
-    /// only a number of satex's own has (a digest of what Lua ran), has no end.
+    /// only a number of satex's own has (a digest of what Lua ran), has no end. [`Num::EMPTY`] widens to what comes next.
     pub fn widen(&self, next: &Num) -> Num {
+        if self.is_empty() || next.is_empty() {
+            return self.join(next);
+        }
         let end = |past: bool, word: i64, none: i64| if past { none } else { word };
         let lo = if next.lo < self.lo { end(next.lo < WORD_MIN, WORD_MIN, i64::MIN) } else { self.lo };
         let hi = if next.hi > self.hi { end(next.hi > WORD_MAX, WORD_MAX, i64::MAX) } else { self.hi };
-        let nz = self.excludes_zero() && next.excludes_zero();
-        Num::without_zero(lo, hi, nz).expect("a widening is never empty")
+        self.spanning(next, lo, hi)
+    }
+
+    /// `[lo, hi]` around both, without 0 where both lack it.
+    fn spanning(&self, other: &Num, lo: i64, hi: i64) -> Num {
+        Num { lo, hi, nz: lo < 0 && hi > 0 && self.excludes_zero() && other.excludes_zero() }
     }
 
     /// The negated values. -2^31 negates to itself on 32 bits, as in [`Num::lift`].
@@ -1249,13 +1266,22 @@ pub fn scale_by(unit: Scaled, factor: &str) -> Option<Scaled> {
 mod tests {
     use super::*;
 
-    /// Intuition: a widened number holds both it came from, also one past TeX's 32 bits, which satex keeps itself (a
-    /// digest of the Lua that ran). Bug pinned: its end went down to 2^31-1, below its start, and the run panicked.
+    /// Bug: its end went down to 2^31-1, below its start, and the run panicked.
     #[test]
     fn a_widened_number_holds_both() {
         for (a, b) in [(3, 5), (5, 3), (1 << 40, 1 << 50), (1 << 50, 1 << 40), (-(1 << 50), -(1 << 40)), (0, 1 << 40)] {
             let w = Num::exact(a).widen(&Num::exact(b));
             assert!([a, b].iter().all(|n| w.lo <= *n && *n <= w.hi), "{a} and {b}: {} to {}", w.lo, w.hi);
+        }
+    }
+
+    /// A family nothing reached yet holds no number: its hull must not crash, nor grow past what comes next.
+    #[test]
+    fn no_number_joins_and_widens_as_nothing() {
+        let one = Num::exact(3);
+        for join in [Num::join, Num::widen] {
+            assert_eq!((join(&Num::EMPTY, &one), join(&one, &Num::EMPTY)), (one, one));
+            assert!(join(&Num::EMPTY, &Num::EMPTY).is_empty());
         }
     }
 
@@ -1275,7 +1301,7 @@ mod tests {
         let least = Lin::constant(i64::MIN);
         assert_eq!((least.divide(-1), least.divide(0)), (None, None));
         assert_eq!(least.divide(1), Some(least));
-        assert!(!Num { lo: i64::MAX, hi: i64::MIN, nz: false }.shown(false).is_empty());
+        assert!(!Num::EMPTY.shown(false).is_empty());
     }
 
     /// Abstract numbers at TeX's edges, each with the concrete values it stands for.
@@ -1475,5 +1501,44 @@ mod tests {
             ),
             ("divide", (WORD_MIN, WORD_MAX), true, |v| x_over_n(v[0], v[1]), |v| (v[1] != 0).then(|| v[0] / v[1])),
         ]
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A colour, a dimension or a factor of any spelling is read or refused.
+    #[test]
+    fn no_value_text_is_too_broken() {
+        const OWN: [&str; 18] = [
+            "pt",
+            "in",
+            "sp",
+            "em",
+            "fil",
+            "plus",
+            "minus",
+            "+",
+            "-",
+            ".",
+            ",",
+            "0",
+            "9",
+            "999999999999999999",
+            "AABBCC",
+            "e",
+            "  ",
+            ";",
+        ];
+        for text in crate::util::broken(&OWN, 9, 20_000) {
+            parse_dimen(&text);
+            parse_component(&text);
+            scale_by(MAX_DIMEN as Scaled, &text);
+            scale_by(Scaled::MIN, &text);
+            for model in [Model::Rgb, Model::Html, Model::Gray, Model::Cmyk] {
+                parse_color(model, &text);
+            }
+        }
     }
 }

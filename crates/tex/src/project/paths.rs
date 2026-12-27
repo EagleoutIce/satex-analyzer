@@ -9,6 +9,7 @@
 
 use crate::fixed::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::project::build_files::Project;
 use crate::util::url::{NATIVE, Syntax};
@@ -41,6 +42,19 @@ pub struct Effective {
     pub raw: String,
     pub source: Source,
     pub dirs: Vec<PathBuf>,
+    /// `limits.search_entries` ended the search for its directories.
+    pub cut: bool,
+}
+
+/// `limits.search_entries` unless set.
+pub const SEARCH_ENTRIES: u64 = 100_000;
+
+/// `limits.search_entries`, 0 for none.
+static ENTRIES: AtomicU64 = AtomicU64::new(SEARCH_ENTRIES);
+
+/// Sets `limits.search_entries`.
+pub fn set_search_entries(most: u64) {
+    ENTRIES.store(most, Ordering::Relaxed);
 }
 
 /// One component of a kpathsea path value.
@@ -86,13 +100,21 @@ fn parse_in(value: &str, syntax: Syntax) -> Vec<Component> {
 /// a dot are not entered (kpathsea manual, "Subdirectory expansion"). `listed` is told each folder looked in,
 /// `directory` itself also where it is none. A folder reached by links is read once below each folder of the
 /// first level: links between folders would else spell more paths than any walk ends on.
-pub fn below(directory: &Path, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
+pub fn below(directory: &Path, listed: impl FnMut(&Path)) -> Vec<PathBuf> {
+    let mut all = u64::MAX;
+    below_within(directory, &mut all, listed)
+}
+
+/// [`below`], ended once `left` entries were looked at.
+fn below_within(directory: &Path, left: &mut u64, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
     if !directory.is_dir() {
         listed(directory);
         return Vec::new();
     }
     let mut linked = HashSet::default();
+    let left = std::cell::Cell::from_mut(left);
     let mut enters = |e: &walkdir::DirEntry| {
+        left.set(left.get().saturating_sub(1));
         if e.depth() == 0 || !e.file_type().is_dir() {
             return true;
         }
@@ -102,7 +124,7 @@ pub fn below(directory: &Path, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
     };
     let mut files = Vec::new();
     let walk = walkdir::WalkDir::new(directory).follow_links(true).sort_by_file_name().into_iter();
-    for entry in walk.filter_entry(|e| enters(e)).flatten() {
+    for entry in walk.filter_entry(|e| enters(e)).take_while(|_| left.get() > 0).flatten() {
         match entry.file_type() {
             t if t.is_dir() => listed(entry.path()),
             t if t.is_file() => files.push(entry.into_path()),
@@ -114,7 +136,7 @@ pub fn below(directory: &Path, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
 
 /// A component's directories, relative ones against `cwd`, the build's working
 /// directory (not necessarily the document's).
-fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
+fn expand(component: &Component, cwd: &Path, left: &mut u64) -> Vec<PathBuf> {
     match component {
         Component::Default => Vec::new(),
         Component::Dir { path, recursive } => {
@@ -129,7 +151,7 @@ fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
                 return vec![root];
             }
             let mut dirs = Vec::new();
-            below(&root, |dir| {
+            below_within(&root, left, |dir| {
                 // A folder that comes is searched too.
                 crate::project::overlay::folders(dir);
                 dirs.push(dir.to_path_buf());
@@ -141,9 +163,14 @@ fn expand(component: &Component, cwd: &Path) -> Vec<PathBuf> {
 
 fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Effective {
     let mut seen = HashSet::default();
+    // The user's environment names what trees it wants, a project's files might name the whole disk.
+    let mut left = match (source, ENTRIES.load(Ordering::Relaxed)) {
+        (Source::Env, _) | (_, 0) => u64::MAX,
+        (_, most) => most,
+    };
     let dirs: Vec<PathBuf> =
-        parse(&raw).iter().flat_map(|c| expand(c, cwd)).filter(|d| seen.insert(d.clone())).collect();
-    Effective { variable, raw, source, dirs }
+        parse(&raw).iter().flat_map(|c| expand(c, cwd, &mut left)).filter(|d| seen.insert(d.clone())).collect();
+    Effective { variable, raw, source, dirs, cut: left == 0 }
 }
 
 /// `variable`'s effective value: the environment, the project's `latexmkrc`, its
@@ -161,7 +188,7 @@ pub fn effective(variable: &'static str, project: &Project, config_value: &[Stri
     if !config_value.is_empty() {
         return build(config_value.join(&SEPARATOR.to_string()), Source::Config, variable, cwd);
     }
-    Effective { variable, raw: String::new(), source: Source::Unset, dirs: Vec::new() }
+    Effective { variable, raw: String::new(), source: Source::Unset, dirs: Vec::new(), cut: false }
 }
 
 /// The directory the build writes to, which TeX searches first for a
@@ -291,7 +318,7 @@ mod tests {
     use crate::util::url::{UNIX, WINDOWS};
 
     fn dirs_of(value: &str, syntax: Syntax, cwd: &Path) -> Vec<PathBuf> {
-        parse_in(value, syntax).iter().flat_map(|c| expand(c, cwd)).collect()
+        parse_in(value, syntax).iter().flat_map(|c| expand(c, cwd, &mut { u64::MAX })).collect()
     }
 
     fn recursive(value: &str, syntax: Syntax) -> Vec<bool> {
@@ -348,7 +375,7 @@ mod tests {
     fn a_trailing_separator_keeps_the_root() {
         // Trimming the string would leave `C:`, which is relative to the drive's own cwd.
         assert_eq!(parse_in("/", UNIX), vec![Component::Dir { path: PathBuf::from("/"), recursive: false }]);
-        let root = expand(&parse_in("/", UNIX)[0], Path::new("/project"));
+        let root = expand(&parse_in("/", UNIX)[0], Path::new("/project"), &mut { u64::MAX });
         assert_eq!(root, vec![PathBuf::from("/")]);
     }
 
@@ -365,7 +392,7 @@ mod tests {
         let dir = std::env::temp_dir().join("satex-paths-recurse-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("tex/sub")).unwrap();
-        let dirs: Vec<PathBuf> = parse("tex//").iter().flat_map(|c| expand(c, &dir)).collect();
+        let dirs: Vec<PathBuf> = parse("tex//").iter().flat_map(|c| expand(c, &dir, &mut { u64::MAX })).collect();
         assert!(dirs.contains(&dir.join("tex")));
         assert!(dirs.contains(&dir.join("tex/sub")));
         let _ = std::fs::remove_dir_all(&dir);
@@ -517,4 +544,23 @@ pub fn glob(pattern: &str) -> Vec<PathBuf> {
     }
     found.sort();
     found
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A path or a project file line of any spelling is read.
+    #[test]
+    fn no_project_text_is_too_broken() {
+        for text in crate::util::broken(
+            &["/", "\\", ":", ";", "{", "}", ",", "!!", "//", "~", "$", "*", "?", "[", "]", "..", "\\input{", "%"],
+            10,
+            10_000,
+        ) {
+            parse(&text);
+            parse_in(&text, crate::util::url::WINDOWS);
+            glob(&text);
+        }
+    }
 }

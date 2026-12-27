@@ -83,3 +83,30 @@ mod tests {
         assert_eq!(p[1].files, [(FileKind::Bin, "bin/x86_64-linux/b".to_string())]);
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A cut or garbled `texlive.tlpdb` gives the packages it can, and ends nothing.
+    #[test]
+    fn no_package_database_is_too_broken() {
+        const OWN: [&str; 12] = [
+            "name ",
+            "revision ",
+            "runfiles ",
+            "docfiles",
+            "shortdesc ",
+            "catalogue-version ",
+            "\n",
+            "\n ",
+            "\n\n",
+            "RELOC/",
+            "/",
+            " details=\"",
+        ];
+        for text in crate::util::broken(&OWN, 20, 8000) {
+            parse(&text);
+        }
+    }
+}

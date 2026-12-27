@@ -39,6 +39,11 @@ pub fn reads_unicode() -> bool {
     encoding() != Encoding::Bytes
 }
 
+/// Whether a pTeX engine reads: its characters are kanji tokens or bytes ([`crate::engine::kanji`]).
+pub fn reads_kanji() -> bool {
+    matches!(encoding(), Encoding::Uptex | Encoding::Euc)
+}
+
 /// Settle the encoding for the run.  [`crate::analysis::machine::Machine::analyze`]
 /// calls it once the engine is known, before any source is tokenized.
 pub fn set_encoding(encoding: Encoding) {
@@ -74,8 +79,55 @@ pub fn decode_counted(bytes: &[u8]) -> (String, Option<Invalid>) {
     if encoding() == Encoding::Bytes {
         return (without_bom(bytes).iter().map(|&b| char::from(b)).collect(), None);
     }
-    let (text, invalid) = decode_written(bytes);
+    let (text, invalid) = decode_written(&legacy(bytes));
+    let text = if has_jis(&text) { kanji_chars(&text).map(|(_, c)| c).collect() } else { text };
     (foreign(&text).unwrap_or(text), invalid)
+}
+
+/// What starts a character set of ISO-2022-JP: JIS X 0208 of 1978 and 1983, whose characters are two bytes.
+const JIS_IN: [&str; 2] = ["\x1b$@", "\x1b$B"];
+/// ASCII and JIS X 0201's Latin letters.
+const JIS_OUT: [&str; 2] = ["\x1b(B", "\x1b(J"];
+
+/// The characters of `text` a pTeX engine reads and the byte each starts at, with the ISO-2022-JP in it read as such:
+/// ptexenc does so in every file, whatever its encoding (`input_line2` in ptexenc.c), and each line starts in ASCII.
+fn kanji_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
+    let (mut at, mut two) = (0, false);
+    std::iter::from_fn(move || {
+        loop {
+            let rest = &text[at..];
+            let c = rest.chars().next()?;
+            let set = |marks: [&str; 2]| marks.iter().any(|m| rest.starts_with(m));
+            if c == '\x1b' && (set(JIS_IN) || set(JIS_OUT)) {
+                two = set(JIS_IN);
+                at += JIS_IN[0].len();
+                continue;
+            }
+            two &= !matches!(c, '\n' | '\r');
+            let pair = two.then(|| rest.as_bytes().get(..2)).flatten();
+            let kanji = pair.and_then(|b| crate::engine::kanji::from_jis(u32::from(b[0]) << 8 | u32::from(b[1])));
+            let from = at;
+            at += if kanji.is_some() { 2 } else { c.len_utf8() };
+            return Some((from, kanji.unwrap_or(c)));
+        }
+    })
+}
+
+/// Whether a pTeX engine reads `text` through [`kanji_chars`].
+fn has_jis(text: &str) -> bool {
+    reads_kanji() && text.contains('\x1b') && JIS_IN.iter().any(|m| text.contains(m))
+}
+
+/// A file as the UTF-8 it is in: pTeX guesses EUC-JP and Shift_JIS (`guess_input_kanji_encoding` in texmf.cnf, on for
+/// the engines whose own characters are EUC), upTeX takes UTF-8. A file that is none of these stays as it is.
+fn legacy(bytes: &[u8]) -> Cow<'_, [u8]> {
+    if encoding() != Encoding::Euc || std::str::from_utf8(bytes).is_ok() {
+        return Cow::Borrowed(bytes);
+    }
+    [encoding_rs::EUC_JP, encoding_rs::SHIFT_JIS]
+        .iter()
+        .find_map(|e| e.decode_without_bom_handling_and_without_replacement(bytes))
+        .map_or(Cow::Borrowed(bytes), |text| Cow::Owned(text.into_owned().into_bytes()))
 }
 
 /// [`decode_counted`] of a file a run wrote, whose unknown text reads back as such.
@@ -104,7 +156,8 @@ pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
                         col: line.chars().count() as u32 + 1,
                     }
                 });
-                let (c, len) = sequence(tail);
+                // pTeX has a byte that is no part of a character as that byte.
+                let (c, len) = if reads_kanji() { (char::from(tail[0]), 1) } else { sequence(tail) };
                 first.bytes += len;
                 out.push(c);
                 rest = &tail[len..];
@@ -222,7 +275,13 @@ pub fn decode(bytes: &[u8]) -> String {
 pub fn recode(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
-        Encoding::Utf8 | Encoding::Lua => foreign(text).map_or(Cow::Borrowed(text), Cow::Owned),
+        _ if has_jis(text) => {
+            let text: String = kanji_chars(text).map(|(_, c)| c).collect();
+            Cow::Owned(foreign(&text).unwrap_or(text))
+        }
+        Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => {
+            foreign(text).map_or(Cow::Borrowed(text), Cow::Owned)
+        }
         Encoding::Bytes => Cow::Owned(text.bytes().map(char::from).collect()),
     }
 }
@@ -268,10 +327,45 @@ pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t
     }
 }
 
+/// `text` of a pTeX engine, which holds kanji beside the bytes of other characters, with those put together again.
+/// What spells no UTF-8 stands as it is, so a text is joined once however often this is asked.
+pub fn joined(text: &str) -> Cow<'_, str> {
+    let byte = |c: char| u8::try_from(c).ok().filter(|b| !b.is_ascii());
+    // A character's first byte is one of these, and few texts hold any.
+    if !reads_kanji() || !text.contains(|c: char| matches!(c, '\u{C2}'..='\u{F4}')) {
+        return Cow::Borrowed(text);
+    }
+    let (mut out, mut run) = (String::with_capacity(text.len()), Vec::new());
+    let flush = |run: &mut Vec<u8>, out: &mut String| {
+        for chunk in run.utf8_chunks() {
+            out.push_str(chunk.valid());
+            out.extend(chunk.invalid().iter().map(|&b| char::from(b)));
+        }
+        run.clear();
+    };
+    for c in text.chars() {
+        match byte(c) {
+            Some(b) => run.push(b),
+            None => {
+                flush(&mut run, &mut out);
+                out.push(c);
+            }
+        }
+    }
+    flush(&mut run, &mut out);
+    Cow::Owned(out)
+}
+
 /// The bytes the engine writes for `text` it holds: the way back of [`decode`] and [`recode`].
 pub fn encode(text: &str) -> Cow<'_, [u8]> {
-    if reads_unicode() || text.is_ascii() {
+    if matches!(encoding(), Encoding::Utf8 | Encoding::Lua) || text.is_ascii() {
         return Cow::Borrowed(text.as_bytes());
+    }
+    if reads_kanji() {
+        return match joined(text) {
+            Cow::Borrowed(text) => Cow::Borrowed(text.as_bytes()),
+            Cow::Owned(text) => Cow::Owned(text.into_bytes()),
+        };
     }
     let mut bytes = Vec::with_capacity(text.len());
     for c in text.chars() {
@@ -298,6 +392,9 @@ fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
 /// so a key compares with a `.bib` file. A byte that is no UTF-8 is the Latin-1 character it is shown with.
 /// Bytes that spell a character satex keeps for itself are any character.
 pub fn as_written(text: &str) -> Cow<'_, str> {
+    if reads_kanji() {
+        return joined(text);
+    }
     if reads_unicode() || !text.contains('\u{F4}') {
         return outside(text, char::from);
     }
@@ -349,7 +446,10 @@ fn as_bytes(bytes: &[u8]) -> String {
 pub fn byte_of_col(line: &str, col: u32) -> usize {
     let skip = col.saturating_sub(1) as usize;
     match encoding() {
-        Encoding::Utf8 | Encoding::Lua => line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at),
+        _ if has_jis(line) => kanji_chars(line).nth(skip).map_or(line.len(), |(at, _)| at),
+        Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => {
+            line.char_indices().nth(skip).map_or(line.len(), |(at, _)| at)
+        }
         // A column inside a character names the character it is part of: a byte offset must start one.
         Encoding::Bytes => floor(line, skip.min(line.len())),
     }
@@ -367,7 +467,13 @@ fn floor(line: &str, mut at: usize) -> usize {
 pub fn col_of_byte(line: &str, at: usize) -> u32 {
     let at = at.min(line.len());
     match encoding() {
-        Encoding::Utf8 | Encoding::Lua => line[..floor(line, at)].chars().count() as u32 + 1,
+        _ if has_jis(line) => {
+            let before = kanji_chars(line).take_while(|&(from, _)| from <= at).count() as u32;
+            before.max(1) + u32::from(at == line.len() && before > 0)
+        }
+        Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => {
+            line[..floor(line, at)].chars().count() as u32 + 1
+        }
         // Every byte is a column of its own, the ones inside a character too.
         Encoding::Bytes => at as u32 + 1,
     }
@@ -377,13 +483,36 @@ pub fn col_of_byte(line: &str, at: usize) -> u32 {
 /// them: bytes for an 8-bit engine, characters otherwise.
 pub fn columns(text: &str) -> usize {
     match encoding() {
-        Encoding::Utf8 | Encoding::Lua => text.chars().count(),
+        _ if has_jis(text) => kanji_chars(text).count(),
+        Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => text.chars().count(),
         Encoding::Bytes => text.len(),
     }
 }
 
 #[cfg(test)]
 mod written_tests {
+    /// ptexenc's reading, as `ptex -ini` and `uptex -ini` print these files (TeX Live 2026).
+    #[test]
+    fn a_japanese_file_reads_in_its_encoding() {
+        use super::{Encoding, byte_of_col, col_of_byte, columns, decode, recode, with};
+        let text = "[漢字かな]\n";
+        let (euc, _, _) = encoding_rs::EUC_JP.encode(text);
+        let (sjis, _, _) = encoding_rs::SHIFT_JIS.encode(text);
+        let jis = "[\x1b$B4A;z$+$J\x1b(B]\n";
+        for encoding in [Encoding::Euc, Encoding::Uptex] {
+            with(encoding, || {
+                assert_eq!((decode(text.as_bytes()).as_str(), decode(jis.as_bytes()).as_str()), (text, text));
+                assert_eq!(recode(jis), text);
+                // The columns are the engine's, the bytes the file's.
+                let line = jis.trim_end();
+                assert_eq!((columns(line), byte_of_col(line, 2), byte_of_col(line, 6)), (6, 4, line.len() - 1));
+                assert_eq!((col_of_byte(line, 4), col_of_byte(line, line.len() - 1)), (2, 6));
+            });
+        }
+        with(Encoding::Euc, || assert_eq!((decode(&euc), decode(&sjis)), (text.into(), text.into())));
+        with(Encoding::Uptex, || assert_eq!(decode(&euc[..3]), "[\u{b4}\u{c1}"));
+    }
+
     /// An 8-bit engine's bytes of UTF-8 text are the text the file wrote, and both ways back agree.
     #[test]
     fn bytes_of_utf8_read_back_as_written() {
@@ -412,5 +541,33 @@ mod written_tests {
         });
         // A Unicode engine holds what the file wrote.
         with(Encoding::Utf8, || assert_eq!(as_written("\u{c3}\u{a4}"), "\u{c3}\u{a4}"));
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Any bytes are a source file, and any column a place in a line.
+    #[test]
+    fn no_source_bytes_are_too_broken() {
+        for bytes in crate::util::damaged("\u{feff}a é 😀 ^^ab\r\n%\n".as_bytes()) {
+            decode(&bytes);
+            decode_counted(&bytes);
+            decode_written(&bytes);
+            binary(&bytes);
+            as_bytes(&bytes);
+        }
+        for line in crate::util::broken(&["^^", "\\"], 8, 4000) {
+            recode(&line);
+            encode(&line);
+            as_written(&line);
+            columns(&line);
+            for at in [0, 1, 2, 3, 5, line.len(), line.len() + 1, usize::MAX] {
+                byte_of_col(&line, u32::try_from(at).unwrap_or(u32::MAX));
+                col_of_byte(&line, at);
+                floor(&line, at);
+            }
+        }
     }
 }

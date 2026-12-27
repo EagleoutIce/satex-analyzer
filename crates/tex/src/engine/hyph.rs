@@ -142,8 +142,7 @@ fn apply(patterns: &Patterns, word: &[u32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Intuition: a scan stops once no pattern goes on, yet still finds every match, as TeX's
-    /// trie walk does. Pins [`apply`] against trying every substring.
+    /// Pins [`apply`] against trying every substring.
     #[test]
     fn stopping_where_no_pattern_goes_on_finds_every_match() {
         let patterns = parse_patterns(".ab1c a1b b2c3d 4cd 1d. ab2cde x1y", 0);
@@ -168,8 +167,7 @@ mod tests {
         assert!(apply(&patterns, &[97, 98, 99, 100]).iter().any(|&v| v > 0));
     }
 
-    /// Intuition: the memo caches a function of the patterns, so a word asked again, before and
-    /// after the memo fills, gets the same gaps. Pins [`Patterns::gaps`].
+    /// Pins [`Patterns::gaps`].
     #[test]
     fn a_word_asked_for_again_gets_what_the_patterns_give() {
         let kept = parse_patterns(".ab1c a1b b2c3d 4cd 1d.", 2);
@@ -178,5 +176,20 @@ mod tests {
             assert_eq!(kept.gaps(&w), apply(&kept, &w), "{word}");
         }
         assert_eq!(kept.memo.borrow().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Patterns and exceptions a document declares are any text.
+    #[test]
+    fn no_hyphenation_pattern_is_too_broken() {
+        const OWN: [&str; 10] = [".", "-", "0", "5", "9", "ab", " ", "{", "}", "^^"];
+        for text in crate::util::broken(&OWN, 14, 10_000) {
+            parse_patterns(&text, 1);
+            parse_exceptions(&text);
+        }
     }
 }

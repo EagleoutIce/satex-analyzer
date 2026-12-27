@@ -480,3 +480,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A package's sources hold whatever its author wrote: no miner ends the run at one.
+    #[test]
+    fn no_documented_source_is_too_broken() {
+        const OWN: [&str; 30] = [
+            "\\",
+            "{",
+            "}",
+            "[",
+            "]",
+            "%",
+            "\\begin{macro}",
+            "\\end{macro}",
+            "\\DescribeMacro",
+            "\\begin{function}",
+            "\\begin{syntax}",
+            "\\cs",
+            "\\marg",
+            "\\oarg{",
+            "|",
+            "`",
+            "'",
+            "<",
+            ">",
+            "\\meta{",
+            "\\section{",
+            "\\item[",
+            "\\def\\a",
+            "\\newcommand{\\a}[",
+            "#",
+            "=",
+            ",",
+            "\\begin{variable}",
+            "%% ",
+            "@",
+        ];
+        let config = DocsConfig::default();
+        for text in crate::util::broken(&OWN, 14, 4000) {
+            for file in ["a.dtx", "a.sty", "a.tex"] {
+                for plugin in PLUGINS {
+                    plugin.mine(&config, Path::new(file), &text, &mut Vec::new());
+                }
+            }
+        }
+    }
+}

@@ -113,6 +113,10 @@ pub enum Encoding {
     Utf8,
     /// UTF-8 characters by LuaTeX's rules.
     Lua,
+    /// upTeX: a character is a kanji token, or its UTF-8 bytes where its `\kcatcode` is 15.
+    Uptex,
+    /// pTeX: the same for the characters of JIS X 0208, whose codes are EUC-JP. All others are bytes.
+    Euc,
 }
 
 type Recoded = (Encoding, std::rc::Rc<[char]>, Vec<usize>);
@@ -293,8 +297,7 @@ impl Text {
 mod tests {
     use super::{Pos, Text};
 
-    /// Intuition: an answer made from some lines of a file is made alike from any text with those lines.
-    /// Pins: a rule that looked at one line ran again for an edit of any other.
+    /// Bug: a rule that looked at one line ran again for an edit of any other.
     #[test]
     fn a_text_knows_what_was_read_of_it() {
         let text = Text::new("a\nb\nc\nd".to_string());

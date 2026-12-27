@@ -608,6 +608,12 @@ impl DependencyGraph {
         Some((0..self.vertices.len()).map(|i| self.stamp(NodeId::at(i))).collect())
     }
 
+    /// The graph of a run that made every vertex in the last run's order: numbered as [`DependencyGraph::compacted`]
+    /// would, it only is seeded no more.
+    pub fn unseeded(&mut self) {
+        self.seed = None;
+    }
+
     /// The graph with vertex `i` numbered `map[i]` ([`DependencyGraph::compaction`]); dropped
     /// vertices go with what names them. Ends count made vertices, as stamps do.
     pub fn compacted(&self, map: &[u32]) -> Self {
@@ -2178,7 +2184,7 @@ mod call_splice_tests {
         assert!(rest.spliced(&new, &at).is_none());
     }
 
-    /// Intuition: what the rest defines anew calls what it was given there, whatever either start had it call.
+    /// What the rest defines anew calls what it was given there, whatever either start had it call.
     /// Bug pinned: a name the rest defined again to just what it was before (a font selected last) counted as left
     /// alone, so after an edit it kept the calls of the edit's start.
     #[test]
@@ -2378,7 +2384,7 @@ mod seeded {
         assert_eq!(g.made(), 2);
     }
 
-    /// Intuition: edits are typed one after another, each run from an earlier state of the run before, whose vertices it
+    /// Edits are typed one after another, each run from an earlier state of the run before, whose vertices it
     /// numbers alike. Bug pinned: the first edit's own vertices were not among them, so the second edit gave their
     /// numbers to others, met no state of the last run and ran to the document's end.
     #[test]
@@ -2403,7 +2409,7 @@ mod seeded {
         g.push(VertexTag::MacroCall, Sym(line), at(1, line), None, &cds)
     }
 
-    /// Intuition: past the cap one vertex stands for every new site, so only what all of them depend on is its
+    /// Past the cap one vertex stands for every new site, so only what all of them depend on is its
     /// condition, and each caller has an edge to it. Bug pinned: it kept the first site's conditions, and two things
     /// that can be in one run looked as if they could not.
     #[test]
@@ -2418,7 +2424,7 @@ mod seeded {
         assert!(g.outgoing(caller).iter().any(|e| e.0 == shared && e.1.intersects(EdgeKind::EXPANDS)));
     }
 
-    /// Intuition: a graph renumbered for its file still stands for all sites past the cap by one vertex, and says it is
+    /// A graph renumbered for its file still stands for all sites past the cap by one vertex, and says it is
     /// not whole. Bug pinned: a rerun's stored graph said it was.
     #[test]
     fn a_compacted_graph_that_was_full_stays_full() {
@@ -2429,7 +2435,7 @@ mod seeded {
         assert!(g.compacted(&g.compaction().expect("seeded")).full());
     }
 
-    /// Intuition: a run that takes over a stretch of the last one ends as if it had run it: a vertex it made before and
+    /// A run that takes over a stretch of the last one ends as if it had run it: a vertex it made before and
     /// the stretch made too was met twice, and keeps the conditions both visits had. Bug pinned: it kept its own.
     #[test]
     fn a_vertex_made_here_and_in_the_stretch_taken_over_keeps_what_both_visits_depend_on() {
@@ -2446,7 +2452,7 @@ mod seeded {
         assert_eq!(end.vertex(met).expect("made").cds, []);
     }
 
-    /// Intuition: after an edit moved a call, a call at its old place is another one. Bug pinned: the row of the old
+    /// After an edit moved a call, a call at its old place is another one. Bug pinned: the row of the old
     /// place still answered, with the vertex that stands elsewhere now.
     #[test]
     fn a_call_where_a_moved_one_stood_is_a_new_vertex() {

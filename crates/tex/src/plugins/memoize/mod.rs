@@ -227,3 +227,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// The `.fls`, `.aux` and `.mmz` of an earlier build may be cut anywhere.
+    #[test]
+    fn no_memoize_record_is_too_broken() {
+        const OWN: [&str; 16] = [
+            "INPUT ",
+            "OUTPUT ",
+            "PWD ",
+            "/",
+            ".aux",
+            "\\newlabel",
+            "\\mmzNewExtern",
+            "{",
+            "}",
+            "pt",
+            "..",
+            ".pdf",
+            "\n",
+            "\\",
+            "%",
+            "=",
+        ];
+        for text in crate::util::broken(&OWN, 14, 3000) {
+            labels(&text, Path::new("/nowhere"));
+            defined(&text);
+            odd(&text, Path::new("/nowhere"));
+            wanted(&text, Path::new("/nowhere"));
+        }
+    }
+}

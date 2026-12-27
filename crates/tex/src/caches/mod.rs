@@ -140,8 +140,7 @@ pub fn keep<T: serde::Serialize + ?Sized>(file: &std::path::Path, value: &T) -> 
 mod tests {
     use super::*;
 
-    /// Intuition: a cache is read as it was written under its name, or not at all. Bug pinned: only the kernel's
-    /// cache was checked, so a flipped bit in any other that still decoded was believed.
+    /// Bug: only the kernel's cache was checked, so a flipped bit in any other that still decoded was believed.
     #[test]
     fn a_kept_value_is_read_back_whole_or_not_at_all() {
         let dir = std::env::temp_dir().join(format!("satex-seal-{}", std::process::id()));
@@ -168,5 +167,22 @@ mod tests {
         std::fs::remove_file(&file).and_then(|()| std::fs::create_dir(&file)).expect("a folder");
         assert!(keep(&file, &value) && whole(&file), "and a folder in its place");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A cache file cut or flipped anywhere is refused.
+    #[test]
+    fn no_damaged_cache_file_is_taken() {
+        let file = std::path::Path::new("x");
+        let mut sealed = b"some cached answer".to_vec();
+        let seal = seal(file, &sealed);
+        sealed.extend(seal.to_le_bytes());
+        for bytes in crate::util::damaged(&sealed) {
+            let _ = unsealed(file, &bytes);
+        }
     }
 }

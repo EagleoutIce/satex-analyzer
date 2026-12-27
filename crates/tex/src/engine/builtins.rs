@@ -67,6 +67,54 @@ pub enum Cond {
     Condition,
     /// `\ifpdfprimitive⟨cs⟩`: whether the control sequence still means the primitive.
     Primitive,
+    /// pTeX's `\ifydir`, `\ifddir`, `\iftdir`, `\ifmdir`: the direction set in here.
+    Direction(Direction),
+    /// `\ifybox⟨n⟩` and its kin: the direction the box was made in.
+    BoxDirection(Direction),
+    /// `\ifjfont⟨font⟩`, `\iftfont⟨font⟩`: a Japanese font, for lines or for columns (`tate`).
+    JapaneseFont {
+        tate: bool,
+    },
+}
+
+/// pTeX's writing directions (ptex-manual.pdf § 4.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum Direction {
+    Yoko,
+    Dtou,
+    Tate,
+    /// Math in tate.
+    Math,
+}
+
+/// A number of the pTeX family's that no other engine has (ptex-manual.pdf, eptexdoc.pdf).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum PtexNumber {
+    Version,
+    MinorVersion,
+    UptexVersion,
+    EpVersion,
+    /// `\currentcjktoken`.
+    CjkToken,
+    /// What satex does not follow: `\currentspacingmode`, `\lastnodechar`.
+    Untracked,
+    /// `\pagefistretch`.
+    PageStretch,
+}
+
+/// A text of the pTeX family's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
+pub enum PtexText {
+    Revision,
+    UptexRevision,
+    /// `\kansuji⟨n⟩`: the number in kanji digits.
+    Kansuji,
+    /// `\euc⟨n⟩` and its kin: the engine's number of the character a code names.
+    From(crate::engine::kanji::Code),
+    /// `\tojis⟨n⟩`, `\toucs⟨n⟩`: the code of the engine's character.
+    To(crate::engine::kanji::Code),
+    /// `\ptexfontname⟨font⟩`.
+    FontName,
 }
 
 /// What an engine computes rather than stores: TeX's `last_item` commands
@@ -118,6 +166,7 @@ pub enum LastItem {
     PdfPageCount,
     /// LuaTeX's `\lastsavedboxresourceindex` and the two of an image.
     Resource,
+    Ptex(PtexNumber),
 }
 
 /// XeTeX's OpenType and AAT table queries (XeTeX reference, "Font-related
@@ -274,6 +323,10 @@ pub enum Special {
     /// LuaTeX's numbers by language, global and read by `\the` alone: `\hyphenationmin`, the shortest word
     /// hyphenated, and the characters a break sets (`\prehyphenchar`).
     LanguageNumber(LanguageNumber),
+    /// pTeX's `\kcatcode⟨char⟩`, for the characters that share it.
+    KcatCode,
+    /// e-pTeX's `\omathcode` and `\odelcode`, codes of a 256-family font, which satex takes no further.
+    OmegaCode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
@@ -467,6 +520,10 @@ pub enum Syntax {
     Show,
     /// `\/` (tex.web § 1113).
     ItalicCorrection,
+    /// pTeX's `\yoko`, `\tate`, `\dtou`: the direction of the list that starts.
+    Direction(Direction),
+    /// `\enablecjktoken`, `\disablecjktoken`, `\forcecjktoken`, as `\currentcjktoken` numbers them.
+    CjkToken(u8),
 }
 
 /// An expandable primitive that yields text (tex.web § 468, `convert`; the
@@ -542,6 +599,7 @@ pub enum Convert {
     Uchar {
         catcode: bool,
     },
+    Ptex(PtexText),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
@@ -660,6 +718,9 @@ pub enum OccKind {
     Pdf,
     /// The BibTeX style a `\bibstyle` line of the `.aux` file names.
     BibStyle,
+    /// A line for a list file that is no [`OccKind::Section`]: a caption (its detail the level, `figure`), or what
+    /// the document itself writes there with `\addtocontents` (its detail `.` and the list, `.toc`).
+    Contents,
 }
 
 impl OccKind {
@@ -732,6 +793,7 @@ impl OccKind {
             OccKind::Entry => "entry",
             OccKind::Accent => "accent",
             OccKind::Pdf => "pdf",
+            OccKind::Contents => "contents",
             OccKind::BibStyle => "bib-style",
         }
     }
@@ -774,6 +836,14 @@ pub enum CodeTable {
     Space,
     Math,
     Delimiter,
+    /// pTeX's penalties before and after a character (ptex-manual.pdf § 3.3).
+    PreBreak,
+    PostBreak,
+    /// Whether space goes between a Latin character and a kanji, by the one and by the other (§ 3.2).
+    Xsp,
+    InhibitXsp,
+    /// `\kansujichar⟨digit⟩`.
+    Kansuji,
 }
 
 impl CodeTable {
@@ -784,6 +854,11 @@ impl CodeTable {
             CodeTable::Space => "sfcode",
             CodeTable::Math => "mathcode",
             CodeTable::Delimiter => "delcode",
+            CodeTable::PreBreak => "prebreakpenalty",
+            CodeTable::PostBreak => "postbreakpenalty",
+            CodeTable::Xsp => "xspcode",
+            CodeTable::InhibitXsp => "inhibitxspcode",
+            CodeTable::Kansuji => "kansujichar",
         }
     }
 
@@ -803,6 +878,12 @@ impl CodeTable {
             // tex.web § 240: every `\delcode` is -1 but that of `.`.
             CodeTable::Delimiter if c == '.' => 0,
             CodeTable::Delimiter => -1,
+            // `euptex -ini`
+            CodeTable::Xsp if c.is_ascii_alphanumeric() => 3,
+            CodeTable::InhibitXsp => 3,
+            CodeTable::Kansuji => {
+                "〇一二三四五六七八九".chars().nth(c as usize).and_then(crate::engine::kanji::code_of).unwrap_or(0)
+            }
             _ => 0,
         }
     }
@@ -1188,6 +1269,8 @@ pub const ETEX: &str = "The eTeX manual";
 pub const PDFTEX: &str = "The pdfTeX manual";
 pub const XETEX: &str = "The XeTeX reference";
 pub const LUATEX: &str = "The LuaTeX reference manual";
+pub const PTEX: &str = "The pTeX manual";
+pub const EPTEX: &str = "The e-pTeX manual";
 /// The set LuaTeX's `tex.extraprimitives` has the primitive `name` in, as its binary answers.
 pub fn luatex_set(name: &str) -> &'static str {
     match name {
@@ -1209,6 +1292,8 @@ pub fn manual(name: &str, engine: Engine) -> &'static str {
         _ if primitive_names(Engine::Tex).contains_key(name) => TEX,
         Engine::XeTeX => XETEX,
         Engine::LuaTeX => LUATEX,
+        _ if engine.has_ptex() && PTEX_FROM_PDFTEX.contains(&name) => EPTEX,
+        _ if engine.has_ptex() => PTEX,
         _ => PDFTEX,
     }
 }
@@ -1512,7 +1597,7 @@ fn probe_absent(
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> Option<crate::fixed::HashSet<String>> {
     // Knuth's TeX has no `\ifcsname` and a fixed catalog; without a binary there is none to ask.
-    let Some(binary) = binary.filter(|_| engine.has_etex()) else { return Some(Default::default()) };
+    let Some(binary) = binary.filter(|_| engine != Engine::Tex) else { return Some(Default::default()) };
     let (_, probe) = probe_text(engine);
     let lines = kept(&probe, &|| ask_engine(engine, binary, &probe).unwrap_or_default());
     absent_of(lines)
@@ -1567,9 +1652,8 @@ pub fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Opti
 }
 
 fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
-    let dir = std::env::temp_dir().join(format!("satex-probe-{}", engine.as_str()));
-    let dir = crate::util::fresh_dir(&dir).ok()?;
-    let ran = std::fs::write(dir.join("probe.tex"), probe).ok().and_then(|()| {
+    let dir = crate::util::fresh_temp(&format!("satex-probe-{}", engine.as_str())).ok()?;
+    let ran = crate::util::write_atomic(&dir.join("probe.tex"), probe.as_bytes()).ok().and_then(|()| {
         let mut command = std::process::Command::new(binary);
         command.arg("-ini");
         if !engine.has_luatex() {
@@ -1588,9 +1672,182 @@ fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec
     (lines.last()? == PROBED).then_some(lines)
 }
 
+/// [`Material::Fil`] of `\hfi` and `\vfi`, whose order is below `fil`.
+pub const FI: u8 = 4;
+
+/// What the pTeX family has of pdfTeX and XeTeX, as `euptex -ini` answers for every primitive of theirs.
+const PTEX_FROM_PDFTEX: [&str; 10] = [
+    "expanded",
+    "partokencontext",
+    "partokenname",
+    "showstream",
+    "synctex",
+    "tracingstacklevels",
+    "suppresslongerror",
+    "suppressmathparerror",
+    "suppressoutererror",
+    "ignoreprimitiveerror",
+];
+/// The ones only ε-TeX's mode has (eptexdoc.pdf).
+const EPTEX_FROM_PDFTEX: [&str; 27] = [
+    "ifincsname",
+    "ifpdfprimitive",
+    "pdfcreationdate",
+    "pdfelapsedtime",
+    "pdffiledump",
+    "pdffilemoddate",
+    "pdffilesize",
+    "pdflastxpos",
+    "pdflastypos",
+    "pdfmdfivesum",
+    "pdfnormaldeviate",
+    "pdfpageheight",
+    "pdfpagewidth",
+    "pdfprimitive",
+    "pdfrandomseed",
+    "pdfresettimer",
+    "pdfsavepos",
+    "pdfsetrandomseed",
+    "pdfshellescape",
+    "pdfstrcmp",
+    "pdfuniformdeviate",
+    "ignoreprimitiveerror",
+    "suppresslongerror",
+    "suppressmathparerror",
+    "suppressoutererror",
+    "Uchar",
+    "Ucharcat",
+];
+
+/// The catalog of the pTeX family: TeX's, what it took over from other engines, and its own.
+fn ptex_catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
+    use crate::engine::kanji::Code;
+    use Primitive as P;
+    let etex = engine.has_etex();
+    let base = catalog(it, if etex { Engine::PdfTeX } else { Engine::Tex });
+    let mut table = base.clone();
+    let tex = catalog(it, Engine::Tex);
+    table.retain(|sym, _| {
+        let name = it.name(*sym);
+        tex.contains_key(sym)
+            || PTEX_FROM_PDFTEX[..6].contains(&name)
+            || etex && (ETEX_PRIMITIVES.contains(&name) || EPTEX_FROM_PDFTEX.contains(&name))
+    });
+    let taken = catalog(it, Engine::PdfTeX);
+    for name in &PTEX_FROM_PDFTEX[..6] {
+        let sym = it.intern(name);
+        if let Some(meaning) = taken.get(&sym) {
+            table.insert(sym, meaning.clone());
+        }
+    }
+    let mut put = |name: &str, p: Primitive| {
+        table.insert(it.intern(name), Meaning::Primitive(p));
+    };
+    for name in "jcharwidowpenalty ptexlineendmode jfam textbaselineshiftfactor scriptbaselineshiftfactor
+        scriptscriptbaselineshiftfactor ptextracingfonts"
+        .split_whitespace()
+    {
+        put(name, P::IntegerParameter);
+    }
+    for name in ["ybaselineshift", "tbaselineshift"] {
+        put(name, P::DimenParameter);
+    }
+    for name in ["kanjiskip", "xkanjiskip"] {
+        put(name, P::GlueParameter { mu: false });
+    }
+    // Spacing alone: what it does to a line's width is unknown wherever kanji stand side by side.
+    for name in
+        "autospacing noautospacing autoxspacing noautoxspacing inhibitglue disinhibitglue showmode".split_whitespace()
+    {
+        put(name, P::Command(Syntax::NoEffect));
+    }
+    for (name, direction) in [("yoko", Direction::Yoko), ("dtou", Direction::Dtou), ("tate", Direction::Tate)] {
+        put(name, P::Command(Syntax::Direction(direction)));
+    }
+    let directions = [
+        ("ifydir", "ifybox", Direction::Yoko),
+        ("ifddir", "ifdbox", Direction::Dtou),
+        ("iftdir", "iftbox", Direction::Tate),
+        ("ifmdir", "ifmbox", Direction::Math),
+    ];
+    for (list, of_box, direction) in directions {
+        put(list, P::If(Cond::Direction(direction)));
+        put(of_box, P::If(Cond::BoxDirection(direction)));
+    }
+    put("ifjfont", P::If(Cond::JapaneseFont { tate: false }));
+    put("iftfont", P::If(Cond::JapaneseFont { tate: true }));
+    for (name, table) in [
+        ("prebreakpenalty", CodeTable::PreBreak),
+        ("postbreakpenalty", CodeTable::PostBreak),
+        ("xspcode", CodeTable::Xsp),
+        ("inhibitxspcode", CodeTable::InhibitXsp),
+        ("kansujichar", CodeTable::Kansuji),
+    ] {
+        put(name, P::CharCode(table));
+    }
+    for (name, number) in [
+        ("ptexversion", PtexNumber::Version),
+        ("ptexminorversion", PtexNumber::MinorVersion),
+        ("uptexversion", PtexNumber::UptexVersion),
+        ("epTeXversion", PtexNumber::EpVersion),
+        ("pagefistretch", PtexNumber::PageStretch),
+    ] {
+        put(name, P::LastItem(LastItem::Ptex(number)));
+    }
+    for (name, text) in [
+        ("ptexrevision", PtexText::Revision),
+        ("uptexrevision", PtexText::UptexRevision),
+        ("kansuji", PtexText::Kansuji),
+        ("euc", PtexText::From(Code::Euc)),
+        ("sjis", PtexText::From(Code::Sjis)),
+        ("jis", PtexText::From(Code::Jis)),
+        ("kuten", PtexText::From(Code::Kuten)),
+        ("ucs", PtexText::From(Code::Ucs)),
+        ("tojis", PtexText::To(Code::Jis)),
+        ("toucs", PtexText::To(Code::Ucs)),
+        ("ptexfontname", PtexText::FontName),
+    ] {
+        put(name, P::Convert(Convert::Ptex(text)));
+    }
+    for (name, how) in [("enablecjktoken", 0), ("disablecjktoken", 1), ("forcecjktoken", 2)] {
+        put(name, P::Command(Syntax::CjkToken(how)));
+    }
+    put("jfont", P::FontDef);
+    put("tfont", P::FontDef);
+    put("kcatcode", P::Special(Special::KcatCode));
+    put("omathcode", P::Special(Special::OmegaCode));
+    put("odelcode", P::Special(Special::OmegaCode));
+    put("kchar", P::Mode(ModeCmd::Horizontal(Material::Char)));
+    put("kchardef", P::RegisterDef(RegKind::Char));
+    put("omathchardef", P::Command(Syntax::UMathCharDef { num: true }));
+    for name in ["omathchar", "omathaccent", "odelimiter", "oradical"] {
+        put(name, P::Command(Syntax::Numbers(1)));
+    }
+    put("epTeXinputencoding", P::Command(Syntax::InputEncoding { default: false }));
+    if etex {
+        for name in "currentspacingmode currentxspacingmode lastnodechar lastnodesubtype".split_whitespace() {
+            put(name, P::LastItem(LastItem::Ptex(PtexNumber::Untracked)));
+        }
+        put("currentcjktoken", P::LastItem(LastItem::Ptex(PtexNumber::CjkToken)));
+        put("lastnodefont", P::FontDef);
+        put("readpapersizespecial", P::IntegerParameter);
+        put("Uchar", P::Convert(Convert::Uchar { catcode: false }));
+        put("Ucharcat", P::Convert(Convert::Uchar { catcode: true }));
+        for name in ["suppresslongerror", "suppressmathparerror", "suppressoutererror"] {
+            put(name, P::IntegerParameter);
+        }
+    }
+    put("hfi", P::Mode(ModeCmd::Horizontal(Material::Fil(FI))));
+    put("vfi", P::Mode(ModeCmd::Vertical(Material::Fil(FI))));
+    table
+}
+
 /// Every primitive satex models for `engine`, as the newest engine has it;
 /// [`initial_meanings`] drops what the installed binary lacks.
 pub fn catalog(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
+    if engine.has_ptex() {
+        return ptex_catalog(it, engine);
+    }
     use Primitive as P;
     let mut table: HashMap<Sym, Meaning> = HashMap::with_capacity_and_hasher(512, Default::default());
     let mut put = |it: &mut Interner, name: &str, p: Primitive| {
@@ -2694,6 +2951,9 @@ pub fn initial(name: &str, engine: Engine) -> Option<i64> {
         "pagetopoffset" | "pagebottomoffset" | "pageleftoffset" | "pagerightoffset" if engine.has_luatex() => INCH,
         "pxdimen" if engine.has_luatex() => 65_781,
         "compoundhyphenmode" | "mathflattenmode" if engine.has_luatex() => 1,
+        "textbaselineshiftfactor" => 1000,
+        "scriptbaselineshiftfactor" => 700,
+        "scriptscriptbaselineshiftfactor" => 500,
         "exhyphenchar" if engine.has_luatex() => i64::from(b'-'),
         "matheqnogapstep" if engine.has_luatex() => 1000,
         "predisplaygapfactor" if engine.has_luatex() => 2000,
@@ -2733,7 +2993,7 @@ pub fn owned(name: &str) -> Option<Owned> {
         // tex.web § 986 (`set_page_dimen`): while the page is empty
         // `\pagegoal` reads `\maxdimen` and the other seven read zero.
         "pagegoal" => Owned::PageSoFar { empty: crate::engine::value::MAX_DIMEN },
-        _ if PAGE_SO_FAR.split_whitespace().any(|n| n == name) => Owned::PageSoFar { empty: 0 },
+        _ if PAGE_SO_FAR.contains(&name) => Owned::PageSoFar { empty: 0 },
         _ => return None,
     })
 }
@@ -2748,8 +3008,16 @@ pub fn always_global(name: &str) -> bool {
 }
 
 /// tex.web § 982: the page builder's `page_so_far` array.
-pub const PAGE_SO_FAR: &str =
-    "pagegoal pagetotal pagestretch pagefilstretch pagefillstretch pagefilllstretch pageshrink pagedepth";
+pub const PAGE_SO_FAR: [&str; 8] = [
+    "pagegoal",
+    "pagetotal",
+    "pagestretch",
+    "pagefilstretch",
+    "pagefillstretch",
+    "pagefilllstretch",
+    "pageshrink",
+    "pagedepth",
+];
 
 /// A name of the expl3 programming layer: a function (`\tl_set:Nn`) or one
 /// of the quarks and scan marks (`\q_nil`, `\s__tl_stop`) that
@@ -2878,7 +3146,7 @@ pub fn math_kind(p: Primitive) -> bool {
     static KINDS: std::sync::OnceLock<Vec<std::mem::Discriminant<Primitive>>> = std::sync::OnceLock::new();
     let kinds = KINDS.get_or_init(|| {
         let mut it = Interner::from_names(Vec::<String>::new());
-        let engines = [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX];
+        let engines = [Engine::Tex, Engine::PdfTeX, Engine::LuaTeX, Engine::XeTeX, Engine::EUpTeX];
         let all = engines.into_iter().flat_map(|e| catalog(&mut it, e)).collect::<Vec<_>>();
         let of = all.iter().filter(|(s, _)| math_material(it.name(*s)).is_some());
         let mut kinds = Vec::new();
@@ -3026,6 +3294,9 @@ fn cond_verdict(c: Cond) -> Judgment {
     use Cond as C;
     use Verdict as V;
     match c {
+        Cond::Direction(_) => at!(V::Exact, "the direction the list was given"),
+        Cond::BoxDirection(_) => at!(V::Approximated, "every box is yoko until a direction is set, then either answer"),
+        Cond::JapaneseFont { .. } => at!(V::Exact, "the font's JFM file says"),
         C::True | C::False => at!(V::Exact, "a constant"),
         C::IfX => at!(
             V::Approximated,
@@ -3069,6 +3340,10 @@ fn last_item_verdict(item: LastItem) -> Judgment {
     use LastItem as L;
     use Verdict as V;
     match item {
+        LastItem::Ptex(PtexNumber::Untracked | PtexNumber::PageStretch) => {
+            at!(V::Approximated, "any value: the typesetter's")
+        }
+        LastItem::Ptex(_) => at!(V::Exact, "as the installed engine answers"),
         L::Penalty | L::Kern | L::Skip => {
             at!(V::Approximated, "reads the tail of the list satex tracks. Unknown once the tail itself is")
         }
@@ -3125,6 +3400,8 @@ fn special_verdict(s: Special) -> Judgment {
     use Special as S;
     use Verdict as V;
     match s {
+        Special::KcatCode => at!(V::Exact, "by Unicode block or row of JIS X 0208"),
+        Special::OmegaCode => at!(V::Approximated, "the code is read, any code answers"),
         S::BoxDimen => {
             at!(V::Approximated, "round-trips through the register consistently. The box behind it is never built")
         }
@@ -3154,6 +3431,8 @@ fn syntax_verdict(s: Syntax) -> Judgment {
     use Syntax as S;
     use Verdict as V;
     match s {
+        Syntax::Direction(_) => at!(V::Approximated, "the direction is kept, sizes of what it holds are unknown"),
+        Syntax::CjkToken(_) => at!(V::Exact, "what a character past ASCII is read as"),
         S::NoEffect => at!(V::Exact, "no operand, no effect"),
         S::Nothing => at!(
             V::Approximated,
@@ -3241,6 +3520,7 @@ fn convert_verdict(c: Convert) -> Judgment {
     use Convert as C;
     use Verdict as V;
     match c {
+        Convert::Ptex(_) => at!(V::Exact, "as the installed engine answers"),
         C::EtexRevision
         | C::EtexFullVersion
         | C::PdftexRevision
@@ -3421,8 +3701,26 @@ fn lua_verdict(op: LuaOp) -> Judgment {
 mod tests {
     use super::*;
 
-    /// Intuition: an engine that did not answer was remembered as lacking no primitive, for the whole life of an
-    /// editor's process. It is said, and asked again.
+    /// `ptex -ini` and `eptex -ini` answer alike for the engines with Unicode inside.
+    #[test]
+    fn the_ptex_family_has_the_measured_primitives() {
+        for (engines, facts) in [
+            ([Engine::PTeX, Engine::UpTeX], include_str!("../../../../doc/primitive-facts/uptex.txt")),
+            ([Engine::EPTeX, Engine::EUpTeX], include_str!("../../../../doc/primitive-facts/euptex.txt")),
+        ] {
+            for engine in engines {
+                let mut it = Interner::from_names(Vec::<String>::new());
+                let mut ours: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
+                // `\relax` was the probe's own mark
+                ours.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()) && n != "relax");
+                let theirs: Vec<&str> = facts.lines().collect();
+                let missing: Vec<_> = theirs.iter().filter(|n| !ours.iter().any(|o| o == *n)).collect();
+                ours.retain(|n| !theirs.contains(&n.as_str()));
+                assert!(missing.is_empty() && ours.is_empty(), "{engine:?} lacks {missing:?}, has {ours:?} over");
+            }
+        }
+    }
+
     #[test]
     fn a_failed_probe_is_no_answer() {
         let mut sets = Vec::new();
@@ -3434,8 +3732,8 @@ mod tests {
         assert!(remember_absent(&mut sets, engine, None, answer).contains("partokenname"));
     }
 
-    /// Intuition: an engine that answers the second time has answered. Bug pinned: one run that wrote nothing
-    /// (killed, or its folder removed by a process of the same number) warned the user, who could do nothing.
+    /// Bug: one run that wrote nothing (killed, or its folder removed by a process of the same number) warned the user,
+    /// who could do nothing.
     #[test]
     #[cfg(unix)]
     fn an_engine_that_fails_once_is_asked_again() {

@@ -7,6 +7,7 @@
 //!   {{run(10): CMD}}        As `run`, at most 10 output lines, then a count of the rest.
 //!   {{file: PATH}}          The file's content in a fenced block.
 //!   {{example: PATH}}       The file, beside what pdflatex typesets (seed 7) and what `satex lint` reports.
+//!   {{measured: PATH}}      The paragraphs `NAME: VALUE` of a file, as SaTeX computes and as pdflatex prints them.
 //!   {{still-wrong}}         The examples with a ✗ row, linked by their heading.
 //!   {{rules}}               Lint rules table from `satex lint --rules --format json`.
 //!   {{queries}}             Query names from `satex query --list`.
@@ -34,11 +35,14 @@
 //! `--check-citations` (CI) reports drift and fails on citations that no longer resolve or moved.
 //! See [`refresh_citations`].
 
+#![forbid(unsafe_code)]
+
 mod film;
 mod map;
 mod pages;
 mod steps;
 
+use satex::util::style::CLEAR_REST;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -266,7 +270,7 @@ fn type_table() -> String {
     out
 }
 
-/// The type lattice from [`Ty::parent`], general types left, coloured by [`Ty::family`]. Three or more
+/// The type lattice from [`Ty::parent`], general types left. Three or more
 /// leaves of one parent and family share a box. `nothing` is omitted.
 fn types_picture() -> String {
     use satex::analysis::roles::Ty;
@@ -362,22 +366,11 @@ fn types_picture() -> String {
     let (mut columns, mut body) = (Vec::new(), String::new());
     widths(&root, 0, &mut columns);
     let (h, _, w) = draw(&root, 0, 8.0, &columns, &mut body);
-    let colors = [
-        ("top", "#8a8f98"),
-        ("quantity", "#3b82f6"),
-        ("register", "#ea7a1a"),
-        ("key", "#8b5cf6"),
-        ("file", "#14b8a6"),
-        ("cs", "#ef4444"),
-        ("expl3", "#ca8a04"),
-        ("text", "#22a35a"),
-    ];
-    let families: String = colors.iter().map(|(c, k)| format!(".types .ty-{c}{{--k:{k}}}")).collect();
     format!(
         "<svg class=\"map types\" viewBox=\"0 0 {} {}\" xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"The types as a tree: the most general one at the left, each type right of the one above it.\">\n<style>\n\
-         .types{{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#59636e}}\n\
+         .types{{--f-bg:#fff;--f-fg:#1f2328;--f-line:#d0d7de;--f-soft:#565c69}}\n\
          @media(prefers-color-scheme:dark){{.types{{--f-bg:#0d1117;--f-fg:#e6edf3;--f-line:#30363d;--f-soft:#9198a1}}}}\n\
-         .types .mp-back{{fill:var(--f-bg)}}.types text{{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}.types path{{fill:none;stroke:var(--f-soft);stroke-opacity:.6}}.types g rect{{fill:var(--k);fill-opacity:.14;stroke:var(--k);stroke-opacity:.7}}{families}\n\
+         .types .mp-back{{fill:var(--f-bg)}}.types text{{fill:var(--f-fg);font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}.types path{{fill:none;stroke:var(--f-soft);stroke-opacity:.6}}.types g rect{{fill:var(--f-soft);fill-opacity:.08;stroke:var(--f-soft);stroke-opacity:.6}}\n\
          </style>\n<rect class=\"mp-back\" width=\"100%\" height=\"100%\" rx=\"8\"/>\n{body}</svg>\n",
         w + 12.0,
         h + 16.0
@@ -802,7 +795,7 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
             all % 60
         );
         if live {
-            eprint!("\r\x1b[K{line}");
+            eprint!("{CLEAR_REST}{line}");
         } else if n == total || n * 10 / total.max(1) != (n - 1) * 10 / total.max(1) {
             eprintln!("{line}");
         }
@@ -831,7 +824,7 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
         slow.iter().take(3).map(|(t, d)| format!("{t:.0}s {}", d.chars().take(50).collect::<String>())).collect();
     let all = start.elapsed().as_secs();
     if live {
-        eprint!("\r\x1b[K");
+        eprint!("{CLEAR_REST}");
     }
     eprintln!("satex-doc: {total} examples in {}m{:02}s, slowest: {}", all / 60, all % 60, named.join(" · "));
     out
@@ -943,6 +936,9 @@ fn expand(directive: &str) -> Result<String, String> {
     {
         let (pattern, source) = rest.split_once(" :: ").ok_or_else(|| format!("bad directive: {{{{{directive}}}}}"))?;
         return pick(pattern.trim(), source.trim(), escaped);
+    }
+    if let Some(path) = directive.strip_prefix("measured:") {
+        return measured(path.trim());
     }
     if let Some(file) = directive.strip_prefix("steps:") {
         return steps::film(file.trim());
@@ -1614,6 +1610,27 @@ fn example(path: &str) -> Result<String, String> {
         let _ = writeln!(out, "$ {command}\n{shown}"); // not prose
     }
     out.push_str("```\n\n</details>\n\n</div>\n");
+    Ok(out)
+}
+
+/// The paragraphs `NAME: VALUE` of a document as a table: what satex computes beside what pdflatex prints.
+fn measured(path: &str) -> Result<String, String> {
+    let (name, dir) = (stem(path)?, Path::new("target/doc-examples"));
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::copy(path, dir.join(format!("{name}.tex"))).map_err(|e| format!("{path}: {e}"))?;
+    let _ = fs::remove_file(dir.join(format!("{name}.aux")));
+    let theirs = turns(path, name, dir).swap_remove(0).0;
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_str(&stdout_of(&format!("satex query typeset --format json -f {path}"))?)
+            .map_err(|e| format!("{path}: {e}"))?;
+    let ours = rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str());
+    let mut out = String::from("| | SaTeX | pdfTeX |\n|---|---|---|\n");
+    for (ours, theirs) in ours.zip(&theirs) {
+        let split = |text: &str| text.split_once(": ").map(|(a, b)| (a.trim().to_string(), b.trim().to_string()));
+        let ((what, ours), (_, theirs)) =
+            split(ours).zip(split(theirs)).ok_or_else(|| format!("{path}: no `NAME: VALUE`: {ours} / {theirs}"))?;
+        let _ = writeln!(out, "| {what} | {ours} | {theirs} |"); // to a string
+    }
     Ok(out)
 }
 
@@ -2433,9 +2450,6 @@ fn at_root() {
 mod tests {
     use super::{Command, label, linkify_citations, own_cache, pick, stamp_of, without_cache_state};
 
-    /// Intuition: a label is program output in Mermaid syntax, where `"` ends it, `#` starts an entity and
-    /// `\n` breaks a line (`\newcount` would lose its first letters). A pattern matching nothing fails the
-    /// page, so no picture keeps stale text.
     #[test]
     fn a_picked_label_is_literal_text_in_mermaid() {
         super::at_root();
@@ -2445,8 +2459,6 @@ mod tests {
         assert!(pick("^(absent)$", example, true).is_err());
     }
 
-    /// Intuition: the `satex cache` example reported whatever the author's machine had cached, so every site build
-    /// rewrote the README. It reads a folder of its own, other commands the usual one.
     #[test]
     fn the_cache_example_has_its_own_folder() {
         let folder = |args: &[&str]| {
@@ -2459,8 +2471,7 @@ mod tests {
         assert_eq!(folder(&["lint", "-f", "samples/paper.tex"]), None);
     }
 
-    /// Intuition: a warm cache, or one holding other packages, is the same installation and leaves no page
-    /// stale. Pins a stamp holding "(cached)", where the page check skipped itself and passed.
+    /// Pins a stamp holding "(cached)", where the page check skipped itself and passed.
     #[test]
     fn the_state_of_the_cache_is_no_part_of_the_check() {
         let summary = "  installation TeX Live 2026, LaTeX2e 2025-11-01, 6 trees\n  format 7 definitions from /t/texmf-dist/x.ltx";

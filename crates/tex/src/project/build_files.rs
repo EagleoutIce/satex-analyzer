@@ -177,12 +177,27 @@ impl Project {
 
     pub fn engine(&self) -> Option<Engine> {
         let Some(mode) = self.setting("pdf_mode") else {
-            return self.l3build.as_ref().and_then(|config| config.engine_for(None));
+            // latexmk's default runs `$latex`, which a Japanese project sets to `platex` or `uplatex`.
+            let latex = self.setting("latex").and_then(Engine::from_program).filter(|engine| engine.has_ptex());
+            return self.l3build.as_ref().and_then(|config| config.engine_for(None)).or(latex);
         };
         match mode {
             "4" => Some(Engine::LuaTeX),
             "5" => Some(Engine::XeTeX),
-            _ => Some(Engine::PdfTeX),
+            mode => {
+                let named = self.setting(Self::latexmk_command(mode)).and_then(Engine::from_program);
+                Some(named.unwrap_or(Engine::PdfTeX))
+            }
+        }
+    }
+
+    /// The variable that holds the command `$pdf_mode = mode` runs (latexmk(1)): DVI modes run `$latex`.
+    pub fn latexmk_command(mode: &str) -> &'static str {
+        match mode {
+            "1" => "pdflatex",
+            "4" => "lualatex",
+            "5" => "xelatex",
+            _ => "latex",
         }
     }
 
@@ -525,6 +540,43 @@ mod tests {
             let read = p.kpse_paths("TEXINPUTS").map(|(values, _)| values.join(&sep)).unwrap_or_default();
             let read: Vec<&str> = read.split([':', ';']).filter(|e| !e.is_empty()).collect();
             assert_eq!(read, folders.split(' ').collect::<Vec<_>>(), "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A Makefile or latexmkrc line of any shape names a folder or nothing.
+    #[test]
+    fn no_build_setting_is_too_broken() {
+        const OWN: [&str; 18] = [
+            "$",
+            "=",
+            "'",
+            "\"",
+            "\\",
+            "#",
+            ";",
+            "(",
+            ")",
+            "{",
+            "}",
+            "-outdir",
+            "--output-directory",
+            "$out_dir",
+            ".",
+            "/",
+            "cwd",
+            "~",
+        ];
+        for text in crate::util::broken(&OWN, 12, 10_000) {
+            output_directory_flag(&text);
+            perl_string(&text, Path::new("/p"), ("", ""));
+            perl_string(&text, Path::new("/p"), ("out_dir", "é"));
+            unquoted(&text);
+            uncommented(&text);
         }
     }
 }

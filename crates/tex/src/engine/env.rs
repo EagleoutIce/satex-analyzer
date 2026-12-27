@@ -1160,6 +1160,8 @@ enum MarkUndo {
 enum JournalUndo {
     Push,
     Pop(Entry),
+    /// The entry that stood at this place.
+    Set(usize, Entry),
     All(Journal),
 }
 
@@ -2867,6 +2869,22 @@ impl Env {
     /// A write that may not reach `sym`: it holds `value` or what it held, `base` if unset. A path the write does not
     /// reach keeps its level, and a global one outlasts the groups that saved the slot.
     pub fn weaken(&mut self, sym: Sym, value: &Value, base: Value, global: bool) {
+        self.weaken_each([sym], value, base, global);
+    }
+
+    /// [`Env::weaken`] for each of `syms`, all different.
+    pub fn weaken_each(&mut self, syms: impl IntoIterator<Item = Sym>, value: &Value, base: Value, global: bool) {
+        let mut outlast = Vec::new();
+        for sym in syms {
+            if self.weaken_here(sym, value, &base, global) {
+                outlast.push((sym.0, Binding { value: value.clone(), ..Binding::builtin(Meaning::Unknown) }));
+            }
+        }
+        self.outlast(outlast, Some(&base));
+    }
+
+    /// [`Env::weaken`] but for what the groups restore. Whether they may restore the write too.
+    fn weaken_here(&mut self, sym: Sym, value: &Value, base: &Value, global: bool) -> bool {
         self.grow(sym);
         let i = sym.0 as usize;
         let (bound, was) = (self.slot(sym).is_some(), self.level[i]);
@@ -2876,17 +2894,19 @@ impl Env {
         // A slot the join does not move is left alone, so a repeat sweep is free.
         if !bound || !(joined == old || matches!((&joined, &old), (Value::Unknown, Value::Unknown))) {
             match outlasts {
-                true => self.set_value_in_place(sym, joined),
+                true => {
+                    self.write_in_place(sym, joined);
+                    self.changed(i);
+                }
                 false => self.set_value(sym, joined, global),
             }
             self.relevel(i, either_level(was, self.level[i]));
         }
         if outlasts {
-            let written = Binding { value: value.clone(), ..Binding::builtin(Meaning::Unknown) };
-            self.outlast(sym.0, &written, Some(&base));
             self.relevel(i, was | LOWER);
             self.log_write(sym.0, 0);
         }
+        outlasts
     }
 
     /// `sym` gets what a summarized call left. With `global`, some run of it wrote the name globally.
@@ -2900,14 +2920,16 @@ impl Env {
 
     /// The assignments after `mark` may have been global (an unknown `\globaldefs`, tex.web § 1214).
     pub fn maybe_global(&mut self, mark: u64) {
+        let mut written = Vec::new();
         for Sym(sym) in self.recent_since(mark) {
             let i = sym as usize;
             if let (level @ 1.., Some(binding)) = (self.level[i], self.slots[i].clone()) {
-                self.outlast(sym, &binding, None);
+                written.push((sym, binding));
                 self.relevel(i, level | LOWER);
                 self.log_write(sym, 0);
             }
         }
+        self.outlast(written, None);
     }
 
     /// Slot `i`, just written, counts as held at `level`.
@@ -2919,42 +2941,53 @@ impl Env {
         }
     }
 
-    /// The open groups may restore `binding` for `sym` too, where they saved it (`base` for one saved unset).
-    fn outlast(&mut self, sym: u32, binding: &Binding, base: Option<&Value>) {
+    /// The open groups may restore each name's binding in `written` too, where they saved the name (`base` for one saved
+    /// unset). One walk of the save stack for all of them: a write through an unknown number reaches thousands.
+    fn outlast(&mut self, mut written: Vec<(u32, Binding)>, base: Option<&Value>) {
+        if written.is_empty() {
+            return;
+        }
+        written.sort_by_key(|(sym, _)| *sym);
         let sets = self.sets;
         self.resave(|s, old, level, _| {
-            (s == sym).then(|| {
-                let unset = || base.map(|value| Binding { value: value.clone(), ..binding.clone() });
-                (join(old.clone().or_else(unset), Some(binding.clone()), sets, None), either_level(level, 0))
-            })
+            let binding = &written[written.binary_search_by_key(&s, |(sym, _)| *sym).ok()?].1;
+            let unset = || base.map(|value| Binding { value: value.clone(), ..binding.clone() });
+            Some((join(old.clone().or_else(unset), Some(binding.clone()), sets, None), either_level(level, 0)))
         });
     }
 
     /// Changes what the open groups restore: `change` gives an entry's new binding and level from its name, binding,
     /// level and stamp, `None` to leave it. What changed counts as written now.
     fn resave(&mut self, change: impl Fn(u32, &Option<Binding>, u32, u64) -> Option<(Option<Binding>, u32)>) {
-        let (now, mut journal) = (self.assignments, None::<Journal>);
-        for (k, entry) in self.journal.iter().enumerate() {
+        self.walked.add(self.journal.len() / COPIED_PER_WALK);
+        let (now, logged, mut changed) = (self.assignments, self.undo_floor().is_some(), false);
+        for (k, entry) in self.journal.iter_mut().enumerate() {
             if let Entry::Meaning { sym, old, level, alias, stamp } = entry
                 && let Some((binding, to)) = change(*sym, old, *level, *stamp)
                 && !(to == *level && same_slot(old, &binding))
             {
-                let (sym, alias) = (*sym, *alias);
-                journal.get_or_insert_with(|| self.journal.clone())[k] =
-                    Entry::Meaning { sym, old: binding, level: to, alias, stamp: now };
+                let new = Entry::Meaning { sym: *sym, old: binding, level: to, alias: *alias, stamp: now };
+                let before = std::mem::replace(entry, new);
+                changed = true;
+                if logged {
+                    self.undo.journal.push(JournalUndo::Set(k, before));
+                }
             }
         }
-        let Some(journal) = journal else { return };
-        self.memo_odd();
-        let before = std::mem::replace(&mut self.journal, journal);
-        if self.undo_floor().is_some() {
-            self.undo.journal.push(JournalUndo::All(before));
+        if changed {
+            self.memo_odd();
         }
     }
 
     /// Changes a value in place, unsaved: TeX's `box(n):=null` (tex.web § 1079). A group that saved
     /// the register undoes it at its end.
     pub fn set_value_in_place(&mut self, sym: Sym, value: Value) {
+        self.write_in_place(sym, value);
+        self.changed_in_place(sym.0 as usize);
+    }
+
+    /// [`Env::set_value_in_place`] before the groups that restore the change are told.
+    fn write_in_place(&mut self, sym: Sym, value: Value) {
         self.effective += 1;
         self.slot_changes += 1;
         self.grow(sym);
@@ -2970,7 +3003,6 @@ impl Env {
                 *slot = Some(binding);
             }
         }
-        self.changed_in_place(i);
     }
 
     /// Slot `i` was changed where it stands. Where a path may hold it below the groups that saved it, they restore the
@@ -2980,7 +3012,7 @@ impl Env {
         if self.level[i] & LOWER != 0
             && let Some(binding) = self.slots[i].clone()
         {
-            self.outlast(i as u32, &binding, None);
+            self.outlast(vec![(i as u32, binding)], None);
             self.log_write(i as u32, 0);
         }
     }
@@ -3610,6 +3642,7 @@ impl Env {
             match op {
                 JournalUndo::Push => _ = journal.pop(),
                 JournalUndo::Pop(entry) => journal.push(entry.clone()),
+                JournalUndo::Set(k, entry) => journal[*k] = entry.clone(),
                 JournalUndo::All(all) => journal = all.clone(),
             }
         }
@@ -6011,7 +6044,7 @@ mod tests {
         assert!(renumbered(vec![0], || shared::rewritten(&state)).is_none());
     }
 
-    /// Intuition: a text one pass extends by `piece/` (pgfkeys' path) is a prefix of the next. Joined with
+    /// A text one pass extends by `piece/` (pgfkeys' path) is a prefix of the next. Joined with
     /// the whole shorter text as their start, the middle may be any text, so `#1/\relax` read on past
     /// `\relax` (missing-endcsname at pgfkeys.code.tex:214). Its last token belongs to the end.
     #[test]
@@ -6048,7 +6081,7 @@ mod tests {
         assert_eq!((same.meaning, same.may), perhaps.map(|b| (b.meaning, b.may)).expect("a binding"));
     }
 
-    /// Intuition: comparing arms by class numbers forgets the same names and merges the same arms as
+    /// Comparing arms by class numbers forgets the same names and merges the same arms as
     /// comparing every binding pair, which was quadratic.
     #[test]
     fn arms_reduce_by_classes_as_by_bindings() {
@@ -6111,7 +6144,7 @@ mod tests {
         assert!(reduced > 20, "most tables forget names: {reduced}");
     }
 
-    /// Intuition: forked paths take turns on one read log. A path set aside keeps its record's reads,
+    /// Forked paths take turns on one read log. A path set aside keeps its record's reads,
     /// and a cleared log tells an older mark "not known", never "read nothing".
     #[test]
     fn a_path_set_aside_keeps_its_part_of_the_read_log() {
@@ -6139,7 +6172,7 @@ mod tests {
         assert_eq!(env.read_before(mark, 9, &[Sym(1)]), None, "that log is gone");
     }
 
-    /// Intuition: a folded read log tells outer records the same names and stamps as the unfolded one,
+    /// A folded read log tells outer records the same names and stamps as the unfolded one,
     /// and its bound counts reads, not entries.
     #[test]
     fn a_folded_read_log_tells_outer_records_the_same() {
@@ -6292,7 +6325,7 @@ mod tests {
         assert_eq!(reads, [(4, true)], "the first read stands, once");
     }
 
-    /// Intuition: a write hides a read only from records begun before it. Cleared logs need no sweep over the rows.
+    /// A write hides a read only from records begun before it. Cleared logs need no sweep over the rows.
     #[test]
     fn a_write_of_an_ended_record_hides_no_later_read() {
         let mut env = Env::with_capacity(8);
@@ -6826,7 +6859,7 @@ mod tests {
         assert!(env.trail.is_empty());
     }
 
-    /// Intuition: an outer record merges an ended inner record's part of the log instead of sorting it again.
+    /// An outer record merges an ended inner record's part of the log instead of sorting it again.
     /// The merge must equal a sort, and the inner record sees only its own reads.
     #[test]
     fn a_record_around_an_ended_one_reads_what_both_read() {
@@ -6846,7 +6879,7 @@ mod tests {
         assert_eq!(reads(outer), [(1, true), (2, true), (3, false)]);
     }
 
-    /// Intuition: a read after the record's own assignment guards nothing there, but a record begun after
+    /// A read after the record's own assignment guards nothing there, but a record begun after
     /// the assignment keeps it. A scratch macro redefined by a call must not part kept effects.
     #[test]
     fn a_read_of_an_own_assignment_guards_only_records_begun_after_it() {
@@ -6916,7 +6949,7 @@ mod tests {
         assert!(shallower > 0, "the case a fold must keep: a name written again less deep than its first write");
     }
 
-    /// Intuition: forks copy neither stack. While forks are open each change logs how to undo it, and a
+    /// Forks copy neither stack. While forks are open each change logs how to undo it, and a
     /// rewind replays the log backwards. A random walk over groups, writes, `\aftergroup`, widening and
     /// nested forks checks that each rewind gives back exactly what its fork saw, and that a join reads the
     /// fork's stacks.
@@ -6926,10 +6959,10 @@ mod tests {
         let mut cats = CatcodeTable::default();
         let mut env = Env::with_capacity(8);
         let state = |env: &Env| (env.saves(0), (1..6).map(|s| value(env, s)).collect::<Vec<_>>());
-        let (mut forks, mut seed, mut rewinds) = (Vec::<(Fork, _)>::new(), 7u64, 0);
+        let (mut forks, mut seed, mut rewinds, mut saved) = (Vec::<(Fork, _)>::new(), 7u64, 0, 0);
         for n in 0..STEPS {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let (pick, sym) = ((seed >> 33) % 12, Sym(1 + (seed >> 40) as u32 % 5));
+            let (pick, sym) = ((seed >> 33) % 16, Sym(1 + (seed >> 40) as u32 % 5));
             match pick {
                 0 | 1 if env.marks.len() < 6 => env.push_group(GroupKind::Simple, Span::default()),
                 2 if !env.marks.is_empty() => _ = env.pop_group(&mut cats),
@@ -6947,14 +6980,52 @@ mod tests {
                 }
                 8 if !forks.is_empty() => env.unfork(forks.pop().expect("checked").0),
                 9 => env.save_catcode('x', &mut cats, None),
+                // a write that may reach any of the names, and one that may be global: both change what groups saved
+                12 => {
+                    let before = env.saves(0);
+                    env.weaken_each((1..6).map(Sym), &int(n as i64).value, Value::Int(0), seed & 1 == 0);
+                    saved += usize::from(!forks.is_empty() && env.saves(0) != before);
+                }
+                13 => env.set_value_in_place(sym, int(n as i64).value),
+                14 => {
+                    let mark = env.assignments;
+                    env.set(sym, int(n as i64), false);
+                    env.maybe_global(mark);
+                }
                 _ => env.set(sym, int(n as i64), pick % 2 == 0),
             }
             assert!(!forks.is_empty() || env.undo.marks.is_empty() && env.undo.journal.is_empty());
         }
         assert!(rewinds > STEPS / 20, "{rewinds} rewinds");
+        assert!(saved > STEPS as usize / 100, "{saved} changes of saved entries under a fork");
     }
 
-    /// Intuition: a kept effect rechecks only names said to have changed. A slot changed in silence would
+    /// A write through an unknown number may reach every register the groups saved. The undo log keeps
+    /// each entry it changed once, a name saved in two groups in both. Bug pinned: it kept the whole save stack per
+    /// register, 12 GB for one `\toks` in an undecided sort.
+    #[test]
+    fn a_write_to_many_saved_names_logs_each_entry_once() {
+        const NAMES: u32 = 1600;
+        let mut env = Env::with_capacity(NAMES as usize);
+        for group in 0..2 {
+            env.push_group(GroupKind::Simple, Span::default());
+            (0..NAMES).for_each(|sym| env.set(Sym(sym), int(group), false));
+        }
+        let (fork, before) = (env.fork(), env.saves(0));
+        env.walked.take();
+        for round in 0..3 {
+            env.weaken_each((0..NAMES).map(Sym), &int(7 + round).value, Value::Int(0), true);
+        }
+        assert!(env.undo.journal.iter().all(|op| matches!(op, JournalUndo::Set(..))));
+        assert!(env.undo.journal.len() <= 3 * env.journal.len(), "{}", env.undo.journal.len());
+        assert_eq!(env.walked.take(), 3 * (2 * u64::from(NAMES) / COPIED_PER_WALK as u64), "one walk a round");
+        assert_ne!(env.saves(0), before);
+        env.rewind(&fork);
+        assert_eq!(env.saves(0), before);
+        env.unfork(fork);
+    }
+
+    /// A kept effect rechecks only names said to have changed. A slot changed in silence would
     /// replay a stale effect. A random walk over every way a slot changes checks that a name said unchanged holds what
     /// it held, and that a copy takes no time of its original's as its own.
     #[test]
@@ -7010,7 +7081,7 @@ mod tests {
         assert!((0..NAMES).all(|s| copy.changed_since(env.moment())(s)), "the copy has its own history");
     }
 
-    /// Intuition: a saved nest is shared by copies of the group stack and only ever replaced whole, so no
+    /// A saved nest is shared by copies of the group stack and only ever replaced whole, so no
     /// copy sees another's. Rewinding to a fork restores the old nest, and a clone keeps its own.
     #[test]
     fn a_saved_nest_is_the_fork_s_after_the_path_set_another() {
@@ -7055,7 +7126,7 @@ mod tests {
         assert_eq!(copy.nest(), Some(before));
     }
 
-    /// Intuition: saving a path copies the save stack, which grows by an entry per name a group assigns. The line pays
+    /// Saving a path copies the save stack, which grows by an entry per name a group assigns. The line pays
     /// for the copy. Bug pinned: it was free, so a loop over new names took minutes in steps that counted seconds.
     #[test]
     fn saving_a_path_is_paid_by_the_save_stack_it_copies() {
@@ -7073,7 +7144,7 @@ mod tests {
         assert_eq!(paid(&mut env) - few, 1600 / COPIED_PER_WALK as u64);
     }
 
-    /// Intuition: paths taking turns differ in a few names, so a resume moves only those. It must leave
+    /// Paths taking turns differ in a few names, so a resume moves only those. It must leave
     /// bindings and maps as the plain way does (rewind, then the whole path), and tell no write as older than
     /// it was: a memo or a loop's write set asks the stamps. The join's rewind made each switch pay for all writes.
     #[test]

@@ -48,6 +48,7 @@ void luaF_initupvals (lua_State *L, LClosure *cl) {
     UpVal *uv = luaM_new(L, UpVal);
     uv->refcount = 1;
     uv->satex_epoch = G(L)->satex_epoch;
+    uv->satex_stamp = 0;
     uv->v = &uv->u.value;  /* make it closed */
     setnilvalue(uv->v);
     cl->upvals[i] = uv;
@@ -70,6 +71,7 @@ UpVal *luaF_findupval (lua_State *L, StkId level) {
   uv = luaM_new(L, UpVal);
   uv->refcount = 0;
   uv->satex_epoch = G(L)->satex_epoch;
+  uv->satex_stamp = 0;
   uv->u.open.next = *pp;  /* link it to list of open upvalues */
   uv->u.open.touched = 1;
   *pp = uv;

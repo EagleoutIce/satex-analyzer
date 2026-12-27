@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(dumped_part("\\usepackage{a}\n\\begin{document}\\dump"), "\\usepackage{a}\n");
     }
 
-    /// Intuition: TeX dumps where it reads `\dump`, not where a comment names it or a longer name
+    /// TeX dumps where it reads `\dump`, not where a comment names it or a longer name
     /// begins with it. A cut there lost the macros after it, reported undefined in the document.
     #[test]
     fn a_comment_or_a_longer_name_is_no_dump_point() {

@@ -219,7 +219,8 @@ impl Directive {
     /// The engine an arara rule runs, when it is one of the engine rules (arara manual:
     /// `pdflatex`, `lualatex`, `xelatex`, `latex`).
     pub fn engine(&self) -> Option<Engine> {
-        COMMANDS.iter().find(|(name, _)| *name == self.rule).map(|(_, engine)| *engine)
+        // arara has a rule by the name of each program
+        Engine::PROGRAMS.iter().find(|(name, _)| *name == self.rule).map(|(_, engine)| engine.family())
     }
 
     /// `shell: yes` (or `true`, `on`), as arara's YAML reads it.
@@ -238,4 +239,26 @@ pub fn requested_shell_escape(
     let latexmk = read_all(project).any(|rc| rc.commands().iter().any(|(name, _)| rc.shell_escape(name).is_some()));
     let arara = directives_of(magic).iter().any(|d| d.engine().is_some() && d.shell_escape());
     (latexmk || arara).then_some(crate::project::config::ShellEscape::Full)
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A latexmkrc is any Perl: what no setting can be read from is passed over.
+    #[test]
+    fn no_build_file_line_is_too_broken() {
+        const OWN: [&str; 18] = [
+            "$", "=", "'", "\"", "\\", "#", ";", "(", ")", "q{", "qw(", "{", "}", ",", ".=", "pdflatex", "out_dir",
+            "%O %S",
+        ];
+        for text in crate::util::broken(&OWN, 12, 10_000) {
+            perl_code(&text);
+            statements(&text);
+            extension(&text);
+            perl_value(&text);
+            call(&text, "a");
+            call(&text, "");
+        }
+    }
 }

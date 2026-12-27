@@ -13,6 +13,7 @@
 use mlua::chunk::ChunkMode;
 use mlua::{Lua as State, LuaOptions, StdLib};
 
+// SAFETY: the signature of vendor/lua/ldebug.c
 unsafe extern "C-unwind" {
     /// `limit(units, until)`: the work the next run may do and the Unix second it ends at, 0 for none; returns what the
     /// last run had left, negative where it was stopped (`satex_spend`).
@@ -33,15 +34,20 @@ pub struct LuaConfig {
     /// Run the code. Off, every run's result is unknown.
     pub run: bool,
     /// Steps one run may take at most, whatever `limits.steps` leaves.
+    #[serde(serialize_with = "crate::project::config::bound")]
     pub steps: u64,
     /// The state's memory, at most a quarter of `limits.memory`. A file
     /// read is at most a quarter of it.
+    #[serde(serialize_with = "crate::project::config::size_or_none")]
     pub memory: bytesize::ByteSize,
     /// How deep runs nest (Lua scanning TeX that runs Lua).
+    #[serde(serialize_with = "crate::project::config::bound")]
     pub depth: usize,
     /// Files one run may have entered at a time.
+    #[serde(serialize_with = "crate::project::config::bound")]
     pub modules: usize,
     /// Runs one piece of code gets at most, one per outcome of its tests of unknown values.
+    #[serde(serialize_with = "crate::project::config::bound")]
     pub outcomes: usize,
     /// The environment variables `os.getenv` answers, `*` at the end for any rest. Another one's value is unknown:
     /// what the code prints ends in reports others may read.

@@ -724,22 +724,20 @@ fn format_version(index: &Table) -> Option<String> {
     Some(if patch == "0" { version } else { format!("{version} patch level {patch}") })
 }
 
-/// `latex.ltx`'s `\fmtversion` and patch level, 0 where it names none. Comments say neither.
+/// `latex.ltx`'s `\fmtversion` and patch level, 0 where it names none. Comments say neither. The group may stand
+/// on the line after the name. A use of the name before other text defines nothing.
 pub fn kernel_version(latex: &str) -> Option<(String, String)> {
-    let first = |marker| latex.lines().find_map(|line| braced_after(crate::engine::tex::uncommented(line), marker));
+    let first = |marker: &str| {
+        latex.match_indices(marker).find_map(|(at, _)| {
+            let line = latex[..at].rfind('\n').map_or(0, |n| n + 1);
+            if crate::engine::tex::uncommented(&latex[line..at]).len() < at - line {
+                return None;
+            }
+            let (value, _) = latex[at + marker.len()..].trim_start().strip_prefix('{')?.split_once('}')?;
+            Some(value.trim().to_string())
+        })
+    };
     Some((first("\\fmtversion")?, first("\\def\\patch@level").unwrap_or_else(|| "0".into())))
-}
-
-/// The contents of the first `{…}` after `marker`.
-pub fn braced_after(text: &str, marker: &str) -> Option<String> {
-    let at = text.find(marker)? + marker.len();
-    let rest = &text[at..];
-    let open = rest.find('{')?;
-    if rest[..open].contains('\n') && rest[..open].trim_start().starts_with(char::is_alphabetic) {
-        return None;
-    }
-    let close = rest[open + 1..].find('}')?;
-    Some(rest[open + 1..open + 1 + close].trim().to_string())
 }
 
 /// A separator kpathsea does not give a meaning of its own, so that every
@@ -884,10 +882,7 @@ mod tests {
         assert_eq!(discover(&Request::default()).distribution.max_in_open("pdflatex"), 15);
     }
 
-    /// Intuition: an archive unpacks a tree with new times and the same bytes, and a stamp is only a
-    /// shortcut for content. A tree stands while its `ls-R` (or, without one, each directory's
-    /// listing) holds what it held, and no longer once a name comes or goes. Pinned bug: stamps
-    /// alone decided, so a restored TeX Live voided the index and every stored run.
+    /// Bug: stamps alone decided, so a restored TeX Live voided the index and every stored run.
     #[test]
     fn a_tree_stands_by_content_when_its_times_changed() {
         let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
@@ -936,9 +931,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: kpathsea finds `thumbnails/x.jpeg` by the folders the name spells, wherever they hang. Pins a false
-    /// missing-graphic on Elsevier's CAS class, which loads its e-mail icon that way; a name that climbs out (`../x`)
-    /// stays no tree's.
+    /// Pins a false missing-graphic on Elsevier's CAS class, which loads its e-mail icon that way; a name that climbs
+    /// out (`../x`) stays no tree's.
     #[test]
     fn a_name_with_folders_is_found_under_them() {
         let dir = std::env::temp_dir().join(format!("satex-under-{}", std::process::id()));
@@ -953,8 +947,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a process that stays (the language server, `--watch`) sees a file come or go from a tree without `ls-R`
-    /// at its next run. Pins that the kept index is not checked again; an unchanged tree keeps it.
+    /// Pins that the kept index is not checked again; an unchanged tree keeps it.
     #[test]
     fn a_kept_index_is_checked_at_the_next_run() {
         let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
@@ -978,9 +971,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: the index is searched as stored. Pins that every name, first, last and between, is found with its
-    /// directories in search order, that a name merely prefixed or sorting past an end is not, and that iterating
-    /// matches asking.
+    /// Pins that every name, first, last and between, is found with its directories in search order, that a name merely
+    /// prefixed or sorting past an end is not, and that iterating matches asking.
     #[test]
     fn every_name_of_a_table_is_found_where_it_is() {
         let names = ["a.sty", "ab.sty", "b-c.tex", "b.sty", "é.sty", "z"];
@@ -997,8 +989,7 @@ mod tests {
         assert_eq!(Table::default().get("a").count(), 0);
     }
 
-    /// Intuition: fonts are indexed with the `tex` files, from the trees' `ls-R` or a walk, and the index is checked
-    /// at each run. Pins that a font added to a tree without `ls-R` is found, and that the first tree wins.
+    /// Pins that a font added to a tree without `ls-R` is found, and that the first tree wins.
     #[test]
     fn fonts_come_from_the_kept_index_and_from_trees_without_a_list() {
         let dir = std::env::temp_dir().join(format!("satex-fonts-{}", std::process::id()));
@@ -1029,8 +1020,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: with no year asked for, the fallback takes the TeX Live tree whose `tex` runs, not the newest under
-    /// `/usr/local/texlive`. Bug: an older release first on the path was analysed against the newest's files.
+    /// Bug: an older release first on the path was analysed against the newest's files.
     #[test]
     fn the_fallback_takes_the_installation_on_the_path() {
         let dir = std::env::temp_dir().join(format!("satex-onpath-{}", std::process::id()));
@@ -1059,5 +1049,54 @@ mod tests {
         let trees = discover(&Request { roots: vec![dir.clone()], ..Request::default() });
         assert_eq!(trees.distribution.year, Some(2026));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// The kernel writes `\edef\fmtversion` and the date below it, and names `\fmtversion` again further down.
+    #[test]
+    fn the_kernels_date_and_patch_level() {
+        let of = |text| kernel_version(text).map(|(date, patch)| format!("{date} {patch}"));
+        let kernel = "% \\def\\fmtversion{1999-01-01}\n\\edef\\fmtversion\n   {2025-11-01}\n\\def\\patch@level{2}\n\\def\\x{\\fmtversion}\\def\\y#1{#1}\n";
+        assert_eq!(of(kernel).as_deref(), Some("2025-11-01 2"));
+        assert_eq!(of("\\def\\fmtversion{2024/06/01}").as_deref(), Some("2024/06/01 0"));
+        assert_eq!(of("\\show\\fmtversion \\def\\y#1{#1}"), None);
+    }
+
+    /// An `ls-R`, a `latex.ltx` or a `texmf.cnf` answer in any state is read without ending the run.
+    #[test]
+    fn no_installation_file_is_too_broken() {
+        const OWN: [&str; 20] = [
+            "./",
+            ":",
+            "\n",
+            "\n\n",
+            "/",
+            "..",
+            "tex",
+            "latex",
+            "fonts",
+            ".sty",
+            ".tfm",
+            "\\fmtversion",
+            "\\def\\patch@level",
+            "{",
+            "}",
+            "%",
+            "\\",
+            "20",
+            "-",
+            "=",
+        ];
+        for text in crate::util::broken(&OWN, 14, 8000) {
+            let (mut tree, mut listed) = <(HashMap<_, _>, HashMap<_, _>)>::default();
+            read_ls_r(Path::new("/r"), &text, &mut tree, &mut listed);
+            kernel_version(&text);
+            year(&text);
+            rank(&text);
+        }
     }
 }

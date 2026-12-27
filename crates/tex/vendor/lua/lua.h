@@ -323,6 +323,17 @@ LUA_API void  (lua_concat) (lua_State *L, int n);
 
 /* satex: write tracking (lstate.h 'satex_write') */
 LUA_API void  (satex_state_written) (lua_State *L);
+LUA_API void  (satex_storing) (lua_State *L, int idx);
+LUA_API void  (satex_reading) (lua_State *co);
+LUA_API int   (satex_step) (lua_State *L);
+LUA_API int   (satex_userdata) (lua_State *L);
+LUA_API int   (satex_stampfield) (lua_State *L);
+LUA_API int   (satex_is_stale) (void);
+#if defined(_MSC_VER)
+#define satex_threadlocal	__declspec(thread)
+#else
+#define satex_threadlocal	__thread
+#endif
 LUA_API int   (satex_track) (lua_State *L);
 LUA_API int   (satex_choices) (lua_State *L);
 /* satex: the work a run may do (ldebug.c 'satex_spend') */

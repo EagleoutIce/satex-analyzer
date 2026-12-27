@@ -217,6 +217,7 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
         /* no metamethod and (now) there is an entry with given key */
         setobj2t(L, cast(TValue *, slot), val);  /* set its new value */
         invalidateTMcache(h);
+        satex_store(L, h, slot, val);
         luaC_barrierback(L, h, val);
         return;
       }
@@ -446,6 +447,8 @@ int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
     case LUA_TTABLE: {
       if (hvalue(t1) == hvalue(t2)) return 1;
       else if (L == NULL) return 0;
+      satex_seen(hvalue(t1)->satex_all);
+      satex_seen(hvalue(t2)->satex_all);
       tm = fasttm(L, hvalue(t1)->metatable, TM_EQ);
       if (tm == NULL)
         tm = fasttm(L, hvalue(t2)->metatable, TM_EQ);
@@ -530,6 +533,7 @@ void luaV_objlen (lua_State *L, StkId ra, const TValue *rb) {
   switch (ttype(rb)) {
     case LUA_TTABLE: {
       Table *h = hvalue(rb);
+      satex_seen(h->satex_all);
       tm = fasttm(L, h->metatable, TM_LEN);
       if (tm) break;  /* metamethod? break switch to call it */
       if (h->satex_open & SATEX_MISSING) satex_unknown(L);
@@ -842,12 +846,15 @@ void luaV_execute (lua_State *L) {
       }
       vmcase(OP_GETUPVAL) {
         int b = GETARG_B(i);
+        satex_seen(cl->upvals[b]->satex_stamp);
         setobj2s(L, ra, cl->upvals[b]->v);
         vmbreak;
       }
       vmcase(OP_GETTABUP) {
-        TValue *upval = cl->upvals[GETARG_B(i)]->v;
+        UpVal *satex_uv = cl->upvals[GETARG_B(i)];
+        TValue *upval = satex_uv->v;
         TValue *rc = RKC(i);
+        satex_seen(satex_uv->satex_stamp);
         gettableProtected(L, upval, rc, ra);
         vmbreak;
       }
@@ -858,16 +865,18 @@ void luaV_execute (lua_State *L) {
         vmbreak;
       }
       vmcase(OP_SETTABUP) {
-        TValue *upval = cl->upvals[GETARG_A(i)]->v;
+        UpVal *satex_uv = cl->upvals[GETARG_A(i)];
+        TValue *upval = satex_uv->v;
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
+        satex_seen(satex_uv->satex_stamp);
         settableProtected(L, upval, rb, rc);
         vmbreak;
       }
       vmcase(OP_SETUPVAL) {
         UpVal *uv = cl->upvals[GETARG_B(i)];
         satex_guard(L, uv);
-        satex_write(L, uv);
+        satex_uvstore(L, uv);
         setobj(L, uv->v, ra);
         luaC_upvalbarrier(L, uv);
         vmbreak;
@@ -1293,6 +1302,8 @@ void luaV_execute (lua_State *L) {
         for (; n > 0; n--) {
           TValue *val = ra+n;
           luaH_setint(L, h, last--, val);
+          if (!satex_fresh(L, h))
+            satex_stored(L, h, luaH_getint(h, last + 1), ttisnil(val));
           luaC_barrierback(L, h, val);
         }
         L->top = ci->top;  /* correct top (in case of previous open call) */

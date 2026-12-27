@@ -71,9 +71,15 @@ impl Kernel {
             (Kernel::Latex, Engine::PdfTeX) => Some("pdflatex.ini"),
             (Kernel::Latex, Engine::XeTeX) => Some("xelatex.ini"),
             (Kernel::Latex, Engine::LuaTeX) => Some("lualatex.ini"),
+            (Kernel::Latex, Engine::EPTeX) => Some("platex.ini"),
+            (Kernel::Latex, Engine::EUpTeX) => Some("uplatex.ini"),
             (Kernel::Plain, Engine::PdfTeX) => Some("pdfetex.ini"),
             (Kernel::Plain, Engine::XeTeX) => Some("xetex.ini"),
             (Kernel::Plain, Engine::LuaTeX) => Some("luatex.ini"),
+            (Kernel::Plain, Engine::PTeX) => Some("ptex.ini"),
+            (Kernel::Plain, Engine::EPTeX) => Some("eptex.ini"),
+            (Kernel::Plain, Engine::UpTeX) => Some("uptex.ini"),
+            (Kernel::Plain, Engine::EUpTeX) => Some("euptex.ini"),
             _ => None,
         }
     }
@@ -101,7 +107,9 @@ impl Kernel {
         // `\end` with no `{` is TeX's own end: LaTeX's `\end` takes an environment's name. Only code counts, not comments.
         let words = code_words(source);
         if words.iter().any(|(w, rest)| {
-            matches!(*w, "documentclass" | "documentstyle")
+            // a package or class says so itself, whatever its code calls: article.cls uses `\end` without a brace
+            matches!(*w, "documentclass" | "documentstyle" | "ProvidesPackage" | "ProvidesClass")
+                || *w == "NeedsTeXFormat" && rest.trim_start().starts_with("{LaTeX")
                 || *w == "begin" && rest.trim_start().starts_with("{document}")
         }) {
             return Some(Kernel::Latex);
@@ -218,7 +226,12 @@ pub struct Plugins {
     pub provider_version: Option<String>,
     pub platform: Platform,
     pub output: Output,
+    /// What the engine reads and does: the [`Engine::family`] of the one that runs.
     pub engine: Engine,
+    /// The engine as it was named: LuaTeX's builds differ in Lua only.
+    named: Engine,
+    /// The engine TeX Live makes the format of `program` with, where its `fmtutil.cnf` says so.
+    made: Option<Engine>,
     /// The format that engine is started with.
     pub kernel: Kernel,
     /// The program that drives that engine: `pdflatex` is pdfTeX started
@@ -319,6 +332,7 @@ impl Plugins {
                     note(Kind::Output, "engine");
                     match engine {
                         Engine::Tex => Output::Dvi,
+                        engine if engine.has_ptex() => Output::Dvi,
                         _ => Output::Pdf,
                     }
                 }
@@ -326,8 +340,12 @@ impl Plugins {
         };
 
         // latexmk's `$pdflatex`, `$lualatex`, `$xelatex` and `$latex` name the program.
+        let command = match engine.has_ptex() {
+            true => Project::latexmk_command(project.setting("pdf_mode").unwrap_or_default()),
+            false => engine.program(),
+        };
         let program = project
-            .setting(engine.program())
+            .setting(command)
             .and_then(Engine::named)
             .map_or(engine.program(), |(program, _)| program)
             .to_string();
@@ -350,7 +368,9 @@ impl Plugins {
             provider_version,
             platform,
             output,
-            engine,
+            engine: engine.family(),
+            named: engine,
+            made: None,
             kernel,
             program,
             build,
@@ -421,7 +441,7 @@ impl Plugins {
         }
         // the name satex knows, never the text: `./pdftex` would name a program of the project
         if let Some((program, engine)) = Engine::named(&program) {
-            self.engine = engine;
+            self.set_engine(engine);
             if Engine::writes_dvi(program) && !self.sources.contains(&(Kind::Output, "configured")) {
                 self.output = Output::Dvi;
                 self.decide(Kind::Output, "magic comment");
@@ -440,7 +460,7 @@ impl Plugins {
         let Some(engine) = project.l3build.as_ref().and_then(|config| config.engine_for(file)) else {
             return;
         };
-        self.engine = engine;
+        self.set_engine(engine);
         self.program = engine.program().to_string();
         self.decide(Kind::Engine, "build configuration");
     }
@@ -453,10 +473,44 @@ impl Plugins {
         }
         // `context` runs its own engine, whatever runs LaTeX here.
         if self.kernel == Kernel::Context && cfg.engine.is_none() {
-            self.engine = Engine::LuaTeX;
+            self.set_engine(Engine::LuaTeX);
             self.program = Kernel::Context.as_str().to_string();
             self.decide(Kind::Engine, "kernel");
         }
+    }
+
+    fn set_engine(&mut self, engine: Engine) {
+        (self.engine, self.named) = (engine.family(), engine);
+    }
+
+    /// Reads which engine the installation at `roots` makes the format with. A pLaTeX format's `euptex` is every
+    /// engine of its family, so the name says more there.
+    pub fn read_made(&mut self, roots: &[std::path::PathBuf]) {
+        self.made = match self.engine {
+            Engine::LuaTeX => crate::caches::programs::format_engine(roots, &self.program),
+            _ => None,
+        };
+    }
+
+    /// The engine that runs, among those of its [`Engine::family`]: `luahbtex` for `lualatex` in current TeX Lives.
+    /// `None` where the installation does not say.
+    pub fn build_of_engine(&self) -> Option<Engine> {
+        match self.kernel {
+            _ if self.named != Engine::LuaTeX => Some(self.named),
+            Kernel::Latex => self.made,
+            Kernel::Context => None,
+            _ => Some(self.named),
+        }
+    }
+
+    /// Whether Lua is LuaJIT's, of Lua 5.1.
+    pub fn runs_luajit(&self) -> bool {
+        matches!(self.build_of_engine(), Some(Engine::LuaJitTeX | Engine::LuaJitHBTeX))
+    }
+
+    /// What a format is kept under: two engines share none.
+    pub fn format_engine(&self) -> &'static str {
+        self.build_of_engine().map_or(self.engine.program(), Engine::as_str)
     }
 
     fn sniff_kernel(&mut self, source: &str, base: &std::path::Path) {
@@ -464,7 +518,10 @@ impl Plugins {
         let (kernel, how) = match named.as_deref() {
             Some("context" | "contextjit" | "luametatex" | "mtxrun") => (Kernel::Context, "magic comment"),
             // An engine started under its own name loads plain TeX's format, not LaTeX's.
-            Some("tex" | "etex" | "pdftex" | "luatex" | "xetex") => (Kernel::Plain, "magic comment"),
+            Some(
+                "tex" | "etex" | "pdftex" | "luatex" | "xetex" | "luahbtex" | "luajittex" | "luajithbtex" | "ptex"
+                | "eptex" | "uptex" | "euptex",
+            ) => (Kernel::Plain, "magic comment"),
             Some("amstex") => (Kernel::Amstex, "magic comment"),
             _ => match Kernel::detect_job(source, base) {
                 Some(kernel) => (kernel, "read from the source"),
@@ -571,7 +628,7 @@ impl Plugins {
         let mut rows = vec![
             (Kind::Provider, provider, source(Kind::Provider)),
             (Kind::Platform, self.platform.as_str().to_string(), source(Kind::Platform)),
-            (Kind::Engine, format!("{} ({} primitives)", self.program, self.engine.as_str()), source(Kind::Engine)),
+            (Kind::Engine, format!("{} ({} primitives)", self.program, self.format_engine()), source(Kind::Engine)),
             (
                 Kind::Kernel,
                 match self.kernel.is_experimental() {
@@ -628,11 +685,9 @@ impl Plugins {
 mod kernel_tests {
     use super::Kernel;
 
-    /// Intuition: a file needs the format its code loads or ends with, never what a comment or a `\\` before a word says. Bug pinned: `\input plain`
-    /// ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a
-    /// LaTeX fragment's comment made it plain.
-    /// `\end` with no environment's name is TeX's own end (`\let\byebye=\end` too): `\input ifpdf.sty`
-    /// ... `\end` was read as LaTeX, whose `\end` then took an argument.
+    /// Bug: `\input plain` ... `\end` was read as LaTeX (false "Missing \begin{document}"), and a `\bye` in a LaTeX
+    /// fragment's comment made it plain. `\end` with no environment's name is TeX's own end (`\let\byebye=\end` too):
+    /// `\input ifpdf.sty` ... `\end` was read as LaTeX, whose `\end` then took an argument.
     #[test]
     fn the_kernel_is_read_from_code_alone() {
         let plain = [
@@ -646,7 +701,12 @@ mod kernel_tests {
         ];
         let amstex =
             ["\\input amstex\n\\documentstyle{amsppt}\n\\document\n\\enddocument\n", "\\input amstex.tex\n\\end"];
-        let latex = ["\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n", "\\begin {document}\\end\n"];
+        let latex = [
+            "\\documentclass{article}\n\\begin{document}\\bye\\end{document}\n",
+            "\\begin {document}\\end\n",
+            "\\NeedsTeXFormat{LaTeX2e}\n\\def\\x{\\par\\end}\n",
+            "\\ProvidesPackage{a}\n\\let\\old\\end\n",
+        ];
         let none = [
             "\\section{A}\n% end with \\bye\n",
             "Text \\\\bye and more.\n",

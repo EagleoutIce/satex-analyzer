@@ -57,6 +57,7 @@ static int auxresume (lua_State *L, lua_State *co, int narg) {
 static int luaB_coresume (lua_State *L) {
   lua_State *co = getco(L);
   int r;
+  satex_storing(L, 1);
   r = auxresume(L, co, lua_gettop(L) - 1);
   if (r < 0) {
     lua_pushboolean(L, 0);
@@ -73,6 +74,7 @@ static int luaB_coresume (lua_State *L) {
 
 static int luaB_auxwrap (lua_State *L) {
   lua_State *co = lua_tothread(L, lua_upvalueindex(1));
+  satex_storing(L, lua_upvalueindex(1));
   int r = auxresume(L, co, lua_gettop(L));
   if (r < 0) {
     if (lua_type(L, -1) == LUA_TSTRING) {  /* error object is a string? */
@@ -110,6 +112,7 @@ static int luaB_yield (lua_State *L) {
 
 static int luaB_costatus (lua_State *L) {
   lua_State *co = getco(L);
+  satex_reading(co);
   if (L == co) lua_pushliteral(L, "running");
   else {
     switch (lua_status(co)) {

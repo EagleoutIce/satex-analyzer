@@ -577,8 +577,7 @@ impl Places {
 mod tests {
     use super::*;
 
-    /// Intuition: whether a place is verbatim is the state after the marks before it, so asking places in order reads
-    /// the text once. Bug pinned: each place read the manual from its start, quadratic in its size.
+    /// Bug: each place read the manual from its start, quadratic in its size.
     #[test]
     fn verbatim_text_is_known_place_after_place() {
         let doc = "\\x |\\x| é\\x\n\\begin{verbatim}\\x\n\\x\\begin{verbatim}é\\end{verbatim}\\x |\\x\n\\x\\end{verbatim}\\x\n\\begin{verbatim}\\x";
@@ -611,5 +610,61 @@ mod tests {
     fn a_line_comment_joins_the_next_line() {
         let lines = lines(Path::new("a.dtx"), "% |\\x{|^^A\n%  \\meta{y}|}|\n\\code\n%% meta\n");
         assert_eq!(lines, vec!["|\\x{|\\meta{y}|}|", "", ""]);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Every reader of documentation markup takes any text, closed or not.
+    #[test]
+    fn no_markup_is_too_broken() {
+        const OWN: [&str; 24] = [
+            "\\",
+            "{",
+            "}",
+            "[",
+            "]",
+            "(",
+            ")",
+            "%",
+            "|",
+            "`",
+            "'",
+            "<",
+            ">",
+            "#",
+            "\\cs",
+            "\\marg",
+            "\\meta",
+            "\\begin{",
+            "\\end{",
+            "\\DescribeMacro",
+            "\\section",
+            ",",
+            "=",
+            "*",
+        ];
+        let file = std::path::Path::new("a.dtx");
+        for text in crate::util::broken(&OWN, 12, 8000) {
+            lines(file, &text);
+            numbered(file, &text);
+            group(&text, '{', '}');
+            argument(&text);
+            names(&text);
+            render(&text, false);
+            render(&text, true);
+            arguments(&text);
+            sentence(&text);
+            description(&text, None);
+            description(&text, Some(&text));
+            described(&text, &text);
+            variants(&text, vec![text.clone()]);
+            environments(&text, "macro").count();
+            anchors(&text, "macro").count();
+            placeholders(&text);
+            sectioning(file, &text);
+        }
     }
 }

@@ -130,6 +130,7 @@ static int luaB_setmetatable (lua_State *L) {
   if (luaL_getmetafield(L, 1, "__metatable") != LUA_TNIL)
     return luaL_error(L, "cannot change a protected metatable");
   lua_settop(L, 2);
+  satex_storing(L, 1);
   lua_setmetatable(L, 1);
   return 1;
 }
@@ -167,6 +168,7 @@ static int luaB_rawset (lua_State *L) {
   luaL_checkany(L, 2);
   luaL_checkany(L, 3);
   lua_settop(L, 3);
+  satex_storing(L, 1);
   lua_rawset(L, 1);
   return 1;
 }

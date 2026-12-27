@@ -1,6 +1,8 @@
 //! What TeX works with, below the interpreter: tokens, meanings, values and the environment, fonts, the record of a
 //! run, the configuration with its plugins, and the files installed. `satex-core` runs on it.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[macro_use]
 extern crate satex_base;
 use satex_base::{fixed, invariant, push_shared, util};

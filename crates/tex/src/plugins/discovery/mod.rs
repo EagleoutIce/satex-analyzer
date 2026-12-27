@@ -662,3 +662,21 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A path or a project file line of any spelling is read.
+    #[test]
+    fn no_project_text_is_too_broken() {
+        for text in crate::util::broken(
+            &["/", "\\", ":", ";", "{", "}", ",", "!!", "//", "~", "$", "*", "?", "[", "]", "..", "\\input{", "%"],
+            10,
+            10_000,
+        ) {
+            names(&text, Path::new("a.tex"));
+            opens_document(&text);
+        }
+    }
+}

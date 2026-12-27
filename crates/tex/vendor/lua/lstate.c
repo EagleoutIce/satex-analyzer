@@ -249,6 +249,7 @@ LUA_API lua_State *lua_newthread (lua_State *L) {
   L1->marked = luaC_white(g);
   L1->tt = LUA_TTHREAD;
   L1->satex_epoch = g->satex_epoch;
+  L1->satex_stamp = g->satex_stamp;
   /* link it on list 'allgc' */
   L1->next = g->allgc;
   g->allgc = obj2gco(L1);
@@ -316,12 +317,15 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->gcfinnum = 0;
   g->satex_writes = 0;
   g->satex_epoch = g->satex_epochs = 0;
+  g->satex_stamp = g->satex_lost = 0;
+  g->satex_debt = 0;
+  g->satex_total = 0;
   g->satex_choices = g->satex_nchoices = g->satex_chosen = 0;
   g->satex_asked = 0;
   g->satex_left = LUA_MAXINTEGER;
   g->satex_until = 0;
   g->satex_full = 0;
-  L->satex_epoch = 0;
+  L->satex_epoch = L->satex_stamp = 0;
   g->gcpause = LUAI_GCPAUSE;
   g->gcstepmul = LUAI_GCMUL;
   for (i=0; i < LUA_NUMTAGS; i++) g->mt[i] = NULL;

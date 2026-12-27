@@ -512,6 +512,7 @@ typedef union TKey {
 typedef struct Node {
   TValue i_val;
   TKey i_key;
+  unsigned int satex_stamp;  /* satex: the last write by a later run */
 } Node;
 
 
@@ -522,6 +523,10 @@ typedef struct Table {
   unsigned int sizearray;  /* size of 'array' array */
   unsigned int satex_epoch;  /* satex: the epoch it was made in */
   lu_byte satex_open;  /* satex: SATEX_LISTED and the bits after it */
+  /* satex: 'satex_stamp' of the array part, of the last key gone, of the last
+  ** one to come (it moves others: 'next') and of what no key tells (its
+  ** metatable) */
+  unsigned int satex_array, satex_gone, satex_moved, satex_all;
   TValue *array;  /* array part */
   Node *node;
   Node *lastfree;  /* any free position is before this position */

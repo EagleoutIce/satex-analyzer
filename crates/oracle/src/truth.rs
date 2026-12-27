@@ -687,3 +687,32 @@ pub fn marked(root: &Path) -> Vec<Doc> {
     let id = |p: &Path| p.strip_prefix(&dir).unwrap_or(p).with_extension("").to_string_lossy().replace('\\', "/");
     sources(&dir).iter().filter_map(|p| document(p, id(p))).filter(|d| !marks(&d.files[&d.main]).is_empty()).collect()
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A log cut anywhere gives the errors it holds.
+    #[test]
+    fn no_engine_log_is_too_broken() {
+        const OWN: [&str; 14] = [
+            "! ",
+            ":",
+            "\n",
+            "./a.tex",
+            "Emergency stop",
+            "Fatal error",
+            "LaTeX Error: File",
+            "LaTeX Warning: ",
+            "on input line ",
+            "(",
+            ")",
+            "l.",
+            "[",
+            "]",
+        ];
+        for text in satex_core::util::broken(&OWN, 16, 8000) {
+            read_log(&text, "a.tex");
+        }
+    }
+}

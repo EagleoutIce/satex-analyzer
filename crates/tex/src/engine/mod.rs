@@ -3,6 +3,7 @@ pub mod commands;
 pub mod env;
 pub mod exec;
 pub mod hyph;
+pub mod kanji;
 pub mod linebreak;
 pub mod loader;
 pub mod mode;

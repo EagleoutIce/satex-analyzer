@@ -340,3 +340,49 @@ mod tests {
         assert!(doc.example.is_empty());
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A comment above a definition is read whatever it holds, at any line of the source.
+    #[test]
+    fn no_doc_comment_is_too_broken() {
+        const OWN: [&str; 18] = [
+            "%",
+            "%%",
+            "\n%",
+            "\\",
+            "{",
+            "}",
+            "[",
+            "]",
+            "#1",
+            "@param",
+            ":",
+            "-",
+            "=",
+            "\\def\\a",
+            "\\newenvironment{",
+            "Usage:",
+            "\\%",
+            "|",
+        ];
+        let markers = vec!["%".to_string(), "%%".to_string(), String::new()];
+        for text in crate::util::broken(&OWN, 14, 6000) {
+            for line in [0, 1, 2, 7, usize::MAX] {
+                above(&text, line, &markers);
+            }
+            for line in text.lines().chain([text.as_str()]) {
+                trailing_comment(line);
+                is_rule(line);
+                arg_names(line);
+                names_a_command(line);
+                environment_line(line);
+                heading(line);
+                usage_line(line);
+                param(line);
+            }
+        }
+    }
+}

@@ -170,14 +170,19 @@ impl CharMap {
     pub fn param(&self, k: usize, size: i64) -> Option<i64> {
         let points = |units: u32| self.points(units, size);
         let space = || self.advance(32).map(points);
+        // `ot_get_font_metrics` (XeTeX_ext.c): a font that names no height has the letter's.
+        let height = |named: Option<u32>, letter: char| match named {
+            Some(units) if units != 0 => Some(points(units)),
+            _ => self.glyph_edge(2, (*self.glyphs.get(&u32::from(letter))?).into(), size),
+        };
         Some(match k {
             1 => (-(self.italic_angle.to_radians().tan()) * 65536.0 + 0.5) as i64,
             2 => space()?,
             3 => space()? / 2,
             4 | 7 => space()? / 3,
-            5 => points(self.x_height?),
+            5 => height(self.x_height, 'x')?,
             6 => size,
-            8 => points(self.cap_height?),
+            8 => height(self.cap_height, 'X')?,
             // xetex.web: a math font's ninth parameter is the count, the tenth on the MATH constants.
             9 if self.math.is_some() => self.param_count() as i64,
             10.. => {
@@ -197,15 +202,85 @@ impl CharMap {
         self.math.as_ref().map_or(8, |m| 9 + m.len())
     }
 
+    /// `XeTeXFontInst::unitsToPoints`.
+    fn unscaled(&self, units: f32, size: i64) -> f32 {
+        units * (size as f32 / 65536.0) / self.units_per_em as f32
+    }
+
+    /// `D2Fix`: adds a half and truncates toward zero.
+    fn fixed(points: f32) -> i64 {
+        (f64::from(points) * 65536.0 + 0.5) as i64
+    }
+
     fn scale(&self, units: f32, size: i64) -> i64 {
-        let p = units * (size as f32 / 65536.0) / self.units_per_em as f32;
-        // `D2Fix`: adds a half and truncates toward zero.
-        (f64::from(p) * 65536.0 + 0.5) as i64
+        Self::fixed(self.unscaled(units, size))
+    }
+
+    /// `\XeTeXglyphbounds edge glyph` at `size` (XeTeX_ext.c `getglyphbounds`): for the edges 1 to 4 the left side
+    /// bearing, the height, the right side bearing and the depth of FreeType's control box. `None` for a glyph without
+    /// an outline or with an end inside a font unit.
+    pub fn glyph_edge(&self, edge: i64, glyph: i64, size: i64) -> Option<i64> {
+        let glyph = u16::try_from(glyph).ok()?;
+        let mut ends = Ends(None);
+        self.face()?.outline_glyph(ttf_parser::GlyphId(glyph), &mut ends)?;
+        let [left, bottom, right, top] = ends.0.filter(|ends| ends.iter().all(|e| e.fract() == 0.0))?;
+        Some(Self::fixed(match edge {
+            1 => self.unscaled(left, size),
+            2 => self.unscaled(top, size),
+            3 => self.unscaled(*self.advances.get(usize::from(glyph))? as f32, size) - self.unscaled(right, size),
+            4 => -self.unscaled(bottom, size),
+            _ => return None,
+        }))
+    }
+
+    /// `\fontcharht` (`top`) or `\fontchardp` of `c` under XeTeX, whose `snap_zone` moves an end within a 25th of the
+    /// quad to the baseline, the x-height or the cap height (all 20432 characters of four fonts at two sizes agree).
+    pub fn snapped(&self, c: u32, top: bool, size: i64) -> Option<i64> {
+        let glyph = i64::from(*self.glyphs.get(&c)?);
+        let end = self.glyph_edge(if top { 2 } else { 4 }, glyph, size)?;
+        let near = |line: i64| (end - line).abs() <= size / 25;
+        match top {
+            _ if near(0) => Some(0),
+            false => Some(end),
+            true => {
+                let lines = [self.param(5, size)?, self.param(8, size)?];
+                Some(lines.into_iter().find(|&line| near(line)).unwrap_or(end))
+            }
+        }
     }
 }
 
 thread_local! {
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<CharMap>>>> = RefCell::new(HashMap::default());
+}
+
+/// The ends of an outline over all its points, those off the curve too (`FT_Glyph_Get_CBox`): left, bottom, right, top.
+struct Ends(Option<[f32; 4]>);
+
+impl Ends {
+    fn add(&mut self, x: f32, y: f32) {
+        let [l, b, r, t] = self.0.unwrap_or([x, y, x, y]);
+        self.0 = Some([l.min(x), b.min(y), r.max(x), t.max(y)]);
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Ends {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+    }
+    fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
+        self.add(a, b);
+        self.add(x, y);
+    }
+    fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
+        self.add(a, b);
+        self.add(c, d);
+        self.add(x, y);
+    }
+    fn close(&mut self) {}
 }
 
 pub fn load(path: &Path) -> Option<Rc<CharMap>> {
@@ -234,7 +309,12 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
             _ => None,
         }
     };
-    let best = subtables.into_iter().filter(|s| rank(s).is_some()).min_by_key(|s| rank(s))?;
+    let tables = (0..subtables.len()).filter_map(|i| Some((i, subtables.get(i)?)));
+    let (at, best) = tables.filter(|(_, s)| rank(s).is_some()).min_by_key(|(_, s)| rank(s))?;
+    // each code is mapped once, so more than there are is no map
+    if mapped(face.raw_face().table(Tag::from_bytes(b"cmap"))?, at)? > u64::from(u32::from(char::MAX) + 1) {
+        return None;
+    }
     let mut glyphs = BTreeMap::new();
     best.codepoints(|c| {
         if let Some(g) = best.glyph_index(c).filter(|g| g.0 != 0) {
@@ -309,8 +389,9 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
             i32::from(c.radical_degree_bottom_raise_percent()),
         ]
     });
-    let table = |t: Option<ttf_parser::opentype_layout::LayoutTable>| t.map(|t| scripts(&t)).unwrap_or_default();
-    let layout = [table(face.tables().gsub), table(face.tables().gpos)];
+    let mut left = MAX_LAYOUT;
+    let mut table = |t: Option<_>| t.map_or(Some(Vec::new()), |t| scripts(&t, &mut left));
+    let layout = [table(face.tables().gsub)?, table(face.tables().gpos)?];
     let mut map = CharMap {
         glyphs,
         num_glyphs,
@@ -329,18 +410,106 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
     Some(map)
 }
 
-/// A `GSUB` or `GPOS` table's scripts, their features by tag.
-fn scripts(table: &ttf_parser::opentype_layout::LayoutTable) -> Vec<Script> {
-    let features = |sys: ttf_parser::opentype_layout::LanguageSystem| -> Vec<u32> {
-        sys.feature_indices.into_iter().filter_map(|i| table.features.get(i)).map(|f| f.tag.0).collect()
+/// How many codes subtable `at` of the character map `cmap` maps, by the ranges of its format, 4 or 12 (OpenType
+/// specification, `cmap`).
+fn mapped(cmap: &[u8], at: u16) -> Option<u64> {
+    let long = |b: &[u8], at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let short = |b: &[u8], at: usize| Some(u16::from_be_bytes(b.get(at..at + 2)?.try_into().ok()?));
+    let table = cmap.get(long(cmap, 8 * usize::from(at) + 8)? as usize..)?;
+    let codes = |first: u32, last: u32| u64::from(last).saturating_sub(first.into()) + u64::from(first <= last);
+    if short(table, 0)? == 12 {
+        let count = long(table, 12)? as usize;
+        let groups = table.get(16..)?.as_chunks::<12>().0.iter().take(count);
+        return groups.map(|g| Some(codes(long(g, 0)?, long(g, 4)?))).sum();
+    }
+    let ends = usize::from(short(table, 6)?) & !1;
+    (0..ends).step_by(2).map(|i| Some(codes(short(table, 16 + ends + i)?.into(), short(table, 14 + i)?.into()))).sum()
+}
+
+/// The features [`scripts`] lists for one font at most, all scripts and languages together: those may name one list
+/// over and over. Fonts of a hundred scripts stay below a tenth of it.
+const MAX_LAYOUT: usize = 1 << 20;
+
+/// A `GSUB` or `GPOS` table's scripts, their features by tag. `None` past `left` features and languages.
+fn scripts(table: &ttf_parser::opentype_layout::LayoutTable, left: &mut usize) -> Option<Vec<Script>> {
+    let mut features = |sys: ttf_parser::opentype_layout::LanguageSystem| -> Option<Vec<u32>> {
+        *left = left.checked_sub(1 + usize::from(sys.feature_indices.len()))?;
+        Some(sys.feature_indices.into_iter().filter_map(|i| table.features.get(i)).map(|f| f.tag.0).collect())
     };
-    table
-        .scripts
-        .into_iter()
-        .map(|s| Script {
-            tag: s.tag.0,
-            default: s.default_language.map(features),
-            languages: s.languages.into_iter().map(|l| (l.tag.0, features(l))).collect(),
-        })
-        .collect()
+    let mut out = Vec::new();
+    for s in table.scripts {
+        let default = match s.default_language {
+            Some(sys) => Some(features(sys)?),
+            None => None,
+        };
+        let languages = s.languages.into_iter().map(|l| Some((l.tag.0, features(l)?))).collect::<Option<_>>()?;
+        out.push(Script { tag: s.tag.0, default, languages });
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A font of one glyph with these tables besides the ones every font has.
+    fn font(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+        let (mut head, mut hhea) = (vec![0; 54], vec![0; 36]);
+        // units per em, one metric
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        hhea[35] = 1;
+        let mut all = vec![(b"head", head), (b"hhea", hhea), (b"maxp", vec![0, 0, 0x50, 0, 0, 1])];
+        all.extend(tables.iter().cloned());
+        all.sort();
+        let mut out = vec![0, 1, 0, 0, 0, all.len() as u8, 0, 0, 0, 0, 0, 0];
+        let mut at = out.len() + 16 * all.len();
+        for (tag, data) in &all {
+            out.extend(tag.iter());
+            out.extend([0; 4]);
+            out.extend((at as u32).to_be_bytes());
+            out.extend((data.len() as u32).to_be_bytes());
+            at += data.len();
+        }
+        out.extend(all.into_iter().flat_map(|(_, data)| data));
+        out
+    }
+
+    /// A character map of format 12 with these ranges, all to glyph 0 on.
+    fn cmap(groups: &[(u32, u32)]) -> Vec<u8> {
+        let words = [12 << 16, 16 + 12 * groups.len() as u32, 0, groups.len() as u32];
+        let groups = groups.iter().flat_map(|&(first, last)| [first, last, 0]);
+        let head = [0u8, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12];
+        head.into_iter().chain(words.into_iter().chain(groups).flat_map(u32::to_be_bytes)).collect()
+    }
+
+    /// A map lists each code once: one of more codes than there are is damaged, however small its file.
+    #[test]
+    fn a_character_map_past_unicode_is_none() {
+        assert!(parse(font(&[(b"cmap", cmap(&[(32, 126), (0x20000, 0x2FFFF)]))])).is_some());
+        assert!(parse(font(&[(b"cmap", cmap(&[(0, u32::MAX)]))])).is_none());
+        assert!(parse(font(&[(b"cmap", cmap(&[(0, 0x10FFFF); 1000]))])).is_none());
+    }
+
+    /// Scripts may share one list of languages, and those one list of features: they count as often as they are named.
+    #[test]
+    fn a_layout_table_that_repeats_itself_is_bounded() {
+        let layout = |scripts: u16, features: u16| {
+            let mut out: Vec<u16> = vec![1, 0, 10, 10 + 2 + 6 * scripts + 4 + 6 + 2 * features, 0];
+            out.push(scripts);
+            // each script stands behind the list, its default language behind it
+            (0..scripts).for_each(|_| out.extend([0x6c61, 0x746e, 2 + 6 * scripts]));
+            out.extend([4, 0, 0, 0xFFFF, features]);
+            out.extend(vec![0; usize::from(features)]);
+            out.extend([1, 0x6b65, 0x726e, 8, 0, 0]);
+            let mut bytes: Vec<u8> = out.into_iter().flat_map(u16::to_be_bytes).collect();
+            let lookups = bytes.len() as u16;
+            bytes[8..10].copy_from_slice(&lookups.to_be_bytes());
+            bytes.extend([0, 0]);
+            font(&[(b"cmap", cmap(&[(32, 126)])), (b"GSUB", bytes)])
+        };
+        let read = parse(layout(3, 2)).expect("a small font is read");
+        assert_eq!(read.layout[0].len(), 3);
+        assert_eq!(read.layout[0][2].default.as_ref().map(Vec::len), Some(2));
+        assert!(parse(layout(5000, 5000)).is_none());
+    }
 }

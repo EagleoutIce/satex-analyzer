@@ -52,6 +52,15 @@ pub fn program(cfg: &crate::project::config::Config, name: &str) -> Option<PathB
     program_in(bin(&roots, discovery).as_deref(), name)
 }
 
+/// The engine TeX Live's `fmtutil.cnf` makes the format of `program` with: `luahbtex` for `lualatex` since 2020.
+pub fn format_engine(roots: &[PathBuf], program: &str) -> Option<Engine> {
+    let text =
+        roots.iter().find_map(|root| crate::project::overlay::read_to_string(&root.join("web2c/fmtutil.cnf")).ok())?;
+    let made =
+        text.lines().find_map(|line| line.strip_prefix(program)?.strip_prefix([' ', '\t'])?.split_whitespace().next());
+    Engine::parse(made?)
+}
+
 /// What an engine says about its release.
 #[derive(Debug)]
 pub struct Release {
@@ -85,11 +94,19 @@ pub fn release(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Ar
 }
 
 fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
-    let (version, revision, banner) = match engine {
+    let (version, revision, banner) = match engine.family() {
         Engine::Tex => return None,
         Engine::PdfTeX => ("pdftexversion", "pdftexrevision", "\\pdftexbanner"),
         Engine::XeTeX => ("XeTeXversion", "XeTeXrevision", ""),
-        Engine::LuaTeX => ("luatexversion", "luatexrevision", "\\luatexbanner"),
+        Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => {
+            ("luatexversion", "luatexrevision", "\\luatexbanner")
+        }
+        // Its other numbers stand where the others have a banner.
+        Engine::PTeX | Engine::EPTeX | Engine::UpTeX | Engine::EUpTeX => (
+            "ptexversion",
+            "ptexrevision",
+            "\\the\\ptexminorversion|\\the\\uptexversion|\\uptexrevision|\\the\\epTeXversion",
+        ),
     };
     let write = |text: &str| format!("\\immediate\\write0{{{text}}}\n");
     let body = [format!("\\the\\{version}"), format!("\\{revision}"), banner.to_string()].map(|t| write(&t)).concat();

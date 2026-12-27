@@ -39,6 +39,17 @@ pub struct Metrics {
     /// pdfTeX's `\letterspacefont`: added to every character's width.
     #[serde(default)]
     pub letterspace: Scaled,
+    #[serde(default)]
+    jfm: Option<Jfm>,
+}
+
+/// What a JFM file says beside a TFM's (ptex's jfm.pdf): characters share the box of their type.
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+struct Jfm {
+    /// For columns, else for lines.
+    tate: bool,
+    /// The type of each character that has one but 0, by the font's code of it, in order.
+    types: Vec<(u32, u8)>,
 }
 
 /// What a font's ligature/kerning program does between two characters
@@ -78,6 +89,12 @@ fn fix_word(bytes: &[u8], at: usize) -> Option<i64> {
 
 impl Metrics {
     pub fn parse(bytes: &[u8]) -> Option<Metrics> {
+        /// A JFM file's first halfword, the TFM's length in any other: yoko and tate.
+        const JFM_IDS: [u16; 2] = [11, 9];
+        let id = u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]);
+        if JFM_IDS.contains(&id) {
+            return Self::parse_jfm(bytes, id == JFM_IDS[1]);
+        }
         let half = |i: usize| -> Option<usize> {
             let b = bytes.get(2 * i..2 * i + 2)?;
             Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
@@ -119,7 +136,40 @@ impl Metrics {
             exten,
             params: words(param_base, np)?,
             letterspace: 0,
+            jfm: None,
         })
+    }
+
+    /// A JFM file: two more halfwords lead, and the character types follow the header (jfm.pdf).
+    fn parse_jfm(bytes: &[u8], tate: bool) -> Option<Metrics> {
+        const LEAD: usize = 4;
+        let types = usize::from(u16::from_be_bytes([bytes[2], *bytes.get(3)?]));
+        let tfm = bytes.get(LEAD..)?;
+        let header = usize::from(u16::from_be_bytes([*tfm.get(2)?, *tfm.get(3)?]));
+        let at = 4 * (PREAMBLE_HALFWORDS / 2 + header);
+        let table = tfm.get(at..at + 4 * types)?;
+        let rest: Vec<u8> = [&tfm[..at], &tfm[at + 4 * types..]].concat();
+        // A code's bits past 16 stand behind it, before the type.
+        let entry = |e: &[u8; 4]| (u32::from_be_bytes([0, e[2], e[0], e[1]]), e[3]);
+        let types = table.as_chunks::<4>().0.iter().map(entry).filter(|e| e.1 != 0).collect();
+        Some(Metrics { jfm: Some(Jfm { tate, types }), ..Self::parse(&rest)? })
+    }
+
+    /// Whether the font is a Japanese one, for columns (`true`) or lines.
+    pub fn japanese(&self) -> Option<bool> {
+        self.jfm.as_ref().map(|jfm| jfm.tate)
+    }
+
+    /// The type of the character `c` in a Japanese font.
+    fn char_type(&self, c: u32) -> Option<u32> {
+        let jfm = self.jfm.as_ref()?;
+        let c = char::from_u32(c)?;
+        let code = match crate::engine::source::encoding() {
+            crate::text::Encoding::Euc => crate::engine::kanji::jis(c)?,
+            _ => c.into(),
+        };
+        let at = jfm.types.binary_search_by_key(&code, |t| t.0);
+        Some(at.map_or(0, |i| jfm.types[i].1.into()))
     }
 
     /// tex.web § 552: `\nullfont` has no character and seven parameters, all zero.
@@ -158,6 +208,7 @@ impl Metrics {
     }
 
     fn info(&self, c: u32) -> Option<[u8; 4]> {
+        let c = if self.jfm.is_some() { self.char_type(c)? } else { c };
         let index = (c as usize).checked_sub(self.first_char)?;
         self.char_info.get(index).copied().filter(|info| info[0] != 0)
     }
@@ -645,5 +696,41 @@ mod roman {
     #[test]
     fn a_macintosh_name_is_read_as_mac_roman() {
         assert_eq!(super::mac_roman(b"G\x9atene \xdb"), "Götene €");
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A font file cut or garbled anywhere is refused or gives metrics every question can be put to.
+    #[test]
+    fn no_font_file_is_too_broken() {
+        let mut valid = Vec::new();
+        let mut half = |values: &[u16]| values.iter().for_each(|v| valid.extend(v.to_be_bytes()));
+        // lf lh bc ec nw nh nd ni nl nk ne np, a two-word header, one character, its boxes, a kern program
+        half(&[20, 2, 65, 65, 2, 1, 1, 1, 2, 1, 1, 2]);
+        valid.extend([0, 0, 0, 0, 0, 160, 0, 0]);
+        valid.extend([1, 0, 1, 0]);
+        valid.extend([0; 4 * 5]);
+        valid.extend([255, 65, 128, 0, 128, 65, 128, 0]);
+        valid.extend([0; 4 * 4]);
+        assert!(Metrics::parse(&valid).is_some());
+        for bytes in crate::util::damaged(&valid) {
+            let Some(font) = Metrics::parse(&bytes) else { continue };
+            font.char_range();
+            font.boundary_char();
+            for c in [0, 65, 255, u32::MAX] {
+                font.char_box(c, 655_360);
+                font.tag_code(c);
+                font.successor(c);
+                font.extensible(c);
+                font.lig_kern(c, 65, 655_360);
+                font.left_boundary(c, i64::MAX as Scaled);
+            }
+            for k in [0, 1, 2, usize::MAX] {
+                font.param(k, 655_360);
+            }
+        }
     }
 }

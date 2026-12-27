@@ -82,6 +82,10 @@ pub struct Limits {
         /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer
         /// one question at most.
     pub probe_steps: u64 = 2_000_000,
+        /// Tokens the trial calls of one lint rule may read together, an even part for each command it calls. What a
+        /// part did not suffice for is said to be unchecked, so a lint's cost has a bound however many commands a
+        /// package defines.
+    pub rule_steps: u64 = 4_000_000,
         /// Tokens the `feature-model` query may run through to set the features of its packages, alone, through
         /// the rest of the load and two at a time. Past them a feature says what was left out. Reading the
         /// packages comes on top.
@@ -99,6 +103,7 @@ pub struct Limits {
     // and 3M with LuaTeX. The default is 4 times the most.
         /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel, as its
         /// rest would be read without what the line defines. 0 turns it off.
+    #[serde(serialize_with = "bound_or_none")]
     pub format_line_steps: u64 = 128_000_000,
         /// How deep `\input` may nest.
     pub file_depth: u16 = 64,
@@ -115,9 +120,11 @@ pub struct Limits {
         /// token stands for the rest, and the line reads on. Every later overrun skips the rest of
         /// the line. The run stops only with no line left to skip to. The termination guard. 0
         /// turns it off.
+    #[serde(serialize_with = "bound_or_none")]
     pub line_steps: u64 = 500_000_000,
         /// [`Limits::line_steps`] once the document body has begun, where a line typesets rather
         /// than loads. 0 keeps `line_steps`.
+    #[serde(serialize_with = "bound_or_none")]
     pub text_line_steps: u64 = 128_000_000,
         /// `site_forks` inside a value scan, as a factor: its arms join where the scan ends.
     pub scan_site_factor: u32 = 16,
@@ -147,16 +154,24 @@ pub struct Limits {
         /// How often one construct satex cannot follow may be met at one place before the
         /// expansion it is in is given up. A path that fails at a site once fails there on every
         /// round, so counting into the millions says nothing the first failure did not.
+    #[serde(serialize_with = "bound_or_none")]
     pub repeat_failures: u32 = 8,
         /// Wall-clock seconds a run may take before it stops and says so; 0 for no limit. Like
         /// `memory`, it never changes where a path is cut before that stop.
+    #[serde(serialize_with = "bound_or_none")]
     pub seconds: u64 = 600,
+        /// Files and folders looked at below the `//` entries of one search path that is not from the environment
+        /// ([`crate::project::paths::effective`]), links followed. Past them the rest of it is not searched. 0 for no
+        /// limit.
+    #[serde(serialize_with = "bound_or_none")]
+    pub search_entries: u64 = crate::project::paths::SEARCH_ENTRIES,
         /// Seconds a run waits after the last sign of life of another process building the same
         /// cache before it builds the cache itself. The wait counts toward no step budget, so it is bounded here.
     pub lock_seconds: u64 = 60,
         /// Wall-clock seconds one probe document may take (a package tried for a command the run
         /// lacks), a backstop past `provider_steps`. A stopped probe counts as untried and is
         /// tried again by a later ask. 0 for no limit.
+    #[serde(serialize_with = "bound_or_none")]
     pub probe_seconds: u64 = 20,
         /// How many undecided `\if` one command may split into paths. Past them the result is
         /// unknown text, reported as an `assumption`. Higher keeps more combinations apart and
@@ -166,6 +181,7 @@ pub struct Limits {
         /// there is no longer followed both ways: the run takes the effects either branch may have
         /// (`site-forks-widened`). Lower finishes a `\foreach` with unknown bounds sooner but
         /// knows less. 0 turns it off.
+    #[serde(serialize_with = "bound_or_none")]
     pub site_forks: u32 = 64 => precision,
     // Measured: `\the` of a count below 1000 reads apart into one, two and three digits
     // (pgfmath's octal path, a false error when merged); a 24-bit random number into eight would
@@ -217,15 +233,18 @@ pub struct Limits {
         /// end does not hang on the choice, and a summary costs as much as many such passes.
     pub loop_steps: u64 = 4_000_000,
         /// How many runs of the build (latexmk's rounds) the analysis takes to reach the files'
-        /// fixpoint. Past them what still changes is unknown. 1 runs once, with no file of an
-        /// earlier run.
-    pub build_runs: u16 = 5,
+        /// fixpoint. The last one reads what the runs before moved as typed values (a number of
+        /// its sign, a text of its kind), so it ends the build soundly where its files lie in
+        /// those. 1 runs once, with no file of an earlier run. Where the run before the last moved
+        /// no line a second time, the last one reads the files as they stand and one run more is
+        /// allowed for what it still moves.
+    pub build_runs: u16 = 4,
         /// The build run after which a file whose lines two runs in a row changed is read as the
-        /// join of both texts (the first run's lines count as changed). 3 lets a number that hangs
-        /// on a page (a figure counted per page, a `varioref` page) settle exactly in the fourth
-        /// run, as pdflatex does. At 2 the third run widened it and the last runs read intervals
-        /// in names. 1 widens what the second run changed: a run fewer, less exact.
-    pub build_widen_after: u16 = 3,
+        /// join of both texts (the first run's lines count as changed). 1 widens what the second
+        /// run changed. A build settled by its third run read no join, as one after an edit reads none. With `build_runs` at 5 or more, 3 lets a number that hangs on a page (a
+        /// figure counted per page, a `varioref` page) settle exactly in the fourth run, as
+        /// pdflatex does.
+    pub build_widen_after: u16 = 2,
         /// How deep a macro that calls itself under an undecided `\if` is followed before the
         /// deeper rounds are approximated.
     pub recursion_depth: u16 = 100 => precision,
@@ -235,6 +254,7 @@ pub struct Limits {
         /// After this many runs of one call at one place, a call with unknown arguments reuses
         /// their merged result instead of running again, so `\pgfmathparse{\x}` with an unknown
         /// `\x` is one step. 0 never does.
+    #[serde(serialize_with = "bound_or_none")]
     pub call_summary_after: u16 = 2 => precision,
         /// How often a macro that peels unknown text may split one rest it put
         /// back at a delimiter before the rest counts as holding no more.
@@ -242,6 +262,7 @@ pub struct Limits {
         /// How many undecided choices one number scan may meet, replays and inner scans counted,
         /// before the expansion around it is cut (`\romannumeral` around a computation on unknown
         /// digits). 0 never.
+    #[serde(serialize_with = "bound_or_none")]
     pub scan_forks: u32 = 64 => precision,
         /// How many runs on different arguments teach what a definition's
         /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
@@ -268,6 +289,7 @@ pub struct Limits {
         /// Lookups of one definition's kept effects, or of its kept effects on the same arguments,
         /// that may find none in a row before those calls are no longer recorded or looked up,
         /// probed again as `call_memo_probes` says. 0 never.
+    #[serde(serialize_with = "bound_or_none")]
     pub call_memo_dry: u32 = 16,
         /// Kept effects per code and arguments: past it the coldest gives way.
     pub call_memo_variants: u16 = 128,
@@ -291,6 +313,7 @@ pub struct Limits {
         /// with the same arguments, input, nesting and bindings, before its
         /// path is ended (the only path is summarized instead): TeX repeats
         /// that state forever; 0 never ends one.
+    #[serde(serialize_with = "bound_or_none")]
     pub cycle_after: u16 = 2,
         /// How many steps a lone path on known values may run while no source is read before the
         /// call sites' loop checks watch it, then in windows of a share of the stretch. The checks
@@ -383,17 +406,17 @@ pub struct Limits {
         /// What this run may hold at once, written as `ulimit` takes it (`512M`, `4GiB`). Zero
         /// lifts the limit. Only the `satex` binary counts allocations, so a library user gets no
         /// limit.
-    #[serde(serialize_with = "exact_size")]
+    #[serde(serialize_with = "size_or_none")]
     pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
         /// The longest file read: a source, a database, a font, a picture. A longer one is named and
         /// left out before any of it is in memory. Zero lifts the limit.
-    #[serde(serialize_with = "exact_size")]
+    #[serde(serialize_with = "size_or_none")]
     pub file: bytesize::ByteSize = bytesize::ByteSize::mib(256),
         /// What the checkpoints a run keeps for its reruns may hold together: what was copied to make
         /// them, and since then because they still hold the old. Past it every other one goes, as
         /// past their number. Zero leaves only their number as the bound. The ones where the document
         /// begins stay outside it. Results never depend on it, only how far back a rerun resumes.
-    #[serde(serialize_with = "exact_size")]
+    #[serde(serialize_with = "size_or_none")]
     pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
         /// What the checkpoints kept on disk for the next process may take together, in the cache
         /// directory, so a command-line run resumes after an edit as the editor does. The least
@@ -421,6 +444,7 @@ pub struct Limits {
         /// Threads any parallel work may use; 0 lets satex choose per kind of work ([`Limits::workers`]).
         /// The interpreter runs on one thread because TeX's state is one machine, so this bounds the work
         /// around it: file walks, cache builds, reading caches and checkpoints, comparing packages.
+    #[serde(serialize_with = "user_only")]
     pub threads: usize = 0,
         /// How much the caches in the cache directory may take together.
         /// The least recently used go first. Zero lifts the bound.
@@ -589,7 +613,7 @@ pub fn record_scalar(file: &Path, path: &[&str], key: &str, value: &str) -> Resu
     };
     std::fs::create_dir_all(dir).map_err(at(dir))?;
     let lock = dir.join(format!(".{name}.lock"));
-    let held = std::fs::File::options().create(true).write(true).truncate(false).open(&lock).map_err(at(&lock))?;
+    let held = crate::util::open_rw(&lock, true).map_err(at(&lock))?;
     held.lock().map_err(at(&lock))?;
     let text = match crate::util::read_to_string(file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -702,7 +726,7 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
             let line = &lines[i];
             // not one in the comment beside a block list
             let open = line.find('[').filter(|open| line[..*open].trim_end().ends_with(':'))?;
-            let close = line.find(']')?;
+            let close = open + line[open..].find(']')?;
             let listed = line[open + 1..close].split(',').map(str::trim).any(|c| c == item);
             if !listed {
                 let sep = if line[open + 1..close].trim().is_empty() { "" } else { ", " };
@@ -831,7 +855,7 @@ area! {
         /// The share of the run's time the hand-ons may take at most: after one that took
         /// `t`, the next waits `t * (100 - share) / share`.
         pub share_percent: u8 = 5,
-        /// Whether `satex lint` on the command line shows them: off, its rules run once, after the last run.
+        /// Whether `satex lint` shows all of them, also piped: off, a terminal lists the certain ones alone.
         pub command_line: bool = false,
     }
 }
@@ -875,6 +899,11 @@ area! {
         /// How long an idle server computes hovers ahead after a run, of the commands near the last edit
         /// or question. The others are computed when asked for. 0 computes none ahead.
         pub ahead_ms: u64 = 2_000,
+        /// How many commands an idle server tries out at most per opened file, to know what they take: those the
+        /// text calls, nearest the cursor first. Kept answers count as none. 0 tries none.
+        pub probe_names: usize = 32,
+        /// How long those trials take at most per opened file.
+        pub probe_ms: u64 = 3_000,
     }
 }
 
@@ -1090,11 +1119,13 @@ area! {
         /// Days a fetched template is used before it is fetched again. Offline the cache serves.
         pub refresh_days: u32 = 7,
         /// Seconds a download may take before it is given up.
+        #[serde(serialize_with = "bound_or_none")]
         pub timeout: u32 = 20,
         /// The most an archive may unpack to.
-        #[serde(serialize_with = "exact_size")]
+        #[serde(serialize_with = "size_or_none")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
         /// The most files an archive may hold.
+        #[serde(serialize_with = "bound")]
         pub max_files: usize = 2000,
     }
 }
@@ -1121,11 +1152,13 @@ area! {
         /// Days a fetched record counts as current. Past that a package is never reported current.
         pub refresh_days: u32 = 1,
         /// Seconds a download may take.
+        #[serde(serialize_with = "bound_or_none")]
         pub timeout: u32 = 20,
         /// The most a release archive may unpack to.
-        #[serde(serialize_with = "exact_size")]
+        #[serde(serialize_with = "size_or_none")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
         /// The most files a release archive may hold.
+        #[serde(serialize_with = "bound")]
         pub max_files: usize = 5000,
     }
 }
@@ -1168,6 +1201,7 @@ area! {
         /// The most rows each part of the text report shows. `--format json` lists all.
         pub rows: usize = 20,
         /// Threads that read and compare. 0 takes `limits.threads`, and half the cores if that is 0 too.
+        #[serde(serialize_with = "user_only")]
         pub jobs: usize = 0,
     }
 }
@@ -1683,7 +1717,8 @@ area! {
             ("h", r"\hecto"), ("k", r"\kilo"), ("M", r"\mega"), ("G", r"\giga"), ("T", r"\tera"), ("P", r"\peta"),
             ("E", r"\exa"), ("Z", r"\zetta"), ("Y", r"\yotta"), ("R", r"\ronna"), ("Q", r"\quetta"),
         ]),
-        /// Unit symbols with siunitx's macro (SI brochure, tables 1-4, § 4.1).
+        /// Unit symbols with siunitx's macro (SI brochure, tables 1-4, § 4.1), or as written where it has none. Every
+        /// rule on units reads this list.
         pub symbols: BTreeMap<String, String> = texts(&[
             ("m", r"\metre"), ("g", r"\gram"), ("s", r"\second"), ("A", r"\ampere"), ("K", r"\kelvin"),
             ("mol", r"\mole"), ("cd", r"\candela"), ("Hz", r"\hertz"), ("N", r"\newton"), ("Pa", r"\pascal"),
@@ -1694,9 +1729,17 @@ area! {
             ("t", r"\tonne"), ("L", r"\litre"), ("l", r"\litre"), ("eV", r"\electronvolt"), ("Da", r"\dalton"),
             ("Np", r"\neper"), ("B", r"\bel"), ("ha", r"\hectare"), ("bar", r"\bar"), ("\u{2126}", r"\ohm"),
             ("\u{3a9}", r"\ohm"), ("%", r"\percent"), ("\u{b0}", r"\degree"), ("\u{b0}C", r"\degreeCelsius"),
+            ("\u{2103}", r"\degreeCelsius"), ("\u{b0}F", r"\degree F"), ("\u{2109}", r"\degree F"), ("\u{b0}K", r"\degree K"),
+            ("\u{2032}", r"\arcminute"), ("\u{2033}", r"\arcsecond"), ("\u{2030}", r"\text{\textperthousand}"),
+            ("\u{c5}", r"\text{\AA}"), ("\u{212b}", r"\text{\AA}"), ("bit", r"\bit"), ("Bit", "Bit"),
+            ("KiB", r"\kibi\byte"), ("MiB", r"\mebi\byte"), ("GiB", r"\gibi\byte"), ("TiB", r"\tebi\byte"),
+            ("Wh", "Wh"), ("dBm", "dBm"), ("ppm", "ppm"), ("fps", "fps"), ("px", "px"),
         ]),
         /// Symbols no prefix goes in front of.
-        pub unprefixed: Vec<String> = strs(&["min", "h", "d", "ha", "%", "\u{b0}", "\u{b0}C"]),
+        pub unprefixed: Vec<String> = strs(&[
+            "min", "h", "d", "ha", "%", "\u{b0}", "\u{b0}C", "\u{2103}", "\u{b0}F", "\u{2109}", "\u{b0}K", "\u{2032}", "\u{2033}",
+            "\u{2030}", "\u{c5}", "\u{212b}", "KiB", "MiB", "GiB", "TiB", "dBm", "ppm", "fps", "px",
+        ]),
         /// Digits from which a number before `s` is a plural (`1980s`), not seconds.
         pub plural: usize = 3,
     }
@@ -2022,6 +2065,17 @@ impl Load {
             })
         })
     }
+
+    /// Whether `path` is named after a `.tex` file the build ran or `\include`d, whatever comes after that
+    /// name: a file a package writes for the next run (pdfcomment's `\jobname.upa`).
+    pub fn named_after_source(&self, path: &std::path::Path) -> bool {
+        let name = path.to_string_lossy();
+        let file = name.rfind(['/', '\\']).map_or(0, |i| i + 1);
+        name[file..].match_indices('.').any(|(dot, _)| {
+            let tex = std::path::PathBuf::from(format!("{}.tex", &name[..file + dot]));
+            dot > 0 && &name[file + dot..] != ".tex" && (tex.is_file() || crate::project::overlay::holds(&tex))
+        })
+    }
 }
 
 /// `texlive:` in `satex.yaml`: the installation to use instead of detecting
@@ -2133,10 +2187,12 @@ area! {
     pub struct Archive {
         /// Most bytes all files of an archive may have together once unpacked. A compressed
         /// archive that unpacks to more is refused.
+        #[serde(serialize_with = "exact_size")]
         pub max_size: bytesize::ByteSize = bytesize::ByteSize::mib(512),
-        /// Most files an archive may hold.
+        /// Most files and folders an archive may hold.
         pub max_files: usize = 20_000,
         /// Most bytes one file of an archive may have.
+        #[serde(serialize_with = "exact_size")]
         pub max_file: bytesize::ByteSize = bytesize::ByteSize::mib(128),
     }
 }
@@ -2395,6 +2451,10 @@ area! {
         /// These settings as they are without any project's `satex.yaml` ([`Config::users`]), where one is in effect.
         #[serde(skip)]
         pub user: Option<std::sync::Arc<Config>> = None,
+        /// The folder whose `satex.yaml` last gave a `profiles` block, where the user does not trust every folder: only
+        /// a trusted one's raises a limit.
+        #[serde(skip)]
+        pub foreign: Option<PathBuf> = None,
         /// What a run follows from the document.
         pub load: Load = Load::default(),
         pub search_paths: Vec<PathBuf> = Vec::new(),
@@ -2408,6 +2468,7 @@ area! {
         /// The interpreted kernel and packages kept between runs.
         pub cache: Cache = Cache::default(),
         /// The limits on a package given as an archive.
+        #[serde(serialize_with = "bound")]
         pub archive: Archive = Archive::default(),
         /// A preamble to interpret as this project's format, the way
         /// `mylatexformat` dumps one. Without it, a `%&` line or the build
@@ -2418,6 +2479,7 @@ area! {
         /// `-usepretex` hands the engine: `\def\draft{}` and the like.
         #[serde(default)]
         pub pretex: String = String::new(),
+        #[serde(serialize_with = "bound")]
         pub limits: Limits = Limits::default(),
         /// Effect summaries for macros satex should not follow ([`Stub`]), by name.
         pub stubs: std::collections::BTreeMap<String, Stub> = std::collections::BTreeMap::new(),
@@ -2594,9 +2656,10 @@ impl Config {
 }
 
 named_enum! {
-    /// Which TeX engine's primitive set the run assumes: plain TeX, pdfTeX,
-    /// LuaTeX or XeTeX. [`crate::plugins::Plugins::engine`] and `\ifpdf`-style
-    /// tests key on it.
+    /// Which TeX engine runs. Its [`Engine::family`] is whose primitives the run assumes
+    /// ([`crate::plugins::Plugins::engine`]), and the engine itself is the program that answers for its release
+    /// ([`crate::plugins::Plugins::binary`]). LuaTeX is built with HarfBuzz or LuaJIT too. pTeX typesets Japanese,
+    /// upTeX all of Unicode, both also with ε-TeX's extensions (ptex-guide-en.pdf § 3).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Engine {
@@ -2604,6 +2667,13 @@ named_enum! {
         PdfTeX => "pdftex",
         LuaTeX => "luatex",
         XeTeX => "xetex",
+        LuaHBTeX => "luahbtex",
+        LuaJitTeX => "luajittex",
+        LuaJitHBTeX => "luajithbtex",
+        PTeX => "ptex",
+        EPTeX => "eptex",
+        UpTeX => "uptex",
+        EUpTeX => "euptex",
     }
 }
 
@@ -2638,7 +2708,7 @@ impl Engine {
     /// derivative (ConTeXt "LMTX" documentation). satex models the LuaTeX primitives for both,
     /// so ConTeXt is experimental. The ConTeXt kernel itself is not interpreted. See
     /// [`crate::plugins::Kernel`].
-    pub const PROGRAMS: [(&'static str, Engine); 21] = [
+    pub const PROGRAMS: [(&'static str, Engine); 32] = [
         ("pdflatex", Engine::PdfTeX),
         ("lualatex", Engine::LuaTeX),
         ("xelatex", Engine::XeTeX),
@@ -2662,30 +2732,70 @@ impl Engine {
         ("contextjit", Engine::LuaTeX),
         ("luametatex", Engine::LuaTeX),
         ("mtxrun", Engine::LuaTeX),
+        ("luahbtex", Engine::LuaHBTeX),
+        ("luajittex", Engine::LuaJitTeX),
+        ("luajithbtex", Engine::LuaJitHBTeX),
+        // pLaTeX needs ε-TeX's extensions, so its programs run the engines that have them
+        ("platex", Engine::EPTeX),
+        ("uplatex", Engine::EUpTeX),
+        ("platex-dev", Engine::EPTeX),
+        ("uplatex-dev", Engine::EUpTeX),
+        ("ptex", Engine::PTeX),
+        ("eptex", Engine::EPTeX),
+        ("uptex", Engine::UpTeX),
+        ("euptex", Engine::EUpTeX),
     ];
+
+    /// The engine whose primitives and rules this one has: every build of LuaTeX is LuaTeX.
+    pub fn family(self) -> Engine {
+        match self {
+            Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => Engine::LuaTeX,
+            _ => self,
+        }
+    }
+
+    /// Whether HarfBuzz is built in, as Lua's `luaharfbuzz`.
+    pub fn has_harfbuzz(self) -> bool {
+        matches!(self, Engine::LuaHBTeX | Engine::LuaJitHBTeX)
+    }
+
+    /// One of the pTeX family: kanji tokens, JFM fonts, writing directions (ptex-manual.pdf).
+    pub fn has_ptex(self) -> bool {
+        matches!(self, Engine::PTeX | Engine::EPTeX | Engine::UpTeX | Engine::EUpTeX)
+    }
+
+    /// upTeX's internal Unicode, where pTeX keeps kanji in EUC-JP (ptex-guide-en.pdf § 8.1).
+    pub fn has_uptex(self) -> bool {
+        matches!(self, Engine::UpTeX | Engine::EUpTeX)
+    }
 
     pub fn program(self) -> &'static str {
         match self {
             Engine::Tex => "tex",
             Engine::PdfTeX => "pdflatex",
-            Engine::LuaTeX => "lualatex",
+            Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => "lualatex",
             Engine::XeTeX => "xelatex",
+            Engine::PTeX | Engine::EPTeX => "platex",
+            Engine::UpTeX | Engine::EUpTeX => "uplatex",
         }
     }
     /// Whether a program writes DVI rather than PDF: `latex`, `etex`, `amstex` and
     /// `dvilualatex` run pdfTeX or LuaTeX with `\pdfoutput` (`\outputmode`)
-    /// zero, and Knuth's `tex` knows no other output.
+    /// zero, and Knuth's `tex` and the pTeX family know no other output.
     pub fn writes_dvi(program: &str) -> bool {
         let name = program_name(program);
+        if Engine::from_program(&name).is_some_and(Engine::has_ptex) {
+            return true;
+        }
         matches!(
             name.strip_suffix("-dev").unwrap_or(&name),
             "tex" | "latex" | "etex" | "amstex" | "dvilualatex" | "dviluatex"
         )
     }
     /// ε-TeX's extensions: in every engine but Knuth's TeX, which is
-    /// `tex` (doc/primitive-facts.md).
+    /// `tex`, and pTeX and upTeX started without them (doc/primitive-facts.md).
     pub fn has_etex(self) -> bool {
-        self != Engine::Tex
+        !matches!(self, Engine::Tex | Engine::PTeX | Engine::UpTeX)
     }
     /// pdfTeX's own `\pdf…` primitives. LuaTeX dropped them for
     /// `\pdfextension` and friends (LuaTeX manual, "Changes from pdfTeX"),
@@ -2704,7 +2814,7 @@ impl Engine {
         matches!(self, Engine::XeTeX | Engine::LuaTeX)
     }
     pub fn has_luatex(self) -> bool {
-        self == Engine::LuaTeX
+        self.family() == Engine::LuaTeX
     }
     pub fn has_xetex(self) -> bool {
         self == Engine::XeTeX
@@ -2716,7 +2826,9 @@ impl Engine {
         match self {
             Engine::Tex | Engine::PdfTeX => Encoding::Bytes,
             Engine::XeTeX => Encoding::Utf8,
-            Engine::LuaTeX => Encoding::Lua,
+            Engine::LuaTeX | Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => Encoding::Lua,
+            Engine::PTeX | Engine::EPTeX => Encoding::Euc,
+            Engine::UpTeX | Engine::EUpTeX => Encoding::Uptex,
         }
     }
 }
@@ -2935,6 +3047,9 @@ pub struct Lints {
     pub indistinct_colors: IndistinctColors,
     pub itemize_numbered: ItemizeNumbered,
     pub itemize_described: ItemizeDescribed,
+    pub count_mismatch: CountMismatch,
+    pub hand_set_ordinal: HandSetOrdinal,
+    pub footnote_before_punctuation: FootnoteBeforePunctuation,
     pub package_successor: PackageSuccessor,
     pub clones: Clones,
     pub spelled_out_macro: SpelledOutMacro,
@@ -3007,18 +3122,25 @@ pub struct LinkRules {
     /// Whether loopback, private and link-local hosts are asked too. Only the user's own config sets it.
     #[serde(serialize_with = "user_only")]
     pub private_hosts: bool,
+    // what the hosts and the lint are put through: only the user's own config sets these
     /// Seconds `satex lint` waits for the answers in all. An editor waits none and shows them
     /// at its next lint.
+    #[serde(serialize_with = "user_only")]
     pub wait: u32,
     /// Seconds one request may take.
+    #[serde(serialize_with = "user_only")]
     pub timeout: u32,
     /// Requests at once.
+    #[serde(serialize_with = "user_only")]
     pub concurrency: usize,
     /// Milliseconds between two requests to one host.
+    #[serde(serialize_with = "user_only")]
     pub host_interval_ms: u64,
     /// Days an answer is kept on disk before the link is asked again.
+    #[serde(serialize_with = "user_only")]
     pub cache_days: u32,
     /// Redirects followed before a link counts as unreachable.
+    #[serde(serialize_with = "user_only")]
     pub redirects: u32,
     /// Where a DOI is resolved: the DOI is appended.
     #[serde(serialize_with = "user_only")]
@@ -3224,6 +3346,45 @@ area! {
         pub letters: usize = 4,
     }
 }
+
+area! {
+    /// `lints.count-mismatch:` in `satex.yaml`.
+    pub struct CountMismatch {
+        /// The number words from two up, per language.
+        pub numbers: BTreeMap<String, Vec<String>> = BTreeMap::from([
+            ("english".into(), words("two three four five six seven eight nine ten eleven twelve")),
+            ("german".into(), words("zwei drei vier fünf sechs sieben acht neun zehn elf zwölf")),
+        ]),
+        /// Words between the number and the colon at most: `four main reasons:`.
+        pub words: usize = 2,
+        /// Words that, beside the number, leave the count open or count something else.
+        pub loose: Vec<String> = words(
+            "of or and to least most than about the these those both our with for after within every \
+             step phase part stage round day week chapter section level case version type \
+             von oder und bis mindestens höchstens als etwa die der den diese dieser diesen beide mit für nach alle \
+             schritt teil tag woche kapitel abschnitt stufe fall",
+        ),
+    }
+}
+
+area! {
+    /// `lints.hand-set-ordinal:` in `satex.yaml`.
+    pub struct HandSetOrdinal {
+        /// The `\languagename`s whose ordinals end in `st`, `nd`, `rd` and `th`.
+        pub languages: Vec<String> = words(ENGLISH),
+    }
+}
+
+area! {
+    /// `lints.footnote-before-punctuation:` in `satex.yaml`.
+    pub struct FootnoteBeforePunctuation {
+        /// The `\languagename`s that set a footnote's mark after the punctuation.
+        pub languages: Vec<String> = words(ENGLISH),
+    }
+}
+
+/// babel's names of English.
+const ENGLISH: &str = "english american british USenglish UKenglish canadian australian newzealand";
 
 /// `lints.package-successor:` in `satex.yaml`: packages a successor continues.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -4007,6 +4168,8 @@ impl Config {
         (l.degrade_at_percent, l.facts, l.vertices, l.trace, l.steps) = (0, 0, 0, 0, 0);
         // the editor's probes only: no part of what a package does
         (l.probe_contexts, l.probe_seconds, l.provider_steps) = (0, 0, 0);
+        // what a cache was made of is looked up again
+        l.search_entries = 0;
         // Snapshots for the next edit: a rerun from any of them equals a full run.
         (l.checkpoints, l.checkpoint_steps, l.checkpoints_after_edit) = (0, 0, 0);
         (l.checkpoint_memory, l.checkpoint_disk) = Default::default();
@@ -4140,15 +4303,58 @@ impl Config {
         if let Value::Mapping(map) = &mut tree {
             spell_options(map, &format!("--set {path}"));
         }
-        let (source, user) = (self.source.take(), self.user.take());
-        *self = read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?;
-        (self.source, self.user) = (source, user);
+        self.replace(read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?);
         Ok(())
     }
 
     /// The settings by the user's word alone: the built-in ones, the user's own config, `--config` and `--set`.
     pub fn users(&self) -> &Config {
         self.user.as_deref().unwrap_or(self)
+    }
+
+    /// The settings that let a run take more than `most` does, by their [`bounds`].
+    pub fn raised(&self, most: &Config) -> Vec<&'static str> {
+        let tree = |cfg: &Config| serde_yaml_ng::to_value(cfg).unwrap_or_default();
+        past(&tree(self), &tree(most)).into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// The setting at the dotted `key`, as `satex.yaml` spells it.
+    pub fn text(&self, key: &str) -> String {
+        let tree = serde_yaml_ng::to_value(self).unwrap_or_default();
+        key.split('.').try_fold(&tree, |v, k| v.get(k)).map(spelled).unwrap_or_default()
+    }
+
+    /// Undoes what a layer on top of `before` raised past the user's own settings ([`Config::users`]), unless the user
+    /// trusts `folder`, where the layer comes from. `place` names it. In the browser the page's project holds the
+    /// user's settings.
+    fn hold(&mut self, before: &serde_yaml_ng::Value, place: &str, folder: &Path) {
+        let Some(user) = self.user.clone().filter(|_| !cfg!(target_os = "emscripten")) else { return };
+        let mut tree = serde_yaml_ng::to_value(&*self).unwrap_or_default();
+        let past_user = self.raised(&user);
+        // what a trusted folder further out raised is no doing of this layer
+        let mut raised = past(&tree, before);
+        raised.retain(|(key, _)| past_user.contains(key));
+        if raised.is_empty() || crate::project::trust::known(folder) {
+            return;
+        }
+        for (key, most) in raised {
+            warn(format!(
+                "satex: {place}: {key} ignored, {} used: only a folder you trust raises a limit. Trust {} \
+                 (`satex compile --trust` on a document in it) or set {key} in your own config",
+                spelled(&most),
+                shown(folder)
+            ));
+            if let Some(map) = tree.as_mapping_mut() {
+                set_nested(map, &key.split('.').collect::<Vec<_>>(), most);
+            }
+        }
+        let held = serde_yaml_ng::from_value(tree).unwrap_or_else(|_| (*user).clone());
+        self.replace(held);
+    }
+
+    /// Takes the settings of `new` and keeps where they came from.
+    fn replace(&mut self, new: Config) {
+        *self = Config { source: self.source.take(), user: self.user.take(), foreign: self.foreign.take(), ..new };
     }
 
     /// A change the user makes, on [`Config::users`]: who changes the settings themselves makes it there too.
@@ -4166,6 +4372,15 @@ impl Config {
         Self::discover_layers(dir).0
     }
 
+    /// The built-in defaults and the user's own config alone.
+    pub fn own() -> Config {
+        let mut value = serde_yaml_ng::to_value(Config::default()).unwrap_or(serde_yaml_ng::Value::Null);
+        if let Some(global) = global_config_file().filter(|p| p.is_file()) {
+            merge_file(&mut value, &global, &mut Vec::new(), Layer::User);
+        }
+        serde_yaml_ng::from_value(value).unwrap_or_default()
+    }
+
     /// Every `satex.yaml` in effect for `dir`, merged in this order: the built-in defaults, the
     /// user's global config (`$XDG_CONFIG_HOME/satex/satex.yaml`, else `~/.config/satex/satex.yaml`,
     /// `%APPDATA%\satex\satex.yaml` on Windows), then every `satex.yaml` from the filesystem root
@@ -4180,6 +4395,12 @@ impl Config {
     /// Returns the merged config and the contributing files in merge order (`satex --version`
     /// lists them).
     pub fn discover_layers(dir: &Path) -> (Config, Vec<PathBuf>) {
+        Self::discover_trusting(dir, None)
+    }
+
+    /// [`Config::discover_layers`], where a layer of a folder the user does not trust raises no limit ([`bounds`]).
+    /// `trust`: `compile.trust` as `--config` and `--set` leave it, `None` where they do not say.
+    pub fn discover_trusting(dir: &Path, trust: Option<bool>) -> (Config, Vec<PathBuf>) {
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap_or(serde_yaml_ng::Value::Null);
         let mut files = Vec::new();
         // Innermost first, up to the first file that ends the cascade
@@ -4201,12 +4422,21 @@ impl Config {
         if let Some(global) = global_config_file().filter(|p| p.is_file()) {
             merge_file(&mut value, &global, &mut files, if rooted { Layer::UserOnly } else { Layer::User });
         }
-        let user = (!layers.is_empty()).then(|| serde_yaml_ng::from_value(value.clone()).unwrap_or_default());
+        let mut cfg: Config = serde_yaml_ng::from_value(value.clone()).unwrap_or_default();
+        cfg.user = (!layers.is_empty()).then(|| std::sync::Arc::new(cfg.clone()));
+        let trust = trust.unwrap_or(cfg.compile.trust);
         for candidate in layers.into_iter().rev() {
+            let before = value.clone();
             merge_file(&mut value, &candidate, &mut files, Layer::Project);
+            let profiles = value.get("profiles") != before.get("profiles");
+            cfg.replace(serde_yaml_ng::from_value(value).unwrap_or_default());
+            if !trust {
+                let folder = crate::project::paths::dir_of(&candidate);
+                cfg.hold(&before, &shown(&candidate), &folder);
+                cfg.foreign = if profiles { Some(folder) } else { cfg.foreign };
+            }
+            value = serde_yaml_ng::to_value(&cfg).unwrap_or_default();
         }
-        let mut cfg: Config = serde_yaml_ng::from_value(value).unwrap_or_default();
-        cfg.user = user.map(std::sync::Arc::new);
         cfg.source = files.last().cloned();
         (cfg, files)
     }
@@ -4223,11 +4453,13 @@ impl Config {
             return Ok(());
         }
         migrate_legacy(&mut overlay, &format!("profiles.{}", profile.as_str()));
-        let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
+        let before = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
+        let mut value = before.clone();
         merge_value(&mut value, &overlay);
-        let (source, user) = (self.source.take(), self.user.take());
-        *self = read_checked(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?;
-        (self.source, self.user) = (source, user);
+        self.replace(read_checked(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?);
+        if let Some(folder) = self.foreign.clone() {
+            self.hold(&before, &format!("profiles.{}", profile.as_str()), &folder);
+        }
         self.profile = Some(profile);
         Ok(())
     }
@@ -4263,10 +4495,8 @@ impl Config {
         let mut value = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
         merge_file(&mut value, path, &mut Vec::new(), Layer::User);
         self.both(|cfg| cfg.merge(path))?;
-        let (source, user) = (self.source.take(), self.user.take());
-        *self = read_checked(value).map_err(|e| format!("{}: {e}", path.display()))?;
-        self.user = user;
-        self.source = source.or_else(|| Some(path.to_path_buf()));
+        self.replace(read_checked(value).map_err(|e| format!("{}: {e}", path.display()))?);
+        self.source.get_or_insert_with(|| path.to_path_buf());
         Ok(())
     }
 }
@@ -4337,12 +4567,15 @@ thread_local! {
     static MARKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 const USER_ONLY: &str = "\0user only";
+const BOUND: &str = "\0bound";
+const BOUND_OR_NONE: &str = "\0bound, 0 lifts it";
 
 /// `#[serde(serialize_with = "user_only")]` on a setting: a project's `satex.yaml`, maybe
 /// someone else's, cannot set it, only the user's own config, `--config` and `--set` can. It
 /// marks every setting that names a program, a file satex writes, a cache folder, a network
 /// address or a port, every switch that reaches the network or starts a background process,
-/// and every bound past which caches shared with other projects are deleted.
+/// the number of threads, and every bound past which caches shared with other projects are deleted.
+/// The other bounds are marked [`bound`].
 pub fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
 }
@@ -4365,13 +4598,73 @@ pub fn user_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S)
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { exact_size(size, serializer) }
 }
 
+/// `#[serde(serialize_with = "bound")]` on a bound of what a run may take, or on a section of them: a project's
+/// `satex.yaml` and a document's `%\satex@configure` only lower it ([`Config::raised`]), but where the user trusts the
+/// folder ([`crate::project::trust`]).
+pub fn bound<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    fn mark(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => map.values_mut().for_each(mark),
+            serde_json::Value::String(s) if [USER_ONLY, BOUND_OR_NONE].contains(&s.as_str()) => {}
+            leaf => *leaf = BOUND.into(),
+        }
+    }
+    if !MARKING.get() {
+        return value.serialize(serializer);
+    }
+    let mut tree = serde_json::to_value(value).map_err(serde::ser::Error::custom)?;
+    mark(&mut tree);
+    tree.serialize(serializer)
+}
+
+/// [`bound`] for one that 0 lifts.
+pub fn bound_or_none<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
+    if MARKING.get() { serializer.serialize_str(BOUND_OR_NONE) } else { value.serialize(serializer) }
+}
+
+/// [`bound_or_none`] for a size ([`exact_size`]).
+pub fn size_or_none<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
+    if MARKING.get() { serializer.serialize_str(BOUND_OR_NONE) } else { exact_size(size, serializer) }
+}
+
+/// The dotted path of every setting whose mark `takes` takes.
+fn marked<T>(takes: impl Fn(String, &str) -> Option<T>) -> Vec<T> {
+    let (keys, _) = crate::util::slot::within(&MARKING, true, keys);
+    keys.into_iter().filter_map(|(key, v)| takes(key, v.as_str()?)).collect()
+}
+
 /// The dotted path of every setting marked [`user_only`].
 pub fn user_keys() -> &'static [String] {
     static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    KEYS.get_or_init(|| {
-        let (keys, _) = crate::util::slot::within(&MARKING, true, keys);
-        keys.into_iter().filter(|(_, v)| v == USER_ONLY).map(|(key, _)| key).collect()
-    })
+    KEYS.get_or_init(|| marked(|key, mark| (mark == USER_ONLY).then_some(key)))
+}
+
+/// The dotted path of every setting marked [`bound`], and whether 0 lifts it.
+pub fn bounds() -> &'static [(String, bool)] {
+    static KEYS: std::sync::OnceLock<Vec<(String, bool)>> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| marked(|key, mark| [BOUND, BOUND_OR_NONE].contains(&mark).then(|| (key, mark != BOUND))))
+}
+
+fn spelled(value: &serde_yaml_ng::Value) -> String {
+    serde_yaml_ng::to_string(value).unwrap_or_default().trim().to_string()
+}
+
+/// The [`bounds`] that `tree` sets past `most`, each with its value there. Both are whole configurations.
+fn past(tree: &serde_yaml_ng::Value, most: &serde_yaml_ng::Value) -> Vec<(&'static str, serde_yaml_ng::Value)> {
+    use serde_yaml_ng::Value;
+    let at = |tree: &Value, key: &str| key.split('.').try_fold(tree, |v, k| v.get(k)).cloned();
+    let amount = |value: &Value, or_none: bool| {
+        let size = || Some(value.as_str()?.parse::<bytesize::ByteSize>().ok()?.as_u64());
+        let n = value.as_u64().or_else(size)?;
+        Some(if or_none && n == 0 { u64::MAX } else { n })
+    };
+    let raised = |(key, or_none): &'static (String, bool)| {
+        let (now, most) = (at(tree, key)?, at(most, key)?);
+        // what is no amount is no lower one
+        let lower = amount(&now, *or_none).zip(amount(&most, *or_none)).is_some_and(|(now, most)| now <= most);
+        (now != most && !lower).then_some((key.as_str(), most))
+    };
+    bounds().iter().filter_map(raised).collect()
 }
 
 /// Whether setting the dotted `path`, in any spelling, sets a [`user_only`] one:
@@ -4428,7 +4721,9 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
             let (path, shown) = (join(at), join(shown));
             let current = base.and_then(|b| b.get(name));
             let profiles = path == "profiles";
-            if user_keys().contains(&path) {
+            // the user's own bounds hold where a project ended the cascade
+            let own = || user_keys().iter().chain(bounds().iter().map(|(key, _)| key).filter(move |_| keep));
+            if own().any(|key| *key == path) {
                 if keep {
                     return true;
                 }
@@ -4437,7 +4732,7 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
                 }
                 return false;
             }
-            let section = profiles || user_keys().iter().any(|key| within(&path, key));
+            let section = profiles || own().any(|key| within(&path, key));
             if !section || value.is_null() {
                 return !keep;
             }
@@ -4462,12 +4757,16 @@ fn part_user_keys(tree: &mut serde_yaml_ng::Value, base: &serde_yaml_ng::Value, 
     refused
 }
 
+/// `path` in one spelling, so a file reached as `satex.yaml` and `./satex.yaml` warns once.
+fn shown(path: &Path) -> String {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).display().to_string()
+}
+
 /// Merges `path` onto `base` with `merge_value` and records it in `files`, but only when the
 /// result still fits `Config`. A file that does not (unknown key, wrong type, unreadable, absent)
 /// is left out and `base` stays, so it never blanks out an outer layer.
 fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<PathBuf>, layer: Layer) {
-    // one spelling, so a file reached as `satex.yaml` and `./satex.yaml` warns once
-    let shown = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let shown = shown(path);
     // A layer that does not read is left out, but never silently.
     let mut incoming = match read_config_value(path) {
         Ok(incoming) => incoming,
@@ -4478,17 +4777,14 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
                 true => " (YAML takes no tab for indentation: use spaces)",
                 false => "",
             };
-            return warn(format!("satex: {}: ignored: {e}{hint}", shown.display()));
+            return warn(format!("satex: {shown}: ignored: {e}{hint}"));
         }
     };
     // in the browser the page's project is the only place for the user's settings, and nothing there starts a program
     if layer == Layer::UserOnly || (layer != Layer::User && !cfg!(target_os = "emscripten")) {
         for key in part_user_keys(&mut incoming, base, layer) {
             let own = global_config_file().map(|f| format!(" ({})", f.display())).unwrap_or_default();
-            warn(format!(
-                "satex: {}: {key} ignored: only the user's own config{own}, --config or --set sets it",
-                shown.display()
-            ));
+            warn(format!("satex: {shown}: {key} ignored: only the user's own config{own}, --config or --set sets it"));
         }
     }
     anchor_frozen(&mut incoming, path);
@@ -4521,10 +4817,7 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             let paths = paths();
             let near = crate::util::nearest::closest(&key, &paths).filter(|near| *near != key);
             let near = near.map_or(String::new(), |near| format!(". Did you mean `{near}`?"));
-            warn(format!(
-                "satex: {}: warning: unknown key `{key}` ignored, the rest of the file applies{near}",
-                shown.display()
-            ));
+            warn(format!("satex: {shown}: warning: unknown key `{key}` ignored, the rest of the file applies{near}"));
             incoming = without;
             continue;
         }
@@ -4544,8 +4837,8 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
                 Some((rest, at.join(".")))
             })
         });
-        let Some((without, key)) = culprit else { return warn(format!("satex: {}: ignored: {e}", shown.display())) };
-        warn(format!("satex: {}: warning: `{key}` ignored: {e}, the rest of the file applies", shown.display()));
+        let Some((without, key)) = culprit else { return warn(format!("satex: {shown}: ignored: {e}")) };
+        warn(format!("satex: {shown}: warning: `{key}` ignored: {e}, the rest of the file applies"));
         incoming = without;
     }
 }
@@ -4929,9 +5222,9 @@ pub fn schema(documented: &str) -> serde_json::Value {
 mod tests {
     use super::*;
 
-    /// Intuition: a configuration copied through text must prune to the bound it was given. Bug pinned: sizes were written as
-    /// "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and left the directory over the bound (CI).
-    /// The editor and the command line build and read one kernel: what a report keeps of the calls is no part of it.
+    /// Bug: sizes were written as "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and
+    /// left the directory over the bound (CI). The editor and the command line build and read one kernel: what a report
+    /// keeps of the calls is no part of it.
     #[test]
     fn a_report_s_settings_make_no_other_kernel() {
         let editor = Config { record_arguments: true, call_rows: false, ..Config::default() };
@@ -4950,9 +5243,6 @@ mod tests {
         }
     }
 
-    /// Intuition: the browser's build defaults `cache.kernel_build` off and reads the kernel and package caches
-    /// a native build shipped, under keys of the interpretation. A `cache` setting in that key made every
-    /// shipped cache miss there.
     #[test]
     fn no_cache_setting_keys_the_interpretation() {
         let key = |c: &Config| serde_json::to_string(&c.interpretation(&|p| p.clone(), Default::default())).unwrap();
@@ -4961,8 +5251,6 @@ mod tests {
         assert_eq!(key(&Config::default()), key(&off));
     }
 
-    /// Intuition: `limits.threads` is the one bound on the threads satex starts. A set limit is the
-    /// number of workers whatever the work, unset a pool takes what its work gains from.
     #[test]
     fn the_thread_limit_is_the_number_of_workers() {
         let limits = |threads| Limits { threads, ..Limits::default() };
@@ -4970,9 +5258,6 @@ mod tests {
         assert!((1..=4).contains(&limits(0).workers(4)), "unset, a pool takes what its work gains from");
     }
 
-    /// Intuition: the document cache serves a stored run whenever the key matches, so a setting that
-    /// changes the analysis but is left out of the key serves a stale run. The key holds every
-    /// setting but those [`OUTPUT_ONLY`] names, so a new one is keyed until it is listed there.
     #[test]
     fn the_analysis_key_holds_every_setting_but_the_output_only_ones() {
         let value = serde_json::to_value(Config::default()).expect("settings");
@@ -4994,9 +5279,6 @@ mod tests {
         assert_ne!(other.analysis_key(), base, "so does one beside an output-only setting");
     }
 
-    /// Intuition: a browser's worker has one small stack, so a run started inside another shares its
-    /// allowance. With one of its own each, two nested runs pass the 500 KB a worker has ("Maximum call
-    /// stack size exceeded"). The next run after both starts afresh.
     #[test]
     fn runs_nested_on_one_stack_share_the_allowance() {
         let (outer, inner) = on_one_stack(|outer| (outer, std::hint::black_box(on_one_stack(|inner| inner))));
@@ -5156,8 +5438,8 @@ mod tests {
         assert!(!cfg.cache.enabled);
     }
 
-    /// Intuition: a typo in `--set` is fixed from the options where the path stops. Bug pinned:
-    /// `limits.memry` was answered with no option to try instead, then with `memory`, which cannot be typed as it is.
+    /// Bug: `limits.memry` was answered with no option to try instead, then with `memory`, which cannot be typed as it
+    /// is.
     #[test]
     fn set_names_the_options_where_an_unknown_path_stops() {
         let e = Config::default().set("limits.memry", "1G").unwrap_err();
@@ -5166,8 +5448,7 @@ mod tests {
         assert!(e.contains("Options there:") && e.ends_with(" more"), "{e}");
     }
 
-    /// Intuition: a range or a list of values in the reference is what a setting takes, in a file and in `--set`. Pins
-    /// `ligature: 11`, `unit: furlong` and `math_inline: bogus`, all read without a word.
+    /// Pins `ligature: 11`, `unit: furlong` and `math_inline: bogus`, all read without a word.
     #[test]
     fn a_value_outside_its_documented_range_is_refused() {
         let checked = |c: &Config| read_checked(serde_yaml_ng::to_value(c).unwrap());
@@ -5246,10 +5527,10 @@ mod tests {
         write(
             &dir,
             "satex.yaml",
-            "limits: {stall_tokens: 5, widen_after: 7, region_share: 3}\nload: {classes: false}\n",
+            "limits: {stall_tokens: 5, widen_after: 2, region_share: 3}\nload: {classes: false}\n",
         );
         let (cfg, files) = Config::discover_layers(&dir);
-        assert_eq!(cfg.limits.widen_after, 7);
+        assert_eq!(cfg.limits.widen_after, 2);
         assert!(!cfg.load.classes);
         assert_eq!(files.last(), Some(&dir.join("satex.yaml")));
         let _ = std::fs::remove_dir_all(&dir);
@@ -5348,7 +5629,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a typo in `conventions.internal` made no name internal and said nothing.
     #[test]
     fn an_internal_pattern_that_is_none_is_said() {
         let conventions = Conventions { internal: vec!["[unclosed".into()], ..Default::default() };
@@ -5419,5 +5699,76 @@ mod tests {
         assert_eq!(off("# mine\r\nfast: true\r\n").unwrap(), "# mine\r\nfast: true\r\nlint_off+: [b]\r\n");
         assert_eq!(off("lint_off: [a]  # see [docs]\n").unwrap(), "lint_off: [a, b]  # see [docs]\n");
         assert_eq!(off("lint_off:  # see [docs]\n  - a\n"), None);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A `satex.yaml`, a `--set`, a clock or a year range a user typed is read or refused with a message.
+    #[test]
+    fn no_setting_is_too_broken() {
+        const OWN: [&str; 36] = [
+            "limits",
+            "precision",
+            "lint",
+            "rules",
+            ":",
+            ": ",
+            "\n",
+            "\n  ",
+            "  ",
+            "- ",
+            "[",
+            "]",
+            "{",
+            "}",
+            "<<",
+            "*a",
+            "&a",
+            "#",
+            "'",
+            "\"",
+            ".",
+            "+",
+            "..",
+            ",",
+            "2025",
+            "T",
+            "Z",
+            "-",
+            ":00",
+            "GiB",
+            "4",
+            "null",
+            "true",
+            "|",
+            "?",
+            "%",
+        ];
+        let dir = std::env::temp_dir().join(format!("satex-broken-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("satex.yaml");
+        let mut cfg = Config::default();
+        for (i, text) in crate::util::broken(&OWN, 12, 1500).enumerate() {
+            let _ = text.parse::<Clock>();
+            let _ = format!("2025-01-01{text}").parse::<Clock>();
+            let mut versions = cfg.texlive.clone();
+            let _ = versions.restrict(&text);
+            user_key(&text);
+            migrate_set_path(&text);
+            uncommented(&text);
+            with_scalar(&text, &["lint", "a"], "b", &text);
+            with_listed(&text, &["lint"], "a", &text);
+            with_listed(&format!("a: {text}"), &[], "a", "é");
+            if i % 10 == 0 {
+                let _ = cfg.set(&text, &text);
+                let _ = cfg.set("limits.memory", &text);
+                std::fs::write(&file, &text).unwrap();
+                Config::read(&file);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

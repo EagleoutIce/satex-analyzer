@@ -2,7 +2,7 @@
 //! runs code of theirs (a latexmkrc, a Makefile, arara lines, an xindy style) runs only once the user
 //! said so: `satex compile --trust` or a Compile click in `satex gui` (both recorded here, per
 //! folder), or `compile.trust` in the user's own config. No project file grants it. Only
-//! in such a folder do the project's comments and `satex.yaml` switch security findings off unsaid.
+//! in such a folder do the project's comments and `satex.yaml` switch security findings off unsaid, or raise a limit.
 //!
 //! Beside it, what keeps a build inside its project: [`inside`] for paths a project's files name,
 //! [`claim`] for the state satex keeps in the project.
@@ -21,10 +21,14 @@ pub fn known(dir: &Path) -> bool {
     said.lines().any(|l| serde_json::from_str::<PathBuf>(l).is_ok_and(|d| Some(d) == real))
 }
 
+/// The folder whose trust decides for the document `main`: a link's is its target's.
+pub fn folder(main: &Path) -> PathBuf {
+    crate::project::paths::dir_of(&main.canonicalize().unwrap_or_else(|_| main.to_path_buf()))
+}
+
 /// Whether the user trusts the document `main`'s folder: this one ([`known`]) or every one (`compile.trust`).
 pub fn trusted(settings: &crate::project::config::Config, main: &Path) -> bool {
-    let main = main.canonicalize().unwrap_or_else(|_| main.to_path_buf());
-    settings.compile.trust || known(&crate::project::paths::dir_of(&main))
+    settings.compile.trust || known(&folder(main))
 }
 
 /// A file a project brings that a build tool runs, or that tells one what to run.
@@ -89,7 +93,7 @@ pub fn remember(dir: &Path) -> std::io::Result<()> {
     let file = record().ok_or_else(|| std::io::Error::other("no cache folder to record it in"))?;
     let line = serde_json::to_string(&dir.canonicalize()?)? + "\n";
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
-    let mut to = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
+    let mut to = crate::util::append(&file)?;
     // one write: two satex at once do not mix their lines
     std::io::Write::write_all(&mut to, line.as_bytes())
 }
@@ -156,6 +160,13 @@ fn mark() -> String {
     read().unwrap_or(made)
 }
 
+/// `text` as a digest that only this user's satex can make: it tells one text from another in a folder others may read,
+/// and a guess at the text cannot be tried against it.
+pub fn sealed(text: &str) -> String {
+    let (mark, sha) = (mark(), |t: String| crate::util::digest::sha256(t.as_bytes()));
+    sha(format!("{mark}{}", sha(format!("{mark}{text}"))))
+}
+
 /// The folder of satex's own state in a project or its output folder.
 pub const STATE: &str = ".satex-build";
 
@@ -171,7 +182,7 @@ fn plain_file(p: &Path) -> bool {
 /// holds decides which files a build deletes and which library an engine loads, so one satex did not make on this
 /// machine (it came with the project, or a satex before the mark made it) is not used: it goes when all in it can be
 /// made again, else it is renamed, and the new name is given. No link in the folder stays, so each write lands in it.
-/// A preamble format's link (`*.fmt`), only read, may stay.
+/// A preamble format's link (`*.fmt`) may stay for a build under way: what it names is read-only.
 pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
     let dir = &at.join(STATE);
     if dir.symlink_metadata().is_ok_and(|m| !m.is_dir() && !m.is_symlink()) {
@@ -190,9 +201,11 @@ pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
             }
         }
         // marked before it is in place: another build of the project never sees it without
-        let next = crate::util::temporary_for(dir);
-        std::fs::create_dir_all(&next)?;
-        let placed = std::fs::write(next.join(OWNER), &mark).and_then(|()| std::fs::rename(&next, dir));
+        std::fs::create_dir_all(at)?;
+        let next = crate::util::fresh_dir(dir)?;
+        let made = [(OWNER, mark.as_str()), (".gitignore", "*\n")];
+        let mut wrote = made.iter().map(|(name, text)| crate::util::write_atomic(&next.join(name), text.as_bytes()));
+        let placed = wrote.try_for_each(|w| w).and_then(|()| std::fs::rename(&next, dir));
         if let Err(e) = placed {
             let _ = std::fs::remove_dir_all(&next);
             // another build put its own there meanwhile
