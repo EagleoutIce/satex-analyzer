@@ -143,11 +143,13 @@ fn definitions_written_into_an_argument_are_main() {
     all_main(r"\makeatletter\@firstofone{\def\mya{}\def\myb{}}\makeatother", &[r"\mya", r"\myb"]);
 }
 
+/// The number of `\advance\n1` ends only at what the `\expandafter` behind it expands to, so the name is made with the
+/// count before it: `\v`, `\vi` and `\vii`, and no `\viii` (pdflatex, TeX Live 2026).
 #[test]
 fn a_loop_that_writes_no_name_has_no_parts() {
     all_main(
         r"\newcount\n\loop\advance\n1\expandafter\def\csname v\romannumeral\n\endcsname{}\ifnum\n<3 \repeat",
-        &[r"\vi", r"\vii", r"\viii"],
+        &[r"\v", r"\vi", r"\vii"],
     );
 }
 
