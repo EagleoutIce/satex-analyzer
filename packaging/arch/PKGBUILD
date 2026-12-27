@@ -1,0 +1,37 @@
+# Arch Linux package of a release's binary: `makepkg -si` in this folder builds and installs it.
+# scripts/release.sh sets pkgver. A file of the release cannot hold the sum of the release, so prepare()
+# checks the archive against the release's SHA256SUMS. `updpkgsums` writes fixed sums for the AUR.
+pkgname=satex-bin
+pkgver=0.2.10
+pkgrel=1
+pkgdesc='Static analyzer, linter and language server for TeX and LaTeX'
+arch=(x86_64 aarch64)
+url='https://github.com/EagleoutIce/satex-analyzer'
+license=(MIT)
+depends=(gcc-libs glibc)
+optdepends=('texlive-latex: the packages and classes documents load'
+            'texlive-binextra: latexmk for satex compile')
+provides=("satex=$pkgver")
+conflicts=(satex)
+options=(!strip !debug)
+source=("SHA256SUMS-$pkgver::$url/releases/download/v$pkgver/SHA256SUMS")
+source_x86_64=("$url/releases/download/v$pkgver/satex-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/satex-$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums=(SKIP)
+sha256sums_x86_64=(SKIP)
+sha256sums_aarch64=(SKIP)
+
+prepare() {
+    grep " satex-$pkgver-$CARCH-unknown-linux-gnu.tar.gz\$" "SHA256SUMS-$pkgver" | sha256sum --check --strict
+}
+
+package() {
+    cd "satex-$pkgver-$CARCH-unknown-linux-gnu"
+    install -Dm755 satex "$pkgdir/usr/bin/satex"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md SEMANTICS.md
+    # the scripts ask the installed satex at each Tab, so they never go stale
+    ./satex completions bash | install -Dm644 /dev/stdin "$pkgdir/usr/share/bash-completion/completions/satex"
+    ./satex completions zsh | install -Dm644 /dev/stdin "$pkgdir/usr/share/zsh/site-functions/_satex"
+    ./satex completions fish | install -Dm644 /dev/stdin "$pkgdir/usr/share/fish/vendor_completions.d/satex.fish"
+}
