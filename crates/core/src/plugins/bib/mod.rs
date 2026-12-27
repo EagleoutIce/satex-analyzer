@@ -100,20 +100,40 @@ pub struct Source {
     pub part: Range<usize>,
     /// The author's text. A database a package wrote for itself (biblatex's `\jobname-blx.bib`) is not.
     pub own: bool,
+    pub by: Backend,
+}
+
+/// Who reads `analysis`'s databases, as outside a value `%` starts a comment for biber and breaks the entry for BibTeX:
+/// biber where biblatex names them in its `.bcf`, BibTeX where the `.aux` does (`backend=bibtex` too), else the one
+/// `% !BIB program` or `bib.backend` names.
+pub fn reader(analysis: &Analysis) -> Backend {
+    let named = named(analysis);
+    let by = |element: &str| named.iter().any(|o| o.detail.as_deref() == Some(element));
+    let assumed = || {
+        let magic = crate::plugins::magic::value(&analysis.plugins.magic, "BIB program").map(str::trim);
+        let program = magic.and_then(|m| Backend::ALL.iter().find(|b| b.as_str().eq_ignore_ascii_case(m)));
+        program.copied().unwrap_or(analysis.settings.bib.backend)
+    };
+    match () {
+        _ if by(DATASOURCE) => Backend::Biber,
+        _ if by(BIBDATA) => Backend::Bibtex,
+        _ => assumed(),
+    }
 }
 
 /// Where the database at `path` stands, a file's text given by `get`: in its file, or for one the build
 /// wrote (`filecontents`) in the document lines it was made of. `None` when it cannot be read.
 pub fn source(analysis: &Analysis, path: &Path, get: impl Fn(&str) -> Option<Rc<Text>>) -> Option<Source> {
     let file = path.display().to_string();
-    let whole = |text: Rc<Text>, own| Source { path: file.clone(), part: 0..text.body().len(), text, own };
+    let by = reader(analysis);
+    let whole = |text: Rc<Text>, own| Source { path: file.clone(), part: 0..text.body().len(), text, own, by };
     let Some(made) = made(analysis, path) else { return get(&file).map(|text| whole(text, true)) };
     let made = made?;
     let installed = |f: &str| analysis.distribution.roots.iter().any(|root| Path::new(f).starts_with(root));
     let spelled = analysis.files.iter().map(|f| &f.path).filter(|f| !installed(f)).find_map(|f| {
         let text = get(f)?;
         let part = lines_in(text.body(), made)?;
-        Some(Source { path: f.clone(), text, part, own: true })
+        Some(Source { path: f.clone(), text, part, own: true, by })
     });
     Some(spelled.unwrap_or_else(|| whole(Rc::new(Text::new(made.to_string())), false)))
 }
@@ -183,7 +203,7 @@ impl Source {
     pub fn entries(&self) -> Vec<Entry> {
         let (text, from) = (self.text.body(), self.part.start);
         let lines = count_lines(&text[..from]);
-        let mut out = entries(&text[self.part.clone()]);
+        let mut out = read(&text[self.part.clone()], self.by, None);
         for e in &mut out {
             e.file.clone_from(&self.path);
             e.line += lines;
@@ -204,19 +224,23 @@ pub const ENTRY_FIELDS: [&str; 5] = ["crossref", "xref", "xdata", "related", "en
 /// entry's key runs from its opening delimiter to the first comma (btxdoc, "The database
 /// files"). An entry breaking the grammar keeps the fields before the break and says where.
 pub fn entries(text: &str) -> Vec<Entry> {
-    read(text, None)
+    read(text, Backend::Bibtex, None)
 }
 
-/// The databases' entries as the bibliography tool hands them to the style: each value with its
+/// The databases' entries as the tool `by` hands them to the style: each value with its
 /// `@string` constants (after the `style`'s own) and `#` concatenation expanded, constants
 /// defined in database order. With them their `@preamble`s joined, BibTeX's `preamble$`.
-pub fn database<'a>(texts: impl IntoIterator<Item = &'a str>, style: &[(String, String)]) -> (Vec<Entry>, String) {
+pub fn database<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    by: Backend,
+    style: &[(String, String)],
+) -> (Vec<Entry>, String) {
     let texts: Vec<&str> = texts.into_iter().collect();
     // Constants built from each other double with every line, so what they expand to is held to this.
     let room = (texts.iter().map(|t| t.len()).sum::<usize>()).saturating_mul(4).max(ROOM);
     let mut strings = Strings { known: HashMap::new(), preamble: String::new(), room };
     strings.known.extend(style.iter().map(|(name, value)| (name.to_ascii_lowercase(), value.clone())));
-    let entries = texts.into_iter().flat_map(|text| read(text, Some(&mut strings))).collect();
+    let entries = texts.into_iter().flat_map(|text| read(text, by, Some(&mut strings))).collect();
     (entries, strings.preamble)
 }
 
@@ -254,7 +278,7 @@ struct Strings {
 /// A value as written, `bare`, with its constants replaced by their `strings` (a constant not
 /// defined stays as written, as any does once the room is used up) and its pieces joined.
 fn expand(raw: &str, strings: &mut Strings) -> String {
-    let mut scan = Scan { text: raw, at: 0, close: '}' };
+    let mut scan = Scan { text: raw, at: 0, close: '}', by: Backend::Bibtex };
     let mut out = String::new();
     loop {
         scan.space();
@@ -284,7 +308,7 @@ fn expand(raw: &str, strings: &mut Strings) -> String {
 }
 
 /// [`entries`]; with `strings`, the `@string` constants defined so far, values expanded.
-fn read(text: &str, mut strings: Option<&mut Strings>) -> Vec<Entry> {
+fn read(text: &str, by: Backend, mut strings: Option<&mut Strings>) -> Vec<Entry> {
     let mut out = Vec::new();
     let (mut line, mut counted, mut from) = (1u32, 0, 0);
     while let Some(at) = text[from..].find('@').map(|i| from + i) {
@@ -295,7 +319,7 @@ fn read(text: &str, mut strings: Option<&mut Strings>) -> Vec<Entry> {
         let after = rest[kind_len..].trim_start();
         let Some(open) = after.chars().next().filter(|c| *c == '{' || *c == '(') else { continue };
         let close = if open == '(' { ')' } else { '}' };
-        let mut scan = Scan { text, at: text.len() - after.len() + 1, close };
+        let mut scan = Scan { text, at: text.len() - after.len() + 1, close, by };
         scan.space();
         if matches!(kind.as_str(), "string" | "preamble") {
             let name = if kind == "string" { scan.name().to_ascii_lowercase() } else { String::new() };
@@ -371,6 +395,7 @@ struct Scan<'a> {
     text: &'a str,
     at: usize,
     close: char,
+    by: Backend,
 }
 
 impl<'a> Scan<'a> {
@@ -383,8 +408,13 @@ impl<'a> Scan<'a> {
         self.at += len;
         &rest[..len]
     }
+    /// Blanks, and biber's comments with them.
     fn space(&mut self) {
         self.take(char::is_whitespace);
+        while self.by == Backend::Biber && self.peek() == Some('%') {
+            self.take(|c| c != '\n');
+            self.take(char::is_whitespace);
+        }
     }
     fn eat(&mut self, c: char) -> bool {
         let found = self.peek() == Some(c);
@@ -940,6 +970,21 @@ mod tests {
 
     /// A name that starts with a braced accent must not put its brace into
     /// `\\field{sortinit}`: the `.bbl` would never close it.
+    /// biber's parser takes `%` outside a value as a comment, BibTeX stops there ("You're missing a field name").
+    /// Checked with biber 2.22 and BibTeX 0.99e.
+    #[test]
+    fn a_percent_sign_is_a_comment_for_biber_alone() {
+        let text =
+            "@misc{a,\n title = {50% off}, % old = {1},\n%\n year = 2020 % , note = {x}\n}\n@misc{b, note = {n}}";
+        let biber = read(text, Backend::Biber, None);
+        let fields: Vec<&str> = biber[0].fields.iter().map(|f| f.0.as_str()).collect();
+        assert_eq!((fields, biber[0].fault), (vec!["title", "year"], None));
+        assert_eq!(biber[0].title, "50% off");
+        let bibtex = read(text, Backend::Bibtex, None);
+        assert_eq!((bibtex[0].fields.len(), bibtex[0].fault.map(|f| f.1)), (1, Some("a field name")));
+        assert_eq!((biber[1].fields.len(), bibtex[1].fields.len()), (1, 1));
+    }
+
     #[test]
     fn a_braced_accent_sorts_under_its_letter() {
         assert_eq!(sort_initial("{\\\"O}sterle"), "O");
@@ -1044,7 +1089,7 @@ mod tests {
                 .map(|(f, k)| (f.to_string(), part(k)))
                 .collect();
             let written = format!("@book{{k, author={{{}}}, title={}, {}}}", part(0), part(1), part(7));
-            let (listed, preamble) = database([written.as_str(), &part(7)], &[]);
+            let (listed, preamble) = database([written.as_str(), &part(7)], Backend::Bibtex, &[]);
             let style = |list| Style {
                 list,
                 sort_names: Some((3, 1)),
@@ -1130,11 +1175,11 @@ mod tests {
         let a =
             "@string{j = {J.}}\n@string{jj = j # \" Two\"}\n@misc{x, journal = jj # { 3}, note = nosuch, year = 1999}";
         let b = "@string{j = {K.}}\n@misc{y, journal = j}";
-        let (db, _) = database([a, b], &[("nosuch".into(), "No such".into())]);
+        let (db, _) = database([a, b], Backend::Bibtex, &[("nosuch".into(), "No such".into())]);
         let fields = |i: usize| db[i].fields.iter().map(|f| f.1.as_str()).collect::<Vec<_>>();
         assert_eq!(fields(0), ["J. Two 3", "No such", "1999"]);
         assert_eq!(fields(1), ["K."]);
-        assert_eq!(database(["@misc{y, journal = j}"], &[]).0[0].fields[0].1, "j");
+        assert_eq!(database(["@misc{y, journal = j}"], Backend::Bibtex, &[]).0[0].fields[0].1, "j");
         assert_eq!(entries(a)[0].fields[0].1, "jj # { 3}");
     }
 

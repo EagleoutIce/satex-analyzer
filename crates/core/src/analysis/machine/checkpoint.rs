@@ -355,6 +355,8 @@ struct Skip {
     steps: (u64, u64),
     here: u64,
     reads: (usize, usize),
+    /// Paths were numbered alike on both sides ([`Machine::path_ids`]): the states in it are numbered as this run is.
+    numbered_alike: bool,
 }
 
 impl<'a> Passed<'a> {
@@ -387,7 +389,10 @@ impl<'a> Passed<'a> {
     /// `states`. These are that one's. `run` names it, `edit` are the lines edited since.
     fn then(self, run: u32, states: Vec<Checkpoint<'a>>, skips: &[Skip], edit: Option<Edited>) -> Passed<'a> {
         let taken = |mut c: Checkpoint<'a>| {
-            let skip = skips.iter().find(|s| (s.steps.0..=s.steps.1).contains(&c.at)).filter(|_| !c.within)?;
+            let skip = skips
+                .iter()
+                .find(|s| (s.steps.0..=s.steps.1).contains(&c.at))
+                .filter(|s| s.numbered_alike && !c.within)?;
             (c.at, c.reads) = (c.at - skip.steps.0 + skip.here, c.reads.checked_sub(skip.reads.0)? + skip.reads.1);
             (c.pinned, c.toward, c.anchor, c.opens) = (false, false, false, false);
             Some(c)
@@ -1167,7 +1172,13 @@ impl<'a> Machine<'a> {
                     taking.converged = Some((path.clone(), line, total.saturating_sub(old.out.steps)));
                     // A process that stays keeps the states ahead for later edits.
                     if taking.least == 0 {
-                        taking.skips.push(Skip { steps: (state.at, u64::MAX), here, reads: (reads, 0) });
+                        let numbered_alike = old.path_ids == self.path_ids;
+                        taking.skips.push(Skip {
+                            steps: (state.at, u64::MAX),
+                            here,
+                            reads: (reads, 0),
+                            numbered_alike,
+                        });
                         taking.passed.push(state.clone());
                         taking.passed.append(&mut taking.prior.stale);
                     }
@@ -1973,7 +1984,8 @@ impl<'a> Machine<'a> {
                 "satex: rerun goes on from the last run's state at {at:?}, {skipped} steps on"
             );
         }
-        let skip = Skip { steps: (old.at, target.at), here: self.out.steps, reads: (old.reads, 0) };
+        let numbered_alike = old.machine.path_ids == self.path_ids;
+        let skip = Skip { steps: (old.at, target.at), here: self.out.steps, reads: (old.reads, 0), numbered_alike };
         let i = ours[i];
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
         // The states after it stay: the run may meet them again. A process that stays keeps those before for later edits.

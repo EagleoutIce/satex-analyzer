@@ -1540,7 +1540,11 @@ impl<'a> Machine<'a> {
             return Some((at, None));
         }
         let model = crate::plugins::bib::model::of(analysis, &path.to_string_lossy());
-        let (known, preamble) = crate::plugins::bib::database(texts.iter().map(String::as_str), &model.macros);
+        let (known, preamble) = crate::plugins::bib::database(
+            texts.iter().map(String::as_str),
+            crate::plugins::bib::reader(analysis),
+            &model.macros,
+        );
         // The entry of each key, the first of a name; `*` cites every entry left.
         let mut named: HashMap<String, usize> = HashMap::default();
         // a `@control` hands the style its settings (biblatex, REVTeX), no work
@@ -1716,7 +1720,7 @@ impl<'a> Machine<'a> {
     /// What the project around `base` holds, empty where discovery is off.
     pub fn discovered(cfg: &Config, base: &Path) -> crate::plugins::Discovery {
         match cfg.plugins.discovery {
-            true => crate::plugins::discovery::scan_with(base, cfg.limits.walkers(), cfg),
+            true => crate::plugins::discovery::around(base, cfg.limits.walkers(), cfg),
             false => Default::default(),
         }
     }
@@ -2042,14 +2046,11 @@ impl<'a> Machine<'a> {
             m.out.load_steps += m.out.steps.saturating_sub(start);
         }
         if m.cfg.plugins.tools {
-            let loads: Vec<(String, Vec<String>)> = m
-                .out
-                .facts
-                .loads
-                .iter()
-                .filter(|load| load.kind.is_package())
-                .map(|load| (load.name.clone(), load.options.clone()))
-                .collect();
+            use crate::analysis::facts::LoadStatus;
+            let loads = m.out.facts.loads.iter().filter(|load| load.kind.is_package());
+            let read =
+                |status| matches!(status, LoadStatus::Read | LoadStatus::AlreadyLoaded | LoadStatus::Reconfigured);
+            let unread: Vec<&str> = loads.filter(|load| !read(load.status)).map(|load| load.name.as_str()).collect();
             let project = m.out.project.clone();
             fn extension(file: &String) -> Option<&str> {
                 std::path::Path::new(file).extension()?.to_str()
@@ -2058,7 +2059,7 @@ impl<'a> Machine<'a> {
             let written: Vec<&str> = m.out.facts.written_files.iter().chain(opened).filter_map(extension).collect();
             let read = m.out.facts.loads.iter().map(|load| &load.name);
             let asked: Vec<&str> = m.out.facts.absent.iter().chain(read).filter_map(extension).collect();
-            m.out.plugins.read_tools(&loads, &written, &asked, &project, m.cfg.bib.backend);
+            m.out.plugins.read_tools(&unread, &written, &asked, &project, &m.cfg);
         }
         if let Some(dir) = m.cache_dir() {
             crate::caches::format::tidy(&dir, m.cfg.eviction());

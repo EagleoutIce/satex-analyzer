@@ -533,8 +533,9 @@ impl Machine<'_> {
         {
             return false;
         }
-        let observed =
-            self.cfg.trace || self.cfg.record_arguments || self.probe.is_some() || self.out.timings.is_enabled();
+        // What a kernel's build does is no part of what the document's run shows.
+        let shown = self.cfg.trace || self.cfg.record_arguments || self.out.timings.is_enabled();
+        let observed = self.probe.is_some() || (shown && !self.building_kernel);
         let cut_now =
             self.halted || self.scan_stop.is_some() || self.scan_cut || self.guard_seen.cut || self.loop_cut.is_some();
         !(observed

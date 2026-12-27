@@ -1142,9 +1142,15 @@ impl Analysis {
         }
         m.read_plugins(source, main);
         let base = m.base.clone();
+        let mut seen = HashSet::default();
         for load in loads.iter_mut().filter(|l| l.kind.is_package()) {
             load.path = m.resolver.resolve(&load.name, load.kind, &base).map(|p| p.display().to_string());
-            load.status = if load.path.is_some() { LoadStatus::Read } else { LoadStatus::NotFound };
+            // A second load reads nothing, as of nearly every package: a run knows the few LaTeX reads again.
+            load.status = match load.path.is_some() {
+                true if !seen.insert(load.name.clone()) => LoadStatus::AlreadyLoaded,
+                true => LoadStatus::Read,
+                false => LoadStatus::NotFound,
+            };
         }
         m.out.facts.loads = loads;
         m.out.distribution = m.resolver.distribution().clone();
