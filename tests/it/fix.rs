@@ -1897,3 +1897,21 @@ fn a_pale_color_of_another_model_is_rewritten_as_rgb() {
     assert!(fixed.text.contains("\\definecolor{mine}{rgb}{"), "{}", fixed.text);
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
+
+/// `\begin{source}` whose verbatim text runs to the end of the file never closes its group: what it set is no slip of
+/// the document's, and has no line.
+#[test]
+fn a_category_changed_in_a_group_that_never_ends_is_no_slip() {
+    let source = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\newenvironment{{source}}{{\\verbatim}}{{\\endverbatim}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    for (name, body, line) in
+        [("open", "\\begin{source}\nx - y\n\\end{source}", None), ("typed", "\\catcode`\\!=13\nx ! y", Some(4))]
+    {
+        let (records, _dir) = lint_codes(&format!("catcode-group-{name}"), &source(body), "catcode-escapes-group");
+        let lines: Vec<_> = records.iter().map(|r| r["line"].as_u64()).collect();
+        assert_eq!(lines, line.map(Some).into_iter().collect::<Vec<_>>(), "{body}");
+    }
+}

@@ -2290,16 +2290,12 @@ fn catcode_escapes_group(report: &mut Report) {
         if character == '@' {
             continue;
         }
-        let of = || set.iter().rev().filter(|o| o.key.starts_with(character));
         // Only a `\catcode` in the document's text is its slip: what a package's command sets (`\MakeShortVerb`,
-        // `\setmathfont`) the document asked for.
-        let slip = of().find(|o| {
+        // `\setmathfont`) the document asked for. One made in a group that never ends has no row at all.
+        let slip = set.iter().rev().filter(|o| o.key.starts_with(character)).find(|o| {
             typed.contains(&o.expanded.unwrap_or(o.span)) && o.detail.as_ref().is_some_and(|d| *d == code.to_string())
         });
-        if slip.is_none() && of().next().is_some() {
-            continue;
-        }
-        let at = slip.map(|o| o.span).unwrap_or_default();
+        let Some(at) = slip.map(|o| o.span) else { continue };
         // A character the document never writes after it changes nothing there.
         if !written_after(report, character, at) {
             continue;

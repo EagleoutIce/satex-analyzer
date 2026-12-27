@@ -306,6 +306,15 @@ impl Machine<'_> {
         // `\ExplSyntaxOn` changes catcodes from inside the kernel. The change
         // belongs to the file line that asked for it.
         let at = self.raised_at(span);
+        // One `\lstinline` changes a hundred characters. What a package changes of an ordinary one for the document within
+        // a group, the group's end undoes: no fact hangs on it. (A kept call's changes lie in a group of its own, so this
+        // says the same where the call is replayed.)
+        let ordinary =
+            !matches!(ch, '\\' | '{' | '}' | '$' | '&' | '#' | '^' | '_' | '%' | '~' | ' ' | '\t' | '\r' | '\n');
+        let undone = global.is_none() && self.env.group_level() > 0;
+        if ordinary && undone && !self.out.project_file(span.file) && self.out.project_file(at.file) {
+            return;
+        }
         self.occurrence(OccKind::Catcode, ch.to_string(), Some((catcode as u8).to_string()), at);
     }
 }
