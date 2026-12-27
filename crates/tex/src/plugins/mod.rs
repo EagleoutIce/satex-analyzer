@@ -572,27 +572,29 @@ impl Plugins {
         }
     }
 
-    /// Auxiliary tools a build runs: those the packages imply, the build configuration names, or the output target needs.
-    /// biblatex's backend is `% !BIB program`, else `backend`.
+    /// Auxiliary tools a build runs: those the files the run `written` and `asked` for call for, the build
+    /// configuration names, or the output target needs. A package whose code was `unread` shows no files: its tool is
+    /// the one `load.tools` gives, biblatex's `% !BIB program`, else `bib.backend`.
     pub fn read_tools(
         &mut self,
-        loads: &[(String, Vec<String>)],
+        unread: &[&str],
         written: &[&str],
         asked: &[&str],
         project: &Project,
-        backend: bib::Backend,
+        cfg: &crate::project::config::Config,
     ) {
-        let backend = magic::value(&self.magic, "BIB program")
-            .and_then(tool::Tool::bib)
-            .or(tool::Tool::bib(backend.as_str()))
-            .unwrap_or(tool::Tool::Biber);
         let add = |tool: tool::Tool, tools: &mut Vec<tool::Tool>| {
             if !tools.contains(&tool) {
                 tools.push(tool);
             }
         };
-        for (name, options) in loads {
-            if let Some(tool) = tool::Tool::implied_by(name, options, backend) {
+        tool::Tool::of_files(written, asked, &mut self.tools);
+        for name in unread {
+            let backend = || {
+                let magic = magic::value(&self.magic, "BIB program").and_then(tool::Tool::bib);
+                (*name == "biblatex").then(|| magic.or(tool::Tool::bib(cfg.bib.backend.as_str()))).flatten()
+            };
+            if let Some(tool) = cfg.load.tools.get(*name).copied().or_else(backend) {
                 add(tool, &mut self.tools);
             }
         }
@@ -606,7 +608,6 @@ impl Plugins {
                 }
             }
         }
-        tool::Tool::of_files(written, asked, &mut self.tools);
         if self.output == Output::PostScript {
             add(tool::Tool::Dvips, &mut self.tools);
             add(tool::Tool::Ps2pdf, &mut self.tools);
@@ -651,7 +652,7 @@ impl Plugins {
                 } else {
                     self.tools.iter().map(|t| t.as_str()).collect::<Vec<_>>().join(", ")
                 },
-                "implied by the packages",
+                "the files the document writes and asks for",
             ),
             (
                 Kind::Preload,

@@ -2,6 +2,7 @@
 /// rest that a build runs beside the engine. Collected into
 /// [`crate::plugins::Plugins::tools`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tool {
     Biber,
     Bibtex,
@@ -85,40 +86,21 @@ impl Tool {
         }
     }
 
-    /// The tool a package pulls into the build: biblatex runs `backend`
-    /// unless its `backend=` option says otherwise, `makeidx` runs makeindex,
-    /// and `glossaries` runs makeglossaries (each package's manual).
-    pub fn implied_by(package: &str, options: &[String], backend: Tool) -> Option<Tool> {
-        match package {
-            "biblatex" => Some(
-                options
-                    .iter()
-                    .find_map(|o| o.split_once('=').filter(|(k, _)| k.trim() == "backend"))
-                    .and_then(|(_, v)| Tool::bib(v))
-                    .unwrap_or(backend),
-            ),
-            "natbib" | "cite" | "bibunits" => Some(Tool::Bibtex),
-            "makeidx" | "index" | "imakeidx" => Some(Tool::Makeindex),
-            // `record` hands the sorting to bib2gls (glossaries-extra manual).
-            "glossaries-extra" if options.iter().any(|o| o.split('=').next().is_some_and(|k| k.trim() == "record")) => {
-                Some(Tool::Bib2gls)
-            }
-            "glossaries" | "glossaries-extra" => Some(Tool::Makeglossaries),
-            _ => None,
-        }
+    /// The tools `load.tools` names by default.
+    pub fn assumed() -> std::collections::BTreeMap<String, Tool> {
+        let of = |tool: Tool, packages: &[&str]| packages.iter().map(|p| (p.to_string(), tool)).collect::<Vec<_>>();
+        let rows = [
+            of(Tool::Bibtex, &["natbib", "cite", "bibunits"]),
+            of(Tool::Makeindex, &["makeidx", "index", "imakeidx"]),
+            of(Tool::Makeglossaries, &["glossaries", "glossaries-extra"]),
+        ];
+        rows.into_iter().flatten().collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Tool;
-
-    #[test]
-    fn biblatex_runs_its_backend_option_else_the_configured_one() {
-        assert_eq!(Tool::implied_by("biblatex", &[], Tool::Bibtex), Some(Tool::Bibtex));
-        assert_eq!(Tool::implied_by("biblatex", &["backend=biber".into()], Tool::Bibtex), Some(Tool::Biber));
-        assert_eq!(Tool::implied_by("natbib", &[], Tool::Biber), Some(Tool::Bibtex));
-    }
 
     /// No package is named here: what the run wrote and asked for says it.
     #[test]

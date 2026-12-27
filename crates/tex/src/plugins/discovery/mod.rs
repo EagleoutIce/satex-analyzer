@@ -5,7 +5,7 @@ use crate::util::ends::{BATCH, DOCSTRIP, Ends as _, TEX};
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
-use crate::engine::builtins::{LoadKind, load_command};
+use crate::engine::builtins::{LOAD_COMMANDS, LoadKind, load_command};
 use crate::project::config::{Load, Profile};
 
 /// What tells apart root candidates that no hint does, the likeliest first.
@@ -60,6 +60,27 @@ pub fn set_workspace(folders: Vec<PathBuf>) {
 pub fn workspace() -> Vec<PathBuf> {
     let set = crate::util::lock(&WORKSPACE).clone();
     if set.is_empty() { std::env::current_dir().into_iter().collect() } else { set }
+}
+
+/// Whether the folder `root` is a project, whose subfolders are its own: one an editor opened, in a repository, or
+/// with a build file or settings of SaTeX. Any other folder (`/tmp`, a download folder) holds unrelated trees.
+fn is_project(root: &Path, cfg: &crate::project::config::Config) -> bool {
+    let root = std::path::absolute(here(root)).unwrap_or_else(|_| root.to_path_buf());
+    let named = crate::project::build_files::BUILD_FILES.iter().map(|(name, _)| *name).chain(HINT_FILES);
+    cfg.project.root.is_some()
+        || crate::util::lock(&WORKSPACE).iter().any(|folder| crate::project::paths::same_file(folder, &root))
+        || root.ancestors().any(|dir| dir.join(".git").exists())
+        || named.chain([crate::project::config::FILE_NAME]).any(|name| root.join(name).is_file())
+}
+
+/// How deep the walk around a document in `root` goes: `project.depth` in a project, else the folder alone.
+pub fn depth_around(root: &Path, cfg: &crate::project::config::Config) -> usize {
+    if is_project(root, cfg) { cfg.project.depth } else { cfg.project.depth.min(1) }
+}
+
+/// What stands around a document in `root` ([`depth_around`]).
+pub fn around(root: &Path, threads: usize, cfg: &crate::project::config::Config) -> Discovery {
+    walk(root, threads, cfg, depth_around(root, cfg))
 }
 
 pub fn scan(root: &Path) -> Discovery {
@@ -214,6 +235,74 @@ thread_local! { static PASSES: std::cell::Cell<usize> = const { std::cell::Cell:
 /// Whether `text` loads `file` ([`Stems::named_in`]).
 fn names(text: &str, file: &Path) -> bool {
     !Stems::of([file]).named_in(text).is_empty()
+}
+
+/// How many loads lead from `document` to the file `wanted`, `None` where none do.
+fn loads_until(document: &Path, wanted: &Path) -> Option<usize> {
+    let folder = crate::project::paths::dir_of(document);
+    let mut seen = crate::fixed::HashSet::from_iter([canonical(document)]);
+    let mut level = vec![document.to_path_buf()];
+    for steps in 1.. {
+        let mut next = Vec::new();
+        for reader in &level {
+            for file in loaded(&text_of(reader), &folder, &crate::project::paths::dir_of(reader)) {
+                let real = canonical(&file);
+                if real == wanted {
+                    return Some(steps);
+                }
+                if seen.insert(real) {
+                    next.push(file);
+                }
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        level = next;
+    }
+    None
+}
+
+/// The files the code of `text` loads: the path a load command ([`LOAD_COMMANDS`]) names, or one written as a path
+/// (`{parts/intro}`) for any command, as a macro of the document's own may load it. TeX looks from the document's
+/// `folder`, a package such as `import` from the reader's (`beside`), with a folder argument before the name.
+fn loaded(text: &str, folder: &Path, beside: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for (command, after) in crate::plugins::code_words(text) {
+        let loads = LOAD_COMMANDS.iter().any(|(name, _)| *name == command);
+        let (mut rest, mut within) = (after.trim_start_matches('*').trim_start(), "");
+        if loads && !rest.starts_with(['{', '[', '\\']) {
+            let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '%' | '\\')).unwrap_or(rest.len());
+            files.extend(file_at(&rest[..end], "", folder, beside));
+            continue;
+        }
+        while let Some((open, close)) = [('{', '}'), ('[', ']')].into_iter().find(|(open, _)| rest.starts_with(*open)) {
+            let Some(end) = rest.find(close) else { break };
+            let argument = rest[1..end].trim();
+            rest = rest[end + 1..].trim_start();
+            if open == '[' {
+                continue;
+            }
+            for name in argument.split(',').map(str::trim) {
+                if loads || !within.is_empty() || name.contains('/') || name.ends_with(".tex") {
+                    files.extend(file_at(name, within, folder, beside));
+                }
+            }
+            within = if argument.ends_with('/') { argument } else { "" };
+        }
+    }
+    files
+}
+
+/// The file `name` leads to from `folder` or `beside`, `name.tex` before `name` as TeX looks.
+fn file_at(name: &str, within: &str, folder: &Path, beside: &Path) -> Option<PathBuf> {
+    if name.is_empty() || name.contains(['#', '\\', '{']) {
+        return None;
+    }
+    [folder, beside]
+        .into_iter()
+        .flat_map(|dir| [format!("{name}.{TEX}"), name.to_string()].map(|name| dir.join(within).join(name)))
+        .find(|path| path.is_file())
 }
 
 /// The names with a parameter in braces (`{fancyqr-style-#1.code}`, as a package inputs its parts).
@@ -422,7 +511,7 @@ pub fn surroundings(root: &Path, cfg: &crate::project::config::Config) -> (Vec<P
     let cached = |path: &Path| {
         cache.is_some() && std::path::absolute(path).ok().as_deref().and_then(Path::parent) == cache.as_deref()
     };
-    for entry in walker(root, cfg.project.depth, cfg).build().flatten() {
+    for entry in walker(root, depth_around(root, cfg), cfg).build().flatten() {
         let path = entry.path();
         if entry.file_type().is_some_and(|kind| kind.is_dir()) {
             watched.extend([path.to_path_buf(), path.join(".gitignore"), path.join(".ignore")]);
@@ -547,11 +636,13 @@ impl Discovery {
         roots
     }
 
-    /// The documents that name `file` in their text, directly or through
-    /// inputs, nearest first. For one question about one file (the CLI given
-    /// an input).
-    pub fn naming_roots(&self, file: &Path) -> Vec<PathBuf> {
-        self.named_by(file, &Texts::of(self))
+    /// The document that loads `file` by a path that leads to it, itself or through what it loads: one that
+    /// loads it itself first. For one question about one file (the CLI given an input).
+    pub fn reading_root(&self, file: &Path) -> Option<PathBuf> {
+        let wanted = canonical(file);
+        let others = self.documents.iter().filter(|d| canonical(d) != wanted);
+        let reading = others.filter_map(|document| Some((loads_until(document, &wanted)?, document)));
+        reading.min_by_key(|(steps, _)| *steps).map(|(_, document)| document.clone())
     }
 
     fn named_by(&self, file: &Path, texts: &Texts) -> Vec<PathBuf> {
@@ -868,6 +959,50 @@ mod tests {
         // told there is a rival.
         assert_eq!(found.root_document(), Some(project.join("paper.tex")));
         assert_eq!(found.rival_roots().len(), 2);
+    }
+
+    /// Around a document the folders below are its own in a project only. Pins a walk of all of `/tmp` for one file.
+    #[test]
+    fn the_folders_below_are_searched_in_a_project_only() {
+        let dir = crate::util::TestDir::new("around");
+        std::fs::create_dir_all(dir.join("parts")).unwrap();
+        std::fs::write(dir.join("parts/refs.bib"), "").unwrap();
+        std::fs::write(dir.join("top.bib"), "").unwrap();
+        let cfg = crate::project::config::Config::default();
+        let found = || around(&dir, 1, &cfg).bibliographies.len();
+        assert_eq!(found(), 1);
+        std::fs::write(dir.join("Makefile"), "").unwrap();
+        assert_eq!(found(), 2);
+    }
+
+    /// The spellings of a load that lead to a file, and those that only have its name.
+    #[test]
+    fn a_root_is_a_document_whose_path_leads_to_the_file() {
+        let dir = crate::util::TestDir::new("reading-root");
+        std::fs::create_dir_all(dir.join("parts")).unwrap();
+        std::fs::write(dir.join("parts/t.tex"), "").unwrap();
+        std::fs::write(dir.join("parts/all.tex"), "\\input{parts/t}").unwrap();
+        std::fs::write(dir.join("t.tex"), "").unwrap();
+        let root = |body: &str, file: &str| {
+            std::fs::write(dir.join("main.tex"), format!("\\documentclass{{article}}\n{body}\n")).unwrap();
+            scan_in(&dir, &Default::default(), true).reading_root(&dir.join(file)).is_some()
+        };
+        for body in [
+            "\\input{parts/t}",
+            "\\input parts/t.tex\\relax",
+            "\\include{parts/t}",
+            "\\input{parts/all}",
+            "\\import{parts/}{t}",
+            "\\chapterfile[x]{parts/t}",
+            "\\input{./parts/t.tex}",
+        ] {
+            assert!(root(body, "parts/t.tex"), "{body}");
+            assert!(!root(body, "t.tex"), "{body}");
+        }
+        for body in ["$\\mathrm{t}$", "% \\input{t}", "\\begin{tabular}{t}", "\\label{t}", "\\input{sub/t}"] {
+            assert!(!root(body, "t.tex"), "{body}");
+        }
+        assert!(root("\\input{t}", "t.tex") && !root("\\input{t}", "parts/t.tex"));
     }
 
     #[test]

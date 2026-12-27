@@ -663,7 +663,7 @@ mod tests {
         let mut found = Vec::new();
         while let Some(folder) = folders.pop() {
             for path in std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().path()) {
-                let shown = path.display().to_string();
+                let shown = path.display().to_string().replace('\\', "/");
                 if path.is_dir() {
                     folders.extend((!path.ends_with("tests") && !path.ends_with("target")).then_some(path));
                 } else if shown.ends_with(".rs") && !path.ends_with("code.rs") && !path.ends_with("tests.rs") {

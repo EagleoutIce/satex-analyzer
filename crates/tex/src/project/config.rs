@@ -2002,6 +2002,9 @@ area! {
         /// LaTeX allows only there (`preamble-unknown`).
         /// Empty reads the file by itself, with no document around it.
         pub alone: String = "article".into(),
+        /// The build tool a package needs, asked only for one whose code was not read: else the files the run
+        /// writes and asks for show the tools.
+        pub tools: std::collections::BTreeMap<String, crate::plugins::tool::Tool> = crate::plugins::tool::Tool::assumed(),
         /// Extensions (any case) of the files a scan of a folder looks into, and of those that get
         /// `alone` around them when read alone, as a name without one does. A prefilter only: a file
         /// a document loads or the command line names is read whatever its ending.
