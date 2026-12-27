@@ -56,7 +56,7 @@ The same holds for a conditional (`\if…`) that SaTeX cannot decide, for exampl
 
 - [outline](#outline): headings, captions and what \addcontentsline and \addtocontents add, with number, page and label (since 0.2.11)
 - [typeset](#typeset): the text the document typesets, one row per paragraph (since 0.2.0)
-- [previews](#previews): arrow tips and patterns the run declared, drawn by TeX (since 0.2.0)
+- [previews](#previews): every arrow tip, shape, pattern and font sample completion can show, drawn by TeX (since 0.2.0)
 - [tagging](#tagging): PDF tagging: whether it is on, the standard, language, title and each package's status (since 0.2.5)
 
 **[What SaTeX itself decided](#what-satex-itself-decided)**
@@ -78,25 +78,27 @@ Every name the document or its packages define. `origin` is `document` for files
 
 ```text
 $ satex query definitions -f samples/paper.tex --filter 'tag=macro and arity>0'
-tag    name                      paramet…  comment                   arguments                 body      file                  
-macro  \__sys_tmp:w              #1                                                            \str_if…  expl3-code.tex        @ expl3-code.tex:8182:19
-macro  \sys_gset_rand_seed:n     #1                                                            \tex_se…  expl3-code.tex        @ expl3-code.tex:8226:27
-macro  \reserved@c               #1.sty\…                                                      \def \r…  latex.ltx             @ latex.ltx:18742:20
-macro  \reserved@a               #10#2#{                                                       \expand…  latex.ltx             @ latex.ltx:1277:3
-macro  \reserved@a               #1\@nil                                                       \@for \…  latex.ltx             @ latex.ltx:18611:3
+tag    name                      signatu…  paramet…  comment                   arguments                 body      file                  
+macro  \__sys_tmp:w                        #1                                                            \str_if…  expl3-code.tex        @ expl3-code.tex:8182:19
+macro  \sys_gset_rand_seed:n               #1                                                            \tex_se…  expl3-code.tex        @ expl3-code.tex:8226:27
+macro  \reserved@c                         #1.sty\…                                                      \def \r…  latex.ltx             @ latex.ltx:18742:20
+macro  \reserved@a                         #10#2#{                                                       \expand…  latex.ltx             @ latex.ltx:1277:3
+macro  \reserved@a                         #1\@nil                                                       \@for \…  latex.ltx             @ latex.ltx:18611:3
 … 2592 more lines omitted
 ```
 
 One call can define several names: `\newif\ifdraft` also defines `\drafttrue` and `\draftfalse`. In the rows of such further names, `part_of` holds the main one, and `--filter "part_of=''"` leaves them out. The main names are those the call wrote itself. Where it wrote none, as in `\newenvironment{note}`, it is the shortest new name built from the call's arguments (`\note`, not `\endnote`). `\newcounter{x}` so leads with `\c@x`.
 
+Two names can stand for one counter: `\newcounteralias`, the package `aliascnt` and `\let\c@lemma\c@theorem` make a second name for the same register, so a step of one steps the other. `same_counter` lists the other names of a counter, in `query definitions` and in `explain '\c@lemma'`. In the editor, hover and completion name them too, and the references of a counter include those of its other names.
+
 ```text
 $ satex query definitions -f samples/paper.tex --filter "origin=document and part_of=''"
-tag          name         paramet…  comment                   arguments                 body      file           
-switch       \ifdraft                                                                             paper.tex      @ paper.tex:3:7
-switch       \ifmy@draft                                                                          mypackage.sty  @ mypackage.sty:6:7
-switch       \ifmy@wide                                                                           mypackage.sty  @ mypackage.sty:7:7
-option       \ds@draft                                                                  \my@dra…  mypackage.sty  @ mypackage.sty:9:16
-option       \ds@final                                                                  \my@dra…  mypackage.sty  @ mypackage.sty:10:16
+tag          name         signatu…  left_out    paramet…  comment                   arguments                 body      file           
+switch       \ifdraft                                                                                                   paper.tex      @ paper.tex:3:7
+switch       \ifmy@draft                                                                                                mypackage.sty  @ mypackage.sty:6:7
+switch       \ifmy@wide                                                                                                 mypackage.sty  @ mypackage.sty:7:7
+option       \ds@draft                                                                                        \my@dra…  mypackage.sty  @ mypackage.sty:9:16
+option       \ds@final                                                                                        \my@dra…  mypackage.sty  @ mypackage.sty:10:16
 … 16 more lines omitted
 ```
 
@@ -139,7 +141,7 @@ An optional argument without keys comes back as `positional`. `mybanner` in `sam
 ```text
 $ satex query options --for mybanner -f samples/mypackage.sty
 kind        name       detail                                                                                           
-positional  \mybanner  takes an optional argument (\begin{mybanner}[⟨arg1⟩ = plain] … \end{mybanner}) not read throug…  
+positional  \mybanner  takes an optional argument (\begin{mybanner}[⟨arg1⟩ = plain] … \end{mybanner}) not read throug…
 ```
 
 ### keys
@@ -265,7 +267,7 @@ A record has the `step` kind (`expand`, `execute`, `define`, `assign`, `open-gro
 $ satex trace -f samples/paper.tex
 index  step         name                        detail          arguments           file           
 0      expand       \documentclass                                                  paper.tex      @ paper.tex:1:1
-2      open-file    article                     /usr/local/te…                      paper.tex      @ paper.tex:1:1
+2      open-file    article                     /usr…ticle.cls                      paper.tex      @ paper.tex:1:1
 3      expand       \par                                                            paper.tex      @ paper.tex:2:1
 4      expand       \newif                                      \ifdraft            paper.tex      @ paper.tex:3:1
 6      define       \ifdraft                    iffalse                             paper.tex      @ paper.tex:3:7
@@ -369,11 +371,11 @@ Which commands the body of each macro uses.
 ```text
 $ satex query calls -f samples/paper.tex --filter 'name=\maketitle'
 name        callee                  
-\maketitle  \@ifnextchar            
-\maketitle  \let                    
-\maketitle  \@footnotetext          
-\maketitle  \@footnotemark          
-\maketitle  \H@@footnotetext        
+\maketitle  \@ifnextchar
+\maketitle  \let
+\maketitle  \@footnotetext
+\maketitle  \@footnotemark
+\maketitle  \H@@footnotetext
 … 6 more lines omitted
 ```
 
@@ -415,7 +417,7 @@ The places where the document itself changes a category code with `\catcode`. `d
 ```text
 $ satex query catcodes -f doc/src/wiki/queries/demo.tex
 code  kind    key  detail     
-13    Active  !    was Other  
+13    Active  !    was Other
 ```
 
 ### occurrences
@@ -485,11 +487,11 @@ Every file read while SaTeX analyzed the document, in the order opened.
 ```text
 $ satex query files -f samples/paper.tex
 id   kind     file                                      
-0    input    paper.tex                                 
-1    input    pdflatex.ini                              
-2    input    pdftexconfig.tex                          
-3    input    latex.ltx                                 
-4    input    texsys.cfg                                
+0    input    paper.tex
+1    input    pdflatex.ini
+2    input    pdftexconfig.tex
+3    input    latex.ltx
+4    input    texsys.cfg
 … 302 more lines omitted
 ```
 
@@ -554,7 +556,7 @@ variable-definition  \pkgcls@targetdate                                         
 use                  @                                                                      paper.tex  @ paper.tex:1:1
 use                  11pt                                                                   paper.tex  @ paper.tex:1:1
 macro-call           \par                                                                   paper.tex  @ paper.tex:2:1
-… 536 more lines omitted
+… 541 more lines omitted
 ```
 
 ### project
@@ -568,11 +570,11 @@ The other rows summarize the project folder, without what `.gitignore` excludes.
 ```text
 $ satex query project -f samples/paper.tex
 kind          name                                                      count  detail    message                        
-document      article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build confi…  
-installation                                                                   TeX Liv…                                 
-latexmk       samples/latexmkrc                                                pdf_mod…                                 
-documents                                                               3      samples…                                 
-inputs                                                                  1      samples…                                 
+document      article [2025/01/22 v1.4n Standard LaTeX document class]         LaTeX2e…  engine pdflatex (build confi…
+installation                                                                   TeX Liv…
+latexmk       samples/latexmkrc                                                pdf_mod…
+documents                                                               3      samples…
+inputs                                                                  1      sa…e.tex
 … 2 more lines omitted
 ```
 
@@ -584,7 +586,7 @@ These queries show what ends up in the output, without making a PDF.
 
 Use it to see the plan of a long document without opening its files.
 
-It lists headings, captions and the lines `\addcontentsline` and `\addtocontents` add, in reading order, each with the number, page and label of the build. `kind` is the level, such as `section` or `figure`. A line you added yourself has the kind `added`, and `list` names the file it goes to. A heading that stands in no list, such as `\section*`, has the kind `unlisted`.
+It lists headings, captions and the lines `\addcontentsline` and `\addtocontents` add, in reading order, each with the number, page and label of the build. `kind` is the level, such as `section` or `figure`. A line you added yourself has the kind `added`, and `list` names the file it goes to. A heading that stands in no list, such as `\section*`, has the kind `unlisted`. SaTeX breaks pages only where a command forces it, so a page like `3+` is the least it can be.
 
 ```text
 $ satex query outline -f samples/paper.tex
@@ -631,11 +633,11 @@ Small SVG pictures of the arrow tips and fill patterns your document declares. T
 ```text
 $ satex query previews -f doc/src/wiki/queries/demo.tex
 name                                      
-arrow:-.                                  
-arrow:-<                                  
-arrow:->                                  
-arrow:->|                                 
-arrow:-Bar                                
+arrow:-.
+arrow:-<
+arrow:->
+arrow:->|
+arrow:-Bar
 … 349 more lines omitted
 ```
 
@@ -647,6 +649,7 @@ A tagged PDF records its structure (headings, lists, tables) for screen readers.
 
 - whether tagging is on, and with which engine
 - the PDF standards the document claims to follow, such as `UA-2` (PDF/UA, for accessibility) or `A-4F` (PDF/A, for archiving), the language (`set` shows what the preamble wrote), the title stored in the PDF and the PDF version
+- the language is the one in the PDF catalog, whichever code wrote it. A property that differs between paths is an array of its possible values. `null` stands for an empty one and `⟨?⟩` for an unknown one
 - `running`: whether tagging is actually active at `\begin{document}`, which `\tagpdfsetup` can change
 - `modules`: the tagging files read, and `marked`: the tagged content written (pdfTeX only)
 - each loaded package and class with its status in the list `latex-tagging-status.ltx` that TeX Live ships: `compatible`, `partially compatible`, `currently incompatible`, `not supported`, `unchecked`, or `unlisted` if the list has no entry
@@ -688,11 +691,11 @@ SaTeX has plugins that detect the TeX installation, the platform, the engine, th
 ```text
 $ satex query plugins -f samples/paper.tex
 kind              name                                                                               detail             
-provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected           
-platform          linux                                                                              this machine       
-engine            pdflatex (pdftex primitives)                                                       build configurat…  
-kernel            latex2e                                                                            read from the so…  
-output            pdf                                                                                build configurat…  
+provider          texlive (TeX 3.141592653 (TeX Live 2026))                                          detected
+platform          linux                                                                              this machine
+engine            pdflatex (pdftex primitives)                                                       build configurat…
+kernel            latex2e                                                                            read from the so…
+output            pdf                                                                                build configurat…
 … 4 more lines omitted
 ```
 
@@ -705,11 +708,11 @@ The editor helpers, such as color swatches or a table dialog, that this document
 ```text
 $ satex query type-plugins -f samples/paper.tex
 category     name             types                                       about                                         
-widget       color            color name                                  swatches, colors defined at the position, c…  
-widget       environment      environment name                            change one environment to another, both end…  
-widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…  
-widget       image            graphic file                                a crop, rotate and size dialog for each fig…  
-widget       float            environment the run met                     a float's placement: what each letter lets …  
+widget       color            color name                                  swatches, colors defined at the position, c…
+widget       environment      environment name                            change one environment to another, both end…
+widget       table            environment the run met                     a grid dialog for each tabular, booktabs an…
+widget       image            graphic file                                a crop, rotate and size dialog for each fig…
+widget       float            environment the run met                     a float's placement: what each letter lets …
 … 25 more lines omitted
 ```
 
@@ -750,22 +753,23 @@ A command can mean different things in different places. `\item` outside a list 
 
 Use this to learn how to call a command without reading its source.
 
-`usage` shows how to call a command, for `\section`: `\section*?[⟨arg1⟩]{⟨arg2⟩}`. A default value appears as `[⟨arg1⟩ = plain]`. `signature` writes the same as one letter per argument, in the notation of `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)): `\section` is `som`, an optional star, an optional argument and a mandatory one. `takes` is the smallest and largest number of arguments.
+`usage` shows how to call a command, for `\section`: `\section*?[⟨arg1⟩]{⟨arg2⟩}`. A default value appears as `[⟨arg1⟩ = plain]`. `signature` writes the same as one letter per argument, in the notation of `\NewDocumentCommand` ([usrguide](https://ctan.org/pkg/usrguide)): `\section` is `som`: an optional star, an optional argument and a mandatory one. `takes` is the smallest and largest number of arguments.
 
 | Letter | The command reads |
 |---|---|
 | `m` | a mandatory argument: a braced group or one token |
-| `o` | an optional `[…]` argument |
-| `O{default}` | an optional `[…]` argument with a default value |
+| `o` | an optional `[…]` argument. `left_out` says what the command gets without it |
+| `O{default}` | an optional `[…]` argument that is `default` when you leave it out |
 | `s` | an optional star `*` |
 | `t⟨c⟩` | an optional token `⟨c⟩` |
 | `r⟨a⟩⟨b⟩`, `R⟨a⟩⟨b⟩{default}` | a mandatory argument between `⟨a⟩` and `⟨b⟩` |
 | `d⟨a⟩⟨b⟩`, `D⟨a⟩⟨b⟩{default}` | an optional argument between `⟨a⟩` and `⟨b⟩` |
 | `u⟨tokens⟩` | everything up to `⟨tokens⟩` |
 | `v` | verbatim text |
-| `e{…}`, `E{…}{…}` | embellishments such as `^` and `_` |
-| `+`, `!`, `>{…}` | written before a letter: `+` the argument may contain `\par`, `!` no space may come before it, `>{…}` LaTeX first applies a function to the argument, such as `\ReverseBoolean` |
+| `e{⟨c⟩}` | an embellishment: an argument after `⟨c⟩`, such as `^` or `_` |
 | `…` | SaTeX could not work out the rest |
+
+An argument can be missing, empty or have text: `\foo`, `\foo[]` and `\foo[x]` are three different calls. A missing argument can have *no value*, which the command can test with `\IfNoValueTF`. An empty one has a value, and `\IfBlankTF` is true for it. If the command is defined with `O{}`, a missing argument and an empty one are the same. The letters do not show this. `left_out` says for each optional argument what the command gets without it: `#1 no value`, `#1 {}` for an empty text `#1 {plain}` for a default, or `#1 {#2}` for the text of argument 2. After it, `(!)` means that no space may come before the argument, and `(={key})` that LaTeX reads it as the value of `key` unless it is a key list. Commands made with `\newcommand` always have a default, so they never see *no value*.
 
 To find the arguments, SaTeX runs the command on made-up input, such as `*`, `[P]` and a row of `X`s, in a separate copy of the analysis, and sees how much of it the command takes. Your document is not affected.
 

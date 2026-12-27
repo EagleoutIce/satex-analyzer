@@ -16,7 +16,7 @@ SaTeX runs your command, watches how TeX reads each argument, and gives the argu
 \end{document}
 ```
 
-`satex query explain` shows what SaTeX found out about the two commands. In the output, `signature` has one letter for each argument. `m` is a required argument, so `mm` means two of them and `m` one. (`o` would be an optional argument and `s` a star.)
+`satex query explain` shows what SaTeX found out about the two commands. In the output, `signature` has one letter for each argument. `m` is a required argument, so `mm` means two of them and `m` one. (`o` would be an optional argument and `s` a star.) Whether an argument may be missing, and what the command then gets, is not part of the type: `left_out` says it, see [arguments](queries.md#which-arguments-a-command-takes).
 
 ```text
 $ satex query explain '\note' -f doc/src/wiki/types/own.tex

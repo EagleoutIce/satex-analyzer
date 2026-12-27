@@ -78,7 +78,7 @@ The table links each rule to its explanation below. The shape before a name show
 | S005 | [`ellipsis-dots`](#ellipsis-dots) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | three periods, not an ellipsis | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> |
 | C025 | [`environment-mismatch`](#environment-mismatch) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong environment closed | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 9, 10, 15">chktex 9, 10, 15</a> |
 | S054 | [`et-al`](#et-al) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | et al. spelled by hand | 0.2.0 | — |
-| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read before a package it expects | 0.2.0 | — |
+| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read after what its code expects | 0.2.0 | — |
 | C026 | [`expl-syntax-left-on`](#expl-syntax-left-on) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | ExplSyntaxOn never turned off | 0.1.0 | — |
 | C027 | [`expl3-constant-set`](#expl3-constant-set) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 constant set again | 0.2.0 | — |
 | S006 | [`expl3-scope`](#expl3-scope) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 scope prefix mismatch | 0.2.0 | — |
@@ -1721,7 +1721,7 @@ See [xcolor § 2.5](https://ctan.org/pkg/xcolor).
 
 `There are four reasons:` before a list of three items: an item was added or dropped, and the number in the sentence stayed.
 
-The rule reads the words the run set before the colon that leads into an `itemize`, `enumerate` or `description`. They hold one number word of `lints.count-mismatch.numbers`, with at most `lints.count-mismatch.words` (2) words between it and the colon. A word of `lints.count-mismatch.loose` beside the number leaves the count open (`two of these:`, `at least two reasons:`) or counts something else (`the two methods share:`, `step two:`). Only a list whose every item stands in its source and ran as often as the list is counted.
+The rule reads the words the run set before the colon that leads into a list, which is any environment with `\item`s. They hold one number word of `lints.count-mismatch.numbers`, with at most `lints.count-mismatch.words` (2) words between it and the colon. A word of `lints.count-mismatch.loose` beside the number leaves the count open (`two of these:`, `at least two reasons:`) or counts something else (`the two methods share:`, `step two:`). Only a list whose every item stands in its source and ran as often as the list is counted.
 
 Fix by correcting the number, or the list.
 
@@ -1821,11 +1821,11 @@ See [chktex 9](https://www.nongnu.org/chktex/), [chktex 10](https://www.nongnu.o
 
 <p class="badges"><code class="num" title="rule number">C040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-**file read before a package it expects**
+**file read after what its code expects**
 
-A package or class read on its own may use names that another one defines, as a beamer theme uses beamer's. When `load.expect_detect` is on, SaTeX looks up which classes and packages on disk define those names, and reads the file again after the one that defines most of them. It keeps that run when it leaves fewer names undefined.
+A package or class read on its own may need what another one defines, as a beamer theme needs beamer's commands. When `load.expect_detect` is on, SaTeX reads the file again after what its own code asks for: a class it tests for or names in an error it raises, the class of a command it tests or runs, or the packages of the commands it runs. Where it runs primitives that only another engine has, SaTeX uses that engine. A second reading counts only when it leaves fewer names undefined or fewer errors. That a class loads the file is no reason to read the file under it. Where several classes fit, the finding lists them.
 
-Fix by naming what the file expects in `load.expect`, or by loading it with `\RequirePackage` in the file itself.
+Fix by naming what the file expects in `load.expect` or `engine`, or by loading it with `\RequirePackage` in the file itself.
 
 ### expl-syntax-left-on
 
@@ -1883,7 +1883,7 @@ Fix by adding `\Description{…}` after the graphic, saying what it shows. Under
 
 With tagging on, every `\includegraphics` becomes a `Figure` structure element, which needs alternative text (PDF/UA, ISO 14289-1 § 7.3). Without `alt=`, tagpdf warns and uses the file name instead, which a screen reader then reads out. A purely decorative graphic is marked `artifact` instead, and `actualtext=` stands for a graphic that shows text.
 
-The rule reports where the run itself raised that warning. Without tagging LaTeX raises none, and neither for a graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`). A `tikzpicture` raises none either: by default latex-lab marks it as an artifact, which a screen reader skips (its text nodes stay tagged). Whether it carries meaning is for the author to say, with `[alt={…}]` or `[actualtext={…}]`. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it.
+The rule reports where the run itself raised that warning. Without tagging LaTeX raises none, and neither for a graphic set while tagging is suspended (`\SuspendTagging`, `\tag_stop:`). A `tikzpicture` raises none either: by default latex-lab marks it as an artifact, which a screen reader skips (its text nodes stay tagged). Whether it carries meaning is for the author to say, with `[alt={…}]` or `[actualtext={…}]`. There is no automatic fix: only the author knows what the graphic shows. The image dialog has a field for it. Reported too is a `Figure` element of your own (`\tagstructbegin{tag=Figure}`) that reaches the PDF with neither text.
 
 acmart's `\Description{…}` takes the text and drops it, so it never reaches the tagged PDF. In a figure with a `\Description`, the fix copies its text into `alt={…}`.
 
@@ -2060,7 +2060,7 @@ See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
 
 `\hyperlink{atlas}{…}` jumps to the place `\hypertarget{atlas}{…}` names. Without such a place TeX only logs `name{atlas} has been referenced but does not exist` and the link leads to the first page.
 
-The rule compares the names typed in `\hyperlink` with every place the run made, those of headings, equations and frames too. It reports nothing where the document writes the same name as another argument or key value (`label=atlas`), or where the run did not read everything. XeTeX's links are not checked.
+The rule compares the name of each link the run made, by `\hyperlink` or by a command of your own, with every place it made, those of headings, equations and frames too. A name that a package builds is left alone. It reports nothing where the document writes the same name as another argument or key value (`label=atlas`), or where the run did not read everything. XeTeX's links are not checked.
 
 Fix by adding the `\hypertarget`, or by correcting the name. A label is linked with `\hyperref[⟨label⟩]{…}`.
 

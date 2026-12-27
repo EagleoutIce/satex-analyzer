@@ -51,7 +51,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
 | `call_rows` | `true` | answer a macro call met again at a site from one row of the dependency graph. Off, every call looks its vertex and edges up |
 | `clock` | `"now"` | sets the date \year, \month, \day, \time and \pdfcreationdate report: now, unknown, or an ISO date-time |
 | `editors` | `{}` | how `$VISUAL` / `$EDITOR` is told the line of a finding, by program name: its arguments with {file} and {line}, only your own config sets it |
-| `engine` | `null` | the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex |
+| `engine` | `null` | the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex, or a program that runs on one: pdflatex, lualatex, xelatex, platex, uplatex, … |
 | `expand_in_reports` | `[]` | macros to show expanded in reports |
 | `fast` | `true` | expand a macro whose arguments lie whole in a token list by TeX's rules alone, without the full machine's records. Off, every call uses it |
 | `interaction` | `"nonstopmode"` | the engine's -interaction: batchmode … errorstopmode |
@@ -109,7 +109,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
 | --- | --- | --- |
 | `bib.backend` | `"biber"` | what makes a biblatex document's .bbl when neither its backend= option nor % !BIB program names one: biber or bibtex |
 | `bib.corporate` | `["Collaboration", "Consortium", "Group", "Team"]` | words that make an imported author an organisation, kept whole |
-| `bib.early` | `true` | make the .bbl and the .ind in a build run from what it cited or indexed so far, so a bibliography or index after them settles sooner. Off, the tools run between runs only |
+| `bib.early` | `true` | make the .bbl in a build run from what it cited so far, so a bibliography after its citations settles sooner. Off, the tool runs between runs only |
 | `bib.style` | `"plain"` | the \bibliographystyle quick fixes write where the document names none and no class or package chooses one |
 
 </details>
@@ -630,7 +630,7 @@ SaTeX detects how your document is built, for example with which TeX distributio
 | --- | --- | --- |
 | provider | `texlive`, `miktex`, `tectonic` | `kpsewhich` (TeX's program that finds files) or `tectonic` on `PATH`, else the usual install folders. With `texmf.kpsewhich: false` and `texmf.fallback: false` (do not search the usual folders), SaTeX behaves as if no TeX were installed and reports `no-format` |
 | platform | `linux`, `macos`, `windows` | the system SaTeX was built for |
-| engine | `tex`, `pdftex`, `luatex`, `xetex`, `luahbtex`, `luajittex`, `luajithbtex`, `ptex`, `eptex`, `uptex`, or `euptex` | `latexmkrc` (`$pdf_mode`), `% !TeX program` |
+| engine | `tex`, `pdftex`, `luatex`, `xetex`, `luahbtex`, `luajittex`, `luajithbtex`, `ptex`, `eptex`, `uptex`, or `euptex`, or a program that runs on one (`engine: lualatex`) | `latexmkrc` (`$pdf_mode`), `% !TeX program`, else the document's class, see below |
 | kernel | `latex2e`, `plain`, `amstex`, `context`, or `none` | the document's code, see below |
 | output | `pdf`, `dvi`, `ps`, or `html` | `$pdf_mode` in `latexmkrc`. It decides which graphics files `\includegraphics` can load |
 | build system | `latexmk`, `make`, `tectonic`, or `arara` | the build file beside the document |
@@ -654,11 +654,22 @@ The kernel is the format your document is written for, such as LaTeX or plain Te
 
 A `.tex` file without `\documentclass` that no document of the project reads, such as a lone chapter, is analyzed as the body of a document with class `load.alone`. If it uses a preamble-only command such as `\usepackage`, it is read as a preamble instead. SaTeX does not know what your real preamble defines, so it reports no undefined commands there (`preamble-unknown`).
 
+### How a class chooses the engine
+
+Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX asks the class, in this order:
+
+1. an option of `\documentclass` that names a program, such as `[uplatex]`
+2. the folder of the class: `tex/platex/` holds classes for `platex`, `tex/luatex/` those for `lualatex`
+3. the format the class asks for, such as `\NeedsTeXFormat{pLaTeX2e}`
+4. the first of the engine options the class declares, if `pdflatex` is none of them
+
+So `jsarticle` is read with `platex`, `ujarticle` and `jlreq` with `uplatex`. `satex query plugins` then says `document class`. `satex compile` builds with the same engine and turns a DVI file into a PDF with `dvipdfmx`.
+
 ### Engines and other special support
 
 This list says how well each TeX program and some special tools are supported, so you know what to expect for your document.
 
-- **Engines.** TeX, e-TeX and pdfTeX are fully supported. **LuaTeX and XeTeX are experimental**: SaTeX knows all their primitives but not what they all do. LuaHBTeX and the LuaJIT variants are handled like LuaTeX. pTeX and upTeX (`ptex`, `eptex`, `platex`, `uptex`, `euptex`, `uplatex`) are the engines for Japanese. SaTeX reads Japanese characters and their classes (`\kcatcode`), vertical and horizontal writing and the Japanese font metric files (JFM). Features SaTeX does not support there are treated as unknown, not as undefined.
+- **Engines.** TeX, e-TeX and pdfTeX are fully supported. **LuaTeX and XeTeX are experimental**: SaTeX knows all their primitives but not what they all do. LuaHBTeX and the LuaJIT variants are handled like LuaTeX. pTeX and upTeX (`ptex`, `eptex`, `platex`, `uptex`, `euptex`, `uplatex`) are the engines for Japanese. SaTeX reads Japanese characters and their classes (`\kcatcode`), vertical and horizontal writing and the Japanese font metric files (JFM). Features SaTeX does not support there are treated as unknown, not as undefined. The development formats (`pdflatex-dev` and the like) read the next LaTeX from the folder `tex/latex-dev`, as in TeX Live.
 - **ConTeXt** is **experimental**: SaTeX does not read its format. SaTeX reports nothing about the commands of a ConTeXt document, and every analysis of one ends as incomplete (`context-kernel`). Braces group as usual, but `_`, `^` and `&` are read as ordinary characters, as ConTeXt itself does by default. Text in the braces of a layer or overlay is read as text. What a buffer (`\startbuffer`) stores is not followed, as that needs ConTeXt's Lua code. `satex compile` builds such a document with `context`.
 - **Lua.** SaTeX has a Lua interpreter built in, and `\directlua` code runs in it (turn this off with `lua.run: false`). Where the code needs something SaTeX does not have, what it prints, sets and writes is unknown, reported as `lua-output`. `\latelua`, which runs while a page is written out, is not run and is unknown in the same way. Lua files such as those of `ltluatex`, `luacode` and expl3 are run from your installation.
 - **l3build.** SaTeX reads your `build.lua` in its own Lua, which writes no files and starts no programs. It searches the source folders, unpacks `.ins` and `.dtx` files as docstrip does, and takes the engine from `typesetexe` or `stdengine`. Under `l3build:` you can name the build files (`files`), extra configuration files (`config`), the `module`, the test file patterns (`tests`) and the test engines (`engines`). `checks: true` also analyzes the regression tests. A `build.lua` that runs longer than `l3build.seconds` is stopped, and only its plain assignments are used.
