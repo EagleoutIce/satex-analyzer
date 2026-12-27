@@ -1,0 +1,26 @@
+# What a job that drives the built site needs, after its checkout: node, esbuild (`--dev` serves the TypeScript
+# sources through it), the site in `site/` and the programs in `target/ci/`, both from job `generate`.
+name: The built site
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: 22
+    - name: Install esbuild
+      shell: sh
+      run: |
+        npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
+        echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: playground-server
+        path: target/ci
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: github-pages
+    - name: Unpack
+      shell: sh
+      run: |
+        mkdir -p site && tar -xf artifact.tar -C site && rm artifact.tar
+        chmod +x target/ci/satex target/ci/satex-playground

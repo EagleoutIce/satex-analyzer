@@ -19,8 +19,9 @@ on:
 permissions:
   contents: read
 
+# one queue per version: a queued run is dropped when another one joins its queue
 concurrency:
-  group: bench
+  group: bench-${{ inputs.version }}
   cancel-in-progress: false
 
 env:
@@ -30,7 +31,7 @@ env:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 340
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     outputs:
       version: ${{ steps.bench.outputs.version }}
@@ -59,6 +60,8 @@ jobs:
         id: bench
         env:
           VERSION: ${{ inputs.version || 'unreleased' }}
+          # seconds, below the job's limit: what does not fit is named in the entry
+          BENCH_BUDGET: 18000
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
@@ -66,7 +69,7 @@ jobs:
 
       # A regression is a warning on the run, listed on the benchmark page
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && steps.bench.outputs.version != '' && hashFiles('bench-data.json') != '' }}
+        if: ${{ always() && hashFiles('bench-data.json') != '' }}
         with:
           name: bench
           path: bench-data.json
@@ -114,7 +117,8 @@ jobs:
   # figures against the release before: a `Measured` line in its changelog section and its notes.
   publish:
     needs: [bench, compile]
-    if: ${{ !cancelled() && needs.bench.outputs.version != '' }}
+    # either measurement is published without the other
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # the push of the entry, then the dispatch of the site workflow
@@ -127,6 +131,7 @@ jobs:
           ref: main
       # The artifacts come from a build of `inputs.ref`: unpacked outside the checkout, and only their data is read.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        continue-on-error: true
         with:
           name: bench
           path: ${{ runner.temp }}/bench
@@ -138,19 +143,27 @@ jobs:
       - name: Append the entry
         run: |
           VERSION="${VERSION#v}"
-          python3 scripts/bench.py --merge "$RUNNER_TEMP/bench/bench-data.json"
+          measured="$RUNNER_TEMP/bench/bench-data.json"
           compile="$RUNNER_TEMP/bench-compile/compile-data.json"
-          if [ -f "$compile" ]; then
-            python3 -c "import json,sys; sys.path.insert(0,'scripts'); import bench_compile as b; from pathlib import Path; [b.merge(Path('doc/site/bench/compile.json'), e) for e in json.load(open(sys.argv[1]))]" "$compile"
-          fi
-          if [ "$VERSION" != unreleased ]; then
-            python3 scripts/bench_notes.py "$VERSION" --changelog CHANGELOG.md
-          fi
+          [ -f "$measured" ] || [ -f "$compile" ] || { echo "::error::nothing was measured"; exit 1; }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add doc/site/bench/data.json doc/site/bench/compile.json CHANGELOG.md
-          git diff --cached --quiet || git commit -m "perf(bench): results for $VERSION"
-          git push || { git pull --rebase origin main && git push; }
+          append() {
+            [ ! -f "$measured" ] || python3 scripts/bench.py --merge "$measured"
+            [ ! -f "$compile" ] || python3 -c "import json,sys; sys.path.insert(0,'scripts'); import bench_compile as b; from pathlib import Path; [b.merge(Path('doc/site/bench/compile.json'), e) for e in json.load(open(sys.argv[1]))]" "$compile"
+            [ "$VERSION" = unreleased ] || [ ! -f "$measured" ] || python3 scripts/bench_notes.py "$VERSION" --changelog CHANGELOG.md
+            git add doc/site/bench/data.json doc/site/bench/compile.json CHANGELOG.md
+            git diff --cached --quiet || git commit -m "perf(bench): results for $VERSION"
+          }
+          # main may move meanwhile: start again on what it is then
+          for attempt in 1 2 3 4 5; do
+            append
+            git push && break
+            [ "$attempt" != 5 ] || exit 1
+            sleep $((attempt * 10))
+            git fetch origin main
+            git reset --hard origin/main
+          done
           gh workflow run pages.yml --ref main
           # the release's notes end with the measured figures
           if [ "$VERSION" != unreleased ] && gh release view "v$VERSION" >/dev/null 2>&1; then

@@ -3,7 +3,7 @@
 # the one version CI and the hooks use). $TSC names a tsc to use; otherwise the
 # pinned one is installed once into target/tsc.
 set -eu
-cd "$(git rev-parse --show-toplevel)"
+cd "$(dirname "$0")/.."
 version=5.9.3
 if [ -z "${TSC:-}" ]; then
     TSC=target/tsc/node_modules/.bin/tsc

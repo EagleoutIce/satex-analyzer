@@ -343,6 +343,11 @@ jobs:
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS
 
+      # Arch has no version with a hyphen: a pre-release gets none
+      - name: Arch package
+        if: ${{ !contains(env.TAG, '-') }}
+        run: scripts/arch-package.sh "${TAG#v}" dist/SHA256SUMS > "$RUNNER_TEMP/PKGBUILD" && mv "$RUNNER_TEMP/PKGBUILD" dist/
+
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         if: env.PUBLISH == 'true'
         with:

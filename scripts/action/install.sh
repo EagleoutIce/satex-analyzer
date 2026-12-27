@@ -21,7 +21,7 @@ else
     esac
   fi
   if [ "$version" = latest ]; then
-    version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+    version=$(curl -fsSLI --retry 3 --retry-all-errors -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
     version="${version##*/}"
   fi
   case "$version" in v*) ;; *) version="v$version" ;; esac
@@ -36,7 +36,7 @@ else
   asset="satex-${version#v}-$target.$ext"
   base="https://github.com/$repo/releases/download/$version"
   work=$(mktemp -d)
-  curl -fsSL --retry 3 -o "$work/SHA256SUMS" "$base/SHA256SUMS" ||
+  curl -fsSL --retry 3 --retry-all-errors -o "$work/SHA256SUMS" "$base/SHA256SUMS" ||
     { echo "::error::no SHA256SUMS for $version: nothing is installed unverified"; exit 1; }
   want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$work/SHA256SUMS")
   [ -n "$want" ] || { echo "::error::$asset is not in SHA256SUMS"; exit 1; }
@@ -47,7 +47,7 @@ else
     cp "$kept"/satex* "$bindir/"
     echo "satex $version: reused from the runner's tool cache"
   else
-  curl -fsSL --retry 3 -o "$work/$asset" "$base/$asset"
+  curl -fsSL --retry 3 --retry-all-errors -o "$work/$asset" "$base/$asset"
   if command -v sha256sum >/dev/null; then got=$(sha256sum "$work/$asset" | cut -d' ' -f1); else got=$(shasum -a 256 "$work/$asset" | cut -d' ' -f1); fi
   [ "$got" = "$want" ] || { echo "::error::checksum mismatch for $asset"; exit 1; }
   if [ "$ext" = zip ]; then

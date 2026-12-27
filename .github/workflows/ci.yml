@@ -85,6 +85,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+    # rerunning failed shards alone does not rebuild: they ask for the key of the attempt that built
+    outputs:
+      binaries: tests-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       # Lua and LPeg are compiled from C; the TeX Live image has no compiler.
       - name: Install a C toolchain
@@ -121,6 +124,14 @@ jobs:
           cp "$(awk '$1 == "test" {print $2}' bins.txt)" target/ci/it-bin
           mkdir -p target/ci/lib-bins && awk '$1 == "lib" {print $2}' bins.txt | xargs cp -t target/ci/lib-bins
 
+      # How long each test took in the last run on main: the shards are dealt by it, all by this one copy.
+      - name: Restore the tests' times
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/ci/times.txt
+          key: test-times-${{ github.run_id }}
+          restore-keys: test-times-
+
       - name: Save the binaries
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -129,6 +140,7 @@ jobs:
             target/ci/satex-doc
             target/ci/it-bin
             target/ci/lib-bins
+            target/ci/times.txt
           key: tests-${{ github.run_id }}-${{ github.run_attempt }}
 
       # A kernel cache file carries the key of the source it was built by (build.rs's digest of the
@@ -198,7 +210,8 @@ jobs:
             target/ci/satex-doc
             target/ci/it-bin
             target/ci/lib-bins
-          key: tests-${{ github.run_id }}-${{ github.run_attempt }}
+            target/ci/times.txt
+          key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
 
       - name: The kernels' key
@@ -222,6 +235,16 @@ jobs:
       - name: Test
         if: matrix.shard != 'compliance'
         run: bash scripts/ci-test.sh ${{ matrix.shard }}
+
+      - name: Upload the tests' times
+        if: matrix.shard != 'compliance' && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: times-${{ strategy.job-index }}
+          path: target/times-shard-*.txt
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true
 
       - name: Unit tests
         if: matrix.shard == 'compliance'
@@ -251,6 +274,57 @@ jobs:
         if: matrix.shard == 'compliance'
         run: |
           ! grep -E 'has overflowed its stack|\(signal: (4|6|7|8|11),|memory allocation of [0-9]+ bytes failed' "${CI_LOG_DIR:-target}/ci-test-reds.log"
+
+  # Where TeX Live is the release the answers in tests/compliance were stored for: elsewhere there is nothing to
+  # compare them with. A new TeX Live is a new image here and `SATEX_COMPLIANCE=record`.
+  answers:
+    name: The stored answers are the engines'
+    needs: [changes, build-linux]
+    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Restore the binaries
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            target/ci/satex
+            target/ci/satex-doc
+            target/ci/it-bin
+            target/ci/lib-bins
+            target/ci/times.txt
+          key: ${{ needs.build-linux.outputs.binaries }}
+          fail-on-cache-miss: true
+      - run: mkdir -p target/ci/tmp
+      - name: Ask the engines
+        env:
+          SATEX_REQUIRE_TEX: '1'
+          SATEX_COMPLIANCE: required
+          IT_BIN: ${{ github.workspace }}/target/ci/it-bin
+        run: bash scripts/ci-test.sh compliance
+
+  # What the shards measured, for the next run's deal. In the shards' image: it has no zstd, and a cache
+  # saved by a job that has it is not found here.
+  times:
+    name: Keep the tests' times
+    needs: quick-linux
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.quick-linux.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: times-*
+          merge-multiple: true
+          path: times
+      - run: mkdir -p target/ci && cat times/times-shard-*.txt > target/ci/times.txt
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target/ci/times.txt
+          key: test-times-${{ github.run_id }}
 
   # The work of one build against the last release, on small public documents (benches/ab.txt). A change that
   # makes every document dearer fails here on the day it lands, not at the next release. Test builds
@@ -310,7 +384,8 @@ jobs:
             target/ci/satex-doc
             target/ci/it-bin
             target/ci/lib-bins
-          key: tests-${{ github.run_id }}-${{ github.run_attempt }}
+            target/ci/times.txt
+          key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
       - run: mkdir -p target/ci/tmp
       # A failure here is drift in upstream packages, not a broken PR: it
@@ -433,14 +508,15 @@ jobs:
       - name: The engines' stored answers
         if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
         shell: bash
-        run: cargo test --locked --profile ci --no-fail-fast --test it -- 'compliance_matrix::satex_answers'
+        run: cargo test --locked --workspace --profile ci --no-fail-fast --test it -- 'compliance_matrix::satex_answers'
 
   passed:
     name: Mark the tree as passed
-    needs: [changes, quick-linux, other, lint]
+    needs: [changes, quick-linux, answers, other, lint]
     if: >-
       always() && needs.changes.outputs.rust == 'true' &&
-      needs.quick-linux.result == 'success' && needs.other.result == 'success' && needs.lint.result == 'success'
+      needs.quick-linux.result == 'success' && needs.answers.result == 'success' &&
+      needs.other.result == 'success' && needs.lint.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -592,6 +668,8 @@ jobs:
       - run: npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 && echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
       - run: ./scripts/typecheck-site.sh
       - run: node --check doc/site/playground.js
+      # a script that does not parse fails here, not after the site is built
+      - run: for f in doc/site/*.mjs doc/site/e2e/*.mjs; do node --check "$f" || exit 1; done
       - run: node doc/site/views.test.mjs
 
   link-check:

@@ -5,8 +5,9 @@
 #   scripts/ci-test.sh lib
 #   scripts/ci-test.sh reds     the known-red tests, at most ${REDS_SECONDS:-1200} s
 #   scripts/ci-test.sh quick <filters>   the given modules, without the doc feature
-# Tests are dealt longest first onto the least loaded shard by the seconds in
-# tests/times.txt, so the shards end together. `compliance` asks the installed
+# Tests are dealt longest first onto the least loaded shard by the seconds in tests/times.txt, over which
+# those of the last run on main (target/ci/times.txt, handed over by CI) stand, so the shards end together.
+# A shard writes its own to ${CI_LOG_DIR:-target}/times-shard-K.txt. `compliance` asks the installed
 # engines every case of compliance_matrix.
 # A shard fails on any failing test; the ones tests/known-red.txt lists run
 # only in `reds` (non-blocking, time-boxed: an open one may hang), where one
@@ -31,7 +32,8 @@ profile="${CARGO_PROFILE:-ci}"
 # A prebuilt binary runs without cargo, so without .cargo/config.toml's [env]: take its test-thread stack from
 # there (a kernel build nests deeper than the 2 MiB default holds).
 export RUST_MIN_STACK="${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK = "\(.*\)"/\1/p' .cargo/config.toml)}"
-if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --profile "$profile" --no-fail-fast --test it --); fi
+# `--workspace` as `lib` below: another set of packages is another set of features, and all is built again.
+if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --workspace --profile "$profile" --no-fail-fast --test it --); fi
 it() { "${IT[@]}" "$@"; }
 lib() {
     if [[ -z "${LIB_BINS-}" ]]; then
@@ -51,13 +53,35 @@ awk '
     END { for (k in n) printf "known reds, %s: %d\n", k, n[k]; exit bad }
 ' tests/known-red*.txt >&2
 
+# `seconds name` of each test that ended, from the arrival of libtest's lines: it starts the tests in name
+# order, RUST_TEST_THREADS at once, so the k-th starts when the (k - threads)-th to end does.
+took() {
+    local start ends
+    start=$(awk '$2 == "running" { print $1; exit }' "$1")
+    ends=$(sed -nE 's/^(\S+) test (\S+)( - should panic)? \.\.\. (ok|FAILED)$/\1 \2/p' "$1")
+    awk -v threads="$RUST_TEST_THREADS" -v start="$start" '
+        NR == FNR { end[FNR] = $1; next }
+        { printf "%.3f %s\n", $1 - (FNR > threads ? end[FNR - threads] : start), $2 }
+    ' <(echo "$ends") <(LC_ALL=C sort -k2,2 <<<"$ends")
+}
+
+# Each line of stdin with the time it arrived, the lines themselves passed on.
+stamped() {
+    local line LC_ALL=C
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+        [[ $line != running\ * && $line != test\ * ]] || printf '%s %s\n' "$EPOCHREALTIME" "$line" >>"$1"
+    done
+}
+
 # Runs a test command; fails on a failing test tests/known-red.txt does not list.
 gated() {
     local logs=${CI_LOG_DIR:-target} name=$1; shift
     local log=$logs/ci-test-$name.log
     mkdir -p "$logs"
+    : >"$log.times"
     set +e
-    (set -x; "$@") 2>&1 | tee "$log"
+    (set -x; "$@") 2>&1 | stamped "$log.times" | tee "$log"
     set -e
     local failed known new
     failed=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$log" | LC_ALL=C sort -u)
@@ -78,6 +102,8 @@ gated() {
     local begun done
     begun=$(grep -cE '^running [0-9]+ tests?$' "$log" || true) done=$(grep -c '^test result: ' "$log" || true)
     [[ $begun -gt 0 && $begun == "$done" ]] || { echo "$0: the test binary did not finish" >&2; return 1; }
+    # one test binary only: the start of a second would be taken for the end of the test before it
+    [[ $name != shard-* ]] || took "$log.times" >"$logs/times-$name.txt"
     [[ -z "$new" ]] || { echo "failing, not known red:"; printf '  %s\n' $new; return 1; }
 }
 
@@ -109,17 +135,20 @@ k=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
 
 # This TeX Live's own reds run in `reds` too, never in a shard: an open one may take an hour.
 tlreds=$(grep -v '^#' tests/known-red-tl"$tl".txt 2>/dev/null || true)
-# Longest first onto the least loaded shard, by tests/times.txt (an unmeasured test counts
+export RUST_TEST_THREADS=${RUST_TEST_THREADS:-$(nproc)}
+times=(tests/times.txt)
+[[ ! -f target/ci/times.txt ]] || times+=(target/ci/times.txt)
+# Longest first onto the least loaded shard, by those seconds (an unmeasured test counts
 # 60 s if tests/slow.txt names it, else one); every shard computes the same deal.
 mapfile -t tests < <(
     it --list 2>/dev/null | sed -n 's/: test$//p' | LC_ALL=C sort |
         awk '
-            FILENAME == "tests/times.txt" { t[$2] = $1; next }
+            FILENAME ~ /times\.txt$/ { t[$2] = $1; next }
             FILENAME == "tests/slow.txt" { slow[$0] = 1; next }
             FILENAME == "tests/known-red.txt" || FILENAME == "/dev/fd/3" { red[$0] = 1; next }
             $0 in red { next }
             { print ($0 in t ? t[$0] : ($0 in slow ? 60 : 1)), $0 }
-        ' tests/times.txt tests/slow.txt tests/known-red.txt /dev/fd/3 - 3<<<"$skipped"$'\n'"$tlreds" |
+        ' "${times[@]}" tests/slow.txt tests/known-red.txt /dev/fd/3 - 3<<<"$skipped"$'\n'"$tlreds" |
         LC_ALL=C sort -k1,1gr -k2,2 |
         awk -v k="$k" -v n="$n" '
             { b = 1; for (i = 2; i <= n; i++) if (s[i] < s[b]) b = i; s[b] += $1; if (b == k) print $2 }

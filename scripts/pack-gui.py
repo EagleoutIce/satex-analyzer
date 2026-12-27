@@ -6,7 +6,8 @@ sends a link to it to the web site), the source maps. The zip's bytes depend on 
 import re, sys, zipfile
 from pathlib import Path
 
-ONLY_STATIC = re.compile(r"\.map$|^play/(pkg|texfiles)/|^play/(satex-[0-9a-f]+\.(js|wasm)|busytex|tex-(core|worker)|(pdf|lua|xe)tex-|plain-|offline|sw\.js)")
+ONLY_STATIC = re.compile(r"\.map$|\.(gz|wasm|js)\.js$|^play/(pkg|texfiles)/|"
+                         r"^play/(satex-[0-9a-f]+\.(js|wasm)|busytex|tex-(core|worker)|(pdf|lua|xe)tex-|plain-|offline|sw\.js)")
 
 
 def pack(site, out):
