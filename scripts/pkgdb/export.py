@@ -6,7 +6,7 @@ import statistics
 import sys
 from pathlib import Path
 
-from . import models
+from . import columns, letters, models
 from .package_pages import loads_of
 from .schema import GIT, KERNEL, NOT_RUN, ONLY, Column, field, fill, public, shard_of
 from .totals import by_engine, by_year, common, history, listed, nature, totals
@@ -29,7 +29,7 @@ class Names:
     """Who defines each command, by the runs, and which of them more than one package does."""
 
     def __init__(self, pages, kernel, rows, needed_by):
-        self.kernel, self.needed_by = kernel, needed_by
+        self.kernel, self.needed_by, self.packages = kernel, needed_by, list(rows)
         owners = collections.defaultdict(set)
         for package, page in pages.items():
             for command in page["cmds"]:
@@ -43,6 +43,11 @@ class Names:
     def weight(self, package):
         """The most needed definer comes first."""
         return -self.needed_by(package), package
+
+    def order(self, name, rows):
+        """Names for documents before those a package keeps to itself, then by the most needed package that has them."""
+        internal = bool(letters.INTERNAL.search(letters.plain(name)))
+        return internal, -max(self.needed_by(self.packages[row]) for row in rows)
 
     def by_use(self, name):
         return sorted(self.clash[name], key=self.weight)
@@ -180,9 +185,10 @@ def export(got, releases, index, shards, lists_):
     index["stats"]["classes"] = classes_of(pages)
     remodeled = with_models(pages, rows, files, names.at)
     if past := history(pages, rows):
-        files["history.json"] = past
+        files |= letters.split("e", past, lambda name: names.order(name, [of[0] for of in past[name]]))
     if names.at:
-        files["names.json"] = names.at
+        by_use = lambda name: names.order(name, names.at[name])
+        files |= letters.split("n", names.at, by_use) | letters.inside(names.at, by_use)
     if pages:
         index["stats"]["sat"] = totals(pages, releases[years[-1]], names.clash, years[-1]) | {
             "releases": per_year,
@@ -247,7 +253,10 @@ def with_models(pages, rows, files, at):
         shown_ = models.shown(page["models"])
         if not shown_:
             continue
-        files[f"m/{name}.json"] = shown_
+        first, later = models.parts(shown_)
+        files[f"m/{name}.json"] = columns.packed(first)
+        if later:
+            files[f"h/{name}.json"] = columns.packed(later)
         page["modeled"] = sorted(shown_)
         for option in models.option_names(shown_):
             at.setdefault(f"key:{option}", []).append(rows[name])

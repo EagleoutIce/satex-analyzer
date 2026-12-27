@@ -2,12 +2,13 @@
 
 import gzip
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 
 import tlpdb_site as site
-from pkgdb import kinds, machine, schema, tlpdb
+from pkgdb import kinds, machine, schema, serve, shards, tlpdb
 
 
 def entry(
@@ -105,6 +106,35 @@ def load(defs, others=(), errors=(), **more):
     }
 
 
+class Shards(unittest.TestCase):
+    PAGES = {f"p/{name}.json": b"[1]\n" for name in ("a", "b", "c", "~d")}
+
+    def written(self, folder, files):
+        """The name of the manifest and the files beside it."""
+        name = shards.written(files, folder)
+        return name, {at.name for at in folder.iterdir()} - {name}
+
+    def test_a_changed_file_changes_its_shard_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first, before = self.written(Path(tmp, "1"), self.PAGES)
+            self.assertEqual(self.written(Path(tmp, "2"), dict(reversed(self.PAGES.items()))), (first, before))
+            second, after = self.written(Path(tmp, "3"), self.PAGES | {"p/b.json": b"[2]\n"})
+            self.assertNotEqual(first, second)
+            self.assertEqual((len(before - after), len(after - before)), (1, 1))
+
+    def test_a_new_build_keeps_the_files_of_the_last_ones(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            www, names = Path(tmp, "www"), []
+            for day in range(serve.KEPT + 1):
+                new = Path(tmp, "new")
+                names.append(shards.written({"index.json": b"%d" % day, "p/a.json": b"[1]"}, new / "db/data"))
+                serve.taken_over(new, www)
+                os.utime(www / "db/data" / names[-1], (day, day))
+            there = {at.name for at in Path(www, "db/data").iterdir()}
+            self.assertEqual(there & set(names), set(names[1:]))
+            self.assertEqual(there, set().union(*(shards.named_in(www / "db/data" / name) for name in names[1:])))
+
+
 class Lists(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -148,7 +178,8 @@ class Lists(unittest.TestCase):
         self.assertEqual(self.detail("odd")["docs"], [])
 
     def test_odd_text_and_links(self):
-        self.assertIn([ODD, "odd.sty"], json.loads(self.files["short.json"]))
+        said, names = (json.loads(self.files[name]) for name in ("short.json", "files.json"))
+        self.assertIn((ODD, "odd.sty"), list(zip(said, names)))
         self.assertEqual(self.detail("odd")["contact"], {"repository": "https://x.org/r"})
         self.assertEqual(json.loads(self.files["text.json"])["odd"], "Long text of two lines.")
 
@@ -169,7 +200,7 @@ class Lists(unittest.TestCase):
         self.assertEqual(rows["both"][6:8], [schema.CTAN_ONLY, schema.PART])
         self.assertEqual(rows["alone"][6:], [schema.CTAN_ONLY, schema.ONLY, 0, 0, 1])
         self.assertNotIn("Kept", rows)  # one row for the package of TeX Live and its entry
-        self.assertIn(['"Only" & here', ""], json.loads(files["short.json"]))
+        self.assertIn('"Only" & here', json.loads(files["short.json"]))
         detail = lambda n: json.loads(files[f"d-{schema.shard_of(n)}.json"])[n]
         self.assertEqual(
             (detail("both")["in"], detail("kept")["key"], detail("gone")["until"]), ("newname", "Kept", 2019)
@@ -192,6 +223,11 @@ class Lists(unittest.TestCase):
         ]
         found = tlpdb.doc_files({"name": "pgf", "docs": docs})
         self.assertEqual([name for name, _ in found], ["pgfmanual.pdf", "pgfmanual-mindmap.pdf", "README.md"])
+
+    def test_a_description_mentions_commands(self):
+        text = {"a": r"Redefines \Section and \foo.", "b": [r"No \foo", "here"]}
+        found = site.mentions([["a"], ["b"], ["c"]], text)
+        self.assertEqual(found, {r"\section": [0], r"\foo": [0, 1]})
 
     def test_kinds_and_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:

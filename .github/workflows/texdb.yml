@@ -57,7 +57,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the scripts
-        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site
+        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
       - id: news
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -97,11 +97,22 @@ jobs:
     if: needs.news.outputs.jobs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # the last run's records
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - run: scripts/texdb-ci.sh newest
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/texdb-ci.sh newest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-part-manuals
+          path: part.tar.zst
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: texdb-tree

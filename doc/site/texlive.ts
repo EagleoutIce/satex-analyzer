@@ -124,6 +124,8 @@ interface Lists {
   engines?: Record<string, Partial<Record<Answer, number[]>>>;
   loads?: Rows;
   options?: Rows;
+  /** the packages whose description on CTAN names a command */
+  mentions?: Rows;
   usedby?: Rows;
   people?: Rows;
   tagging?: Rows;
@@ -137,15 +139,19 @@ type Names = Record<string, number[]>;
 type Past = Record<string, [row: number, came: Span, went: Span | 0, changed: Span[]][]>;
 /** The release run before a change and the one that shows it: it came with one of those after the first. */
 type Span = [before: number, after: number];
-interface Extra { past?: Past | null; ever?: Names; year?: number; sigs?: Map<string, Map<string, Cmd>>; text?: Record<string, string>; index?: Index_ | null; quotes?: Map<string, [string, string, string][]>; names?: Names; lists?: Lists | null; quick?: boolean }
+interface Extra { past?: Past | null; ever?: Names; year?: number; sigs?: Map<string, Map<string, Cmd>>; text?: Record<string, string>; index?: Index_ | null; quotes?: Map<string, [string, string, string][]>; names?: Names; cut?: boolean; lists?: Lists | null; quick?: boolean }
 type Chip = [string, string];
 /** `as`: the name asked for, which `p` ships and no package has. */
 interface Hit { p: Pkg; tier: number; why: string; as?: string; score?: number }
-interface NameHit { name: string; p: Pkg; note?: string }
+/** `near`: the name has what was asked for inside, or nearly so. */
+interface NameHit { name: string; p: Pkg; note?: string; near?: boolean }
 /** A command and every package that has it, the most used first. */
-interface Group { name: string; by: Pkg[]; notes?: Map<Pkg, string> }
+interface Group { name: string; by: Pkg[]; notes?: Map<Pkg, string>; near?: boolean }
+/** How much a package's documentation says of each command, more for the first of `told`. */
+const byTold = ({ told = [] }: { told?: string[] }) => new Map(told.map((name, i) => [name, told.length - i]));
 interface Detail {
- told?: Record<string, number>;  v: (string | null)[]; r: (number | null)[]; s?: (number | null)[]; d?: string[]; n?: (number | null)[]; c?: (number | null)[]; files?: string[]; run?: number; docs?: [string, string][];
+ /** its commands, those the README and the manual name most first */
+ told?: string[];  v: (string | null)[]; r: (number | null)[]; s?: (number | null)[]; d?: string[]; n?: (number | null)[]; c?: (number | null)[]; files?: string[]; run?: number; docs?: [string, string][];
   ch?: Record<string, string[]>;
   ctan?: string;
   catalogue?: string;
@@ -166,6 +172,9 @@ interface Detail {
   authors?: [name: string, active: number][];
   since?: string;
   long?: string;
+  /** the PDF that says most of its commands */
+  manual?: string;
+  short?: string;
   uses?: string[];
   when?: Record<string, string>;
   readme?: string;
@@ -195,7 +204,7 @@ interface Cmd {
   /** the files of `own` that define it by themselves */
   o?: number[];
 }
-/** `how`: what the other package's definition does to this one's (`same`, `wraps`, `differs`). */
+/** `how`: the other package's definition beside this one's: the `same`, it `differs`, or not compared because one of the two loads the other (`wraps`). */
 interface Issue { k: string; t?: string; n?: string; other?: string; file?: string; how?: string; after?: string; before?: string }
 interface Key { n: string; kind?: string; type?: string; default?: string | 1; initial?: string; choices?: string[]; doc?: string; needs?: string[]; not?: string[]; loads?: string | string[] }
 /** What was analyzed, when and with which SaTeX. `of`: the release, CTAN's date or the tag, `now`: the newer revision
@@ -241,7 +250,7 @@ interface Step { year: number; until: number; version: string; date: string; sta
 type ChangeKind = 'added' | 'updated' | 'removed';
 interface PageOptions { root: HTMLElement; base: string }
 interface Api {
-  decode(i: Index, short?: [string, string][]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string; mirrors(text: string): string; differing(text: string, at: string, date: string): string; groups(l: NameHit[]): Group[]; find(d: Data, q: string, c: Chip[], x: Extra, sort: string): Found; read(d: Data, q: string, l?: Lists | null): Query; pieces(q: string): Bit[]; marked(t: string, q: string): string; written(c: Chip): string; line(g: Group, x: Extra, all?: boolean): string;
+  decode(i: Index, files?: string[], short?: string[]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string; mirrors(text: string): string; differing(text: string, at: string, date: string): string; groups(l: NameHit[]): Group[]; find(d: Data, q: string, c: Chip[], x: Extra, sort: string): Found; read(d: Data, q: string, l?: Lists | null): Query; pieces(q: string): Bit[]; marked(t: string, q: string): string; written(c: Chip): string; line(g: Group, x: Extra, all?: boolean): string;
   history(d: Data, p: Pkg, x: Detail): Step[];
   stem(word: string): string;
   passage(d: Data, q: string, x: Extra, text: string): string | undefined;
@@ -257,7 +266,10 @@ interface Api {
   filterRows(groups: Shown[], folded: (group: Shown) => boolean): string;
   holder: typeof holder;
   nearest: typeof nearest;
-  weights(texts: [string, string, string][]): Record<string, number>; sound(t?: string): string; drawn(s: Spec, w: number): string; numbers(s: Spec): (string | number)[][]; csv(rows: (string | number)[][]): string; overview(d: Data): View; release(d: Data, year: number, open: string): View; pkg(d: Data, p: Pkg, x: Detail | null, s?: Sat | null): View; page(o: PageOptions): void;
+  store(url: string, gone: () => void): Store;
+  Letters: typeof Letters;
+  groupsOf: typeof groupsOf;
+  sound(t?: string): string; drawn(s: Spec, w: number): string; numbers(s: Spec): (string | number)[][]; csv(rows: (string | number)[][]): string; overview(d: Data): View; release(d: Data, year: number, open: string): View; pkg(d: Data, p: Pkg, x: Detail | null, s?: Sat | null): View; page(o: PageOptions): void;
 }
 declare global { interface Window { satexTexlive: Api } }
 
@@ -414,7 +426,8 @@ const FORMATS: Record<string, string> = {
   'latex-dev': 'LaTeX-dev',
 };
 
-function decode(i: Index, short: [string, string][] = []): Data {
+/** The rows of the index, `files` the names of the files of each and `short` its description once it is read. */
+function decode(i: Index, files_: string[] = [], short: string[] = []): Data {
   const packages = i.packages.map(
     (
       [
@@ -439,13 +452,13 @@ function decode(i: Index, short: [string, string][] = []): Data {
       at,
     ): Pkg => {
       const low = name.toLowerCase();
-      const files = short[at]?.[1] ? short[at][1].split(' ') : [];
+      const files = files_[at] ? files_[at].split(' ') : [];
       return {
         at,
         name,
         low,
         key: squeeze(low),
-        short: short[at]?.[0] ?? '',
+        short: short[at] ?? '',
         files,
         what: i.kinds?.[what] ?? kindOf(low, files, topics.map((t) => i.topics[t])),
         formats,
@@ -664,6 +677,13 @@ const nameOf = (q: string) => {
   const env = /^\\begin\s*\{([^}]*)\}?/.exec(q) ?? /^env(?:ironment)?:\s*(.*)$/i.exec(q);
   return env ? `env:${env[1]}` : /^(?:fn|key):/.test(q) ? q : /^\\./.test(q) ? q : /^\/\w/.test(q) ? `key:${q}` : null;
 };
+/** The letters by which a command is found, as letters.py has them. */
+const plainName = (name: string) => name.replace(/^(?:\\|env:|fn:|key:\/?)/, '') || name;
+/** The letters every command begins with that a query asks for. */
+function startOf(q: string): string {
+  const asks = nameOf(q.trim()) ?? pieces(q).find((bit) => bit.k === 'command' || bit.k === 'word')?.v ?? '';
+  return /^\\?\*/.test(asks) ? '' : plainName(asks).replace(/\*.*/, '');
+}
 const shownName = (n: string) => n.startsWith('env:') ? `\\begin{${n.slice(4)}}` : n.replace(/^(?:fn|key):/, '');
 /** A command's name as names.json has it. */
 const idOf = (c: Cmd) => c.k === 'environment' && !c.n.startsWith('env:') ? `env:${c.n}` : c.n;
@@ -694,7 +714,7 @@ function search(d: Data, asks: string, chips: Chip[] = [], x: Extra = {}): Hit[]
     else if (defines.has(p.at)) add(p.name === 'latex' ? KERNEL : DEFINES, `defines ${shownName(name ?? (x.names?.[`\\${query.trim()}`]?.includes(p.at) ? `\\${query.trim()}` : `env:${query.trim()}`))}`);
     else if (name) {
       const bare = q.replace(/^\\/, '');
-      if (`${p.short} ${x.text?.[p.name] ?? ''}`.toLowerCase().split(/[^\\\w@]+/).includes(`\\${bare}`)) add(MENTIONS, `mentions ${shownName(name)}`);
+      if (x.lists?.mentions?.[`\\${bare}`]?.includes(p.at)) add(MENTIONS, `mentions ${shownName(name)}`);
     } else if (p.low.startsWith(q)) add(PREFIX);
     else {
       const start = p.files.find((f) => f.toLowerCase().startsWith(q)), title = p.low.split(/[^a-z0-9]+/), short = p.short.toLowerCase();
@@ -718,7 +738,9 @@ function search(d: Data, asks: string, chips: Chip[] = [], x: Extra = {}): Hit[]
   // a name's part or a text counts less than being used: `draw` asks for pgf before a package none loads
   const best = Math.max(0, ...hits.map((h) => h.score ?? 0)), weight = words.length === 1 ? 0.6 : 0, late = hits.some((h) => h.tier === TYPO || (h.tier <= OWNER && h.p.needed >= WIDE));
   // a manual that has the word somewhere is no reason to come first, a description is
-  const about = words.length === 1 ? wordStem(q) : '', told = (p: Pkg) => `${all(p)} ${p.topics.map((t) => topicName(d, d.topics[t])).join(' ').toLowerCase()}`.includes(about);
+  const about = words.length === 1 ? wordStem(q) : '', posts = x.index?.posts[about] ?? [];
+  const described = new Set(posts.filter((_, i) => i % 2 === 0 && posts[i + 1] >= DESCRIBED));
+  const told = (p: Pkg) => described.has(p.at) || `${all(p)} ${p.topics.map((t) => topicName(d, d.topics[t])).join(' ').toLowerCase()}`.includes(about);
   const rank = new Map(hits.map((h) => [h, h.tier < PREFIX || h.tier === TYPO || h.tier === MENTIONS || !q || (h.tier === TEXT && (late || !about || !told(h.p))) ? h.tier : h.tier - (h.tier === TEXT ? Math.min(TEXT - PREFIX + 0.4, ((h.score ?? 0) / (best || 1)) ** 2 * (2 + weight * Math.log2(1 + h.p.needed))) : Math.min(h.tier - DEFINES - 0.1, weight * Math.log2(1 + h.p.needed)))]));
   hits.sort((a, b) => rank.get(a)! - rank.get(b)! || (b.score ?? 0) - (a.score ?? 0) || (q ? 0 : a.p.where - b.p.where) || b.p.needed - a.p.needed || Number(has(b.p, last)) - Number(has(a.p, last)) || (q ? a.p.name.length - b.p.name.length : 0) || (a.p.low < b.p.low ? -1 : a.p.low > b.p.low ? 1 : 0));
   // the name asked for is a file of another package: say of which
@@ -747,10 +769,12 @@ function alike(d: Data, like: RegExp, words: string[], keep: (p: Pkg) => boolean
 }
 
 /** The commands and environments whose name starts with or holds the query, the exact one first, its definers in the data's order. */
+const INSIDE_NAME = 3; // from this tier on a name does not begin with what was asked for
 function named(d: Data, asks: string, names: Names, keep_: (p: Pkg) => boolean = () => true, lists?: Lists | null, within = false): NameHit[] {
   const r = read(d, asks, lists), query = r.words, own = r.chips.length ? filter(d, r.chips, lists) : null, keep = own ? (p: Pkg) => keep_(p) && own(p) : keep_;
   const typed = nameOf(query.trim()), want = typed && /[^*]\*$/.test(typed) && !Object.hasOwn(names, typed) ? typed.slice(0, -1) : typed, inner = (n: string) => /[@_]|__/.test(n) && !/[@_]/.test(query), order = (x: NameHit, y: NameHit) => Number(y.p.name === 'latex') - Number(x.p.name === 'latex') || y.p.needed - x.p.needed || (x.p.low < y.p.low ? -1 : 1);
-  const by = (l: string[]) => l.flatMap((name) => names[name].map((at) => ({ name, p: d.packages[at] })).filter((h) => h.p && keep(h.p)).sort(order));
+  const by = (l: string[], near?: boolean) =>
+    l.flatMap((name) => names[name].map((at): NameHit => ({ name, p: d.packages[at], near })).filter((h) => h.p && keep(h.p)).sort(order));
   // a word alone: the command, environment, function or key of exactly this name
   if (r.like || (!query.trim() && within)) {
     const l = lowOf(names).filter(([n, , bare]) => (!r.like || fitsName(r.like, bare, n)) && names[n].some((at) => d.packages[at] && keep(d.packages[at]))).map(([n]) => n);
@@ -763,13 +787,16 @@ function named(d: Data, asks: string, names: Names, keep_: (p: Pkg) => boolean =
     const exact = ['\\', 'env:', 'fn:', 'key:'].map((k) => k + word).filter((n) => Object.hasOwn(names, n));
     if (word.length < 3) return by(exact);
     // then the names it is a part of, those of much used packages first
-    const more: [number, string][] = [];
+    const more: [weight: number, name: string, inside: boolean][] = [];
     for (const [n, l, bare_] of lowOf(names)) {
       if (!l.includes(lower) || n.startsWith('key:') || exact.includes(n)) continue;
       const b = bare_.toLowerCase(), at = b.indexOf(lower);
-      if (at >= 0) more.push([(b === lower ? -2 : at ? 1.5 : 0) + b.length / 40 + (inner(n) ? 8 : 0) - 0.5 * Math.log2(1 + Math.max(0, ...names[n].map((k) => d.packages[k]?.needed ?? 0))), n]);
+      if (at >= 0) more.push([(b === lower ? -2 : at ? 1.5 : 0) + b.length / 40 + (inner(n) ? 8 : 0) - 0.5 * Math.log2(1 + Math.max(0, ...names[n].map((k) => d.packages[k]?.needed ?? 0))), n, at > 0]);
     }
-    return by([...exact, ...more.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).map((m) => m[1])]);
+    if (!exact.length && !more.length) return named(d, `\\${word}`, names, keep, lists);
+    more.sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+    const those = (inside: boolean) => more.filter((m) => m[2] === inside).map((m) => m[1]);
+    return [...by([...exact, ...those(false)]), ...by(those(true), true)];
   }
   const low = want.toLowerCase(), bare = low.replace(/^(\\|env:|fn:|key:)/, ''), hits: [number, string][] = [];
   if (!bare && !within) return [];
@@ -788,8 +815,11 @@ function named(d: Data, asks: string, names: Names, keep_: (p: Pkg) => boolean =
   // of names that fit alike those for the author first, then the one of the most used package
   const uses = new Map(hits.map(([, n]) => [n, Math.max(...names[n].map((at) => d.packages[at]?.needed ?? 0))]));
   const last = new Map(hits.map(([, n]) => [n, Number(inner(n))]));
-  hits.sort((a, b) => a[0] - b[0] || last.get(a[1])! - last.get(b[1])! || uses.get(b[1])! - uses.get(a[1])! || a[1].length - b[1].length || (a[1] < b[1] ? -1 : 1));
-  return by(hits.map((h) => h[1]));
+  // of those that have it inside, names of which it is a good part come first
+  const far = new Map(hits.map(([tier, n]) => [n, Number(tier >= INSIDE_NAME && n.length > 2 * low.length)]));
+  hits.sort((a, b) => a[0] - b[0] || last.get(a[1])! - last.get(b[1])! || far.get(a[1])! - far.get(b[1])! || uses.get(b[1])! - uses.get(a[1])! || a[1].length - b[1].length || (a[1] < b[1] ? -1 : 1));
+  const near = hits.findIndex(([tier]) => tier >= INSIDE_NAME), start = near < 0 ? hits : hits.slice(0, near);
+  return [...by(start.map((h) => h[1])), ...by(hits.slice(start.length).map((h) => h[1]), true)];
 }
 function groups(l: NameHit[]): Group[] {
   const notes = (hits: NameHit[]) => new Map(hits.flatMap((h) => h.note ? [[h.p, h.note] as const] : []));
@@ -797,6 +827,7 @@ function groups(l: NameHit[]): Group[] {
     name,
     by: hits.map((h) => h.p),
     notes: notes(hits),
+    near: hits[0].near,
   }));
 }
 
@@ -929,6 +960,15 @@ const inOrder = (name: string, want: string) => { let i = 0; for (const c of wan
 // --- search in text ---
 
 /** The index of the words of descriptions, READMEs and manuals (texdb/SCHEMA): its vocabulary, and the packages of the words loaded so far as row, weight, row, weight … */
+/** Whether the manual of the package at `row` has the word of these `posts`, its description or commands do not. */
+function inManual(posts: number[] = [], row?: number): boolean {
+  for (let i = 0; i + 1 < posts.length; i += 2) if (posts[i] === row) return posts[i + 1] <= MANUAL;
+  return false;
+}
+/** `a`, `b` and `c` */
+const listed_ = (words: string[]) => words.map((w) => `<mark>${esc(w)}</mark>`).join(', ').replace(/, (?=[^,]*$)/, ' and ');
+// scripts/texwords.py: at most what a word weighs that is in a manual, at least one in a package's description
+const MANUAL = 4, DESCRIBED = 7;
 interface Index_ { vocab: string[]; posts: Record<string, number[]> }
 const STOP = new Set('the and for with this that from are can not you use package latex tex file command'.split(' '));
 /** The stem of a word, the same rule as the index's: the first ending that leaves three letters is cut, then an `e`. */
@@ -968,6 +1008,8 @@ const wordsOf = (q: string) => { const w = q.toLowerCase().match(WORDS) ?? [], k
 /** What each row says about itself: stem -> row -> weight, made once from the descriptions and topics the page has. */
 type Local = Map<string, Map<number, number>>;
 const locals = new WeakMap<object, Local>(), NONE = {};
+/** Reads the descriptions of `d` again. */
+function forget(d: Data) { locals.delete(d); locals.delete(NONE); meantBy.clear(); }
 function local(d: Data, text?: Record<string, string>): Local {
   const key = text ?? NONE, had = locals.get(key);
   if (had && (key !== NONE || locals.get(d) === had)) return had;
@@ -1226,7 +1268,7 @@ const names = (l: string[]) => `<ul class="tl-names">${l.map((n) => `<li>${to('p
 const out = (url: string, label: string) => /^https?:/.test(url) ? `<a href="${esc(url)}" rel="noopener">${esc(label)}</a>` : esc(label);
 const tag = (text: string, kind = '', title = '') => `<span class="tl-tag${kind ? kind.startsWith('tl-') ? ` ${kind}` : ` tl-${kind}` : ''}"${title ? ` title="${esc(title)}"` : ''}>${esc(text)}</span>`;
 /** A package's name as its files are called. */
-const path = (name: string) => encodeURIComponent(name.replaceAll('/', '~'));
+const path = (name: string) => name.replaceAll('/', '~');
 const code = (s: string) => `<code>${esc(s)}</code>`;
 
 /** At most `n` round steps up to `max`, and the axis' top. */
@@ -1646,13 +1688,6 @@ function shares(n: number, most: number, even = false): number[] {
 /** `=` around code is a manual's own sign for it: gone from the text where one opens a piece and all pair up. */
 /** A text that documents: no comment on the code, no unread markup, no error's words. */
 const sound = (t = '') => /^(?:[[{<]\S*$|\^\^|[%*]|-|From File:|Takes \w+ arguments? and keeps |A command that can be used only in the preamble |Package \S+ |no \S+ option)|\\NEW|~?\\(?:scs|cs|cmd)\b|\*?v\d+\.\d+ |[\w`\\]@\w|\\\w+"\w|[?:]$|\$Id/.test(t) ? '' : t;
-/** The package's commands in the manual's own order of weight: how often it names each, where it first does. */
-function weights(texts: [string, string, string][]): Record<string, number> {
-  const told: Record<string, number> = {};
-  let at = 0;
-  for (const [from, , text] of texts) if (from !== 'command') for (const [n] of text.matchAll(/\\[A-Za-z]+/g)) told[n] = (told[n] ?? 1e-6 * (1e4 - Math.min(9999, at++))) + 1;
-  return told;
-}
 /** Code in pieces with only `⟨a placeholder⟩` between them is one piece. */
 function joined(t: string): string {
   // satex reads the marks between two pieces as a quote
@@ -1826,9 +1861,10 @@ function narrowed(d: Data, { p, file }: Part, x: Detail | null, s: Sat | null | 
   const lint = s?.lint?.filter((finding) => finding[2] === file);
   const mine = (cmds?: Cmd[]) => cmds?.filter((c) => c.o?.includes(place));
   const page = addressOf(d, { p, file });
-  const part: Pkg = { ...p, page, short: own?.ident ?? p.short, files: [file], topics: [], needed: users.length, finds: lint?.length ?? null };
+  const part: Pkg = { ...p, page, files: [file], topics: [], needed: users.length, finds: lint?.length ?? null };
   const detail: Detail | null = x && {
     ...x,
+    short: own?.ident ?? x.short,
     v: d.years.map((year) => own?.versions?.[year] ?? null),
     d: undefined,
     fc: undefined,
@@ -1905,6 +1941,7 @@ function engineRow(d: Data, p: Pkg, x: Detail): string {
 function origin(d: Data, p: Pkg, x: Detail, s: Sat | null | undefined): string {
   const a = s?.analyzed;
   if (s === undefined || (!a && !p.loads)) return '';
+  if (!s && p.cmds !== null) return `<p class="tl-when">The analysis could not be loaded. ${AGAIN}</p>`;
   const facts = a ? analysis(p, a) : [missing_(d, p, x)];
   const older = a?.now ? ` <b>An older version than the one shipped now: revision ${a.rev}, now ${a.now}.</b>` : '';
   const why = a?.why ? `not complete: ${a.why}` : '';
@@ -1949,7 +1986,7 @@ function keyTree(s: Sat, own: string[], most: number): { n: number; html: string
 }
 
 /** What two packages both define, by package. What the second does where that was compared; only another meaning is a finding. */
-const HOW: Record<string, [string, string]> = { same: ['the same', 'ok'], wraps: ['wraps it', 'ok'], differs: ['another meaning', 'warn'] };
+const HOW: Record<string, [string, string]> = { same: ['the same', 'ok'], wraps: ['one loads the other', 'muted'], differs: ['another meaning', 'warn'] };
 function shared(d: Data, l: Issue[]): string {
   const of = (i: Issue) => { const m = /^(\S.*?) is also defined by (.+)$/.exec(i.t ?? ''); return (i.other ? [i.other] : m?.[2].split(/, | and /) ?? ['']).map((other) => ({ ...i, n: i.n ?? m?.[1] ?? i.t ?? '', other })); }, by = [...Map.groupBy(l.flatMap(of), (i) => `${i.other}\n${i.how ?? ''}`)].sort((a, b) => (d.byName.get(b[1][0].other)?.needed ?? 0) - (d.byName.get(a[1][0].other)?.needed ?? 0));
   return `<ul class="tl-plain tl-shared">${by.map(([, m]) => { const { other, how, file, after, before } = m[0], [says, look] = HOW[how ?? ''] ?? ['not compared yet', 'muted']; return `<li>${d.byName.has(other) ? to('p', other, esc(other)) : esc(other)}${file ? ` ${code(file)}` : ''} ${tag(says, look)} ${m.slice(0, 12).map((i) => code(shownName(i.n))).join(' ')}${m.length > 12 ? ` and ${num(m.length - 12)} more` : ''}${after || before ? ` <span class="muted">${esc([after && `loaded after: ${after}`, before && `loaded before: ${before}`].filter(Boolean).join(', '))}</span>` : ''}</li>`; }).join('')}</ul>`;
@@ -1971,9 +2008,10 @@ function described(text: string): string {
 function guide(p: Pkg, x: Detail, s: Sat | null | undefined, long: string, at: string, manual?: [string, string]): string {
   const docs = x.docs ?? [], others = docs.filter((f) => f !== manual), url = (f: string) => f.endsWith('.pdf') ? DOC(f) : at ? `${at}/${encodeURI(f)}` : '', short = (f: string) => f.slice(f.lastIndexOf('/') + 1);
   const books = others.map(([f, t]) => `<li>${url(f) ? out(url(f), t && t.length < 60 ? t : short(f)) : esc(short(f))}</li>`), said = long.toLowerCase();
+  const told = byTold(x);
   // half a sentence is mostly a note in the code
   const text = (c: Cmd) => /^[a-z]/.test(c.doc ?? '') ? '' : sound(c.doc);
-  const good = (s?.cmds ?? []).filter((c) => !c.int && (x.told?.[c.n] || (text(c).length > 25 && !/ -- |^The printed value of/.test(c.doc!))) && !/[@_:]/.test(c.n) && call(c)), score = (c: Cmd) => -1000 * (x.told?.[c.n] ?? 0) - 400 * Math.log2(1 + (c.u ?? 0)) + (c.man ? 0 : 200) + (said.includes(c.n.toLowerCase()) ? 0 : 100) + (c.n.toLowerCase().includes(p.key.slice(0, 5)) ? 0 : 20) + Math.min(c.n.length, 19);
+  const good = (s?.cmds ?? []).filter((c) => !c.int && (told.has(c.n) || (text(c).length > 25 && !/ -- |^The printed value of/.test(c.doc!))) && !/[@_:]/.test(c.n) && call(c)), score = (c: Cmd) => -1000 * (told.get(c.n) ?? 0) - 400 * Math.log2(1 + (c.u ?? 0)) + (c.man ? 0 : 200) + (said.includes(c.n.toLowerCase()) ? 0 : 100) + (c.n.toLowerCase().includes(p.key.slice(0, 5)) ? 0 : 20) + Math.min(c.n.length, 19);
   const first = good.sort((a, b) => score(a) - score(b)).slice(0, 6);
   if (!manual && !long && !first.length && !books.length) return '';
   const book = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2.5h7a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2zM3 11.5a2 2 0 0 1 2-2h7"/></svg>`;
@@ -2045,11 +2083,11 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
       : tag(WHATS[p.what]?.[0] ?? p.what, hue(['kind', p.what]))
   }`;
   const top = `${crumbs(...(on || as ? [[p.name, link({ p: p.name })], [on ? shownName(on) : as]] : [[p.name]]) as [string, string?][])}
-<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}`;
+<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}`;
   if (!x) return { title: as ? `${as}, in ${p.name}` : p.name, html: `${top}${dists(d, p, null)}` };
 
   const version = [...x.v ?? []].reverse().find((v) => v) ?? x.at?.version ?? '', goes: [string, string][] = [], at = x.ctan ? `https://ctan.org/tex-archive${encodeURI(x.ctan)}` : '', go = (url: string, label: string) => { if (/^https?:/.test(url)) goes.push([url, label]); };
-  const docs = x.docs ?? [], manual = file ? undefined : docs.find(([f, t]) => f.endsWith('.pdf') && /\b(?:manual|documentation|guide)\b/i.test(t ?? '') && !/^(?:source|code)/i.test(t)) ?? docs.find(([f]) => stem(f).toLowerCase() === p.low && f.endsWith('.pdf')), readme = x.readme ?? docs.find(([f]) => /^readme/i.test(f.slice(f.lastIndexOf('/') + 1)))?.[0];
+  const docs = x.docs ?? [], manual = file ? undefined : docs.find(([f, t]) => f.endsWith('.pdf') && /\b(?:manual|documentation|guide)\b/i.test(t ?? '') && !/^(?:source|code)/i.test(t)) ?? docs.find(([f]) => f === x.manual) ?? docs.find(([f]) => stem(f).toLowerCase() === p.low && f.endsWith('.pdf')), readme = x.readme ?? docs.find(([f]) => /^readme/i.test(f.slice(f.lastIndexOf('/') + 1)))?.[0];
   if (readme) go(/^https?:/.test(readme) ? readme : at && `${at}/${encodeURI(readme)}`, 'README');
   if (p.where < 4 && onCtan(p, x)) go(`https://ctan.org/pkg/${encodeURIComponent(x.catalogue ?? x.key ?? p.name)}`, 'CTAN');
   const same = (url: string) => url.replace(/^https?:\/\/(www\.)?/, '').replace(/(\.git)?\/?$/, '').toLowerCase(), seen = new Set<string>(), LABEL: Record<string, string> = { bugs: 'Issues', home: 'Home page', repository: 'Repository', development: 'Development', support: 'Support', announce: 'News' };
@@ -2098,8 +2136,9 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
   let found = '';
   if (s === undefined) sections.push('<p class="muted" role="status">Loading the commands…</p>');
   if (s) {
+    const told = byTold(x);
     // letters first, `\"` and its like last
-    const sign = (c: Cmd) => /^\\[^\p{L}@]/u.test(c.n), cmds = [...s.cmds ?? []].sort((a, b) => Number(sign(a)) - Number(sign(b)) || (x.told?.[b.n] ?? 0) - (x.told?.[a.n] ?? 0) || (b.u ?? 0) - (a.u ?? 0));
+    const sign = (c: Cmd) => /^\\[^\p{L}@]/u.test(c.n), cmds = [...s.cmds ?? []].sort((a, b) => Number(sign(a)) - Number(sign(b)) || (told.get(b.n) ?? 0) - (told.get(a.n) ?? 0) || (b.u ?? 0) - (a.u ?? 0));
     const open = cmds.filter((c) => !c.int), inner = cmds.filter((c) => c.int), env = open.filter((c) => c.k === 'environment'), rest = open.filter((c) => c.k !== 'environment'), seen = (c: Cmd) => idOf(c) === on;
     const list = (id: string, title: string, l: Cmd[], show = true) => {
       if (!l.length) return;
@@ -2209,6 +2248,30 @@ function sorted(hits: Hit[], sort: string): Hit[] {
 /** A passage and where it stands. */
 const quoted = (from: string, at: string, html: string) => `<b>${esc(from === 'readme' ? 'README' : from)}${at && at.toLowerCase() !== from ? ` ${esc(at)}` : ''}</b> ${html}`;
 
+const SIMILAR = 12, MOST_SIMILAR = 200; // commands shown at once and in all
+/** The commands whose names are like the one asked for, once all are looked up, or that there is nothing at all. */
+function similar(f: Found, x: Extra, looking: boolean): string {
+  const list = f.near.slice(0, MOST_SIMILAR), ul = (l: Group[]) => `<ul class="tl-plain">${lines(l, x, f.name || f.asked, f.one)}</ul>`;
+  if (looking || !list.length) {
+    if (f.cmds.length || f.hits.length) return '';
+    return looking ? '<p>Looking for similar names…</p>' : `<p>Nothing found.${f.filtered ? ' Remove a filter to see more.' : ''}</p>`;
+  }
+  const rest = list.slice(SIMILAR);
+  return `<section class="tl-which"><h3>Similar commands</h3>${ul(list.slice(0, SIMILAR))}${
+    rest.length ? `<details><summary>${num(rest.length)} more</summary>${ul(rest)}</details>` : ''
+  }</section>`;
+}
+/** Leads from the heading of the commands to the similar ones. */
+const toSimilar = (f: Found) => f.near.length ? `<button type="button" data-near>${num(Math.min(f.near.length, MOST_SIMILAR))} similar</button>` : '';
+const GROUPS_READ = 5;
+/** The groups of three letters by which names are found that have `name` inside or nearly so: a few, spread over it. */
+function groupsOf(name: string): string[] {
+  const low = name.toLowerCase(), every = Array.from({ length: Math.max(0, low.length - 2) }, (_, i) => low.slice(i, i + 3));
+  const all = [...new Set(every)].filter((group) => /^[\p{L}\p{N}]+$/u.test(group));
+  if (all.length <= GROUPS_READ) return all;
+  return Array.from({ length: GROUPS_READ }, (_, i) => all[Math.round(i * (all.length - 1) / (GROUPS_READ - 1))]);
+}
+
 /** The filters that ask when: of a command they ask about it, not its package. */
 const WHEN = new Set(['in', 'new', 'since', 'gone', 'broken']);
 /** Whether the filter holds for a command of a package, `maybe` where the releases between were not run. */
@@ -2256,6 +2319,9 @@ function commands(d: Data, q: string, every: Chip[], chips: Chip[], x: Extra, wi
 interface Found {
   hits: Hit[];
   cmds: Group[];
+  /** commands with a similar name */
+  near: Group[];
+  filtered: boolean;
   words: Meant[];
   cols: [Sort, string, string][];
   asked: string;
@@ -2282,16 +2348,16 @@ function find(d: Data, q: string, chips: Chip[], x: Extra, sort: string): Found 
   const r = read(d, q, x.lists), name = nameOf(r.words.trim()), within = [...chips, ...r.chips].some((c) => c[0] === 'pkg' && c[1][0] !== '!');
   x.year = Number([...chips, ...r.chips].find((c) => c[0] === 'in')?.[1]) || 0;
   // a word that is a much used package's name asks for the package
+  const forCommands = name || r.like || within || (r.words.trim() && !hits.some((h) => h.tier <= OWNER && h.p.needed >= WIDE));
+  const all = x.names && forCommands ? groups(commands(d, q, [...chips, ...r.chips], chips, x, within)) : [];
   return {
     hits,
     one: within && [...chips, ...r.chips].filter((c) => c[0] === 'pkg').length === 1,
     asked: r.words.trim(),
     name: name ? name.replace(/^(\\|env:|fn:|key:)|\*$/g, '') : '',
-    cmds:
-      x.names &&
-        (name || r.like || within || (r.words.trim() && !hits.some((h) => h.tier <= OWNER && h.p.needed >= WIDE)))
-        ? groups(commands(d, q, [...chips, ...r.chips], chips, x, within))
-        : [],
+    cmds: all.filter((g) => !g.near),
+    near: all.filter((g) => g.near),
+    filtered: chips.length + r.chips.length > 0,
     cols,
     words: r.words.trim() && !name && !r.like && !x.quick ? meant(d, r.words, x) : [],
   };
@@ -2360,6 +2426,12 @@ function longer(d: Data, chips: Chip[], lists?: Lists | null): string {
   const [, k, y] = /^(bad|changed)-(.+)$/.exec(chips.find((c) => c[0] === 'same')?.[1] ?? '') ?? [], all: Chip = [k === 'bad' ? 'bad' : 'broken', y], n = k && lists?.[all[0] as 'bad']?.[y]?.length;
   return n ? ` · <a href="${esc(search_('', [all], '-needed'))}">${k === 'bad' ? `all ${num(n)} with an error in ${y}` : `${num(n)} with commands gone or arguments changed`}</a>` : '';
 }
+/** Whether names like the one asked for are looked up as well: for a command, or a word that few others have. */
+function looksOn(d: Data, q: string, x: Extra, f: Found): boolean {
+  const r = read(d, q, x.lists), words = r.words.trim();
+  if (r.like || !groupsOf(startOf(q)).length) return false;
+  return !!nameOf(words) || (!/\s/.test(words) && f.cmds.length < FEW && f.hits.length < ROWS);
+}
 function results(d: Data, q: string, chips: Chip[], x: Extra, sort: string, shown: number, f = find(d, q, chips, x, sort), listed?: number): View {
   const r = read(d, q, x.lists), every = [...chips, ...r.chips], bare = (c: Chip): Chip => [c[0], c[1].replace(/^!/, '')], missing = every.filter((c) => keeps(d, bare(c), x.lists) === null), { hits, cmds } = f;
   // an engine's filter says how many that would fit were never run with it
@@ -2369,11 +2441,12 @@ function results(d: Data, q: string, chips: Chip[], x: Extra, sort: string, show
     return `<th scope="col" aria-sort="${now}" class="tl-c-${k}"><button type="button" data-sort="${next}"${note ? ` title="${esc(note)}"` : ''}>${t}</button></th>`;
   }).join('');
   // a word asks for packages as well: a few commands stand before them
+  const count = `${num(cmds.length)}${x.cut ? '+' : ''}`; // of a short beginning the most used are read
   const asks = nameOf(r.words.trim()) || r.like, some_ = Math.max(listed ?? 0, asks || !r.words.trim() || f.one ? GROUPS_ : FEW);
   return { title: [r.done === q || !r.chips.length ? q.trim() : r.done.trim(), ...every.map((c) => chipText(d, c))].filter(Boolean).join(', '), html: `<h2 class="tl-heard">Results</h2>${missing.length ? `<p class="tl-open">${x.lists === undefined ? 'Loading the lists…' : `No data for: ${esc(missing.map((c) => chipText(d, c)).join(', '))}.`}</p>` : ''}
-${cmds.length ? `<section class="tl-which"><h3>Commands <span class="tl-n">${num(cmds.length)}</span></h3><ul class="tl-plain">${lines(cmds.slice(0, some_), x, f.name, f.one)}</ul>${cmds.length > some_ ? `<button type="button" class="button ghost small tl-most">Show all ${num(cmds.length)}</button>` : ''}</section>` : ''}
+${cmds.length ? `<section class="tl-which"><h3>Commands <span class="tl-n">${count}</span> <span class="tl-to-near">${looksOn(d, q, x, f) ? '' : toSimilar(f)}</span></h3><ul class="tl-plain">${lines(cmds.slice(0, some_), x, f.name, f.one)}</ul>${cmds.length > some_ ? `<button type="button" class="button ghost small tl-most">${x.cut ? 'Show more' : `Show all ${count}`}</button>` : ''}</section>` : ''}
 <p class="muted tl-count" role="status">${asks && cmds.length ? hits.length ? `${some(hits.length, 'package')} with the name or its mention` : '' : some(hits.length, 'package')}${longer(d, chips, x.lists)}${unrun}</p>
-${hits.length ? `<table class="tl-results"><thead><tr>${head}</tr></thead><tbody>${rows(d, f, x, 0, shown)}</tbody></table>${hits.length > shown ? '<button type="button" class="button ghost small tl-more">Show more</button>' : ''}` : missing.length || cmds.length ? '' : `<p>Nothing found.${every.length ? ' Remove a filter to see more.' : ''}</p>`}` };
+${hits.length ? `<table class="tl-results"><thead><tr>${head}</tr></thead><tbody>${rows(d, f, x, 0, shown)}</tbody></table>${hits.length > shown ? '<button type="button" class="button ghost small tl-more">Show more</button>' : ''}` : ''}<div class="tl-near">${missing.length ? '' : similar(f, x, looksOn(d, q, x, f))}</div>` };
 }
 
 /** Every package something else replaces. */
@@ -2492,66 +2565,197 @@ interface Say {
   cmds?: string;
   cmdsEnd?: boolean;
   sigs?: [string, string][];
+  /** the section of the similar commands, and what the heading of the others says of it */
+  near?: [section: string, count: string];
   failed?: boolean;
   gone?: boolean;
   done?: boolean;
 }
-interface Engine { ask(a: Ask): void; more(id: number, from: number): void; cmds(id: number, from: number): void; sigs(id: number, names: string[], all: boolean): void; warm(name?: string): void; stop(): void }
+interface Engine { ask(a: Ask): void; more(id: number, from: number): void; cmds(id: number, from: number): void; sigs(id: number, names: string[], all: boolean): void; quotes(id: number, names: string[]): void; warm(name?: string): void; stop(): void }
+
+/** The files of the data below `db/data`: those that stand `one` by one, and `many` by their kind, each in the shard of
+    its name's hash. */
+interface Manifest {
+  one: Record<string, string>;
+  many: Record<string, (string | null)[]>;
+}
+interface Store {
+  /** The file `name`, null where there is none. What is broken or gone is an error, and asked for again. */
+  get<T>(name: string): Promise<T | null>;
+  /** The files that stand alone and whose names begin so. */
+  under(start: string): Promise<string[]>;
+}
+
+/** The data of the manifest at `url`. `gone`: another build replaced it. */
+function store(url: string, gone: () => void): Store {
+  const loaded = new Map<string, Promise<unknown>>();
+  const load = <T>(file: string, read: (r: Response) => Promise<unknown>): Promise<T> => {
+    const known = loaded.get(file);
+    if (known) return known as Promise<T>;
+    const answer = fetch(new URL(file, url)).then((r) => {
+      if (r.status === 404) gone();
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      return read(r);
+    });
+    loaded.set(file, answer);
+    answer.catch(() => loaded.delete(file));
+    return answer as Promise<T>;
+  };
+  const packed = <T>(hash: string) =>
+    load<T>(`${hash}.bin`, (r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json());
+  const manifest = () => load<Manifest>(url, (r) => r.json());
+  return {
+    async under(start) {
+      return Object.keys((await manifest()).one).filter((name) => name.startsWith(start));
+    },
+    async get<T>(name: string) {
+      const { one, many } = await manifest();
+      if (one[name]) return packed<T>(one[name]);
+      const [kind, of] = name.split('/'), shards = many[kind] ?? [], hash = shards[shard(of ?? '', shards.length)];
+      return hash ? (await packed<Record<string, T>>(hash))[of] ?? null : null;
+    },
+  };
+}
+
+const TOGETHER = 200; // milliseconds the first draw waits for all of an answer, so that it stands still
+const PAUSE = 250; // milliseconds without a key before similar names are looked up
+const BELOW = 4; // files with longer beginnings, up to which a search reads them as well
+/** Values by name in files by the first letters of the names (scripts/pkgdb/letters.py), as far as they are read. */
+class Letters<T> {
+  values: Record<string, T> = {};
+  private asked = new Set<string>();
+  private cut = new Set<string>();
+  constructor(private data: Store, private kind: string) {}
+  private file(start: string) {
+    return `${this.kind}/${[...start].map((letter) => `-${letter.codePointAt(0)!.toString(16)}`).join('')}`;
+  }
+  /** Reads the names that begin with one of `starts`: `all` of them where they are few, else those of most weight.
+      Whether any came. */
+  async read(starts: string[], all: boolean): Promise<boolean> {
+    const there = await this.data.under(`${this.kind}/`), wanted = new Set<string>();
+    for (const start of new Set(starts.map((s) => s.toLowerCase()))) {
+      const letters = [...start], own = this.file(start);
+      for (let n = 0; n <= letters.length; n++) wanted.add(`${this.file(letters.slice(0, n).join(''))}.json`);
+      const below = all ? there.filter((name) => name.startsWith(`${own}-`)) : [];
+      if (below.length > BELOW) this.cut.add(start);
+      else below.forEach((name) => wanted.add(name));
+    }
+    const fresh = there.filter((name) => wanted.has(name) && !this.asked.has(name));
+    if (!fresh.length) return false;
+    const found = await Promise.all(fresh.map((name) => this.data.get<Record<string, T>>(name).catch(() => null)));
+    found.forEach((of, i) => { if (of) this.asked.add(fresh[i]); });
+    // a new object: what was made of the names is kept by it
+    this.values = Object.assign({ ...this.values }, ...found);
+    return true;
+  }
+  /** Whether there are more names with this beginning than were read. */
+  more = (start: string) => this.cut.has(start.toLowerCase());
+}
 
 function engine(base: string, say: (s: Say) => void): Engine {
-  const cache = new Map<string, Promise<unknown>>(), here = new Set<string>(), x: Extra = { sigs: new Map() }, quotes = new Map<string, [string, string, string][]>();
-  const get = <T>(name: string): Promise<T> => {
-    let p = cache.get(name);
-    if (!p) {
-      p = fetch(`${base}${name}`).then((r) => {
-        if (r.status === 404) say({ id: 0, gone: true });
-        if (!r.ok) throw new Error(`${name}: ${r.status}`);
-        return r.json();
-      });
-      cache.set(name, p);
-      p.then(() => here.add(name), () => cache.delete(name));
-    }
-    return p as Promise<T>;
+  const here = new Set<string>(), x: Extra = { sigs: new Map() }, quotes = new Map<string, [string, string, string][]>();
+  const data = store(base, () => say({ id: 0, gone: true }));
+  const names = new Letters<number[]>(data, 'n'), past = new Letters<Past[string]>(data, 'e'), words = new Letters<number[]>(data, 'w');
+  const maybe = <T>(name: string) => data.get<T>(name).then((of) => { here.add(name); return of; }).catch(() => null);
+  const ready = Promise.all([data.get<Index>('index.json'), maybe<string[]>('files.json')]).then(([i, files]) => decode(i!, files ?? []));
+  let described: Promise<boolean> | undefined;
+  /** Reads the description of each package; true the first time. */
+  const describe = (d: Data): Promise<boolean> => {
+    if (described) return described.then(() => false);
+    described = maybe<string[]>('short.json').then((short) => {
+      if (!short) { described = undefined; return false; }
+      for (const p of d.packages) p.short = short[p.at] ?? '';
+      forget(d);
+      return true;
+    });
+    return described;
   };
-  const maybe = <T>(name: string) => get<T>(name).catch(() => null);
-  const ready = Promise.all([get<Index>('index.json'), maybe<[string, string][]>('short.json')]).then(([i, short]) => decode(i, short ?? []));
   const shardOf = (d: Data, p: Pkg) => `d-${shard(p.where === 4 ? p.name.replaceAll('/', '~') : p.name, d.shards)}.json`, facts = (d: Data, p: Pkg) => maybe<Record<string, Detail>>(shardOf(d, p));
   let now: { a: Ask; f?: Found } | null = null, was: { a: Ask; f?: Found } | null = null as { a: Ask; f?: Found } | null, next: Ask | null = null;
 
   /** What the search needs beyond the rows; true when something came. */
   const fill = async (d: Data, asks: string, own: Chip[]): Promise<boolean> => {
-    const jobs: Promise<void>[] = [], r = read(d, asks, x.lists), chips = [...own, ...r.chips].map((c): Chip => [c[0], c[1].replace(/^!/, '')]), ask = r.words.trim() || (r.like || r.phrases.length || r.not.length || chips.some((c) => c[0] === 'pkg') ? asks.trim() : '');
-    if (ask && !x.text) jobs.push(maybe<Record<string, string>>('text.json').then((t) => { x.text = t ?? {}; }));
-    if (ask && !x.names) jobs.push(maybe<Names>('names.json').then((t) => { x.names = t ?? {}; }));
-    const text = r.words.trim() && !nameOf(ask) && !/^\\/.test(ask) && !r.like;
-    if (text && x.index === undefined) jobs.push(maybe<string>('words.json').then((t) => { x.index = t ? { vocab: t.split(' '), posts: {} } : null; }));
-    if (x.lists === undefined) jobs.push(maybe<Lists>('lists.json').then((t) => { x.lists = t; }));
-    if (ask && x.past === undefined && chips.some((c) => WHEN.has(c[0]))) jobs.push(maybe<Past>('history.json').then((t) => { x.past = t; }));
-    await Promise.all(jobs);
-    // who loads a package, and what it loads, stand with the package
-    for (const [k, v] of chips) if ((k === 'loads' || k === 'usedby') && !x.lists?.[k]?.[v]) {
-      const p = d.byName.get(v), f = p && (await facts(d, p))?.[v], l = (k === 'loads' ? f?.needed : f?.uses ?? f?.deps) ?? [];
-      x.lists = { ...x.lists, [k]: { ...x.lists?.[k], [v]: l.flatMap((n) => d.byName.get(n)?.at ?? []) } };
-      jobs.push(Promise.resolve());
+    const r = read(d, asks, x.lists), words = r.words.trim();
+    const chips = [...own, ...r.chips].map(([kind, value]): Chip => [kind, value.replace(/^!/, '')]);
+    const of = (kind: string) => chips.filter((c) => c[0] === kind).map((c) => c[1]);
+    const jobs: Promise<boolean>[] = [describe(d)];
+    if (x.lists === undefined) jobs.push(maybe<Lists>('lists.json').then((lists) => { x.lists = lists; return true; }));
+    // only a phrase or a word left out needs the text of every description
+    if ((r.phrases.length || r.not.length) && !x.text) {
+      jobs.push(maybe<Record<string, string>>('text.json').then((text) => { x.text = text ?? {}; return true; }));
     }
-    const index = x.index, first = x.quick;
+    const when = chips.some((c) => WHEN.has(c[0]));
+    if (words || r.like || of('pkg').length || when) jobs.push(commandNames(startOf(asks), of('pkg'), when));
+    if (words && !nameOf(words) && !r.like) jobs.push(textWords(words));
+    // who loads a package, and what it loads, stand with the package
+    for (const kind of ['loads', 'usedby'] as const) {
+      for (const name of of(kind)) if (!x.lists?.[kind]?.[name]) jobs.push(relations(d, kind, name));
+    }
+    const came = (await Promise.all(jobs)).includes(true) || !!x.quick;
     x.quick = false;
-    if (!text || !index) return jobs.length > 0 || !!first;
-    // the shards of the words meant; a word half typed stands for a few
-    const vocab = new Set(index.vocab), want = new Set(meant(d, r.words, x).flatMap(({ stems }) => [...stems].filter(([w]) => vocab.has(w) && !index.posts[w]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([w]) => w)));
-    await Promise.all([...new Set([...want].map((w) => shard(w, 64)))].map((n) => maybe<Record<string, number[]>>(`w-${n}.json`).then((t) => { if (t) Object.assign(index.posts, t); })));
-    return jobs.length > 0 || want.size > 0 || !!first;
+    return came;
   };
-  /** Each hit whose words are in none of the texts at hand shows where its README or manual has them. */
-  const quote = async (id: number, f: Found, from: number, n: number) => {
-    if (!x.index) return;
-    const found = await Promise.all(f.hits.slice(from, from + n).filter((h) => h.tier === TEXT).map(async ({ p }): Promise<[string, string]> => {
-      let texts = quotes.get(p.name), most = 0, html = '';
-      if (!texts) quotes.set(p.name, texts = await maybe<[string, string, string][]>(`t/${path(p.name)}.json`) ?? []);
-      for (const [source, at, text] of texts) { const t = passage(text, f.words); if (t && t.words > most) { most = t.words; html = quoted(source, at, t.html); } }
-      return [p.name, html && `${most}\n${html}`];
-    }));
-    if (now?.a.id === id) say({ id, quotes: found.filter((q) => q[1]) });
+  /** Reads the commands whose names begin with `start`, all those of the packages `within`, and with `when` their past. */
+  const commandNames = async (start: string, within: string[], when: boolean): Promise<boolean> => {
+    const d = await ready, own: Names = {};
+    for (const name of within) {
+      const sat = await maybe<Sat>(`p/${path(name)}.json`), at = d.byName.get(name)?.at;
+      if (at === undefined) continue;
+      const gone = Object.values(sat?.tls ?? {}).flatMap((change) => change.gone ?? []);
+      for (const command of [...(sat?.cmds ?? []).map((c) => c.n), ...(when ? gone : [])]) own[command] = [at];
+    }
+    const starts = [start, ...Object.keys(own).map(plainName)], had = x.names;
+    const read = await Promise.all([names.read([start], true), when ? past.read(starts, true) : false]);
+    if (had && !read.includes(true) && !within.length) return false;
+    x.names = { ...own, ...names.values };
+    x.cut = !within.length && names.more(start);
+    if (when) [x.past, x.ever] = [past.values, undefined];
+    return true;
+  };
+  /** Reads which texts have the words; one half typed stands for those that begin so. */
+  const textWords = async (asks: string): Promise<boolean> => {
+    const list = wordsOf(asks), open = /[\p{L}]$/u.test(asks), whole = open ? list.slice(0, -1) : list;
+    const read = [words.read(whole.map(wordStem), false)];
+    if (open && list.length) read.push(words.read([wordStem(list.at(-1)!)], true));
+    const came = (await Promise.all(read)).includes(true) || !x.index;
+    if (came) x.index = { vocab: Object.keys(words.values), posts: words.values };
+    return came;
+  };
+  const relations = async (d: Data, kind: 'loads' | 'usedby', name: string): Promise<boolean> => {
+    const p = d.byName.get(name), f = p && (await facts(d, p))?.[name];
+    const of = (kind === 'loads' ? f?.needed : f?.uses ?? f?.deps) ?? [];
+    const rows_ = of.flatMap((n) => d.byName.get(n)?.at ?? []);
+    x.lists = { ...x.lists, [kind]: { ...x.lists?.[kind], [name]: rows_ } };
+    return true;
+  };
+  /** What a package's description or the text of a command says with most of the words asked for, after how many it has;
+      a word that only the manual has leads there. */
+  const quote = async (d: Data, name: string, asked: Meant[]): Promise<[string, string]> => {
+    let texts = quotes.get(name), most = 0, html = '';
+    if (!texts) quotes.set(name, texts = await maybe<[string, string, string][]>(`t/${path(name)}.json`) ?? []);
+    for (const [source, at, text] of texts) {
+      const found = passage(text, asked);
+      if (found && found.words > most) [most, html] = [found.words, quoted(source, at, found.html)];
+    }
+    const manual = texts.find(([source]) => source === 'manual')?.[1], row = d.byName.get(name)?.at;
+    const told = asked.filter(({ stems }) => [...stems.keys()].some((stem_) => inManual(x.index?.posts[stem_], row)));
+    if (manual && most < asked.length && told.length) {
+      html += `${html && '<br>'}<a href="${esc(DOC(manual))}" rel="noopener">${esc(manual)}</a> has ${listed_(told.map((m) => m.word))}`;
+      most = asked.length;
+    }
+    return [name, html && `${most}\n${html}`];
+  };
+
+  /** Adds the commands with similar names below what is shown; those already there stay where they are. */
+  const lookOn = async (d: Data, id: number, s: State, f: Found) => {
+    await new Promise((r) => setTimeout(r, PAUSE));
+    if (now?.a.id !== id) return;
+    const found = await Promise.all(groupsOf(startOf(s.q)).map((group) => maybe<Names>(`g/${group}.json`)));
+    if (now?.a.id !== id) return;
+    x.names = Object.assign({}, ...found, x.names);
+    const shown = new Set(f.cmds.map((g) => g.name));
+    f.near = find(d, s.q, s.chips, x, s.sort).near.filter((g) => !shown.has(g.name));
+    say({ id, near: [similar(f, x, false), toSimilar(f)] });
   };
 
   const run = async (a: Ask) => {
@@ -2584,52 +2788,64 @@ function engine(base: string, say: (s: Say) => void): Engine {
         if (tree) Object.assign(f, { tree, treeAll: tree.length });
         if (!mine()) return;
       }
-      let long = f.long ?? x.text?.[p.name];
-      const text = long === undefined && p.where < 4 ? maybe<Record<string, string>>('text.json').then((t) => { x.text = t ?? {}; long = x.text[p.name]; }) : null, told = p.cmds === null || f.told ? null : maybe<[string, string, string][]>(`t/${path(p.name)}.json`).then((t) => { f.told = weights(t ?? []); }), rest = [later, text, told].filter((j) => j !== null);
-      if (rest.length) { await Promise.race([Promise.all(rest), new Promise((r) => setTimeout(r, 60))]); if (!mine()) return; }
-      if (sat === undefined || (long === undefined && text) || (told && !f.told)) { tell(pkg(d, p, f, sat, long, s.c, a.all, file), false); await Promise.all(rest); if (!mine()) return; }
+      const long = f.long;
+      if (later) {
+        await Promise.race([later, new Promise((r) => setTimeout(r, 60))]);
+        if (!mine()) return;
+      }
+      if (sat === undefined) {
+        tell(pkg(d, p, f, sat, long, s.c, a.all, file), false);
+        await later;
+        if (!mine()) return;
+      }
       tell(pkg(d, p, f, sat ?? null, long, s.c, a.all, file));
     } else if (s.y) tell(release(d, Number(s.y), s.c ?? ''));
     else if (s.v === 'superseded') tell(superseded(d));
     else if (s.v === 'issues') { const list = await maybe<[number, string, string][]>('issues.json'); tell(inconsistencies(d, list, s.k ?? '', a.n)); }
     else if (s.q.trim() || s.chips.length || s.sort) {
       // the names at once, the words of the manuals as soon as they are here
-      if (s.q.trim() && !x.text) x.quick = true;
+      if (s.q.trim() && !x.index) x.quick = true;
       // a piece still being written asks for nothing: the last answer stays
       const open = () => { const r = read(d, s.q, x.lists); return !!a.typed && !!was && (r.open !== null || r.wrong.length > 0); };
       if (open() && x.lists !== undefined) { if (now?.a.id === id) now.f = was!.f; say({ id, done: true, ...box() }); return; }
       const again = (done: boolean) => { const f = find(d, s.q, s.chips, x, s.sort); if (now?.a.id === id) now.f = f; const v = results(d, s.q, s.chips, x, s.sort, a.n, f, a.g); tell(lost ? { ...v, title: lost, html: `${crumbs([lost])}<div class="tl-head"><h2 tabindex="-1">No package “${esc(lost)}”</h2></div>${v.html}` } : v, done); return f; };
-      const more = fill(d, s.q, s.chips).then((c) => { take(); return c; }), soon = await Promise.race([more.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 50))]);
+      const more = fill(d, s.q, s.chips).then((c) => { take(); return c; }), soon = await Promise.race([more.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), TOGETHER))]);
       if (!mine()) return;
       // drawn once where all is at hand
       let f = again(soon);
       if (!soon && await more && mine()) f = again(true); else if (!soon && mine()) say({ id, done: true });
-      if (f.hits.some((h) => h.tier === TEXT)) { await new Promise((r) => setTimeout(r, 120)); if (mine()) quote(id, f, 0, a.n); }
+      if (mine() && looksOn(d, s.q, x, f)) await lookOn(d, id, s, f);
     } else tell(overview(d));
   };
   return {
     // of the keys typed while one was answered only the last is
     ask(a) { if (!next) setTimeout(() => { const b = next!; next = null; was = now; now = { a: b }; run(b); }, 0); next = a; },
-    async more(id, from) { const d = await ready; if (now?.a.id !== id || !now.f) return; const f = now.f; say({ id, rows: rows(d, f, x, from, ROWS), end: from + ROWS >= f.hits.length }); quote(id, f, from, ROWS); },
+    async more(id, from) { const d = await ready; if (now?.a.id !== id || !now.f) return; const f = now.f; say({ id, rows: rows(d, f, x, from, ROWS), end: from + ROWS >= f.hits.length }); },
     async cmds(id, from) { await ready; if (now?.a.id !== id || !now.f) return; const l = now.f.cmds; say({ id, cmds: lines(l.slice(from, from + GROUPS_ * 5), x, now.f.name, now.f.one), cmdsEnd: from + GROUPS_ * 5 >= l.length }); },
     async sigs(id, names, all) {
       await ready;
-      const l = now?.a.id === id ? now.f?.cmds.filter((g) => names.includes(g.name)) ?? [] : [];
+      const l = now?.a.id === id ? [...now.f?.cmds ?? [], ...now.f?.near ?? []].filter((g) => names.includes(g.name)) : [];
       await Promise.all([...new Set(l.flatMap((g) => unread(g, x, all)))].map((p) => maybe<Sat>(`p/${path(p.name)}.json`).then((t) => { x.sigs!.set(p.name, new Map((t?.cmds ?? []).map((c) => [idOf(c), c]))); })));
       if (now?.a.id === id) say({ id, sigs: l.map((g) => [g.name, line(g, x, all, now?.f?.name, now?.f?.one)]) });
+    },
+    async quotes(id, names) {
+      const d = await ready;
+      const asked = now?.a.id === id ? now.f?.words : undefined;
+      if (!asked) return;
+      const found = await Promise.all(names.map((name) => quote(d, name, asked)));
+      if (now?.a.id === id) say({ id, quotes: found.filter((q) => q[1]) });
     },
     async warm(name) {
       const d = await ready.catch(() => null);
       if (!d) return;
       if (name !== undefined) { const p = d.byName.get(name); if (p) facts(d, p); return; }
       // fetched and indexed before the first key
-      await Promise.all([maybe('text.json'), maybe('names.json'), maybe('words.json')]);
-      if (!x.text) await fill(d, 'x', []);
+      await Promise.all([describe(d), names.read([''], false), words.read([''], false)]);
     },
     stop() {},
   };
 }
-type Call = { m: 'start'; base: string; esc: string } | { m: 'ask'; a: Ask } | { m: 'more'; id: number; from: number } | { m: 'cmds'; id: number; from: number } | { m: 'sigs'; id: number; names: string[]; all: boolean } | { m: 'warm'; name?: string };
+type Call = { m: 'start'; base: string; esc: string } | { m: 'ask'; a: Ask } | { m: 'more'; id: number; from: number } | { m: 'cmds'; id: number; from: number } | { m: 'sigs'; id: number; names: string[]; all: boolean } | { m: 'quotes'; id: number; names: string[] } | { m: 'warm'; name?: string };
 /** The engine in a worker made from this script; in the page where there are none. */
 function hire(base: string, src: string, escape: string, say: (s: Say) => void): Engine {
   const here = () => engine(base, say);
@@ -2639,8 +2855,8 @@ function hire(base: string, src: string, escape: string, say: (s: Say) => void):
   w.onmessage = (e: MessageEvent<Say>) => { heard = true; say(e.data); };
   w.onerror = () => { if (!heard && !plain) { w.terminate(); plain = here(); if (last) plain.ask(last); } };
   const post = (c: Call) => w.postMessage(c);
-  post({ m: 'start', base: new URL(base, location.href).href, esc: escape });
-  return { ask(a) { last = a; if (plain) plain.ask(a); else post({ m: 'ask', a }); }, more(id, from) { if (plain) plain.more(id, from); else post({ m: 'more', id, from }); }, cmds(id, from) { if (plain) plain.cmds(id, from); else post({ m: 'cmds', id, from }); }, sigs(id, names, all) { if (plain) plain.sigs(id, names, all); else post({ m: 'sigs', id, names, all }); }, warm(name) { if (plain) plain.warm(name); else post({ m: 'warm', name }); }, stop() { w.terminate(); } };
+  post({ m: 'start', base, esc: escape });
+  return { ask(a) { last = a; if (plain) plain.ask(a); else post({ m: 'ask', a }); }, more(id, from) { if (plain) plain.more(id, from); else post({ m: 'more', id, from }); }, cmds(id, from) { if (plain) plain.cmds(id, from); else post({ m: 'cmds', id, from }); }, sigs(id, names, all) { if (plain) plain.sigs(id, names, all); else post({ m: 'sigs', id, names, all }); }, quotes(id, names) { if (plain) plain.quotes(id, names); else post({ m: 'quotes', id, names }); }, warm(name) { if (plain) plain.warm(name); else post({ m: 'warm', name }); }, stop() { w.terminate(); } };
 }
 
 // --- the page ---
@@ -2661,7 +2877,8 @@ function outdated({ scripts }: Now): boolean {
   return true;
 }
 const RENEWED = 5 * 60 * 1000; // milliseconds between two looks for other data
-const LOST = '<p>The data is not available. <button type="button" data-again>Try again</button></p>';
+const AGAIN = '<button type="button" data-again>Try again</button>';
+const LOST = `<p>The data is not available. ${AGAIN}</p>`;
 const SOURCE = typeof document === 'undefined' ? '' : (document.currentScript as HTMLScriptElement | null)?.src ?? '';
 
 /** A filter as it is written in the box. */
@@ -2688,7 +2905,7 @@ function page(o: PageOptions): void {
     paint_.scrollLeft = input.scrollLeft;
   };
   for (const e of ['input', 'scroll', 'keyup', 'select']) input.addEventListener(e, () => { if (e === 'input') bad = []; paint(); });
-  let base = o.base, turn = 0, plots: Plots = {}, html = '', shown = 0, waits = false, groups_: Shown[] = [], offered: Offer[] = [];
+  let base = new URL(o.base, location.href).href, data = store(base, () => renew()), turn = 0, plots: Plots = {}, html = '', shown = 0, waits = false, groups_: Shown[] = [], offered: Offer[] = [];
   // a phone has room for the names of the groups alone
   const phone = matchMedia('(max-width: 48rem)').matches, folds = new Map<string, boolean>();
   const folded = ({ name, few }: Shown) => folds.get(name) ?? (phone || few !== undefined);
@@ -2718,12 +2935,24 @@ function page(o: PageOptions): void {
   const more = new IntersectionObserver((l) => { if (l.some((e) => e.isIntersecting)) further(); }, { rootMargin: '500px' });
   /** The next rows, once per answer. */
   const further = () => { if (waits || !shown) return; waits = true; hand.more(turn, shown); };
-  /** The signatures of the commands in view, asked for together. */
-  let want: string[] = [], grows = false;
-  const sigs = new IntersectionObserver((l) => {
-    for (const e of l) if (e.isIntersecting) { const li = e.target as HTMLElement; sigs.unobserve(li); if (!want.length) setTimeout(() => { hand.sigs(turn, want, false); want = []; }, 0); want.push(li.dataset.sig!); }
-  }, { rootMargin: '300px' });
+  let grows = false;
+  /** Asks with `ask` for what the elements in view need, together, by their `data-KEY`. */
+  const inView = (key: string, ask: (names: string[]) => void) => {
+    let want: string[] = [];
+    const flush = () => { if (want.length) ask(want); want = []; };
+    return new IntersectionObserver((seen, self_) => {
+      for (const { target, isIntersecting } of seen) {
+        if (!isIntersecting) continue;
+        self_.unobserve(target);
+        if (!want.length) setTimeout(flush, 0);
+        want.push((target as HTMLElement).dataset[key]!);
+      }
+    }, { rootMargin: '300px' });
+  };
+  const sigs = inView('sig', (names) => hand.sigs(turn, names, false)), quotes = inView('quote', (names) => hand.quotes(turn, names));
+  const options = inView('models', () => models_());
   const unsigned = () => view.querySelectorAll('[data-sig]').forEach((li) => sigs.observe(li));
+  const unquoted = () => view.querySelectorAll('[data-quote]').forEach((row) => quotes.observe(row));
   const most = new IntersectionObserver((l) => { if (l.some((e) => e.isIntersecting)) furthest(); }, { rootMargin: '800px' }), listed = () => view.querySelector('.tl-which ul')?.children.length ?? 0;
   /** The next commands; once asked for, the rest follows the reader. */
   const furthest = () => { if (!grows) { grows = true; hand.cmds(turn, listed()); } };
@@ -2744,7 +2973,7 @@ function page(o: PageOptions): void {
     const { file = at.dataset.main!, as = '', o: feature = '' } = state();
     const link_ = (p: { file: string; year: string; feature: string }) =>
       link({ p: at.dataset.page!, s: 'options', file: p.file, as: p.year, ...(p.feature ? { o: p.feature } : {}) });
-    self.satexModel.attach(at, `${base}m/${path(name)}.json`, { file, year: as, feature }, link_, (p: Parameters<typeof link_>[0]) => {
+    self.satexOptions.attach(at, (older) => data.get(`${older ? 'h' : 'm'}/${path(name)}.json`), { file, year: as, feature }, link_, (p: Parameters<typeof link_>[0]) => {
       history.replaceState(null, '', link_(p));
       here = location.hash;
     });
@@ -2757,7 +2986,8 @@ function page(o: PageOptions): void {
     const open = way === 'stay' ? opened() : [];
     tip.hidden = true;
     more.disconnect(); sigs.disconnect(); most.disconnect();
-    want = []; grows = false;
+    grows = false;
+    quotes.disconnect(); options.disconnect();
     plots = v.plots ?? {};
     view.innerHTML = html = v.html;
     for (const part of view.querySelectorAll('details')) if (open.includes(nameOfPart(part))) part.open = true;
@@ -2767,7 +2997,11 @@ function page(o: PageOptions): void {
     if (next) more.observe(next);
     unsigned();
     mirrored();
-    models_();
+    unquoted();
+    // the address of an option leads there, else they are read when they come into view
+    const models = view.querySelector('[data-models]');
+    if (state().o || state().s === 'options') models_();
+    else if (models) options.observe(models);
     const rest = listed() > GROUPS_ && view.querySelector('.tl-most');
     if (rest) most.observe(rest);
     if (on) view.querySelector<HTMLElement>(on)?.focus({ preventScroll: true });
@@ -2857,6 +3091,14 @@ function page(o: PageOptions): void {
       if (s.cmdsEnd) rest?.remove(); else if (rest) most.observe(rest);
       unsigned();
     }
+    if (s.near !== undefined) {
+      for (const [i, place] of ['.tl-near', '.tl-to-near'].entries()) {
+        const at = view.querySelector(place);
+        if (at) at.innerHTML = s.near[i]!;
+      }
+      html = '';
+      unsigned();
+    }
     for (const [name, text] of s.sigs ?? []) {
       const li = [...view.querySelectorAll<HTMLElement>('.tl-which li')].find((e) => e.dataset.sig === name || e.dataset.all === name), on = li?.contains(document.activeElement) ? Math.max(0, [...li.querySelectorAll('a, button')].indexOf(document.activeElement!)) : -1;
       if (!li) continue;
@@ -2884,9 +3126,11 @@ function page(o: PageOptions): void {
   const renew = (): Promise<boolean> => {
     const ask = async () => {
       const now: Now | null = await fetch('now.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-      const other = !!now && now.data !== base && !outdated(now);
+      const newest = now ? new URL(now.data, location.href).href : base;
+      const other = !!now && newest !== base && !outdated(now);
       if (other) {
-        base = now.data;
+        base = newest;
+        data = store(base, () => renew());
         again();
       }
       return other;
@@ -2963,6 +3207,16 @@ function page(o: PageOptions): void {
     else if (t.closest('#tl-clear')) { input.value = ''; go('', [], true); input.focus(); }
     else if (sort) go(s.q, s.chips, false, sort.getAttribute('data-sort')!, true);
     else if (tool) save(tool.closest<HTMLElement>('[data-fig]')!.dataset.fig!, tool.dataset.tool === 'raw');
+    else if (t.closest('[data-near]')) {
+      const near = view.querySelector('.tl-near'), bar = o.root.querySelector('#tl-top');
+      const covered = bar && getComputedStyle(bar).position === 'sticky' ? bar.clientHeight : 0;
+      // rows between get their height only when they come near the view, some frames later
+      const there = (frames: number) => {
+        if (near) scrollBy({ top: near.getBoundingClientRect().top - covered, behavior: 'instant' });
+        if (frames) requestAnimationFrame(() => there(frames - 1));
+      };
+      there(12);
+    }
     else if (t.closest('.tl-most')) furthest();
     else if (t.closest('[data-by]')) { const li = t.closest('li')!, name = t.closest<HTMLElement>('[data-by]')!.dataset.by!; li.dataset.all = name; hand.sigs(turn, [name], true); }
     else if (t.closest('.tl-more') && shown) further();
@@ -3071,7 +3325,6 @@ function page(o: PageOptions): void {
 }
 
 self.satexTexlive = {
-  weights,
   sound,
   decode,
   search,
@@ -3079,6 +3332,7 @@ self.satexTexlive = {
   offers,
   arguments: arguments_,
   groups,
+  groupsOf,
   line,
   find,
   read,
@@ -3109,6 +3363,8 @@ self.satexTexlive = {
   release,
   pkg,
   page,
+  store,
+  Letters,
 };
 
 if (typeof document === 'undefined' && 'importScripts' in self) {
@@ -3116,6 +3372,6 @@ if (typeof document === 'undefined' && 'importScripts' in self) {
   addEventListener('message', (e: MessageEvent<Call>) => {
     const c = e.data;
     if (c.m === 'start') { (self as unknown as { importScripts(url: string): void }).importScripts(c.esc); mine = engine(c.base, (s) => (self as unknown as { postMessage(s: Say): void }).postMessage(s)); }
-    else if (c.m === 'ask') mine.ask(c.a); else if (c.m === 'more') mine.more(c.id, c.from); else if (c.m === 'cmds') mine.cmds(c.id, c.from); else if (c.m === 'sigs') mine.sigs(c.id, c.names, c.all); else mine.warm(c.name);
+    else if (c.m === 'ask') mine.ask(c.a); else if (c.m === 'more') mine.more(c.id, c.from); else if (c.m === 'cmds') mine.cmds(c.id, c.from); else if (c.m === 'sigs') mine.sigs(c.id, c.names, c.all); else if (c.m === 'quotes') mine.quotes(c.id, c.names); else mine.warm(c.name);
   });
 }

@@ -2,30 +2,103 @@
 // script's own tests.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { test } from './harness.mjs';
 
 const T = self.satexTexlive;
 const SCRIPTS = fileURLToPath(new URL('../../../scripts', import.meta.url));
 const python = (code, ...args) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(SCRIPTS)}); ${code}`, ...args], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 
-/** The data of the script tests' two releases: `name => parsed JSON`. */
+/** The data of the script tests' two releases: `name => parsed JSON`, and the `names` there are. */
 function data() {
   const dir = mkdtempSync(join(tmpdir(), 'tl-'));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
   python('import test_tlpdb_site as t, tlpdb_site as s; t.lists(sys.argv[1]); s.write(sys.argv[1], sys.argv[1] + "/out")', dir);
-  return (name) => JSON.parse(readFileSync(join(dir, 'out', name), 'utf8'));
+  const json = (name) => JSON.parse(readFileSync(join(dir, 'out', name), 'utf8'));
+  return Object.assign(json, { names: () => readdirSync(join(dir, 'out')).filter((name) => name.endsWith('.json')) });
 }
 
 test('texlive: the lists script', () => {
   execFileSync('python3', ['-m', 'unittest', 'discover', '-s', SCRIPTS, '-p', 'test_tlpdb_site.py'], { stdio: 'pipe', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 });
 
+test('texlive: the store finds a file by itself, one in a shard, and says what is gone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tl-')), real = globalThis.fetch;
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+  const files = '{"index.json": b"[1]", "p/a.json": b"[2]", "p/μ~b.json": b"[3]", "m/big.json": json.dumps(list(range(20000))).encode()}';
+  const code = `import json, pathlib; from pkgdb import shards; print(shards.written(${files}, pathlib.Path(sys.argv[1], "data")))`;
+  const manifest = String(python(code, dir)).trim(), asked = [];
+  let gone = 0;
+  globalThis.fetch = async (url) => {
+    asked.push(url);
+    const at = fileURLToPath(url);
+    return existsSync(at) ? new Response(readFileSync(at)) : new Response('', { status: 404 });
+  };
+  try {
+    const data = T.store(new URL(`data/${manifest}`, pathToFileURL(`${dir}/`)).href, () => gone++);
+    assert.deepEqual(await data.get('index.json'), [1]);
+    assert.deepEqual(await Promise.all([data.get('p/a.json'), data.get('p/μ~b.json')]), [[2], [3]]);
+    assert.equal((await data.get('m/big.json')).length, 20000, 'a large one has no shard');
+    assert.deepEqual([await data.get('p/none.json'), await data.get('none.json'), gone], [null, null, 0]);
+    const before = asked.length;
+    await data.get('p/a.json');
+    assert.equal(asked.length, before, 'each shard once');
+    const other = T.store(new URL(`data/${manifest}`, pathToFileURL(`${dir}/`)).href, () => gone++);
+    const { one } = JSON.parse(readFileSync(join(dir, 'data', manifest)));
+    writeFileSync(join(dir, 'data', `${one['index.json']}.bin`), readFileSync(join(dir, 'data', `${one['m/big.json']}.bin`)).subarray(0, 900));
+    await assert.rejects(other.get('index.json'), 'one that is cut is an error');
+    rmSync(join(dir, 'data', `${one['m/big.json']}.bin`));
+    await assert.rejects(other.get('m/big.json'));
+    assert.equal(gone, 1);
+    assert.deepEqual(await other.get('p/a.json'), [2], 'the others are still there');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('texlive: a search reads the names that begin so, not those of all packages', async () => {
+  const files = JSON.parse(python(`import json; from pkgdb import letters
+used = {"\\\\tikz": 9, "env:table": 8, "\\\\Tab": 1} | {f"\\\\t{b}{n}": 1 for b in "abcdefgh" for n in range(4000)}
+print(json.dumps(letters.split("n", {name: [n] for name, n in used.items()}, lambda name: -used[name])))`));
+  const asked = [], data = {
+    under: async (start) => Object.keys(files).filter((name) => name.startsWith(start)),
+    get: async (name) => { asked.push(name); return files[name] ?? null; },
+  };
+  const names = new T.Letters(data, 'n');
+  assert.equal(await names.read(['tikz'], true), true);
+  assert.deepEqual(names.values['\\tikz'], [9]);
+  assert.equal(await names.read(['tikz'], true), false, 'nothing twice');
+  await names.read(['Tab'], true);
+  assert.ok(asked.length < 6 && !names.more('Tab'), asked.join());
+  const begin = (of) => Object.keys(of).filter((name) => /^(\\|env:)tab/i.test(name)).length;
+  assert.equal(begin(names.values), Object.values(files).reduce((sum, of) => sum + begin(of), 0), 'all of a beginning');
+  await names.read(['t'], true);
+  assert.ok(names.more('t') && asked.length < 6, 'of too many the most used, and it says so');
+});
+
+test('texlive: a name is found by three letters inside, also one with a typo', () => {
+  const names = ['toprule', 'midrule', 'rule', 'section', 'includegraphics', 'top@rule', 'ab'];
+  const files = JSON.parse(python(`import json; from pkgdb import letters
+print(json.dumps(letters.inside({f"{chr(92)}{n}": [1] for n in json.loads(sys.argv[1])}, lambda name: 0)))`, JSON.stringify(names)));
+  const found = (typed) => [...new Set(T.groupsOf(typed).flatMap((group) => Object.keys(files[`g/${group}.json`] ?? {})))];
+  assert.deepEqual(found('rule').sort(), ['\\midrule', '\\rule', '\\toprule'], 'internal ones are left out');
+  assert.ok(['topruel', 'tpprule', 'toprul'].every((typed) => found(typed).includes('\\toprule')));
+  assert.ok(found('includgraphics').includes('\\includegraphics'));
+  assert.ok(T.groupsOf('includegraphics').length <= 5);
+});
+
+test('texlive: of names with the word inside, one that is little more than it comes before a longer one of a more used package', () => {
+  const { d } = real(), [much, less] = [...d.packages].sort((a, b) => b.needed - a.needed).filter((p) => p.name !== 'latex');
+  const names = { '\\footnoterule': [much.at], '\\toprule': [less.at], '\\rule': [much.at] };
+  assert.deepEqual(T.groups(T.named(d, '\\rule', names)).map((g) => [g.name, !!g.near]), [['\\rule', false], ['\\toprule', true], ['\\footnoterule', true]]);
+});
+
 test('texlive: search, chips and changes', () => {
-  const json = data(), d = T.decode(json('index.json'), json('short.json'));
+  const json = data(), d = T.decode(json('index.json'), json('files.json'), json('short.json'));
   const got = (q, chips = [], x = {}) => T.search(d, q, chips, x).map((h) => h.p.name);
   assert.deepEqual(got('newname'), ['newname']);
   assert.deepEqual(got('both.sty'), ['newname', 'oldname'], 'a file finds its package, what the newest release has first');
@@ -34,7 +107,7 @@ test('texlive: search, chips and changes', () => {
   assert.deepEqual(got('', [['new', '2020']]), ['newname', 'odd']);
   assert.deepEqual(got('', [['gone', '2020']]), ['gone', 'oldname']);
   assert.deepEqual(got('cha', [['topic', 'maths'], ['license', 'lppl']]), ['changed']);
-  assert.equal(T.shard('kept', 32), Number(python('from pkgdb.schema import shard_of; print(shard_of("kept"))')));
+  assert.equal(T.shard('kept', d.shards), Number(python('from pkgdb.schema import shard_of; print(shard_of("kept"))')));
 });
 
 const F = JSON.parse(readFileSync(new URL('./fixtures/texlive-search.json', import.meta.url), 'utf8'));
@@ -43,9 +116,11 @@ const ENGINES = [['latex', ['pdflatex', 'xelatex', 'lualatex', 'platex', 'uplate
   ['tex', 'luatex'],
   1,
 ], ['context', ['context'], 0]];
+/** `[description, files]` of each as `decode` takes them. */
+const columns = (pairs) => [pairs.map((p) => p[1]), pairs.map((p) => p[0])];
 /** Rows of the real lists: those the queries touch in full, all others of CTAN and TeX Live by name. */
 const real = () => {
-  const rest = F.rest.split(' '), d = T.decode({ ...F.index, packages: [...F.index.packages, ...rest.map((n) => [n, 0, 0, [], [], 0, 3, 3])] }, F.short), at = (n) => d.byName.get(n).at;
+  const rest = F.rest.split(' '), d = T.decode({ ...F.index, packages: [...F.index.packages, ...rest.map((n) => [n, 0, 0, [], [], 0, 3, 3])] }, ...columns(F.short)), at = (n) => d.byName.get(n).at;
   const names = { '\\+fbox': [at('pgf')], '\\fbox': [at('fbox'), at('latex')], '\\section': [at('latex')], '\\toprule': [at('booktabs')], '\\tikz': [at('pgf')], '\\tikzset': [at('pgf')], '\\xmakefirstuc': [at('caption')], 'env:tabularx': [at('tools')], 'env:tikzcd': [at('tikz-cd')], 'env:algorithm': [at('algorithms'), at('algorithm2e')] };
   return { d, x: { names, text: { ...F.text, efbox: 'An \\fbox with options.' } } };
 };
@@ -95,13 +170,13 @@ test('texlive: over all of CTAN the exact name comes before a prefix, a prefix b
 });
 
 test('texlive: a package that was not linted has unknown findings', () => {
-  const row = (n, sat) => [n, 1, 0, [], [], 1, 0, 0, 0, sat], d = T.decode({ years: [2026], topics: [], licenses: [], releases: [], stats: {}, shards: 1, packages: [row('a', [5, null, 0]), row('b', [5, 0, 90]), row('c', 0)] }, [['', 'a.sty'], ['', 'b.sty'], ['', 'c.sty']]);
+  const row = (n, sat) => [n, 1, 0, [], [], 1, 0, 0, 0, sat], d = T.decode({ years: [2026], topics: [], licenses: [], releases: [], stats: {}, shards: 1, packages: [row('a', [5, null, 0]), row('b', [5, 0, 90]), row('c', 0)] }, ['a.sty', 'b.sty', 'c.sty']);
   const list = (v) => T.search(d, '', [['has', v]], {}).map((h) => h.p.name);
   assert.deepEqual([list('clean'), list('unlinted'), list('open')], [['b'], ['a'], ['c']]);
 });
 
 test('texlive: chips of a distribution and of the releases since a year', () => {
-  const row = (n, years, where, ships) => [n, years, 0, [], [], 1, 0, where, 0, 0, 0, ships], d = T.decode({ years: [2025, 2026], topics: [], licenses: [], releases: [], stats: {}, shards: 1, dists: [{ name: 'TeX Live', key: 'texlive' }, { name: 'MiKTeX', key: 'miktex' }], packages: [row('a', 3, 0, 1), row('b', 2, 0, 0), row('c', 0, 3, 1)] }, [['', ''], ['', ''], ['', '']]);
+  const row = (n, years, where, ships) => [n, years, 0, [], [], 1, 0, where, 0, 0, 0, ships], d = T.decode({ years: [2025, 2026], topics: [], licenses: [], releases: [], stats: {}, shards: 1, dists: [{ name: 'TeX Live', key: 'texlive' }, { name: 'MiKTeX', key: 'miktex' }], packages: [row('a', 3, 0, 1), row('b', 2, 0, 0), row('c', 0, 3, 1)] }, ['', '', '']);
   const list = (...chips) => T.search(d, '', chips, {}).map((h) => h.p.name).sort();
   assert.deepEqual(list(['ships', 'miktex']), ['a', 'c']);
   assert.deepEqual(list(['ships', 'miktex'], ['lacks', 'texlive']), ['c']);
@@ -266,6 +341,11 @@ test('texlive: what a run found is shown, and what it did not find is not', () =
 });
 
 const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+test('texlive: an analysis that did not come is not one that is missing', () => {
+  const { d } = real(), p = d.byName.get('hyperref'), said = (cmds) => words(T.pkg(d, { ...p, cmds }, { v: [], r: [] }, null).html);
+  assert.match(said(9), /could not be loaded/);
+  assert.doesNotMatch(said(null), /could not be loaded/);
+});
 test('texlive: each engine a package was loaded in says whether it loads', () => {
   const d = { ...real().d, engines: ENGINES },
     p = { ...d.byName.get('hyperref'), loads: 0b001 },
@@ -529,7 +609,7 @@ test('texlive: a file opens the package that holds it, an unknown name the neare
 test('texlive: a class has a page with its own facts, its bundle the way there', () => {
   // CTAN lists the class on its own, as part of latex
   const index = { ...real().d, packages: [['latex', 1, 1, [], [], 0], ['book', 0, 0, [], [], 0, 3, 1]] };
-  const d = T.decode(index, [['', 'alltt.sty book.cls'], ['', '']]);
+  const d = T.decode(index, ['alltt.sty book.cls', '']);
   const latex = d.byName.get('latex'), at = T.holder(d, 'book');
   assert.deepEqual([at.p.name, at.file], ['latex', 'book.cls']);
   const ran = { engines: { pdflatex: 'ok' }, versions: { 2026: '1.4n' }, users: ['pgf'] };
@@ -565,7 +645,7 @@ test('texlive: a page names CTAN and a manual only as the lists do', () => {
 
 test('texlive: of two files with one name the address says whose', () => {
   const index = { ...real().d, packages: [['one', 1, 1, [], [], 0], ['two', 1, 1, [], [], 0]] };
-  const d = T.decode(index, [['', 'a.sty x.sty'], ['', 'x.sty y.sty']]);
+  const d = T.decode(index, ['a.sty x.sty', 'x.sty y.sty']);
   const x = (name) => ({ p: d.byName.get(name), file: 'x.sty' });
   assert.deepEqual([T.holder(d, 'x'), T.holder(d, 'two/x.sty')], [x('one'), x('two')]);
   assert.deepEqual([T.addressOf(d, x('one')), T.addressOf(d, x('two'))], ['x', 'two/x.sty']);
@@ -652,7 +732,7 @@ with tempfile.TemporaryDirectory() as d:
 });
 
 test('texlive: what is not known is not zero', () => {
-  const index = { years: [2025, 2026], releases: [], topics: [], licenses: [], shards: 1, packages: [['a', 3, 0, [], [], 1], ['b', 3, 0, [], [], 1, 0, 0, 0, [5, 0, 0, 90]]] }, d = T.decode(index, [['', 'a.sty'], ['', 'b.sty']]);
+  const index = { years: [2025, 2026], releases: [], topics: [], licenses: [], shards: 1, packages: [['a', 3, 0, [], [], 1], ['b', 3, 0, [], [], 1, 0, 0, 0, [5, 0, 0, 90]]] }, d = T.decode(index, ['a.sty', 'b.sty']);
   assert.equal(d.packages[0].finds, null);
   assert.deepEqual(T.search(d, '', [['has', 'clean']]).map((h) => h.p.name), ['b']);
   assert.deepEqual(T.search(d, '', [['has', 'open']]).map((h) => h.p.name), ['a']);
@@ -672,29 +752,31 @@ test('texlive: the page escapes what the lists say', async () => {
   const el = () => ({ textContent: '', innerHTML: '', value: '', placeholder: '', hidden: true, clientWidth: 900, dataset: {}, classList: { toggle() {} }, children: [], addEventListener() {}, setAttribute() {}, removeAttribute() {}, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() {} });
   const nodes = {};
   const root = { querySelector: (q) => (nodes[q] ??= q === '#tl-help' ? { ...el(), querySelector: el } : el()), addEventListener() {} };
-  const location = { hash: '', pathname: '/db/', search: '' };
+  const location = { hash: '', href: 'http://x/db/', pathname: '/db/', search: '' }, names = json.names();
   const had = ['fetch', 'location', 'document', 'history', 'addEventListener', 'ResizeObserver', 'IntersectionObserver', 'CSS', 'scrollTo', 'scrollY', 'setInterval', 'sessionStorage'].map((k) => [k, globalThis[k]]);
-  let pop, seen, now = 'data/', gone = '', scripts = ['texlive-1.js'], loads = 0;
+  let pop, seen, now = 'first', gone = '', scripts = ['texlive-1.js'], loads = 0;
   const kept = new Map(), sessionStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) };
   location.reload = () => { loads++; };
   Object.assign(globalThis, { setInterval() {}, location, sessionStorage, scrollY: 0, scrollTo() {}, ResizeObserver: class { observe() {} }, addEventListener: (t, f) => { if (t === 'popstate') pop = f; },
     IntersectionObserver: class { observe() {} disconnect() {} }, CSS: { escape: (s) => s },
     document: { addEventListener: (_, f) => { seen = f; }, title: '', activeElement: null, body: null, scripts: [{ src: 'https://a.org/texlive-1.js' }], querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } } }, history: { pushState() {}, replaceState() {} },
+    // the files of the build `now`, each by the build's name and its own
     fetch: async (url) => {
-      try {
-        if (url !== 'now.json' && !url.startsWith(now) || gone && url.includes(gone)) throw new Error('404');
-        const text = JSON.stringify(url === 'now.json' ? { data: now, scripts } : json(url.replace(now, '')));
-        const v = JSON.parse(now === 'new/' ? text.replaceAll('newname', 'newest') : text);
-        return { ok: true, json: async () => v };
-      } catch { return { ok: false, status: 404 }; }
+      const [, build, name] = /data\/(\w+)\.json$|data\/(\w+~.*)\.bin$/.exec(url) ?? [];
+      if (url === 'now.json') return Response.json({ data: `data/${now}.json`, scripts });
+      if (build === now) return Response.json({ one: Object.fromEntries(names.map((n) => [n, `${now}~${n}`])), many: {} });
+      const file = name?.startsWith(`${now}~`) && name.slice(now.length + 1);
+      if (!file || gone && file.startsWith(gone)) return new Response('', { status: 404 });
+      const text = JSON.stringify(json(file));
+      return new Response(gzipSync(now === 'new' ? text.replaceAll('newname', 'newest') : text));
     } });
   try {
     const wait = () => new Promise((ok) => setTimeout(ok, 160));
-    T.page({ root, base: 'data/' });
+    T.page({ root, base: 'data/first.json' });
     await wait();
     const view = () => nodes['#tl-view'].innerHTML;
     assert.match(view(), /Packages in TeX Live/);
-    for (const [hash, want] of [['#p=odd', '&lt;script&gt;'], ['#p=changed', '+new.sty'], ['#y=2020', 'newname'], ['#q=odd', '&lt;script&gt;'], ['#p=%3Cimg%3E', '&lt;img&gt;'], ['#y=%3Cimg%3E', 'No release'], ['#q=%3Cimg%3E&topic=%3Cimg%3E', 'Nothing found'], ['#v=issues&k=%3Cimg%3E', 'Not known yet'], ['#p=kept&c=%3Cimg%3E', '&lt;img&gt;'], ['#p=kept', 'has not analyzed this package yet']]) {
+    for (const [hash, want] of [['#p=odd', '&lt;script&gt;'], ['#p=changed', '+new.sty'], ['#y=2020', 'newname'], ['#q=odd', '&lt;script&gt;'], ['#p=%3Cimg%3E', '&lt;img&gt;'], ['#y=%3Cimg%3E', 'No release'], ['#q=%3Cimg%3E&topic=%3Cimg%3E', '0 packages'], ['#v=issues&k=%3Cimg%3E', 'Not known yet'], ['#p=kept&c=%3Cimg%3E', '&lt;img&gt;'], ['#p=kept', 'has not analyzed this package yet']]) {
       location.hash = hash;
       pop();
       await wait();
@@ -709,22 +791,22 @@ test('texlive: the page escapes what the lists say', async () => {
 
     const open = async (hash) => { location.hash = hash; pop(); await wait(); await wait(); };
     await open('#y=2020');
-    now = 'new/';
+    now = 'new';
     seen();
     await wait();
     assert.ok(view().includes('newest') && !view().includes('newname'), 'an open page shows the data that replaced its own');
-    [now, scripts] = ['store/', ['texlive-2.js']];
+    [now, scripts] = ['store', ['texlive-2.js']];
     seen();
     await wait();
     seen();
     await wait();
     assert.equal(loads, 1, 'data for another script loads the page again, once');
     assert.ok(view().includes('newest'), 'and what is shown stays until then');
-    [now, scripts] = ['data/', ['texlive-1.js']];
+    [now, scripts] = ['first', ['texlive-1.js']];
     await open('#p=odd');
     assert.ok(view().includes('&lt;script&gt;'), 'a file that is gone leads to the data that is there now');
     gone = 'd-';
-    now = 'other/';
+    now = 'other';
     await open('#p=changed');
     assert.match(view(), /not available.*data-again/, 'an error only where the data there now has it not');
   } finally { for (const [k, v] of had) globalThis[k] = v; }
@@ -774,8 +856,8 @@ test('texlive: the check of the mirrors in its own words, nothing when its files
 
 test('texlive: kinds, formats and what replaces what', () => {
   const { d } = real(), rows = [['foo', 1, 0, [], [], 1], ['bar', 1, 0, [], [], 1], ['font-a', 1, 0, [0], [], 1], ['x-beamer', 1, 0, [], [], 1], ['tool', 1, 0, [], [], 1]], i = { years: [2026], releases: [], topics: ['font-serif'], licenses: [], shards: 1, packages: rows }, short = [['', 'foo.cls foo-x.sty'], ['', 'bar.sty extra.cls'], ['', 'font-a.sty'], ['', 'beamerthemex.sty'], ['', '']];
-  assert.deepEqual(T.decode(i, short).packages.map((p) => p.what), ['class', 'package', 'font', 'theme', 'other'], 'by files and topics where the data does not say');
-  const given = T.decode({ ...i, kinds: ['tool', 'bib'], formats: ['latex', 'context'], packages: rows.map((r, k) => [...r, 0, 0, 0, 0, 0, 0, 0, k ? 1 : 0, k % 4]) }, short);
+  assert.deepEqual(T.decode(i, ...columns(short)).packages.map((p) => p.what), ['class', 'package', 'font', 'theme', 'other'], 'by files and topics where the data does not say');
+  const given = T.decode({ ...i, kinds: ['tool', 'bib'], formats: ['latex', 'context'], packages: rows.map((r, k) => [...r, 0, 0, 0, 0, 0, 0, 0, k ? 1 : 0, k % 4]) }, ...columns(short));
   assert.deepEqual(given.packages.map((p) => p.what), ['tool', 'bib', 'bib', 'bib', 'bib']);
   assert.deepEqual(T.search(given, '', [['format', 'context'], ['kind', 'bib']]).map((h) => h.p.name).sort(), ['font-a', 'x-beamer']);
   assert.equal(T.chipText(given, ['format', 'context']), 'ConTeXt');
@@ -826,6 +908,7 @@ test('texlive: phrases, words left out, patterns, letters in order', () => {
   assert.equal(n('pg*')[0].slice(0, 2), 'pg');
   const names = { '\\includegraphics': [1], '\\include@graphics': [1], '\\section': [2], '\\section*': [2], '\\subsection': [2] }, cmds = (q, ...more) => T.groups(T.named(d, q, names, undefined, null, ...more)).map((g) => g.name);
   assert.deepEqual(cmds('\\inclgr'), ['\\includegraphics', '\\include@graphics'], 'those for the author first');
+  assert.equal(cmds('includgraphics')[0], '\\includegraphics', 'a word with a typo');
   assert.deepEqual(cmds('\\section*'), ['\\section*']);
   assert.deepEqual(cmds('\\sub*'), ['\\subsection']);
   assert.deepEqual(cmds('/section$/'), ['\\section', '\\subsection']);
@@ -847,7 +930,7 @@ test('texlive: keys as a tree, a clash by what it means, the documentation first
   const c = page({ issues: [{ k: 'clash', t: `\\foo is also defined by ${other}` }, { k: 'clash', n: '\\bar', other, how: 'wraps', file: 'x.sty', after: 'works' }] });
   assert.match(plain(c), /Names other packages define too 2 /);
   assert.match(plain(c), /not compared yet \\foo/);
-  assert.match(plain(c), /x\.sty wraps it \\bar loaded after: works/);
+  assert.match(plain(c), /x\.sty one loads the other \\bar loaded after: works/);
   assert.ok(!/name clash/.test(c) && c.includes(`href="#p=${other}"`), 'only another meaning is a finding');
   assert.match(plain(page({ issues: [{ k: 'clash', n: '\\bar', other, how: 'differs' }] })), /SaTeX(?:'|&#39;)s findings .*name clash .*another meaning/);
   const g = page({ cmds: [{ n: '\\href', use: '\\href{⟨url⟩}{⟨text⟩}', doc: 'Makes the text a link to the address.' }, { n: '\\x', use: '\\x', doc: '^^A%% x.dtx -- part of something' }] }, { docs: [['hyperref.pdf', ''], ['hyperref-doc.pdf', 'Manual, PDF version']] });
@@ -898,7 +981,8 @@ test('texlive: a package that was tried and a release that was not run say so', 
 test('texlive: a used package before a name nobody loads, commands before packages', () => {
   const { d } = real(), at = (n) => d.byName.get(n).at, used = d.packages.find((p) => p.needed > 100 && !/draw/.test(`${p.low} ${p.short} ${p.files}`)), names = { '\\drawbox': [used.at], '\\draw': [used.at], '\\x@draw': [used.at], '\\withdraw': [used.at] };
   const f = T.find(d, 'draw', [], { names, text: {}, sigs: new Map() }, '');
-  assert.deepEqual(f.cmds.map((g) => g.name), ['\\draw', '\\drawbox', '\\withdraw', '\\x@draw'], 'the exact one, then parts, internal names last');
+  assert.deepEqual(f.cmds.map((g) => g.name), ['\\draw', '\\drawbox'], 'the exact one, then those that begin so');
+  assert.deepEqual(f.near.map((g) => g.name), ['\\withdraw', '\\x@draw'], 'apart those that have it inside, internal names last');
   assert.equal(f.hits[0].p, used, 'what defines \\draw');
   assert.ok(f.hits.slice(1, 4).every((h) => h.p.low.includes('draw')), 'then the names');
   assert.equal(at(used.name), used.at);
@@ -907,28 +991,63 @@ test('texlive: a used package before a name nobody loads, commands before packag
 test('texlive: comments of the code are no documentation, the manual orders the commands', () => {
   for (const t of ['`\\NEWfeature`*v3.1 Under certain circumstances', 'no \\@onlypreamble\\caption@declare@option since 3', 'Takes two arguments and keeps the first.', 'From File: $Id: x.dtx 1 $', 'user commands for the above:']) assert.equal(T.sound(t), '', t);
   assert.ok(T.sound('Typesets a line of the given thickness.'));
-  const w = T.weights([['command', '\\rare', '\\rare \\rare \\rare'], ['manual', 'x.pdf, page 1', 'Use \\first and \\often.'], ['manual', 'x.pdf, page 2', '\\often again']]);
-  assert.deepEqual(Object.entries(w).sort((a, b) => b[1] - a[1]).map(([n]) => n), ['\\often', '\\first']);
-  const { d } = real(), html = T.pkg(d, d.byName.get('hyperref'), { v: [], r: [], told: w }, { cmds: [{ n: '\\first', k: 'macro', use: '\\first{⟨a⟩}' }, { n: '\\often', k: 'macro', use: '\\often{⟨a⟩}' }] }).html, first = html.slice(html.indexOf('tl-first'));
+  const { d } = real(), html = T.pkg(d, d.byName.get('hyperref'), { v: [], r: [], told: ['\\often', '\\first'] }, { cmds: [{ n: '\\first', k: 'macro', use: '\\first{⟨a⟩}' }, { n: '\\often', k: 'macro', use: '\\often{⟨a⟩}' }] }).html, first = html.slice(html.indexOf('tl-first'));
   assert.ok(first.indexOf('\\often') < first.indexOf('\\first'));
 });
 
 test('texlive: the options of a release, and why there are none', () => {
-  const models = JSON.parse(python(`import json; from pkgdb import models; of = json.load(open(sys.argv[1]))
+  const { page, first, later } = JSON.parse(python(`import json; from pkgdb import columns, models; of = json.load(open(sys.argv[1]))
 runs = {(f, int(y), "load"): {"defs": {}, "model": m} for f, by in of.items() for y, m in by.items()}
-print(json.dumps(models.shown(models.history(runs, {}))))`, fileURLToPath(new URL('./fixtures/texlive-models.json', import.meta.url))));
-  const M = self.satexModel, plain = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  const at = (file, year) => M.view(models, M.placed(models, { file, year, feature: '' }), (feature) => `#o=${feature}`);
+page = models.shown(models.history(runs, {}))
+first, later = map(columns.packed, models.parts(page))
+print(json.dumps({"page": page, "first": first, "later": later}))`, fileURLToPath(new URL('./fixtures/texlive-models.json', import.meta.url))));
+  const M = self.satexModel, models = M.unpacked(first), older = M.unpacked(later);
+  assert.deepEqual(Object.keys(models['cwpuzzle.sty'].models), ['1'], 'the newest release first');
+  for (const [file, of] of Object.entries(older)) Object.assign(models[file].models, of.models);
+  for (const [file, of] of Object.entries(page)) assert.deepEqual(models[file].models, { ...of.models }, 'nothing is lost');
+  const plain = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const at = (file, year) => self.satexOptions.view(models, M.placed(models, { file, year, feature: '' }), (feature) => `#o=${feature}`, 900);
   const now = at('cwpuzzle.sty', ''), was = plain(at('cwpuzzle.sty', '2025'));
   assert.match(plain(now), /TeX Live 2026 2025 8 2026 11 11 options, download as JSON CSV/);
   assert.match(plain(now), /Choose one french german ngerman/);
-  assert.match(plain(now), /Changes 2026 compared with 2025 Added Huge , french , huge/);
+  assert.match(plain(now), /Option 2025 2026 Change Huge french huge german 2026: now one of a choice/);
   assert.match(was, /8 options/);
   assert.doesNotMatch(was.slice(0, was.indexOf('Changes')), /french/);
   assert.match(plain(at('picture.sty', '2025')), /SaTeX did not read all options of this release: stopped after 15 s\./);
   assert.doesNotMatch(at('picture.sty', '2026'), /Changes/, 'an option of a release cut off did not come with the next');
   assert.equal(M.placed(models, { file: 'x.sty', year: '1999', feature: '' }).year, '2026');
   assert.match(M.csv(models['cwpuzzle.sty'].models[1]), /^feature,/);
+});
+
+test('texlive: the picture has a box for each option or choice, and an arc for each rule between two', () => {
+  const flag = (feature, more) => ({ feature, type: 'flag', kind: 'option', parent: feature.split('/')[0], ...more });
+  const size = { group: ['size'] };
+  const drawn = (rows) => {
+    const history = { models: [rows], sizes: [rows.length], in: { 2026: 0 }, open: {}, steps: [] };
+    return self.satexOptions.view({ 'a.sty': history }, { file: 'a.sty', year: '2026', feature: '' }, String, 600);
+  };
+  const boxes = (html) => [...html.matchAll(/<title>(.*?)<\/title>/g)].map((m) => m[1]);
+  const arcs = (html) => [...html.matchAll(/data-ends="(\d+ \d+)" class="tl-(\w+)"/g)].map((m) => m.slice(1).join(' '));
+  const few = drawn([
+    flag('a/x', { ...size, excludes: ['a/y', 'a/z'] }),
+    flag('a/y', size),
+    flag('a/z', { excludes: ['a/x'], implies: ['a/v'] }),
+    flag('a/v'),
+  ]);
+  assert.deepEqual(boxes(few), ['x | y', 'z', 'v']);
+  assert.deepEqual(arcs(few), ['0 1 apart', '1 2 along'], 'what a choice says already is no arc');
+  const many = Array.from({ length: 70 }, (_, i) => flag(`${i % 2 ? 'a' : 'b'}/${i}`));
+  assert.deepEqual(boxes(drawn(many)), ['b (35)', 'a (35)']);
+});
+
+test('texlive: what became of an option, from the changes and the newest release alone', () => {
+  const step = (year, more) => ({ year, since: String(year - 1), added: [], removed: [], changed: {}, ...more });
+  const steps = [step('2026', { removed: ['a/old'], changed: { 'a/x': {} } }), step('2024', { added: ['a/new', 'a/old'] })];
+  const history = { models: { 2: [{ feature: 'a/x' }, { feature: 'a/new' }] }, sizes: [1, 3, 2], in: { 2023: 0, 2024: 1, 2025: 1, 2026: 2 }, open: { 2022: 'time' }, steps };
+  const fates = (feature) => ['2022', '2023', '2024', '2025', '2026'].map((year) => self.satexModel.fateOf(history, feature, year));
+  assert.deepEqual(fates('a/x'), ['open', 'same', 'same', 'same', 'changed']);
+  assert.deepEqual(fates('a/new'), ['open', 'none', 'new', 'same', 'same']);
+  assert.deepEqual(fates('a/old'), ['open', 'none', 'new', 'same', 'gone']);
 });
 
 test('texlive: options tried together', () => {
@@ -942,7 +1061,7 @@ test('texlive: options tried together', () => {
     { feature: 'a/k', type: 'value', kind: 'key' },
   ];
   const M = self.satexModel, given = (...names) => names.map((feature) => ({ feature, value: feature.endsWith('k') ? '1, 2' : '' }));
-  const states = (...names) => Object.fromEntries(M.outcome(rows, given(...names), (f) => f).states);
+  const states = (...names) => Object.fromEntries(self.satexOptions.outcome(rows, given(...names), (f) => f).states);
   assert.deepEqual(states('a/y'), { 'a/y': 'given', 'a/v': 'along', 'a/w': 'replaced' });
   assert.deepEqual(states('a/x', 'a/y'), { 'a/x': 'either', 'a/y': 'either', 'a/v': 'along', 'a/w': 'replaced' });
   assert.deepEqual(states('a/z', 'a/x'), { 'a/z': 'clash', 'a/x': 'clash', 'a/w': 'replaced' });

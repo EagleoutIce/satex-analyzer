@@ -93,8 +93,9 @@ def common(pages, years):
 
 
 def nature(name, page, other):
-    """How the definitions of a name in two packages stand to each other, by what the runs of both show: one `wraps`
-    the other, which it loads, they are the `same` or it `differs`. None: not known."""
+    """How the definitions of a name in two packages stand to each other, by what the runs of both show: they are the
+    `same` or it `differs`. `wraps`: one of the two loads the other, and their definitions were not compared: it may wrap the
+    other's or replace it (bookmark and hyperref's `\\ReadBookmarks`). None: not known."""
     of = lambda p: next((c for k in ("cmds", "changed") for c in p.get(k, ()) if c["n"] == name), None)
     files = lambda p: {Path(f).name for f in p["files"]} | {p["main"]}
     loads = lambda p: {n + (".cls" if kind == "class" else ".sty") for kind, n, *_ in p.get("loads", ())}

@@ -19,6 +19,7 @@ SITE = ROOT / "doc" / "site"
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_releases
 import tlpdb_site
+from pkgdb import letters, shards
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import shard_of
@@ -2148,20 +2149,21 @@ def fill(text, values):
 
 
 def database_page(out, data, values):
-    """The Database page of the `data` folder below `db/`, its entry for a browser's search box, and `now.json`, by
-    which an open page finds the data that replaced its own and the scripts that read it."""
+    """The Database page of the manifest `data`, a path below `db/`, its entry for a browser's search box, and
+    `now.json`, by which an open page finds the data that replaced its own and the scripts that read it."""
     # a search box needs an absolute address, a preview has its own
     site = os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer").rstrip("/")
     search = fill((SITE / "opensearch.xml").read_text(), {"site": site, "icon": values["favicon"]})
     (out / "opensearch.xml").write_text(search)
     values = values | {
         "first": str(FIRST_RELEASE),
-        "data": f"{data}/",
+        "data": data,
         "texlivejs": emit(out, "texlive.js", script("texlive.js")),
         "modeljs": emit(out, "texlive-model.js", script("texlive-model.js")),
+        "optionsjs": emit(out, "texlive-options.js", script("texlive-options.js")),
     }
     (out / "db/index.html").write_text(minify_html(fill((SITE / "texlive.html").read_text(), values)))
-    now = {"data": f"{data}/", "scripts": [values["modeljs"], values["texlivejs"]]}
+    now = {"data": data, "scripts": [values["modeljs"], values["optionsjs"], values["texlivejs"]]}
     (out / "db/now.json").write_text(json.dumps(now))
     # the page's old address: the words and filters asked for come along
     (out / "texlive").mkdir()
@@ -2169,7 +2171,7 @@ def database_page(out, data, values):
 
 
 def texlive(satex, work, out, repo):
-    """The Database page's data below `db/`, the folder's name, or None without the package lists."""
+    """The Database page's data below `db/`, the path of its manifest there, or None without the package lists."""
     lists = texlive_lists(work, repo)
     if not releases_in(lists):
         left_out(f"the TeX Live page: no package lists in {lists}")
@@ -2194,8 +2196,7 @@ def texlive(satex, work, out, repo):
         lists, packed, kernels, json.loads(ctan[0].read_bytes()) if ctan else None, ctan[1] if ctan else "", known,
         manifests(miktex[0].read_text(errors="replace")) if miktex else None, miktex[1] if miktex else "",
         json.loads(topics[0].read_bytes()) if topics else None)
-    data = "data-" + digest(b"".join(files[n] for n in sorted(files)))
-    shutil.copytree(packed, out / "db" / data)
+    data = f"data/{shards.written(files, out / 'db/data')}"
     sizes = {n: len(gzip.compress(files[n], 9, mtime=0)) for n in ("index.json", "text.json")}
     print(f"texlive: {len(releases_in(lists))} releases, first download {sizes['index.json'] // 1024} KiB gz, "
           f"descriptions {sizes['text.json'] // 1024} KiB gz, {sum(map(len, files.values())) // 1024} KiB in all", file=sys.stderr)
@@ -3002,15 +3003,14 @@ def database_window(data, db):
     """The showcase's window on the Database page: per command of DB_COMMANDS the packages that define it, the
     first one with its facts, all read from the page's own data files in `data`. Empty without satex's facts."""
     read = lambda name: json.loads((data / name).read_bytes())
-    if not (data / "names.json").is_file():
-        return ""
-    index, names, short = read("index.json"), read("names.json"), read("short.json")
+    index, short = read("index.json"), read("short.json")
+    part = lambda name: read(name) if (data / name).is_file() else None
     rows, esc = index["packages"], html.escape
     link = lambda pkg, cmd="": f'{db}#p={urllib.parse.quote(pkg)}' + (f"&amp;c={urllib.parse.quote(cmd)}" if cmd else "")
     facts = lambda name: read(f"p/{name}.json") if (data / f"p/{name}.json").is_file() else {}
     tabs, panels = [], []
     for cmd in DB_COMMANDS:
-        owners = names.get(cmd, [])
+        owners = letters.found("n", cmd, part) or []
         page = facts(rows[owners[0]][0]) if owners else {}
         own = next((c for c in page.get("cmds", []) if c["n"] == cmd and c.get("use")), None)
         if not own:
@@ -3025,7 +3025,7 @@ def database_window(data, db):
             sig = next((c for c in facts(name).get("cmds", []) if c["n"] == cmd), {})
             use = f'<code class="db-use">{esc(sig["use"])}</code>' if sig.get("use") else ""
             more = f'<span>{esc(", ".join(a for a in about if a))}</span>' if name == first else ""
-            hits.append(f'<li><a href="{link(name, cmd)}">{esc(name)}</a> {use}<span>{esc(short[at][0] or "")}</span>{more}</li>')
+            hits.append(f'<li><a href="{link(name, cmd)}">{esc(name)}</a> {use}<span>{esc(short[at])}</span>{more}</li>')
         left = len(owners) - len(hits)
         key = re.sub(r"\W", "", cmd)
         tabs.append(f'<button type="button" role="tab" aria-selected="{"false" if tabs else "true"}" id="db-tab-{key}" aria-controls="db-{key}"><code>{esc(cmd)}</code></button>')

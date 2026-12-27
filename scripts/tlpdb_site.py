@@ -3,8 +3,8 @@
 
     tlpdb_site.py DIR OUT [--kernel YEAR=DATE ...] [--ctan packages.json]
 
-DIR holds YEAR.gz (or YEAR.tlpdb). OUT gets index.json (the first download), short.json (one line per
-package), text.json (long descriptions, loaded on the first search) and d-N.json (package details, by
+DIR holds YEAR.gz (or YEAR.tlpdb). OUT gets index.json and files.json (the first download), short.json (one line per
+package), text.json (long descriptions, loaded for a search by a phrase) and d-N.json (package details, by
 name hash). `--ctan` is the list https://ctan.org/json/2.0/packages: each entry gets a row too.
 The same input gives the same bytes.
 """
@@ -616,21 +616,33 @@ def dump(value):
     return (json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n").encode()
 
 
-def word_index(kept, year, index, short, text, more):
-    """The files of [`texwords.index`] over the texts `texwords.py` kept in the folder `kept`, if it ran, the
-    descriptions and the commands."""
-    kept = Path(kept, f"words-{year}.json.gz")
-    texts = json.loads(gzip.decompress(kept.read_bytes())) if kept.exists() else {}
-    for n, long in text.items():
-        texts.setdefault(n, {})["long"] = " ".join(long) if isinstance(long, list) else long
+def mentions(packages, text):
+    """`{command: rows}` of the packages whose descriptions name it."""
+    out = collections.defaultdict(list)
+    for i, (name, *_) in enumerate(packages):
+        said = text.get(name, "")
+        for command in sorted(set(re.findall(r"\\[A-Za-z@]+", said if isinstance(said, str) else " ".join(said)))):
+            out[command.lower()].append(i)
+    return dict(out)
+
+
+def word_index(manuals, index, shards, short, text, more):
+    """The files of [`texwords.index`] over what is `noted` of the `manuals`, the descriptions and the commands. Each
+    package's detail gets its `manual` and the commands that one tells of, `told`."""
+    texts = {n: {"long": " ".join(long) if isinstance(long, list) else long} for n, long in text.items()}
     for f, page in more.items():
         if f.startswith("p/"):
-            texts.setdefault(f[2:-5], {})["commands"] = [
-                [c["n"], c["doc"]] for c in json.loads(page).get("cmds", []) if c.get("doc")
-            ]
+            name, commands = f[2:-5].replace("~", "/"), json.loads(page).get("cmds", [])
+            texts.setdefault(name, {})["commands"] = [[c["n"], c["doc"]] for c in commands if c.get("doc")]
+            names = {c["n"] for c in commands}
+            if told := [n for n in manuals.get(name, {}).get("told", ()) if n in names]:
+                shards[shard_of(name)][name]["told"] = told[: texwords.TOLD]
+    for name, of in manuals.items():
+        if of["manual"] and shard_has(shards, name):
+            shards[shard_of(name)][name]["manual"] = of["manual"]
     topics, spelled = index["topics"], index.get("topicNames") or [""] * len(index["topics"])
     rows = [(r[0], short[i][0] or "", [topics[t] for t in r[3]]) for i, r in enumerate(index["packages"])]
-    return texwords.index(rows, texts, {t: f"{t} {d}" for t, d in zip(topics, spelled)})
+    return texwords.index(rows, manuals, texts, {t: f"{t} {d}" for t, d in zip(topics, spelled)})
 
 
 def write(
@@ -644,10 +656,9 @@ def write(
     miktex_date="",
     names_of=None,
     root=None,
-    words=None,
 ):
     """The data files under `out`, `{file name: bytes}` as written. `sat` is the folder of
-    satex's results (`results`), `words` that of the manuals' texts, else `sat` too."""
+    satex's results (`results`)."""
     found = releases_in(directory)
     if not found:
         raise FileNotFoundError(f"no YEAR.gz or YEAR.tlpdb in {directory}")
@@ -683,13 +694,19 @@ def write(
         more |= {n: dump(v) for n, v in export(got, releases, index, shards, lists_).items()}
         del index["short"]
         last_versions(index, shards, got["catalogue"]["packages"])
-        more |= {n: dump(v) for n, v in word_index(words or sat, max(releases), index, short, text, more).items()}
+        more |= {n: dump(v) for n, v in word_index(got["manuals"], index, shards, short, text, more).items()}
         catalogued(index, shards, lists_, text, got["catalogue"], releases[max(releases)])
         starts = {name: page["files"] for name, page in got["ctan"].items()}
         by_kind(index, shards, lists_, starts, releases)
+    for row, (said, _) in zip(index["packages"], short):
+        if said and shard_has(shards, row[0]):
+            shards[shard_of(row[0])][row[0]]["short"] = said
+    if named := mentions(index["packages"], text):
+        lists_["mentions"] = named
     files = {
         "index.json": dump(index),
-        "short.json": dump(short),
+        "short.json": dump([said or "" for said, _ in short]),
+        "files.json": dump([names for _, names in short]),
         "text.json": dump(text),
         "lists.json": dump(lists_),
         **{f"d-{i}.json": dump(s) for i, s in enumerate(shards)},
@@ -723,7 +740,7 @@ def main():
         names_of=json.loads(args.topics.read_bytes()) if args.topics else None,
         root=args.root,
     )
-    for name in ("index.json", "short.json", "text.json", "names.json"):
+    for name in ("index.json", "files.json", "short.json", "text.json"):
         if name in files:
             print(
                 f"{name}: {len(files[name])} bytes, {len(gzip.compress(files[name], 9, mtime=0))} gzipped",

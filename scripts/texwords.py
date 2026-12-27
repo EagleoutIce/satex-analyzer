@@ -3,25 +3,46 @@
 
     texwords.py --tree 2026=/usr/local/texlive/2026 --lists FOLDER --out FOLDER
 
-keeps the text of the READMEs and main manuals in `FOLDER/words-YEAR.json.gz` (resumable, `pdftotext` for PDFs);
-[`index`] makes words.json, w-N.json and t/NAME.json of it. The browser stems a query as [`stem`] does.
+reads the READMEs and manuals (`pdftotext` for PDFs) and keeps [`noted`] of them in `FOLDER/manuals-YEAR.json.gz`; a
+second call goes on. [`index`] makes the files `w/` ([`letters`]) and t/NAME.json of it. The browser stems a query as
+[`stem`] does.
 """
-import argparse, collections, concurrent.futures, gzip, heapq, json, re, subprocess, unicodedata
+
+import argparse
+import collections
+import concurrent.futures
+import gzip
+import json
+import re
+import subprocess
+import unicodedata
 from pathlib import Path
 
-from pkgdb import schema, tlpdb
+from pkgdb import letters, tlpdb
 
-SHARDS, ROWS, COMMON, PASSAGES, PASSAGE = 64, 400, 2000, 60, 300
-PAGES, SECONDS, READMES = 60, 20, 2  # of a manual, for a manual, per package
+ROWS, COMMON, PASSAGE = 400, 2000, 300
+# what a word weighs in the name, short description or topics, in the description, the README, a command's text; in a
+# manual it is less, more for one it has often
+NAMED, DESCRIBED, README, COMMAND = 9, 7, 6, 5
+OFTEN = (3, 10, 30)
+PAGES, SECONDS, READMES = 60, 60, 2  # of a manual, for a manual, per package
+PDFS = 6  # of a package, of which one is its manual
+TOLD = 100  # commands of a package
 STOP = frozenset("the and for with this that from are can not you use package latex tex file command".split())
 
 
 def stem(w):
     """A lower-case word of a-z cut to its stem: the first rule that leaves three letters, then a final `e`."""
-    rules = (("ies", "y", True), ("sses", "ss", True), ("ing", "", True), ("ed", "", True),
-             ("es", "", w[:-2].endswith(("s", "x", "z", "ch", "sh"))), ("s", "", not w.endswith(("ss", "us", "is"))))
+    rules = (
+        ("ies", "y", True),
+        ("sses", "ss", True),
+        ("ing", "", True),
+        ("ed", "", True),
+        ("es", "", w[:-2].endswith(("s", "x", "z", "ch", "sh"))),
+        ("s", "", not w.endswith(("ss", "us", "is"))),
+    )
     for ending, new, holds in rules:
-        cut = w[:len(w) - len(ending)] + new
+        cut = w[: len(w) - len(ending)] + new
         if holds and w.endswith(ending) and len(cut) >= 3:
             if ending in ("ing", "ed") and cut[-1] == cut[-2] and cut[-1] not in "aeioulsz" and len(cut) > 3:
                 cut = cut[:-1]
@@ -57,77 +78,96 @@ def passages(text):
     return [p for p in out if len(p) > 20 and sum(c.isalpha() or c == " " for c in p) > 0.7 * len(p)]
 
 
-def chosen(found, indexed):
-    """At most [`PASSAGES`] of the (source, where, text), greedily those with most stems no earlier one has."""
-    sets = [set(words(t)) & indexed for _, _, t in found]
-    heap, seen, take = [(-len(s), i) for i, s in enumerate(sets)], set(), []
-    heapq.heapify(heap)
-    while heap and len(take) < PASSAGES:
-        n, i = heapq.heappop(heap)
-        new = len(sets[i] - seen)
-        if not new:
-            continue
-        if new < -n:
-            heapq.heappush(heap, (-new, i))
-            continue
-        take.append(i)
-        seen |= sets[i]
-    return [list(found[i]) for i in sorted(take)]
-
-
-def index(rows, texts, topic_names):
-    """`rows` [(name, short, topics)], `texts` {name: {"readme": [[file, text]], "manual": [[file, page, text]],
-    "long": text, "commands": [[name, text]]}}. The files of the index, by name."""
+def index(rows, manuals, texts, topic_names):
+    """`rows` [(name, short, topics)], `manuals` {name: [`noted`]}, `texts` {name: {"long": text, "commands": [[name,
+    text]]}}. The files of the index, by name."""
     packages = collections.defaultdict(dict)  # stem -> {row: weight}
-    firm, found = set(), {}  # stems a text other than a manual has
+    firm, files = set(), {}  # stems a text other than a manual has
     for i, (name, short, topics) in enumerate(rows):
-        t = texts.get(name, {})
-        weights = {}
-        manual = collections.Counter(s for _, _, text in t.get("manual", []) for s in words(text))
-        weights |= {s: 1 + (n > 2) + (n > 9) + (n > 29) for s, n in manual.items()}
-        weights |= {s: max(5, weights.get(s, 0)) for _, text in t.get("commands", []) for s in words(text)}
-        sure = {s for _, text in t.get("readme", []) for s in words(text)} | set(words(t.get("long", "")))
-        weights |= dict.fromkeys(sure, 6)
-        best = set(words(f"{name} {short} " + " ".join(topic_names.get(x, x) for x in topics)))
-        weights |= dict.fromkeys(best, 9)
-        firm |= best | sure | {s for _, text in t.get("commands", []) for s in words(text)}
-        for s, w in weights.items():
-            packages[s][i] = w
-        found[name] = ([("readme", f, p) for f, text in t.get("readme", []) for p in passages(text)] + [("readme", "description", p) for p in passages(t.get("long", ""))]
-                       + [("command", c, p) for c, text in t.get("commands", []) for p in passages(text)]
-                       + [("manual", f"{f}, page {page}", p) for f, page, text in t.get("manual", []) for p in passages(text)])
+        noted_, of = manuals.get(name, {}), texts.get(name, {})
+        long, commands = of.get("long", ""), of.get("commands", [])
+        weights = {s: int(weight) for weight, stems in noted_.get("stems", {}).items() for s in stems.split()}
+        for weight, text in (
+            (COMMAND, " ".join(text for _, text in commands)),
+            (DESCRIBED, long),
+            (NAMED, f"{name} {short} " + " ".join(topic_names.get(t, t) for t in topics)),
+        ):
+            weights |= {s: max(weight, weights.get(s, 0)) for s in words(text)}
+        firm |= {s for s, weight in weights.items() if weight >= COMMAND}
+        for s, weight in weights.items():
+            packages[s][i] = weight
+        said = [("description", "", p) for p in passages(long)]
+        said += [("command", command, p) for command, text in commands for p in passages(text)]
+        # what only the manual says is not quoted, it is named
+        said += [("manual", noted_["manual"], "")] if noted_.get("manual") else []
+        if said:
+            files[f"t/{name.replace('/', '~')}.json"] = said
     kept = {s: at for s, at in packages.items() if len(at) <= COMMON and (len(at) > 1 or s in firm)}
-    shards = [{} for _ in range(SHARDS)]
-    for s in sorted(kept):
-        best = sorted(kept[s].items(), key=lambda x: (-x[1], x[0]))[:ROWS]
-        shards[schema.shard_of(s, SHARDS)][s] = [n for pair in best for n in pair]
-    files = {"words.json": " ".join(sorted(kept))} | {f"w-{i}.json": shard for i, shard in enumerate(shards)}
-    indexed = set(kept)
-    for name, all_of in found.items():
-        if take := chosen(all_of, indexed):
-            files[f"t/{name.replace('/', '~')}.json"] = take
-    return files
+    first = lambda at: sorted(at.items(), key=lambda x: (-x[1], x[0]))[:ROWS]
+    posts = {s: [n for pair in first(at) for n in pair] for s, at in kept.items()}
+    return files | letters.split("w", posts, lambda s: -len(kept[s]))
 
 
-def texts_of(tree, p):
-    """The READMEs and the main manual's first pages of a package."""
-    out = {"readme": [], "manual": []}
-    docs = [(d, label) for d, label in p["docs"] if (tree / "texmf-dist" / d.removeprefix("RELOC/").removeprefix("texmf-dist/")).is_file()]
-    at = lambda d: tree / "texmf-dist" / d.removeprefix("RELOC/").removeprefix("texmf-dist/")
-    readmes = sorted((d for d, _ in docs if re.fullmatch(r"readme(\.(md|txt|en|english))?", Path(d).name.lower())), key=lambda d: (d.count("/"), d))
-    for d in readmes[:READMES]:
-        out["readme"].append([Path(d).name, at(d).read_text(errors="replace")[:40_000]])
-    pdfs = [f for f, _ in tlpdb.doc_files(p) if f.endswith(".pdf")]
-    path = next((at(d) for f in pdfs[:1] for d, _ in docs if Path(d).name == f), None)
-    if path:
-        try:
-            got = subprocess.run(["pdftotext", "-q", "-l", str(PAGES), "-enc", "UTF-8", str(path), "-"], capture_output=True, timeout=SECONDS)
-            # the PDF's hyphens at line ends, its ligatures by NFKC
-            text = re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", unicodedata.normalize("NFKC", got.stdout.decode(errors="replace")))
-            out["manual"] = [[path.name, i + 1, page] for i, page in enumerate(text.split("\f")) if page.strip()]
-        except subprocess.TimeoutExpired:
-            pass
-    return out
+def commands_in(text):
+    return collections.Counter(re.findall(r"\\[A-Za-z]+", text))
+
+
+def noted(readme, manual, file):
+    """What is kept of the texts of a package: `stems` `{weight: stems}`, `told` the commands they name, the most named
+    first, and `manual`, its file."""
+    count = collections.Counter(words(manual))
+    weights = {s: 1 + sum(n >= often for often in OFTEN) for s, n in count.items()} | dict.fromkeys(
+        words(readme), README
+    )
+    by_weight = collections.defaultdict(list)
+    for s in sorted(weights):
+        by_weight[str(weights[s])].append(s)
+    told = [name for name, _ in commands_in(f"{readme} {manual}").most_common(3 * TOLD)]
+    return {"stems": {weight: " ".join(stems) for weight, stems in by_weight.items()}, "told": told, "manual": file}
+
+
+def shared(manuals):
+    """`manuals` without the words of a single manual, which are mostly a formula or two words in one."""
+    count = collections.Counter(s for of in manuals.values() for text in of["stems"].values() for s in text.split())
+    keep = lambda weight, text: " ".join(s for s in text.split() if count[s] > 1 or int(weight) == README)
+    return {
+        name: of | {"stems": {w: kept for w, text in of["stems"].items() if (kept := keep(w, text))}}
+        for name, of in manuals.items()
+        if of["stems"]
+    }
+
+
+def text_of(pdf):
+    """The first pages of a PDF, "" where they take too long."""
+    call = ["pdftotext", "-q", "-l", str(PAGES), "-enc", "UTF-8", str(pdf), "-"]
+    try:
+        got = subprocess.run(call, capture_output=True, timeout=SECONDS, check=False)
+    except subprocess.TimeoutExpired:
+        return ""
+    # the PDF's hyphens at line ends, its ligatures by NFKC
+    text = unicodedata.normalize("NFKC", got.stdout.decode(errors="replace"))
+    return re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", text)
+
+
+def manual_of(paths, described):
+    """`(file name, text)` of the manual among the PDFs: the first where the catalogue describes it, else the one that
+    names the most commands."""
+    texts = [(path.name, text_of(path)) for path in paths[: 1 if described else PDFS]]
+    return max(texts, key=lambda of: len(commands_in(of[1])), default=("", ""))
+
+
+def read(tree, p):
+    """[`noted`] of the package `p` of the release installed at `tree`."""
+    place = {}
+    for path, _ in p["docs"]:
+        at = tree / "texmf-dist" / path.removeprefix("RELOC/").removeprefix("texmf-dist/")
+        if at.is_file():
+            place.setdefault(at.name, at)
+    readmes = [at for name, at in place.items() if re.fullmatch(r"readme(\.(md|txt|en|english))?", name.lower())]
+    readmes = sorted(readmes, key=lambda at: (len(at.parts), at))[:READMES]
+    pdfs = [(place[name], label) for name, label in tlpdb.doc_files(p) if name.endswith(".pdf") and name in place]
+    file, manual = manual_of([at for at, _ in pdfs], any(label for _, label in pdfs[:1]))
+    return noted("\n".join(at.read_text(errors="replace")[:40_000] for at in readmes), manual, file)
 
 
 def main():
@@ -139,7 +179,7 @@ def main():
     args = ap.parse_args()
     year, root = args.tree.split("=", 1)
     packages = tlpdb.read(tlpdb.releases_in(args.lists)[int(year)])
-    kept = args.out / f"words-{year}.json.gz"
+    kept = args.out / f"manuals-{year}.json.gz"
     have = json.loads(gzip.decompress(kept.read_bytes())) if kept.exists() else {}
     todo = [n for n, p in packages.items() if have.get(n, {}).get("rev") != p.get("rev")]
 
@@ -149,13 +189,13 @@ def main():
         part.replace(kept)
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        for i, (n, t) in enumerate(zip(todo, pool.map(lambda n: texts_of(Path(root), packages[n]), todo))):
-            have[n] = t | {"rev": packages[n].get("rev")}
+        for i, (name, of) in enumerate(zip(todo, pool.map(lambda n: read(Path(root), packages[n]), todo))):
+            have[name] = of | {"rev": packages[name].get("rev")}
             if i % 500 == 499:
                 keep()
                 print(i + 1, "of", len(todo), flush=True)
     keep()
-    print(len(todo), "packages read,", sum(bool(t["manual"]) for t in have.values()), "with a manual,", sum(bool(t["readme"]) for t in have.values()), "with a README")
+    print(len(todo), "packages read,", sum(bool(of["manual"]) for of in have.values()), "with a manual")
 
 
 if __name__ == "__main__":

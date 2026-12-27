@@ -25,8 +25,10 @@ import tlpdb_site
 from pkgdb import (
     begin,
     collection,
+    columns,
     export,
     jobs,
+    letters,
     machine,
     models,
     news,
@@ -200,7 +202,7 @@ class Runs(unittest.TestCase):
             {(row, kind) for row, kind, _ in files["issues.json"]},
             {(0, "clash"), (1, "clash")},
         )
-        self.assertEqual(files["names.json"]["\\x"], [0, 1])
+        self.assertEqual(files["n/.json"]["\\x"], [0, 1])
 
     def test_a_pack_gives_the_same_pages(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1090,6 +1092,7 @@ class Jobs(unittest.TestCase):
             "timing": {"ms": {"pages": {}, "ctan": {}}, "days": {"pages": {n: [1, 2] for n in pages}, "ctan": {}}},
             "git": [],
             "kernel": [],
+            "manuals": {},
             "dates": {},
             "meta": {"satex": [], "releases": {"2025": {}, "2026": {}}},
         }
@@ -1323,6 +1326,25 @@ class Models(unittest.TestCase):
         self.assertEqual((got["models"], got["in"]), ([new["rows"]], {"2023": 0, "2024": 0, "2025": 0}))
         got = self.history({2023: 7, 2024: 7}, y2023=load({}, model=cut), y2024=load({}))
         self.assertEqual(got["open"], {"2023": "stopped after 90 s", "2024": "stopped after 90 s"})
+
+    def test_another_order_is_no_change(self):
+        was, now = ({"rows": [{"feature": "a/x", "sets": sets}]} for sets in (["\\a", "\\b"], ["\\b", "\\a"]))
+        self.assertEqual(models.steps(self.history(y2025=load({}, model=was), y2026=load({}, model=now))), [])
+
+    def test_a_choice_changes_with_its_members_and_not_with_its_name(self):
+        choice = lambda group, *names: {"rows": [{"feature": n, "group": [group]} for n in names]}
+        history = self.history(
+            y2024=load({}, model=choice("\\old", "a/x", "a/y")),
+            y2025=load({}, model=choice("\\new", "a/x", "a/y")),
+            y2026=load({}, model=choice("\\new", "a/x", "a/y", "a/z")),
+        )
+        (step,) = models.steps(history)
+        self.assertEqual((step["year"], step["added"], step["changed"]), ("2026", ["a/z"], {}))
+        apart = {"rows": [{"feature": "a/x"}, {"feature": "a/y"}]}
+        (step,) = models.steps(
+            self.history(y2025=load({}, model=apart), y2026=load({}, model=choice("g", "a/x", "a/y")))
+        )
+        self.assertEqual(step["changed"]["a/x"], {"group": [None, ["a/y"]]})
 
     def test_an_option_that_fails_alone_has_no_relations(self):
         rows = [
@@ -1610,6 +1632,27 @@ class Reading(unittest.TestCase):
         lists = {2020: {n: {"run": [f"texmf-dist/tex/latex/{n}/{n}{i}.sty" for i in (1, 2)]} for n in "abc"}}
         found = collection.tasks([2020], lists, {"a": 9, "b": 5, "c": 1}, 2020, {}, ("c",), {"b": {}})
         self.assertEqual([Path(task.path).stem for task in found[:6]], ["c1", "c2", "b1", "b2", "a1", "a2"])
+
+    def test_names_too_many_for_a_file_go_on_by_their_letters(self):
+        used = {"\\tikz": 9, "env:table": 8} | {f"\\t{letter}{n}": 1 for letter in "ab" for n in range(12000)}
+        files = letters.split("n", {name: [n] for name, n in used.items()}, lambda name: -used[name])
+        self.assertEqual({name for of in files.values() for name in of}, set(used))
+        self.assertLessEqual({"\\tikz", "env:table"}, set(files["n/.json"]))
+        self.assertTrue(all(letters.plain(name).startswith("ta") for name in files["n/-74-61.json"]))
+        self.assertLess(max(len(json.dumps(of)) for of in files.values()), 2 * letters.SIZE)
+
+    def test_models_are_packed_by_column_each_value_once(self):
+        rows = [
+            {"feature": "a/x", "overrides": ["a/y"], "initial": True},
+            {"feature": "a/y", "overrides": ["a/x"]},
+        ]
+        packed = columns.packed({"a.sty": {"models": {0: rows, 1: rows[1:]}, "in": {"2026": 1}}})
+        self.assertEqual(packed["texts"], ["a/x", "a/y"])
+        self.assertEqual(packed["lists"], [[0, 1]])
+        self.assertEqual(packed["columns"]["texts"], {"feature": [1, 2]})
+        self.assertEqual(packed["columns"]["lists"], {"overrides": [1, 1]})
+        self.assertEqual(packed["columns"]["plain"], {"initial": [True, None]})
+        self.assertEqual(packed["files"], {"a.sty": {"models": {0: [0, 1], 1: [1]}, "in": {"2026": 1}}})
 
     def test_a_class_file_counts_the_packages_that_load_it(self):
         pages = {"a": {"uses": {"x.cls": "", "b.sty": ""}}, "b": {"uses": {"x.cls": "a/option", "y.cls": ""}}}

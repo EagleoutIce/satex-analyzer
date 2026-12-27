@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+import texwords
+
 from .jobs import parts_after
 from .machine import read_kept
 from .one_run import lost
@@ -239,6 +241,7 @@ def gathered(out, releases):
             "releases": {str(y): about(y) for y in years},
         },
         "catalogue": catalogue,
+        "manuals": texwords.shared(kept.packed(f"manuals-{newest}.json.gz", {})),
         "containers": containers(newest, releases[newest]),
     }
 
@@ -267,7 +270,7 @@ def pack(got, to):
         for name, page in got[kind].items():
             parts[shard_of(name, PACK_PARTS)][kind][name] = page
     files = {f"pages-{i:02}.json.xz": part for i, part in enumerate(parts)} | {
-        f"{k}.json.xz": got[k] for k in ("catalogue", "news")
+        f"{k}.json.xz": got[k] for k in ("catalogue", "manuals", "news")
     }
     files["rest.json.xz"] = {k: got[k] for k in ("git", "kernel", "dates", "open")}
     files["timing.json.xz"], files["containers.json.xz"] = got["timing"], got["containers"]
@@ -297,8 +300,9 @@ def unpack(folder):
         sys.exit(f"{folder}: no pack with a meta.json, make one with `texdb.py pack`")
     if meta["schema"] != SCHEMA:
         sys.exit(f"{folder}: a pack of schema {meta['schema']}, this reads {SCHEMA}")
-    parts = ("catalogue", "news", "timing")
-    got = {k: read(f"{k}.json.xz") for k in parts} | read("rest.json.xz") | {"meta": meta, "pages": {}, "ctan": {}}
+    parts = ("catalogue", "manuals", "news", "timing")
+    got = {k: read(f"{k}.json.xz") for k in parts if (folder / f"{k}.json.xz").exists()} | read("rest.json.xz")
+    got = {"manuals": {}} | got | {"meta": meta, "pages": {}, "ctan": {}}
     for i in range(PACK_PARTS):
         for kind, pages in read(f"pages-{i:02}.json.xz").items():
             got[kind] |= pages
@@ -330,8 +334,8 @@ def not_lost(got, last):
                 for of in ("ms", "days"):
                     if name in last["timing"][of][kind]:
                         got["timing"][of][kind][name] = last["timing"][of][kind][name]
-    got["git"] = got["git"] or last["git"]
-    got["kernel"] = got["kernel"] or last["kernel"]
+    for k in ("git", "kernel", "manuals"):
+        got[k] = got[k] or last[k]
     got["dates"] = {y: d for y, d in last["dates"].items() if DATE.match(d)} | got["dates"]
     got["meta"]["releases"] = last["meta"]["releases"] | got["meta"]["releases"]
     got["meta"]["satex"] = sorted({*got["meta"]["satex"], *last["meta"]["satex"]})

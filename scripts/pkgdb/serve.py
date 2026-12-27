@@ -11,8 +11,9 @@ from pathlib import Path
 
 from .begin import ROOT, satex_of
 from .machine import ENDS
+from .shards import named_in
 
-KEPT = 3  # folders of data: an open page goes on with an older one until it asks what is new
+KEPT = 3  # manifests: an open page goes on with an older one until it asks what is new
 
 
 def serve(args):
@@ -80,5 +81,9 @@ def taken_over(new, www):
         (www / name).parent.mkdir(parents=True, exist_ok=True)
         os.replace(new / name, www / name)
     shutil.rmtree(new)
-    for old in sorted(www.glob("db/data-*"), key=lambda at: at.stat().st_mtime)[:-KEPT]:
-        shutil.rmtree(old)
+    data = www / "db/data"
+    newest_first = sorted(data.glob("*.json"), key=lambda at: at.stat().st_mtime, reverse=True)
+    kept = set().union(*map(named_in, newest_first[:KEPT]))
+    for at in data.iterdir():
+        if at.name not in kept:
+            at.unlink()

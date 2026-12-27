@@ -109,7 +109,7 @@ SCHEMA = 2  # of a pack, described in doc/site/texdb/README.md. A reader of this
 PACK_PARTS = 16  # files of a pack for the pages, so that an update changes few
 
 
-SHARDS = 32
+SHARDS = 128
 
 
 CTAN_ONLY, GIT = 3, 4  # kinds of a row after TeX Live's own categories

@@ -102,17 +102,31 @@ def history(runs, revisions):
 COMPARED = "type default choices implies applies sets loads passes excludes group initial usage".split()
 
 
+def by_feature(rows, common):
+    """`{feature: row}`, the `group` of each as the others of its choice that are in `common`: a reader sees them, not
+    the group's name, and one that came or went is told of by itself."""
+    members = collections.defaultdict(set)
+    for row in rows:
+        for group in row.get("group", ()):
+            members[group].add(row["feature"])
+    others = lambda row: sorted(set().union(*(members[g] for g in row.get("group", ()))) & common - {row["feature"]})
+    return {row["feature"]: row | {"group": others(row) or None} for row in rows}
+
+
 def steps(history):
     """What changed from one release with a whole model to the next, newest first: `{year, since, added, removed,
     changed}`, `changed` `{feature: {field: [before, after]}}`."""
     years, found = sorted(history["in"], key=int), []
-    rows = lambda year: {row["feature"]: row for row in history["models"][history["in"][year]]}
+    # in which order satex names what an option sets or loads is no fact about it
+    same = lambda a, b: sorted(a) == sorted(b) if isinstance(a, list) and isinstance(b, list) else a == b
+    rows = lambda year: history["models"][history["in"][year]]
+    names = lambda year: {row["feature"] for row in rows(year)}
     for since, year in itertools.pairwise(years):
         if history["in"][since] == history["in"][year]:
             continue
-        was, now = rows(since), rows(year)
+        was, now = (by_feature(rows(y), names(since) & names(year)) for y in (since, year))
         differs = lambda name: {k: [was[name].get(k), now[name].get(k)] for k in COMPARED}
-        changed = {n: {k: v for k, v in differs(n).items() if v[0] != v[1]} for n in now if n in was}
+        changed = {n: {k: v for k, v in differs(n).items() if not same(*v)} for n in now if n in was}
         step = {
             "added": [n for n in now if n not in was],
             "removed": [n for n in was if n not in now],
@@ -149,10 +163,28 @@ def shown(files):
     return page
 
 
+def parts(page):
+    """`page` of [`shown`] as what a reader sees first, the model of each file's newest release with all else, and what
+    is read later: the older models."""
+    newest = {name: of["in"][max(of["in"], key=int)] for name, of in page.items()}
+    first, later = {}, {}
+    for name, of in page.items():
+        sizes = [sum(map(is_option, rows)) for rows in of["models"]]
+        first[name] = of | {"models": {newest[name]: of["models"][newest[name]]}, "sizes": sizes}
+        if older := {at: rows for at, rows in enumerate(of["models"]) if at != newest[name]}:
+            later[name] = {"models": older}
+    return first, later
+
+
+def is_option(row):
+    """Whether it is one a reader can give, no value or family."""
+    return row.get("kind") not in ("choice", "group")
+
+
 def option_names(page):
     """The names a search finds a package's options and keys by, those of every release."""
     rows = [row for of in page.values() for rows in of["models"] for row in rows]
     # a key of pgfkeys has its whole path, any other the name of the package before it
     short = lambda name: name if name.startswith("/") else name.partition("/")[2]
-    named = {short(row["feature"]) for row in rows if row.get("kind") not in ("choice", "group")}
+    named = {short(row["feature"]) for row in rows if is_option(row)}
     return sorted(named - {"", "*"})

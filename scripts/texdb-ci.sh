@@ -18,7 +18,6 @@ NEWEST=${YEARS[-1]}
 
 RUNS=(texmf-dist/tex texmf-dist/bibtex texmf-dist/makeindex texmf-dist/fonts texmf-dist/web2c texmf-dist/ls-R texmf-var
   texmf-dist/scripts tlpkg/texlive.tlpdb release-texlive.txt bin)
-MANUALS="\$(find texmf-dist/doc -type f \\( -iname 'readme*' -o -name '*.dtx' -o -name '*.tex' \\)) texmf-dist/source"
 
 # tree YEAR NETWORK COMMANDS: a tar of what satex reads of a year's image, after COMMANDS in it
 tree() {
@@ -57,8 +56,16 @@ news)
   ;;
 newest)
   update='tlmgr update --self --all || echo "::warning::the release stays as its image has it"'
-  tree "$NEWEST" bridge "$update" "$MANUALS" |
-    zstd -T0 -3 -q -o tree.tar.zst
+  sudo apt-get install -y -qq poppler-utils
+  mkdir -p out/lists tree
+  last_records
+  tree "$NEWEST" bridge "$update" "texmf-dist/doc texmf-dist/source" | tar -xf - -C tree
+  gzip -nc tree/tlpkg/texlive.tlpdb > "out/lists/$NEWEST.gz"
+  python3 scripts/texwords.py --tree "$NEWEST=tree" --lists out/lists --out out --jobs 4
+  tar --zstd -cf part.tar.zst -C out "manuals-$NEWEST.json.gz"
+  # satex reads no manual, but documented sources and examples
+  find tree/texmf-dist/doc -type f ! \( -iname 'readme*' -o -name '*.dtx' -o -name '*.tex' \) -delete
+  tar -cf - -C tree . | zstd -T0 -3 -q -o tree.tar.zst
   ;;
 before)
   mkdir -p out tree

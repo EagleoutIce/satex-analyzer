@@ -3169,6 +3169,7 @@ pre.out-block:hover .out-meta { opacity: .85; }
 .tl-heard { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* the search: one field, its filters in the row below */
 #tl-top { position: sticky; top: 0; z-index: var(--z-menu); display: block; margin: .8rem 0 1rem; padding: .4rem 0 .5rem; background: var(--bg); }
+@media (max-width: 48rem) { #tl-top { position: static; } }
 #tl-box { display: flex; align-items: center; gap: .7rem; height: 3.4rem; padding: 0 .6rem 0 1.1rem; background: var(--panel); border: 1.5px solid var(--pill-line); border-radius: 1rem; box-shadow: var(--shadow-1, 0 1px 3px rgb(0 0 0 / .08)); cursor: text; }
 #tl-box:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--pill-line)); } #tl-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 20%, transparent); }
 #tl-box svg, .tl-copy svg, .tl-tools svg { flex: none; width: 1.3rem; height: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); } #tl-box:focus-within > svg { color: var(--accent); }
@@ -3341,6 +3342,7 @@ ul.tl-dists { list-style: none; margin: .8rem 0; padding: 0; display: grid; grid
 .tl-which { margin: 1rem 0; } .tl-which h3 { margin: .4rem 0; }
 /* the command, its packages and what the package is, each in its column; below each other on a phone */
 .tl-which li { padding: .35rem .7rem; border-top: 1px solid var(--border); content-visibility: auto; contain-intrinsic-block-size: auto 2.2rem; } .tl-which li div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr); align-items: baseline; column-gap: 1.2rem; }
+.tl-to-near button { padding: 0 .3rem; border: 0; background: none; color: var(--link, var(--accent)); font: inherit; font-size: .9rem; cursor: pointer; } .tl-to-near button:hover { text-decoration: underline; }
 .tl-which ul { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; } .tl-which li:first-child { border-top: 0; }
 @media (max-width: 48rem) { .tl-which li div { grid-template-columns: minmax(0, 1fr); } }
 .tl-sig { text-decoration: none; } .tl-sig:hover b { text-decoration: underline; } .tl-sig i { color: var(--muted); }
@@ -3435,6 +3437,43 @@ ul.tl-dists { list-style: none; margin: .8rem 0; padding: 0; display: grid; grid
 .tl-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .tl-line pre { flex: 1 1 14rem; min-width: 0; margin: 0; padding: .3rem .5rem; overflow-x: auto; background: var(--sunk); border: 0; }
 .tl-bad { color: var(--error); font-weight: 600; }
+.tl-wide-table { overflow-x: auto; }
+.tl-fates { border-collapse: collapse; font-size: .88rem; }
+.tl-fates :is(th, td) { padding: .15rem .6rem; text-align: center; vertical-align: top; border-bottom: 1px solid var(--border); }
+.tl-fates :is(th:first-child, th:last-child, td:last-child) { text-align: left; }
+.tl-fates td:last-child { min-width: 11rem; }
+@media (max-width: 40rem) {
+  /* what changed stands below its option */
+  .tl-fates, .tl-fates :is(thead, tbody) { display: block; }
+  .tl-fates tr { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); }
+  .tl-fates :is(th, td) { flex: 0 0 3rem; padding-inline: 0; border: 0; }
+  .tl-fates :is(th:first-child, td:first-child) { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
+  .tl-fates td:last-child { flex-basis: 100%; }
+  .tl-fates :is(th:last-child, td:last-child:empty) { display: none; }
+}
+.tl-fate { display: inline-block; box-sizing: border-box; width: .75rem; height: .75rem; border: 2px solid var(--fg); border-radius: 50%; vertical-align: -.08rem; }
+.tl-fate-same { background: var(--fg); }
+.tl-fate-changed { background: linear-gradient(90deg, var(--fg) 50%, transparent 50%); }
+.tl-fate-new { border-color: var(--success); }
+.tl-fate-none { visibility: hidden; }
+.tl-fate-gone { border: 0; border-radius: 0; background: linear-gradient(45deg, transparent 43%, var(--error) 43% 57%, transparent 57%), linear-gradient(-45deg, transparent 43%, var(--error) 43% 57%, transparent 57%); }
+.tl-fate-open { border-style: dotted; }
+.tl-signs { display: flex; flex-wrap: wrap; gap: .2rem 1rem; }
+.tl-map { margin: .6rem 0; }
+.tl-map > svg { display: block; max-width: 100%; height: auto; }
+.tl-map rect { fill: var(--panel); stroke: var(--k); stroke-width: 1.5; }
+.tl-map text { fill: var(--fg); font: 12px ui-monospace, monospace; }
+.tl-map a:is(:hover, :focus-visible) rect { stroke-width: 3; }
+.tl-map path { fill: none; stroke: var(--info); stroke-width: 1.5; }
+.tl-map .tl-apart { stroke: var(--error); stroke-dasharray: 4 3; }
+.tl-dimmed [data-ends]:not(.tl-its) { opacity: .1; }
+.tl-map figcaption { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-top: .3rem; font-size: .85rem; }
+.tl-map figcaption span { display: inline-flex; align-items: center; gap: .35rem; }
+.tl-map figcaption i { width: .8rem; height: .8rem; border: 2px solid var(--k); border-radius: 3px; }
+.tl-box-choice { --k: var(--info); }
+.tl-box-switch { --k: var(--c6); }
+.tl-box-value { --k: var(--warning); }
+.tl-box-family { --k: var(--muted); }
 [data-models] del { color: var(--error); }
 [data-models] ins { color: var(--success); text-decoration: none; }
 [data-models] [data-file][aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--panel)); border-color: var(--accent); }
