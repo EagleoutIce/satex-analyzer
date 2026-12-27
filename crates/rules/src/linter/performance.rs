@@ -690,7 +690,10 @@ fn unused_dependency(report: &mut Report) {
 fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -> String {
     use crate::project::config::Engine;
     let (ini, format) = match engine {
-        Engine::LuaTeX => ("luahbtex", "lualatex"),
+        Engine::LuaTeX => ("luatex", "lualatex"),
+        Engine::LuaHBTeX | Engine::LuaJitTeX | Engine::LuaJitHBTeX => (engine.as_str(), "lualatex"),
+        Engine::PTeX | Engine::EPTeX => ("eptex", "platex"),
+        Engine::UpTeX | Engine::EUpTeX => ("euptex", "uplatex"),
         Engine::XeTeX => ("xetex", "xelatex"),
         // LaTeX needs ε-TeX, so a dump is always pdfTeX's.
         Engine::Tex | Engine::PdfTeX => ("pdftex", "pdflatex"),

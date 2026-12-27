@@ -94,10 +94,11 @@ static RULES: &[&[Rule]] = &[
 /// The rules that need less than the run, under the assumption that no build file decides what is
 /// verbatim or which files are read. Every other rule needs the run.
 // No labels or citations: `label=` keys and macros make them, the text scan misses those.
-const NEEDS: [(&str, Needs); 9] = [
+const NEEDS: [(&str, Needs); 10] = [
     ("build-command-placeholders", Needs::Text),
     ("misspelled-magic-comment", Needs::Text),
     ("build-engine-options", Needs::Text),
+    ("hidden-characters", Needs::Text),
     ("comment-marker", Needs::Names),
     ("user-pattern", Needs::Names),
     ("clones", Needs::Names),
@@ -105,6 +106,27 @@ const NEEDS: [(&str, Needs); 9] = [
     ("unresolved-file", Needs::Keys),
     ("duplicate-package", Needs::Keys),
 ];
+
+/// Rules of the run whose finding is made of its own place: no later text and no further build run takes it back.
+const PLACED: [&str; 12] = [
+    "abbreviation-space",
+    "command-terminated-space",
+    "double-space",
+    "doubled-punctuation",
+    "ellipsis-dots",
+    "math-shift-dollars",
+    "old-font-command",
+    "primitive-tex-command",
+    "sentence-spacing",
+    "space-before-punctuation",
+    "wrong-dash",
+    "wrong-quote-character",
+];
+
+/// Whether a prefix's finding of `code` may be shown to who is never told it was taken back.
+pub fn certain(code: &str) -> bool {
+    settled(code) || PLACED.contains(&code)
+}
 
 /// Gives this process its rules.
 pub fn install() {
@@ -165,7 +187,7 @@ pub mod chktex {
 
 #[cfg(test)]
 mod tests {
-    /// Intuition: a bug in one rule must not cost the user every other finding. The rule's findings up to the
+    /// A bug in one rule must not cost the user every other finding. The rule's findings up to the
     /// panic stand, and one finding of the gap rule names the rule and the place of the bug.
     #[test]
     fn a_rule_s_bug_is_one_finding() {
@@ -206,11 +228,14 @@ mod tests {
         assert!(said[1].1.contains(file!()), "the bug's place is named: {said:?}");
     }
 
-    /// Intuition: [`super::NEEDS`] is the early tier, so a typo there would silently put a rule
+    /// [`super::NEEDS`] is the early tier, so a typo there would silently put a rule
     /// back into the run's tier. Every code it names is a rule's.
     #[test]
     fn early_tier_names_rules() {
         super::install();
+        for code in super::PLACED {
+            assert!(super::explanation(code).is_some(), "PLACED names `{code}`, which is no rule");
+        }
         for (code, _) in super::NEEDS {
             assert!(super::explanation(code).is_some(), "NEEDS names `{code}`, which is no rule");
         }

@@ -906,8 +906,7 @@ mod tests {
     use crate::text::Text;
     use std::rc::Rc;
 
-    /// Intuition: grouping by DOI and title must find exactly the pairs the all-pairs `convert::same` scan
-    /// finds, in its order. Bug: that scan was quadratic, 0.4 s of a 0.49 s lint at 1000 entries.
+    /// Bug: that scan was quadratic, 0.4 s of a 0.49 s lint at 1000 entries.
     #[test]
     fn twins_by_group_equal_all_pairs() {
         let mut bib = String::new();
@@ -962,8 +961,6 @@ mod tests {
         assert_eq!(argument("\\bibliography [x] {a, b}", 13), Some((18, 23)));
     }
 
-    /// Intuition: biblatex's extended name format spells a name as `key=value` parts, so its commas
-    /// separate parts and are no `Last, Jr, First` commas. biber takes it; BibTeX does not know it.
     #[test]
     fn extended_names_are_not_judged_by_their_commas() {
         let name = "Doe, Jane and family=Deursen, given=Arie, prefix=van, useprefix=true";
@@ -973,10 +970,8 @@ mod tests {
         assert_eq!(name_faults("A, B, C, D", true).0.len(), 1);
     }
 
-    /// Intuition: BibTeX splits a name list at `and` outside braces, so an `and` at an edge or doubled leaves an
-    /// empty name. Each fault is one BibTeX or biber reports (`Too many commas`, `has a comma at the end`, biber's
-    /// `consecutive commas`); the repair is offered only where it leaves no fault. Pins `{and}` and
-    /// `Last, Jr, First` as fine, and which faults make biber skip the entry (an error: its citations stay undefined).
+    /// Pins `{and}` and `Last, Jr, First` as fine, and which faults make biber skip the entry (an error: its citations
+    /// stay undefined).
     #[test]
     fn name_lists_are_split_and_judged_as_bibtex_does() {
         assert_eq!(name_list("A. Uthor AND {Smith and Sons} and"), ["A. Uthor", "{Smith and Sons}", ""]);
@@ -1001,8 +996,6 @@ mod tests {
         }
     }
 
-    /// Intuition: only a date biber rejects is no date. Each value was run through biber 2.21: the first row
-    /// it takes, the second it reports as `Invalid format … of date field`.
     #[test]
     fn dates_are_judged_as_biber_does() {
         let taken = [
@@ -1038,9 +1031,6 @@ mod tests {
         assert_eq!(refused.iter().filter(|d| dated(d)).collect::<Vec<_>>(), Vec::<&&str>::new());
     }
 
-    /// Intuition: a check digit catches a mistyped number. The codes are those biber was run on. A form not
-    /// known here passes: no finding without a reason, so TeX Live 2019's `datatype=date` constraint flags no
-    /// date range.
     #[test]
     fn check_digits() {
         for (kind, code, valid) in [
@@ -1057,6 +1047,31 @@ mod tests {
             ("date", "2001-05-21/2001-05-23", true),
         ] {
             assert_eq!(check_digit(kind, code), valid, "{kind} {code}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A name list, a date or a check digit of any spelling is judged, never the end of the lint.
+    #[test]
+    fn no_bibliography_value_is_too_broken() {
+        const OWN: [&str; 26] = [
+            "and", " and ", ",", "{", "}", "=", "family", "others", "-", "--", "/", "T", "Y", "X", "?", "~", "%", ":",
+            "2001", "02", "31", "isbn", "978", "x", "\\", "\u{2013}",
+        ];
+        for text in crate::util::broken(&OWN, 12, 20_000) {
+            name_list(&text);
+            for biber in [false, true] {
+                name_faults(&text, biber);
+            }
+            dated(&text);
+            for kind in ["isbn", "issn", "ismn", "é"] {
+                check_digit(kind, &text);
+                check_digit(&text, &text);
+            }
         }
     }
 }

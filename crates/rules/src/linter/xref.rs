@@ -677,3 +677,35 @@ fn et_al(report: &mut Report) {
         report.add_fix(at, name, message, fix);
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A label, an author field or a warning of any wording is taken apart without ending the lint.
+    #[test]
+    fn no_reference_text_is_too_broken() {
+        const OWN: [&str; 14] = [
+            "reference ",
+            " format for label type `",
+            "'",
+            "undefined",
+            "~",
+            " ",
+            "\u{a0}",
+            "and",
+            " and ",
+            ",",
+            "{",
+            "}",
+            "\\",
+            "Step",
+        ];
+        for text in crate::util::broken(&OWN, 10, 10_000) {
+            item_parts(&text);
+            last_names(&text);
+            cref_type(&text);
+            cref_type(&format!("reference  format for label type `{text}"));
+        }
+    }
+}

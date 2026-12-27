@@ -620,11 +620,7 @@ fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
 
 fn program_engine(program: &str) -> Option<Engine> {
     let program = program.trim().to_ascii_lowercase();
-    COMMANDS
-        .iter()
-        .chain(&[("pdftex", Engine::PdfTeX), ("luatex", Engine::LuaTeX), ("xetex", Engine::XeTeX)])
-        .find(|(name, _)| *name == program)
-        .map(|(_, engine)| *engine)
+    Engine::PROGRAMS.iter().find(|(name, _)| *name == program).map(|(_, engine)| engine.family())
 }
 
 fn engine_mismatch(report: &mut Report) {
@@ -653,6 +649,7 @@ fn engine_mismatch(report: &mut Report) {
     let mut builds: Vec<(PathBuf, u32, String, Engine, bool)> = Vec::new();
     for rc in &rcs {
         if let (Some(mode), Some((name, engine))) = (rc.setting("pdf_mode"), rc.selected()) {
+            let engine = rc.setting(name).and_then(|s| Engine::from_program(&s.value)).map_or(engine, Engine::family);
             builds.push((rc.path.clone(), mode.line, format!("$pdf_mode = {}", mode.value), engine, name != "latex"));
         }
     }
@@ -663,7 +660,7 @@ fn engine_mismatch(report: &mut Report) {
             directive.line,
             format!("% arara: {}", directive.rule),
             engine,
-            directive.rule != "latex",
+            !Engine::writes_dvi(&directive.rule),
         ));
     }
     for (path, line, what, engine, pdf) in builds {

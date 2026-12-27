@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Catcode, Span, Sym, Tok};
 use crate::linter::bibdb::{self, Bib, Db, Verdict, verdict};
+use crate::linter::files::private;
 use crate::linter::fix::{Applicability, Edit, Fix, Pos};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 use crate::plugins::bib::Entry;
@@ -133,7 +134,10 @@ note.
 Off unless `lints.links.network` is on in the user's own config: a project's
 config cannot turn it on. Answers are kept for `lints.links.cache_days`.
 `satex lint` waits `lints.links.wait` seconds for them in all, an editor shows
-them at its next lint. `concurrency` and `host_interval_ms` bound the requests.",
+them at its next lint. `concurrency` and `host_interval_ms` bound the requests.
+Only a link written out in a file of the project is asked for, none that a
+macro makes, and none at all where the document reads a file outside the
+project that `foreign-read` reports: a request could carry what it holds.",
         references: &[],
         fixes: &[],
         engines: &[],
@@ -748,18 +752,29 @@ fn unprinted_link(report: &mut Report) {
     });
 }
 
-/// The hosts' answer to every link, `None` with the network off. The editor waits for none:
-/// late answers arrive at its next lint.
+/// The hosts' answer to every link that stands as it is in a file of the project, `None` with the network off. The
+/// editor waits for none: late answers arrive at its next lint.
+///
+/// A request tells its host what it asks for, so none may depend on a file that is not the project's: a link that a
+/// macro makes is left out, and once such a file was read ([`private`]) each is, as the document may link one page or
+/// another by what it read.
 fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.links;
-    if !cfg.network {
+    if !cfg.network || !private(analysis).is_empty() {
         return None;
     }
-    let written: Vec<Written> = written(report);
+    // what a run writes is no source: it holds what a macro made of it
+    let main = analysis.main_path();
+    let of_project = |path: &str| {
+        let path = std::path::Path::new(path);
+        !analysis.build_file(path) && crate::project::paths::of_project(main, path)
+    };
+    let written: Vec<Written> = written(report).into_iter().filter(|w| !w.computed && of_project(&w.path)).collect();
     let mut probes: Vec<Probe> = written.iter().filter_map(|w| probe(&w.link(), w.doi, cfg)).collect();
     let bib = report.bib();
-    for e in bib.dbs.iter().flat_map(|d| &d.entries).filter(|e| bib.cites(e)) {
+    let dbs = bib.dbs.iter().filter(|d| of_project(&d.path));
+    for e in dbs.flat_map(|d| &d.entries).filter(|e| bib.cites(e)) {
         probes.extend(fields(e, cfg).iter().filter_map(|f| probe(&f.link, f.doi, cfg)));
     }
     probes.sort_by(|a, b| a.url.cmp(&b.url));
@@ -868,4 +883,28 @@ fn moved_link(report: &mut Report) {
         Answer::Moved(to) => Some((Severity::Info, format!("has moved to `{to}`"), Some(to.clone()))),
         _ => None,
     });
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A DOI, an option list or a text with escapes of any shape is read.
+    #[test]
+    fn no_link_field_is_too_broken() {
+        const OWN: [&str; 18] = [
+            "\\", "{", "}", ",", "=", "url", "true", "10.", "/", "https://", "doi:", "#1", "%", "_", "[", "]", "(", ")",
+        ];
+        for text in crate::util::broken(&OWN, 10, 10_000) {
+            option(&text, "url");
+            option(&text, &text);
+            unescaped(&text);
+            doi_fault(&text, false);
+            doi_fault(&text, true);
+            shown_host(&text, &text);
+            has_command(&text);
+            joined(&text);
+            has_parameter(&text);
+        }
+    }
 }

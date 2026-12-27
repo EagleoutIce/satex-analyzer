@@ -406,18 +406,99 @@ fn inconsistent_precision(report: &mut Report) {
     }
 }
 
-fn unit_in_cells(report: &mut Report) {
-    for table in tables(report).iter() {
-        for (column, _, numbers, at, header) in number_columns(table, &report.analysis().settings.conventions.tables) {
-            let Some(unit) = numbers[0].unit.clone() else { continue };
-            if numbers.iter().all(|n| n.unit.as_deref() == Some(unit.as_str())) {
-                report.add(
-                    span_at(table, at),
-                    "tabular",
-                    format!("every number in column {column} repeats the unit `{unit}`: name it once in the header"),
-                    Some(format!("head the column `{header} / {unit}` and leave bare numbers in the cells")),
-                );
+/// LaTeX's spellings of unit signs, as the characters they print.
+const SIGNS: [(&str, &str); 24] = [
+    (r"$^\circ$", "°"),
+    (r"^{\circ}", "°"),
+    (r"^\circ", "°"),
+    (r"\textdegree{}", "°"),
+    (r"\textdegree", "°"),
+    (r"\degree", "°"),
+    (r"\%", "%"),
+    (r"\Omega", "Ω"),
+    (r"\textohm", "Ω"),
+    (r"\textmu", "µ"),
+    (r"\mu", "µ"),
+    (r"\mathrm", ""),
+    (r"\text", ""),
+    (r"\cdot", "·"),
+    (r"\pm", "±"),
+    (r"^{-1}", "⁻¹"),
+    (r"^{2}", "²"),
+    (r"^2", "²"),
+    (r"^3", "³"),
+    (r"\,", " "),
+    (r"\ ", " "),
+    ("~", " "),
+    ("$", ""),
+    ("{}", ""),
+];
+
+/// A cell of a unit: whether a number stands before it, a range or `±` among them, and the unit.
+fn quantity_cell(cell: &str) -> (bool, String) {
+    let plain = SIGNS.iter().fold(cell.to_string(), |cell, (from, to)| cell.replace(from, to)).replace(['{', '}'], "");
+    let mut rest = plain.trim().trim_start_matches(['-', '+', '−']);
+    let digit = |c: char| c.is_ascii_digit();
+    let number = rest.starts_with(digit);
+    while rest.starts_with(digit) {
+        rest = rest.trim_start_matches(|c: char| digit(c) || matches!(c, '.' | ',')).trim_start();
+        // the other end of a range, or the error
+        for between in ["±", "--", "–"] {
+            if let Some(next) = rest.strip_prefix(between) {
+                rest = next.trim_start();
             }
+        }
+    }
+    (number, rest.replace(' ', ""))
+}
+
+fn unit_in_cells(report: &mut Report) {
+    let analysis = report.analysis();
+    let conv = &analysis.settings.conventions;
+    let siunitx = analysis.defined(&conv.units.quantity) || analysis.defined(&conv.units.legacy);
+    let known = |unit: &str| {
+        crate::linter::units::unit(&conv.units, unit).is_some()
+            || crate::engine::value::UNITS.iter().any(|(name, ..)| *name == unit)
+    };
+    for table in tables(report).iter() {
+        let mut numbers_before = false;
+        for j in 0..table.columns.len() {
+            let cells: Vec<_> = table.rows.iter().filter_map(|row| row.get(j)).collect();
+            // after the header: a number with a unit, or the unit alone beside a column of numbers
+            let fits = |(number, unit): &(bool, String)| known(unit) && (*number || numbers_before);
+            let counts = |text: &str| {
+                let end = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
+                end > 0 && crate::linter::units::counts(&conv.units, &text[..end], &text[end..])
+            };
+            let first = cells.iter().position(|(text, _)| fits(&quantity_cell(text)) && !counts(text.trim()));
+            let body = &cells[first.unwrap_or(cells.len())..];
+            let found: Vec<_> = body.iter().filter(|(t, _)| !t.is_empty()).map(|(t, _)| quantity_cell(t)).collect();
+            let numbers = found.iter().filter(|(number, _)| *number).count();
+            let repeated = found.len() >= conv.tables.numbers
+                && found.first().is_some_and(fits)
+                && (numbers == 0 || numbers == found.len())
+                && all_equal(found.iter().map(|(_, unit)| unit));
+            if repeated {
+                let (column, unit) = (j + 1, &found[0].1);
+                let header = cells[..cells.len() - body.len()].iter().rev().find(|(text, _)| !text.is_empty());
+                let header = header.map_or("Header", |(text, _)| text.as_str());
+                let message = match numbers {
+                    0 => format!("column {column} holds only the unit `{unit}`: name it once in the header"),
+                    _ => {
+                        format!("every number in column {column} repeats the unit `{unit}`: name it once in the header")
+                    }
+                };
+                let head = match quantity_cell(header).1.contains(unit.as_str()) {
+                    true => format!("keep the header `{header}`, which names the unit"),
+                    false => format!("head the column `{header} / {unit}`"),
+                };
+                let cells = match siunitx {
+                    true => "set the bare numbers in an `S` column, the header in braces",
+                    false => "leave bare numbers in the cells",
+                };
+                report.add(span_at(table, body[0].1), "tabular", message, Some(format!("{head} and {cells}")));
+            }
+            numbers_before = cells.iter().filter(|(text, _)| quantity_cell(text).0).count() >= conv.tables.numbers;
         }
     }
 }
@@ -486,5 +567,23 @@ mod tests {
         assert_eq!(count(&nested(MAX_STAR_DEPTH)), Some((1 << MAX_STAR_DEPTH, true)));
         assert_eq!(count(&nested(MAX_STAR_DEPTH + 1)), None);
         assert_eq!(count(&format!("*{{{}}}{{r}}", MAX_COLUMNS + 1)), None);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A column specification or a cell of any spelling is read or passed over.
+    #[test]
+    fn no_table_text_is_too_broken() {
+        const OWN: [&str; 24] = [
+            "l", "c", "r", "p", "m", "b", "|", "@", "!", ">", "<", "*", "{", "}", "S", "X", "D", "$", "\\num{", ",",
+            "\\,", "~", "%", "µ",
+        ];
+        for text in crate::util::broken(&OWN, 14, 20_000) {
+            columns(&text, 0);
+            number(&text, 3);
+        }
     }
 }

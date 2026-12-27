@@ -53,7 +53,8 @@ place. It is unsafe: the macro's name is a guess.",
 fn clones(report: &mut Report) {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.clones;
-    if !cfg.enabled {
+    // a run still reading has not seen every place: it would name some, then others
+    if !cfg.enabled || analysis.prefix() {
         return;
     }
     let sources = report.edits().sources;
