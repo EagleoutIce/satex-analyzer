@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The pages `satex gui` serves, packed for the binary: SITE (a built site, `doc/site/build.py --fast`
-is enough) -> gui-pages.zip in the checkout's root, which build.rs compiles in. Left out is what only
+is enough) -> gui-pages.zip in the checkout's root, which crates/cli/build.rs compiles in. Left out is what only
 the static site needs: the browser's satex and TeX, their packages, the documentation (the server
 sends a link to it to the web site), the source maps. The zip's bytes depend on SITE alone."""
 import re, sys, zipfile
@@ -25,4 +25,4 @@ def pack(site, out):
 if __name__ == "__main__":
     root = Path(__file__).resolve().parent.parent
     pack(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else root / "gui-pages.zip")
-    (root / "build.rs").touch()  # it watches the pack only once there is one
+    (root / "crates/cli/build.rs").touch()  # it watches the pack only once there is one

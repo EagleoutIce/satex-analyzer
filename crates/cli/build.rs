@@ -14,13 +14,10 @@ fn gui_pages() {
     let packed = here.join("embedded/gui-pages.zip");
     let pack = if packed.is_file() { packed } else { here.join("../../gui-pages.zip") };
     println!("cargo:rustc-check-cfg=cfg(gui_pages)");
-    // Cargo takes a watched file that is missing for changed and would rebuild satex on every call. CI
-    // watches it all the same. Elsewhere whoever writes the pack touches this script.
-    println!("cargo:rerun-if-env-changed=CI");
-    if pack.is_file() || std::env::var_os("CI").is_some() {
-        println!("cargo:rerun-if-changed={}", pack.display());
-    }
+    // Cargo takes a watched file that is missing for changed and would rebuild satex on every call: whoever
+    // writes the pack touches this script.
     if pack.is_file() {
+        println!("cargo:rerun-if-changed={}", pack.display());
         println!("cargo:rustc-cfg=gui_pages");
         println!("cargo:rustc-env=SATEX_GUI_PAGES={}", pack.display());
     }
