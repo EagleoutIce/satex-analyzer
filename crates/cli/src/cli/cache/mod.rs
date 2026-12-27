@@ -413,7 +413,9 @@ pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Stri
     use crate::caches::{document, format};
     let directory = dir_of(cfg)?;
     let (mut sound, mut foreign, mut broken) = (0usize, 0usize, Vec::new());
-    for (name, path, _) in format::cache_entries(&directory).filter(|(n, ..)| n.ends_with(".postcard")) {
+    for (name, path, _) in
+        format::cache_entries(&directory).filter(|(n, ..)| format::made(n) && n.ends_with(".postcard"))
+    {
         let whole = match () {
             _ if name.starts_with("document-") => document::decodes(&path),
             _ if !name.starts_with("format-") && !name.starts_with("package-") => crate::caches::whole(&path),

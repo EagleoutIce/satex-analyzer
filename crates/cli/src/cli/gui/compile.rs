@@ -40,7 +40,7 @@ static SUPERSEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// at once and leaves the folder to the first, whose lock ends with its process.
 pub fn warm(root: &Path, examples: &Path) {
     let (root, examples) = (root.to_path_buf(), examples.to_path_buf());
-    let _ = std::fs::create_dir_all(&root);
+    let _ = crate::util::private_dir(&root);
     let Ok(Some(held)) = crate::cli::cache::background::try_lock(&root.join("warm.lock")) else { return };
     WARMING.store(true, std::sync::atomic::Ordering::Relaxed);
     std::thread::spawn(move || {
@@ -160,10 +160,9 @@ pub fn respond(
 
 /// The first page of the PDF `pdf` as PNG, by `pdftocairo`.
 fn render(root: &Path, pdf: &[u8]) -> Option<Vec<u8>> {
-    let at = crate::util::unix_now().as_nanos();
-    let dir = root.join(format!("render-{at}"));
-    std::fs::create_dir_all(&dir).ok()?;
-    std::fs::write(dir.join("in.pdf"), pdf).ok()?;
+    crate::util::private_dir(root).ok()?;
+    let dir = crate::util::fresh_dir(&root.join("render")).ok()?;
+    crate::util::write_atomic(&dir.join("in.pdf"), pdf).ok()?;
     let ok = Command::new("pdftocairo")
         .args(["-png", "-singlefile", "-f", "1", "-l", "1", "-r", "96", "in.pdf", "page"])
         .current_dir(&dir)
@@ -219,11 +218,15 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         let (Some(bytes), true) = (bytes, safe(name)) else { continue };
         let file = dir.join(name);
         std::fs::create_dir_all(file.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
-        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        crate::util::write_atomic(&file, &bytes).map_err(|e| e.to_string())?;
     }
     let satex = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("satex");
-    // The page's settings: `--set KEY=VALUE` pairs only.
-    let sets: Vec<&str> = request["sets"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    // The page's settings: `--set KEY=VALUE` pairs only. With no project of the user's behind the page
+    // (`cargo playground`) they are no more the user's word than a project's satex.yaml.
+    let sets: Vec<&str> = (request["sets"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter(|set| base.is_some() || page_may_set(set))
+        .collect();
     // a project's folder: the gui let this build start because the user trusts it (`Gui::trusted`), but it runs in a copy
     let trust = if base.is_some() { "compile.trust=true" } else { "compile.trust=false" };
     // satex's own build, explained by rules: the page's analysis explains the rest
@@ -390,8 +393,17 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "outputs": outputs,
         "logs": logs,
     });
-    std::fs::write(dir.join("answer.json"), answer.to_string()).map_err(|e| e.to_string())?;
+    crate::util::write_atomic(&dir.join("answer.json"), answer.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(answer)
+}
+
+/// Whether a page without a user's project may give `--set set`: what a project's satex.yaml may, so
+/// neither the build system, the trust, a program nor a path. A profile block holds any of them.
+fn page_may_set(set: &str) -> bool {
+    set.split_once('=').is_some_and(|(key, _)| {
+        let key = key.trim();
+        !key.starts_with("profiles") && !crate::project::config::user_key(key)
+    })
 }
 
 /// How long the build that began at `started` ran passes before its last one, in ms: the next edit of
@@ -515,7 +527,7 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
         .into_iter()
         .rev()
         .find(|b| b != dir && crate::util::read_to_string(b.join(LINEAGE)).is_ok_and(|l| l == lineage));
-    let _ = std::fs::write(dir.join(LINEAGE), lineage);
+    let _ = crate::util::write_atomic(&dir.join(LINEAGE), lineage.as_bytes());
     // a first build starts from the project's own (its .aux, .bbl, .toc): fewer passes, as latexmk
     // gets from its directory. Not its build state: that names the project's files, not this copy's.
     let Some(last) = last else {
@@ -904,6 +916,23 @@ fn pagelabels(pdf: &Path) -> Value {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    #[test]
+    fn a_page_sets_no_build_system_and_no_trust() {
+        use super::page_may_set;
+        assert!(page_may_set("engine=pdftex"));
+        for set in [
+            "compile.system=make",
+            " compile.trust =true",
+            "compile={system: make}",
+            "compile.viewer=x",
+            "profiles.document.compile.system=make",
+            "profiles={}",
+            "engine",
+        ] {
+            assert!(!page_may_set(set), "{set}");
+        }
+    }
+
     /// The page takes the passes before the last off a build's time, and none of a build that ran no pass.
     #[test]
     fn the_last_pass_is_what_the_next_edit_costs() {
@@ -918,8 +947,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Two servers of one site root warm in the same folder. Intuition: the second one emptied it under the
-    /// first and then waited minutes for the first one's build; it has nothing to do, the caches are shared.
+    /// Two servers of one site root warm in the same folder.
     #[test]
     fn a_second_server_leaves_the_warm_up_to_the_first() {
         let root = std::env::temp_dir().join(format!("satex-warm-{}", std::process::id()));

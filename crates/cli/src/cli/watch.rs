@@ -16,7 +16,7 @@ use crate::project::config::{Config, WatchConfig};
 use crate::queries::query::Record;
 
 /// Clears the screen.
-const CLEAR: &[u8] = b"\x1b[2J\x1b[H";
+const CLEAR: &[u8] = crate::util::style::CLEAR_SCREEN.as_bytes();
 
 /// Why [`wait`] returned.
 pub enum Wake {
@@ -43,7 +43,8 @@ pub fn wait(
     times: &WatchConfig,
     interrupt: &mut dyn FnMut() -> Option<Wake>,
 ) -> Wake {
-    let (poll, settle) = (Duration::from_millis(times.poll_ms), Duration::from_millis(times.settle_ms));
+    // at 0 the files would be read without a pause
+    let (poll, settle) = (Duration::from_millis(times.poll_ms.max(10)), Duration::from_millis(times.settle_ms));
     loop {
         std::thread::sleep(poll);
         if let Some(wake) = interrupt() {
@@ -170,7 +171,8 @@ fn place(r: &Record) -> String {
     crate::linter::early::line(r).replacen("early ", "", 1)
 }
 
-/// The files a watch waits on: what the run read outside any TeX tree, minus the build's own files.
+/// The files a watch waits on: what the run read outside any TeX tree, minus the build's own files, and those of
+/// the project it looked for in vain: one created later is a change.
 fn read_by(analysis: &Analysis, looked: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf> {
     let roots = &analysis.distribution.roots;
     analysis
@@ -179,8 +181,16 @@ fn read_by(analysis: &Analysis, looked: Vec<PathBuf>, dir: &Path) -> Vec<PathBuf
         .map(|f| PathBuf::from(&f.path))
         .chain(looked)
         .map(|f| if f.is_absolute() { f } else { dir.join(f) })
-        .filter_map(|f| f.canonicalize().ok())
-        .filter(|f| f.is_file() && !roots.iter().any(|r| f.starts_with(r)))
+        .filter_map(|f| {
+            let missing = || {
+                // the folder may be missing too: resolved as far as it is there
+                let there = f.ancestors().find(|a| a.exists())?;
+                let f = there.canonicalize().ok()?.join(f.strip_prefix(there).ok()?);
+                f.starts_with(dir).then_some(f)
+            };
+            f.canonicalize().ok().or_else(missing)
+        })
+        .filter(|f| !f.is_dir() && !roots.iter().any(|r| f.starts_with(r)))
         .filter(|f| !super::compile::is_build_output(f))
         .collect()
 }
@@ -334,7 +344,7 @@ pub fn lint(
                             .filter(|l| !crate::linter::suppressed(l) && !records.iter().any(|r| key(r) == key(l)))
                             .collect::<Vec<_>>(),
                     );
-                    let count = crate::util::plural(files.len(), "file");
+                    let count = crate::util::plural(files.iter().filter(|f| f.is_file()).count(), "file");
                     let status = format!("watching {count}, round {rounds}: {seconds:.1} s");
                     let body = document(args.format, &records, &analysis, args.group, args.links);
                     match (args.format, tty) {

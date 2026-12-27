@@ -58,6 +58,9 @@ fn check(name: &str, kind: LoadKind, path: &Path, installed: &str, cfg: &Config,
         (true, _) => "outdated",
         _ => "unknown",
     };
+    if status == "unknown" {
+        row.insert("note".into(), json!("no release date to compare: the installed file or the index names none"));
+    }
     // a stale record may miss a newer release: it shows a package outdated, never current
     let status = if status == "current" && !fresh { "unknown" } else { status };
     row.insert("status".into(), json!(status));
@@ -168,15 +171,13 @@ fn unpacked(name: &str, file: &str, record: &Value, u: &UpdatesConfig, dir: &Pat
         let mut failed = Vec::new();
         let got = u.archives.iter().filter_map(fill).find_map(|url| files(&url, u).map_err(|e| failed.push(e)).ok());
         let got = got.ok_or_else(|| format!("no archive of the release: {}", failed.join(", ")))?;
-        let part = at.with_extension("part");
-        let _ = std::fs::remove_dir_all(&part);
-        for (p, b) in &got {
-            let to = part.join(p);
-            std::fs::create_dir_all(to.parent().unwrap_or(&part))
-                .and_then(|()| std::fs::write(&to, b))
-                .map_err(|e| format!("{}: {e}", to.display()))?;
+        let made = at.parent().map_or(Ok(()), crate::util::private_dir).and_then(|()| crate::util::fresh_dir(&at));
+        let part = made.map_err(|e| format!("{}: {e}", at.display()))?;
+        let mut wrote = got.iter().map(|(p, b)| crate::util::write_atomic(&part.join(p), b.as_ref()));
+        if let Err(e) = wrote.try_for_each(|w| w).and_then(|()| std::fs::rename(&part, &at)) {
+            let _ = std::fs::remove_dir_all(&part);
+            return Err(format!("{}: {e}", at.display()));
         }
-        std::fs::rename(&part, &at).map_err(|e| format!("{}: {e}", at.display()))?;
     }
     walkdir::WalkDir::new(&at)
         .follow_links(false)

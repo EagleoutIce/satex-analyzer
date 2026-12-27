@@ -134,15 +134,20 @@ impl Gui {
             }
         };
         let site = find_site(site)?.canonicalize().map_err(|e| e.to_string())?;
-        let src = dev.then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/site"));
+        // at the start, not at the first build: an older satex left copies of the documents open to others
+        if crate::project::paths::cache_dir().is_some() {
+            let _ = cache(); // a build that needs it says why it cannot
+        }
+        // asked when run (`cargo run` says where): a folder compiled in would differ with every checkout's place
+        let src = dev
+            .then(|| std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(PathBuf::new, PathBuf::from).join("doc/site"));
         // beside the builds, which are pruned
         let log = (!verbose).then(|| {
             let cfg = crate::project::config::Config::discover(&dir);
-            log_file(
-                &cfg.cache.dir.or_else(crate::caches::format::default_cache_dir).unwrap_or_else(std::env::temp_dir),
-                port,
-            )
+            let kept = cfg.cache.dir.or_else(crate::caches::format::default_cache_dir).or_else(|| cache().ok());
+            kept.map(|kept| log_file(&kept, port))
         });
+        let log = log.flatten();
         if let Some(log) = &log {
             let _ = crate::util::private_dir(log.parent().unwrap_or(&dir))
                 .and_then(|()| crate::util::write_atomic(log, b""));
@@ -168,16 +173,11 @@ impl Gui {
     }
 
     fn respond(&self, mut stream: TcpStream) -> std::io::Result<()> {
-        let cookie = format!("{COOKIE}={}", self.token);
-        let by_link = |req: &http::Request| req.param("token").as_deref() == Some(&self.token);
-        let has_cookie =
-            |req: &http::Request| req.header("cookie").is_some_and(|c| c.split(';').any(|c| c.trim() == cookie));
-        let admitted = |req: &http::Request| by_link(req) || has_cookie(req);
+        let gate = http::Token(COOKIE, &self.token);
+        let admitted = |req: &http::Request| gate.admits(req);
         let Some(req) = http::accept(&mut stream, self.port, self.max_request, admitted)? else { return Ok(()) };
-        if by_link(&req) {
-            let cookie = format!("Set-Cookie: {cookie}; HttpOnly; SameSite=Strict; Path=/\r\n"); // not prose
-            let to = format!("{cookie}{}", http::location("", &req.path));
-            return http::status(&mut stream, "303 See Other", &to);
+        if gate.enter(&mut stream, &req)? {
+            return Ok(());
         }
         let (method, path) = (req.method.as_str(), req.path.as_str());
         let session = || {
@@ -221,10 +221,18 @@ impl Gui {
                                     now,
                                 );
                             }
-                            _ => save(&p, &req.body).ok().map(|()| {
-                                crate::util::read_whole(&p).ok().map(|b| seen(&p, &b));
-                                vec![]
-                            }),
+                            _ => match save(&p, &req.body) {
+                                Ok(()) => {
+                                    crate::util::read_whole(&p).ok().map(|b| seen(&p, &b));
+                                    Some(vec![])
+                                }
+                                // the page says why, and keeps its text
+                                Err(e) => {
+                                    let why = e.to_string().into_bytes();
+                                    let status = "422 Unprocessable Content";
+                                    return http::answer(&mut stream, status, method, "file", "no-cache", false, why);
+                                }
+                            },
                         },
                         None => None,
                     },
@@ -277,7 +285,7 @@ impl Gui {
                 Ok(())
             }
             _ if path.starts_with("/__satex/compile") => {
-                let root = cache();
+                let root = cache()?;
                 let rest = &path["/__satex/compile".len()..];
                 if method == "POST" && rest.is_empty() && !self.trusted(&req.body) {
                     return json(&mut stream, json!({ "error": UNTRUSTED }));
@@ -549,25 +557,35 @@ fn log_file(cache: &Path, port: u16) -> PathBuf {
     dir.join(format!("{port}-{pid}.log"))
 }
 
-/// The server's own directory in the cache: the builds, the log.
-fn cache() -> PathBuf {
-    crate::project::paths::cache_dir().unwrap_or_else(std::env::temp_dir).join("satex-gui")
+/// The server's own directory in the cache: the builds, the log. For this user alone, as it holds copies of the
+/// documents. Without a cache folder a new one per run, never a name another user could have taken.
+fn cache() -> std::io::Result<PathBuf> {
+    static RUN: Mutex<Option<PathBuf>> = Mutex::new(None);
+    if let Some(dir) = crate::project::paths::cache_dir().map(|d| d.join("satex-gui")) {
+        return crate::util::own_dir(&dir).map(|()| dir);
+    }
+    let mut run = lock(&RUN);
+    if run.is_none() {
+        *run = Some(crate::util::fresh_temp("satex-gui")?);
+    }
+    Ok(run.clone().unwrap_or_default())
 }
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
 }
 
-/// Where the last `cargo playground` built its site, in whichever checkout.
-fn built_file() -> PathBuf {
-    cache().with_extension("site")
+/// Where the last `cargo playground` built its site, in whichever checkout. None without a cache folder: a page read
+/// from a shared one would run with the server's token.
+fn built_file() -> Option<PathBuf> {
+    crate::project::paths::cache_dir().map(|d| d.join("satex-gui.site"))
 }
 
 /// `cargo playground` built the pages in `site`: an installed `satex gui` finds them there.
 pub fn built(site: &Path) {
-    if let (Ok(site), Some(dir)) = (site.canonicalize(), built_file().parent()) {
-        let _ = crate::util::private_dir(dir);
-        let _ = crate::util::write_atomic(&built_file(), site.display().to_string().as_bytes());
+    if let (Ok(site), Some(file)) = (site.canonicalize(), built_file()) {
+        let _ = file.parent().map(crate::util::private_dir);
+        let _ = crate::util::write_atomic(&file, site.display().to_string().as_bytes());
     }
 }
 
@@ -584,13 +602,10 @@ fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
     if dir.join("play/index.html").is_file() {
         return Ok(dir);
     }
-    let tmp = dir.with_extension(std::process::id().to_string());
     let files = crate::lsp::templates::unzip(pages, &Default::default())?;
-    let written = files.iter().try_for_each(|(path, bytes)| {
-        let file = tmp.join(path);
-        std::fs::create_dir_all(file.parent().unwrap_or(&tmp))?;
-        std::fs::write(file, bytes)
-    });
+    let tmp = crate::util::private_dir(cache).and_then(|()| crate::util::fresh_dir(&dir));
+    let tmp = tmp.map_err(|e| format!("{}: {e}", cache.display()))?;
+    let written = files.iter().try_for_each(|(path, bytes)| crate::util::write_atomic(&tmp.join(path), bytes));
     let placed = written.and_then(|()| std::fs::rename(&tmp, &dir));
     let _ = std::fs::remove_dir_all(&tmp);
     match placed {
@@ -607,16 +622,21 @@ fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
 fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     let beside = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("share/satex/site"));
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/site");
+    // `target/site` of the checkout that built `target/PROFILE/satex`: from where it runs, as a folder compiled in
+    // would differ with every checkout's place
+    let checkout = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("site"));
     let found = match given {
         Some(site) => Some(site.to_path_buf()),
         None => {
             let usable = |s: &PathBuf| s.join("play/index.html").is_file();
-            let here = beside.into_iter().chain([checkout]).find(usable);
+            let here = beside.into_iter().chain(checkout).find(usable);
             match (here, PAGES) {
-                (None, Some(pages)) => Some(unpacked(pages, cache().parent().unwrap_or(&std::env::temp_dir()))?),
+                (None, Some(pages)) => {
+                    let kept = crate::project::paths::cache_dir().map_or_else(cache, Ok);
+                    Some(unpacked(pages, &kept.map_err(|e| e.to_string())?)?)
+                }
                 (here, _) => {
-                    here.or_else(|| crate::util::read_to_string(built_file()).ok().map(PathBuf::from).filter(usable))
+                    here.or_else(|| Some(crate::util::read_to_string(built_file()?).ok()?.into()).filter(usable))
                 }
             }
         }

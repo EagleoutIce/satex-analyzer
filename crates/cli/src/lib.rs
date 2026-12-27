@@ -1,5 +1,7 @@
 //! The commands of `satex`: their arguments, output and terminal, all over an analysis. The program parses and starts them.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[macro_use]
 extern crate satex_base;
 // `crate::analysis` and the like name the core. Not `pub`: who needs the core depends on it.

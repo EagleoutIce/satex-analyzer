@@ -129,18 +129,13 @@ fn holds(pid: u32, k: usize) -> bool {
 
 /// What parts this pass from every holder but files: command, environment, format, clock grain.
 fn session(p: &Pass) -> String {
-    let mut env: Vec<String> = std::env::vars()
-        .filter(|(k, _)| super::compile::read_by_tex(k))
-        .map(|(k, v)| format!("{k}={v}"))
-        .chain(p.env.iter().map(|(k, v)| format!("{k}={v}")))
-        .collect();
-    env.sort_unstable();
+    let env = super::compile::environment(p.env);
     let fmt = p.command.iter().find_map(|a| a.strip_prefix("-fmt=")).map(|f| meta(&p.dir.join(format!("{f}.fmt"))));
     let program = crate::project::paths::which(&p.command[0]).map(|w| meta(&w)).unwrap_or_default();
     let format = if p.grain == "minute" { "+%F %R" } else { "+%F" };
     let clock = Command::new("date").arg(format).output().map(|o| o.stdout).unwrap_or_default();
     let clock = String::from_utf8_lossy(&clock);
-    format!("{}\n{}\n{}\n{fmt:?}\n{program}\n{clock}", p.command.join(" "), p.file, env.join(" "))
+    format!("{}\n{}\n{}\n{fmt:?}\n{program}\n{clock}", p.command.join(" "), p.file, env)
 }
 
 /// The last snapshot of `recs` whose past reads as it did, with its position among the pauses.
@@ -280,8 +275,8 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
         }
         prefix += &format!("{j}\t{n}\t{}\n", digest(&bytes[..n]));
     }
-    let _ = std::fs::write(snap.join("written"), list);
-    let _ = std::fs::write(snap.join("prefix"), prefix);
+    let _ = crate::util::write_atomic(&snap.join("written"), list.as_bytes());
+    let _ = crate::util::write_atomic(&snap.join("prefix"), prefix.as_bytes());
     // the project's inputs unchanged since read: their text, for a save of the same text
     let mut hashes = String::new();
     for (j, r) in recs.iter().enumerate() {
@@ -294,7 +289,7 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
             memo.entry(key).or_insert_with(|| digest(&crate::util::read_whole(dir.join(path)).unwrap_or_default()));
         hashes += &format!("{j}\t{hash}\n");
     }
-    let _ = std::fs::write(snap.join("hashes"), hashes);
+    let _ = crate::util::write_atomic(&snap.join("hashes"), hashes.as_bytes());
 }
 
 /// Ends holders past `max`, or while memory and copies together pass `budget` bytes, least useful first
@@ -410,9 +405,9 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         Some((k, n))
     });
     if resumed.is_none() {
-        let _ = std::fs::write(&log_path, "");
+        let _ = crate::util::write_atomic(&log_path, b"");
     }
-    std::fs::write(ctl.join("session"), &session).ok()?;
+    crate::util::write_atomic(&ctl.join("session"), session.as_bytes()).ok()?;
     let term = ctl.join("out");
     // a fresh pass starts the terminal file anew; resumed runs append to it
     let from = if resumed.is_some() { std::fs::metadata(&term).map_or(0, |m| m.len()) } else { 0 };
@@ -438,8 +433,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         }
         None => {
             let until = crate::util::unix_now().as_secs() + 3600 * p.hours as u64;
-            let term_file = std::fs::OpenOptions::new().create(true).append(true).open(&term).ok()?;
-            term_file.set_len(0).ok()?;
+            let term_file = crate::util::fresh_log(&term).ok()?;
             let mut engine = Command::new(&p.command[0]);
             engine.args(&p.command[1..]).arg(&*crate::util::process::operand(p.file));
             engine.current_dir(p.dir).envs(p.env.iter().copied()).env("LD_PRELOAD", &lib);
@@ -476,7 +470,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
                     thin(&recs, &ctl, p.holders, budget, own);
                 }
                 ["S", _, pid] => {
-                    let _ = std::fs::write(ctl.join("running"), pid);
+                    let _ = crate::util::write_atomic(&ctl.join("running"), pid.as_bytes());
                 }
                 // a holder gone mid-resume (`dead`): the pass is run plainly
                 ["X", _, raw] => break raw.parse().ok(),
@@ -576,8 +570,7 @@ pub const WRAP: &str = "--compile-snap";
 mod tests {
     use super::*;
 
-    /// Intuition: the build tells the engine to go on through a pipe, and an engine can be killed at any time. Pins a
-    /// build that waited for a dead engine to open its end: `satex compile` hung for good.
+    /// Pins a build that waited for a dead engine to open its end: `satex compile` hung for good.
     #[test]
     fn a_pipe_whose_reader_is_gone_is_an_error_at_once() {
         let dir = std::env::temp_dir().join(format!("satex-pipe-{}", std::process::id()));
@@ -595,5 +588,19 @@ mod tests {
         std::io::Read::read_exact(&mut reader, &mut said).unwrap();
         assert_eq!(&said, b"go\n");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// The trace of a build that was stopped anywhere is read up to the broken record.
+    #[test]
+    fn no_snapshot_trace_is_too_broken() {
+        const OWN: [&str; 12] = ["R\t", "U\t", "H\t", "W\t", "M\t", "N\t", "O\t", "P\t", "\t", "\n", "7", "/a"];
+        for text in crate::util::broken(&OWN, 14, 10_000) {
+            parse(&text);
+        }
     }
 }

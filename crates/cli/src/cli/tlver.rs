@@ -301,6 +301,7 @@ pub(crate) fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let out = std::process::Command::new("curl")
         .args([
             "-fsSL",
+            "--globoff",
             "--proto",
             "=https,file",
             "--max-time",

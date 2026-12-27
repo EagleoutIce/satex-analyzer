@@ -1,6 +1,8 @@
 //! What every layer of [SaTeX](https://eagleoutice.github.io/satex-analyzer/) stands on: collections, text and file helpers,
 //! progress. It knows nothing of TeX.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[macro_use]
 pub mod util;
 pub mod fixed;

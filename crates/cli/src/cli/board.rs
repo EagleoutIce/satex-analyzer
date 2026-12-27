@@ -5,6 +5,7 @@
 pub use crate::queries::records::file_url;
 use crate::util::lock;
 use crate::util::progress::{NOT_DONE, SIZE};
+use crate::util::style::{self, CLEAR_LINE, STRONG};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -95,7 +96,7 @@ impl Stats {
 
     pub fn store(path: &std::path::Path, all: &[Stats]) {
         let line = |s: &Stats| format!("{} {} {} {} {}\n", s.pages, s.files, s.bytes, s.millis, u8::from(s.format));
-        let _ = std::fs::write(path, all.iter().map(line).collect::<String>());
+        let _ = crate::util::write_atomic(path, all.iter().map(line).collect::<String>().as_bytes());
     }
 
     /// The last build's pass like pass `n` (from 1) compares with: the nearest one read the same way,
@@ -350,7 +351,7 @@ impl Board {
         }
         clear_drawn(&mut live);
         match self.tty {
-            true => eprintln!("\x1b[1;36m{label:>9}\x1b[0m {}", linkify(text, links())),
+            true => anstream::eprintln!("{STRONG}{label:>9}{STRONG:#} {}", linkify(text, links())),
             false => eprintln!("{}", plain_line(label, text)),
         }
     }
@@ -393,7 +394,7 @@ impl Board {
 /// Erases the progress line, if one is on the terminal.
 fn clear_drawn(live: &mut Live) {
     if std::mem::take(&mut live.drawn) {
-        eprint!("\r\x1b[2K");
+        eprint!("{CLEAR_LINE}");
     }
 }
 
@@ -421,7 +422,7 @@ pub fn linkify(text: &str, on: bool) -> String {
         let core = w.trim_end_matches([',', ';', ')', ':']);
         let path = super::split_file(core).0.unwrap_or(core);
         let real = path.contains('.') && std::path::Path::new(path).is_file();
-        real.then(|| format!("\x1b]8;;{}\x1b\\{core}\x1b]8;;\x1b\\{}", file_url(path), &w[core.len()..]))
+        real.then(|| style::link(&file_url(path), core) + &w[core.len()..])
     };
     text.split_inclusive(' ')
         .map(|w| {
@@ -796,7 +797,7 @@ fn draw_line() {
     let line = progress_line(now, width.saturating_sub(10), view.tick);
     let mut live = live();
     if live.view.now.is_some() && !(ECHO.load(Ordering::SeqCst) && !live.line.is_empty()) {
-        eprint!("\r\x1b[2K\x1b[1;33m{:>9}\x1b[0m {}", "", line);
+        eprint!("{CLEAR_LINE}{:>9} {}", "", line);
         let _ = std::io::stderr().flush();
         live.drawn = true;
     }

@@ -65,6 +65,30 @@ pub fn prose(text: &str) -> String {
     out
 }
 
+/// What would end a link's target early, or make it more than one.
+const TARGET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'(')
+    .add(b')')
+    .add(b'<')
+    .add(b'>')
+    .add(b'[')
+    .add(b']')
+    .add(b'\\')
+    .add(b'`');
+
+/// `[label](url)` of a label and a target a project or a package may have written: the label as
+/// prose, the target a web page or a file only. Any other (`command:` runs in the editor) leaves the
+/// label alone. Links that run a command are the registry's.
+pub fn link(label: &str, url: &str) -> String {
+    let label = prose(label);
+    match ["https://", "http://", "file://"].iter().any(|s| url.starts_with(s)) {
+        true => format!("[{label}]({})", percent_encoding::utf8_percent_encode(url, TARGET)),
+        false => label,
+    }
+}
+
 /// `text` as one code span: its fence is longer than any run of backticks in it.
 pub fn code(text: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
@@ -87,8 +111,6 @@ pub fn block(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Intuition: text a document wrote is shown, not obeyed. The hole: a comment above a definition
-    /// went into the hover as Markdown, so it could hold a link that runs an editor command.
     #[test]
     fn prose_holds_no_link_image_html_or_entity() {
         assert_eq!(prose("[a](command:x) ![b](http://c) <img>"), r"\[a\](command:x) !\[b\](http://c) \<img>");
@@ -97,14 +119,11 @@ mod tests {
         assert_eq!(prose(r"\[a](x) \foo"), r"\\\[a\](x) \foo");
     }
 
-    /// Intuition: what is well-formed keeps its looks, or every manual's text would show escapes.
     #[test]
     fn prose_keeps_code_spans_and_emphasis() {
         assert_eq!(prose(r"Sets `\x[a]` and *this*, ``a`b``."), r"Sets `\x[a]` and *this*, ``a`b``.");
     }
 
-    /// Intuition: a backtick that pairs with nothing must not pair with one satex writes after it.
-    /// The hole: a lone one turns the rest of the card into code, or code back into text.
     #[test]
     fn a_lone_backtick_is_text() {
         assert_eq!(prose("a ` [b](c)"), r"a \` \[b\](c)");
@@ -112,12 +131,33 @@ mod tests {
         assert_eq!(prose("\\`[a](b)`"), "\\\\`[a](b)`");
     }
 
-    /// Intuition: code stays code whatever it holds. The hole: a body with a backtick ended its
-    /// span, and the rest of the body was live Markdown.
+    #[test]
+    fn a_link_goes_to_a_page_or_a_file_only() {
+        assert_eq!(link("a ](x)", "https://a.org/b c)d"), r"[a \](x)](https://a.org/b%20c%29d)");
+        assert_eq!(link("[m](command:x)", "command:satex.applyEdit?x"), r"\[m\](command:x)");
+        assert_eq!(link("m", "data:text/html,x"), "m");
+    }
+
     #[test]
     fn code_is_not_left_by_backticks() {
         assert_eq!(code(r"\foo"), r"`\foo`");
         assert_eq!(code("a` [b](c) `d"), "`` a` [b](c) `d ``");
         assert_eq!(block("a\n```\n[b](c)"), "````tex\na\n```\n[b](c)\n````");
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Text of any shape a document holds is put into Markdown.
+    #[test]
+    fn no_markdown_is_too_broken() {
+        const OWN: [&str; 12] = ["`", "``", "```", "\\", "[", "]", "<", "~", "&", "#", "*", "_"];
+        for text in crate::util::broken(&OWN, 14, 20_000) {
+            prose(&text);
+            code(&text);
+            block(&text);
+        }
     }
 }

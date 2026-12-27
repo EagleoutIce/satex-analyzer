@@ -64,7 +64,7 @@ mod tests {
         static NOTES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// Intuition: a setting ends with the work it was made for, however that work ends. Bug pinned: an abandoned
+    /// A setting ends with the work it was made for, however that work ends. Bug pinned: an abandoned
     /// or crashed run left its settings on the thread, and the next run of a language server had them.
     #[test]
     fn a_setting_ends_with_its_work_however_it_ends() {

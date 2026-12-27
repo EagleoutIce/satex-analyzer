@@ -61,8 +61,8 @@ pub type SharedMap<K, V> = rpds::HashTrieMap<K, V, archery::RcK, NameHash>;
 
 /// A map a clone shares, for per-site tables. A plain hash table in front takes the
 /// writes. When it is full, or a checkpoint copies the map ([`HotMap::settle`]), it is
-/// frozen into a shared layer. Layers of like size merge, so an entry is copied about
-/// log2(n / HOT) times and needs no node of its own (a trie allocated one per entry).
+/// frozen into a shared layer. Layers of like size merge ([`SPREAD`]), so few stand and an entry
+/// needs no node of its own (a trie allocated one per entry).
 /// A clone copies the front table and a pointer per layer. Newer layers win.
 pub struct HotMap<K, V> {
     layers: Vec<std::rc::Rc<LookupMap<K, V>>>,
@@ -73,6 +73,9 @@ pub struct HotMap<K, V> {
 
 /// Entries [`HotMap::hot`] holds before they are frozen into a layer.
 const HOT: usize = 1 << 16;
+/// How many times larger a layer is than the one frozen on it. A lookup asks every layer, so most
+/// are worth merging: with 2 the lookups of a thesis' pass took 8 % of it.
+const SPREAD: usize = 8;
 
 impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
     pub fn get(&self, key: &K) -> Option<&V> {
@@ -162,7 +165,7 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         self.hot.reserve(full.len());
         self.layers.push(std::rc::Rc::new(full));
         while let [.., older, newer] = self.layers.as_slice()
-            && older.len() <= 2 * newer.len()
+            && older.len() <= SPREAD * newer.len()
         {
             let newer = self.layers.pop().expect("two layers");
             let older = self.layers.pop().expect("two layers");

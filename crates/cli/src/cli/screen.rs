@@ -7,6 +7,7 @@ use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
 use crate::util::lock;
 use crate::util::plural;
 use crate::util::progress::{NOT_DONE, SIZE};
+use crate::util::style;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
@@ -151,35 +152,32 @@ pub(super) fn look(caps: Caps) -> (&'static Glyphs, Theme) {
     (if caps.unicode { &UNICODE } else { &ASCII }, Theme::new(caps.color))
 }
 
-/// The styles of one colour level. Without colour, bold and dim carry the emphasis.
+/// The terminal's vocabulary for cells. Without colour, bold and dim carry the emphasis.
 pub(super) struct Theme {
     pub(super) dim: Style,
     pub(super) ok: Style,
     pub(super) bad: Style,
     pub(super) warn: Style,
-    pub(super) accent: Style,
+    pub(super) unsure: Style,
+    pub(super) name: Style,
     pub(super) bold: Style,
 }
 
 impl Theme {
     fn new(level: Level) -> Theme {
-        let color = |c: Color| if level == Level::None { Style::new() } else { Style::new().fg(c) };
-        let dim = match level {
-            Level::None => Style::new().add_modifier(Modifier::DIM),
-            Level::Basic => Style::new().fg(Color::DarkGray),
-            _ => Style::new().fg(Color::Indexed(244)),
+        let color = |look: style::Style| match style::index(look) {
+            Some(i) if level != Level::None => Style::new().fg(Color::Indexed(i)),
+            _ => Style::new(),
         };
-        let accent = match level {
-            Level::True => Style::new().fg(Color::Rgb(86, 182, 194)),
-            _ => color(Color::Cyan),
-        };
+        let bold = Style::new().add_modifier(Modifier::BOLD);
         Theme {
-            dim,
-            ok: color(Color::Green),
-            bad: color(Color::Red).add_modifier(Modifier::BOLD),
-            warn: color(Color::Yellow),
-            accent: accent.add_modifier(Modifier::BOLD),
-            bold: Style::new().add_modifier(Modifier::BOLD),
+            dim: if level == Level::None { Style::new().add_modifier(Modifier::DIM) } else { color(style::SECONDARY) },
+            ok: color(style::SUCCESS),
+            bad: color(style::ERROR).add_modifier(Modifier::BOLD),
+            warn: color(style::WARNING),
+            unsure: color(style::IMPRECISION),
+            name: color(style::NAME),
+            bold,
         }
     }
 }
@@ -217,7 +215,7 @@ fn file_row(
     let path = super::split_file(name).0.unwrap_or(name);
     let found = [dir.join(path), path.into()].into_iter().find(|p| p.is_file());
     let mut spans = lead;
-    spans.push(Span::styled(name.to_string(), if found.is_some() { th.accent } else { Style::new() }));
+    spans.push(Span::styled(name.to_string(), if found.is_some() { th.name } else { Style::new() }));
     spans.append(&mut rest);
     Row { line: Line::from(spans), link: found.map(|p| (col, name.chars().count(), board::file_url(&p))) }
 }
@@ -434,10 +432,10 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let spin = g.spin[tick % g.spin.len()];
     let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
     let page = now.page.map(|p| format!(" p.{p}")).unwrap_or_default();
-    let mut head = vec![Span::styled(format!("{spin} "), th.accent), Span::raw(format!("{:<9}", board::pass_of(now)))];
+    let mut head = vec![Span::styled(format!("{spin} "), th.bold), Span::raw(format!("{:<9}", board::pass_of(now)))];
     head.extend(gauge(now.fraction, 8, tick, g, th));
     head.push(Span::raw(format!(" {share} {}{page} ", board::timing(now))));
-    head.push(Span::styled(now.file.clone(), th.accent));
+    head.push(Span::styled(now.file.clone(), th.name));
     let (m, last) = (now.meter, now.last);
     let item = |name: &str, a: u64, b: Option<u64>, show: &dyn Fn(u64) -> String| {
         let mut spans = vec![Span::styled(format!("      {name:<6}"), th.dim)];
@@ -550,9 +548,11 @@ fn pane(
         return;
     }
     let focused = ui.focus == n;
-    let border = if focused { th.accent } else { th.dim };
-    let title =
-        Line::from(vec![Span::styled(format!(" {} {} ", n + 1, NAMES[n]), if focused { th.accent } else { th.bold })]);
+    let border = if focused { th.bold } else { th.dim };
+    let title = Line::from(vec![Span::styled(
+        format!(" {} {} ", n + 1, NAMES[n]),
+        if focused { th.bold.add_modifier(Modifier::REVERSED) } else { th.bold },
+    )]);
     let block = Block::bordered().border_set(g.border).border_style(border).title(title);
     let block = if info.is_empty() {
         block
@@ -662,7 +662,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
             .areas(area);
     let spin = g.spin[v.tick % g.spin.len()];
     let state = match (&v.now, v.history.first()) {
-        (Some(now), _) => Span::styled(format!("{spin} pass {}", now.pass), th.accent),
+        (Some(now), _) => Span::styled(format!("{spin} pass {}", now.pass), th.bold),
         (None, Some(last)) if last[3].starts_with("ok") => Span::styled(format!("{} {}", g.ok, last[3]), th.ok),
         (None, Some(last)) if last[3] == "skipped" => Span::styled(format!("{} skipped", g.ok), th.ok),
         (None, Some(last)) => Span::styled(format!("{} {}", g.bad, last[3]), th.bad),
@@ -673,7 +673,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         let label = if v.now.is_some() { "last " } else { "" };
         Span::styled(format!("  {label}{} {} {}", h[2], g.dot, &h[0][..5.min(h[0].len())]), th.dim)
     });
-    let title = Line::from(vec![Span::styled("satex compile ", th.accent), Span::styled(v.doc.clone(), th.bold)]);
+    let title = Line::from(vec![Span::styled("satex compile ", th.bold), Span::styled(v.doc.clone(), th.bold)]);
     // the time yields to the title on a narrow screen
     let room = usize::from(head.width).saturating_sub(title.width() + state.width() + 1);
     let took = took.filter(|t| t.width() <= room);
@@ -757,14 +757,12 @@ fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
         ("q", "quit"),
         ("Ctrl-C", "stop the build"),
     ];
-    let lines: Vec<Line> = keys
-        .iter()
-        .map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<16}"), th.accent), Span::raw(*d)]))
-        .collect();
+    let lines: Vec<Line> =
+        keys.iter().map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<16}"), th.bold), Span::raw(*d)])).collect();
     let (w, h) = (52.min(f.area().width), (lines.len() as u16 + 2).min(f.area().height));
     let area = Rect::new(f.area().width.saturating_sub(w) / 2, f.area().height.saturating_sub(h) / 2, w, h);
     f.render_widget(Clear, area);
-    let block = Block::bordered().border_set(g.border).border_style(th.accent).title(" Keys ");
+    let block = Block::bordered().border_set(g.border).border_style(th.bold).title(" Keys ");
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
@@ -772,16 +770,16 @@ fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
 fn overlay(backend: &mut CrosstermBackend<std::io::Stderr>, buf: &Buffer, links: &[Link]) -> std::io::Result<()> {
     for l in links {
         let cells: Vec<_> = (l.x..l.x + l.len).map(|x| (x, l.y, &buf[(x, l.y)])).collect();
-        write!(backend, "\x1b]8;;{}\x1b\\", l.url)?;
+        write!(backend, "{}", style::link_open(&l.url))?;
         Backend::draw(backend, cells.into_iter())?;
-        write!(backend, "\x1b]8;;\x1b\\")?;
+        write!(backend, "{}", style::LINK_CLOSE)?;
     }
     Ok(())
 }
 
 /// The terminal's modes the screen sets, and gives back.
 #[cfg(unix)]
-const LEAVE: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l";
+const LEAVE: &str = style::LEAVE_SCREEN;
 
 /// Serializes drawing and the restore: nothing is drawn once the terminal is given back.
 static DRAW: Mutex<()> = Mutex::new(());

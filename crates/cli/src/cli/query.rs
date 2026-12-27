@@ -1,3 +1,4 @@
+use crate::util::style;
 use std::io::Write;
 use std::path::Path;
 
@@ -96,11 +97,23 @@ pub fn run(
         }
         _ => {}
     }
-    let all = match query {
-        Query::Compat => crate::queries::compat::answer(context.analysis)?,
+    let mut said = None;
+    let found = match query {
+        Query::Compat => {
+            let (records, missing) = crate::queries::compat::answer(context.analysis)?;
+            said = missing;
+            records
+        }
         _ => crate::queries::request::run(context.analysis, query),
     };
-    let records = keep(all)?;
+    let mut records = keep(found)?;
+    // the format's own recursions and effects are no answer about the document, asked for with `--all`
+    if matches!(query, Query::Recursion | Query::SideEffects) && !all && context.format.is_text() {
+        let before = records.len();
+        records.retain(|r| !r.get("path").and_then(Json::as_str).is_some_and(query::format_file));
+        let hidden = before - records.len();
+        said = (hidden > 0).then(|| format!("{hidden} more in the format's files, `--all` shows them"));
+    }
     if query == Query::Typeset && context.format.is_text() {
         for r in &super::render::shown(records) {
             let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or("");
@@ -117,7 +130,10 @@ pub fn run(
         }
         return Ok(Output::Done);
     }
-    Ok(Output::Records(records))
+    Ok(match said {
+        Some(said) => Output::Partial(records, said),
+        None => Output::Records(records),
+    })
 }
 
 /// `trace --format compact`: [`debug::compact`] of the steps `trace` keeps, as text. `file` is the one a range names.
@@ -253,9 +269,9 @@ fn step_through(
         anstream::stdout().current_choice(),
         anstream::ColorChoice::Always | anstream::ColorChoice::AlwaysAnsi
     );
-    let (bold, gray) = (anstyle::Style::new().bold(), anstyle::Style::new().dimmed());
-    let paint = |style: anstyle::Style, text: &str| match ansi {
-        true => format!("{style}{text}{style:#}"),
+    let (bold, gray) = (style::STRONG, style::SECONDARY);
+    let paint = |look: style::Style, text: &str| match ansi {
+        true => style::paint(look, text),
         false => text.to_string(),
     };
     let mut stdin = std::io::stdin().lock();
@@ -355,7 +371,7 @@ fn step_through(
                 let _ = writeln!(out);
             } else if ansi {
                 // Wipe the legend and the typed key: only the latest one shows.
-                let up = format!("\x1b[{}A\r\x1b[J", 2 + usize::from(!said.is_empty()));
+                let up = style::up(2 + usize::from(!said.is_empty())) + style::FRAME_CLEAR;
                 let _ = out.write_all(up.as_bytes());
             }
             let to_line = line.trim().strip_prefix('s').and_then(|n| n.trim().parse().ok());

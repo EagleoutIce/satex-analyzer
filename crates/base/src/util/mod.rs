@@ -13,6 +13,8 @@ pub mod progress;
 pub mod seen;
 pub mod slot;
 pub mod stamp;
+pub mod style;
+pub use style::terminal_safe;
 pub mod url;
 pub mod work;
 
@@ -33,6 +35,60 @@ pub fn scrambled(seed: u64, pieces: &[&str], most: usize) -> String {
         (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n.max(1)
     };
     (0..below(most + 1)).map(|_| pieces[below(pieces.len())]).collect()
+}
+
+/// What no reader of outside text expects, mixed into [`broken`]'s pieces.
+const HOSTILE: [&str; 16] = [
+    "",
+    " ",
+    "\n",
+    "\r",
+    "\t",
+    "é",
+    "ß",
+    "\u{301}",
+    "😀",
+    "\u{feff}",
+    "\0",
+    "a",
+    "1",
+    "-1",
+    "99999999999999999999",
+    ".",
+];
+
+/// `count` [`scrambled`] texts of up to `most` pieces, from a reader's own delimiters and [`HOSTILE`].
+#[doc(hidden)]
+pub fn broken<'a>(own: &[&'a str], most: usize, count: u64) -> impl Iterator<Item = String> + use<'a> {
+    let pieces: Vec<&str> = own.iter().copied().chain(HOSTILE).collect();
+    (0..count).map(move |seed| scrambled(seed, &pieces, most))
+}
+
+/// A `valid` binary file cut at each length, with each byte overwritten, and random bytes under its first ones.
+#[doc(hidden)]
+pub fn damaged(valid: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let cut = (0..=valid.len()).map(|n| valid[..n].to_vec());
+    let overwritten = (0..valid.len()).flat_map(move |i| {
+        [0x00, 0x01, 0x7f, 0x80, 0xff].map(|b| {
+            let mut out = valid.to_vec();
+            out[i] = b;
+            out
+        })
+    });
+    let random = (0..2000u64).map(move |seed| {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as u8
+        };
+        let kept = usize::from(next()) % (valid.len().min(32) + 1);
+        let mut out = valid[..kept].to_vec();
+        out.extend((0..usize::from(next())).map(|_| next()));
+        out
+    });
+    cut.chain(overwritten).chain(random)
 }
 
 /// The processors this process may use, 1 where the system does not say.
@@ -139,10 +195,11 @@ pub fn read_whole(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>>
     head(path, u64::MAX)
 }
 
-/// [`std::fs::copy`] of what [`open`] opens.
+/// What [`open`] opens, with its permissions, put at `to` as [`write_atomic`] puts a file.
 pub fn copy(from: impl AsRef<std::path::Path>, to: impl AsRef<std::path::Path>) -> std::io::Result<u64> {
-    open(&from)?;
-    std::fs::copy(from, to)
+    let mut source = open(from)?;
+    let mode = source.metadata()?.permissions();
+    place(to.as_ref(), Some(mode), |file| std::io::copy(&mut source, file))
 }
 
 /// The bytes of a file someone else wrote: a regular one ([`open`]) no longer than `limits.file`, so a disk's worth
@@ -181,6 +238,13 @@ pub fn temporary_for(target: &std::path::Path) -> std::path::PathBuf {
     target.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()))
 }
 
+/// The name of the file that `name` is a temporary of ([`temporary_for`]), as far as it was kept.
+pub fn temporary_of(name: &str) -> Option<&str> {
+    let (name, unique) = name.strip_prefix('.')?.strip_suffix(".tmp")?.rsplit_once('.')?;
+    let (pid, n) = unique.split_once('-')?;
+    [pid, n].iter().all(|n| n.parse::<u64>().is_ok()).then_some(name)
+}
+
 /// A file made anew beside `target`, to rename into its place, and its path. Never one that stands there already:
 /// a link planted under a guessed name would be followed.
 pub fn fresh_beside(target: &std::path::Path) -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
@@ -195,15 +259,21 @@ pub fn fresh_beside(target: &std::path::Path) -> std::io::Result<(std::path::Pat
 }
 
 /// A folder made anew beside `target`. A process number alone names none: containers that share the folder
-/// have the same ones.
+/// have the same ones. For this user alone.
 pub fn fresh_dir(target: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     loop {
         let path = temporary_for(target);
-        match std::fs::create_dir(&path) {
+        match new_dir(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             made => return made.map(|()| path),
         }
     }
+}
+
+/// [`fresh_dir`] among the temporary files: others write there too, so no name in it is ever fixed or taken up again.
+#[allow(clippy::disallowed_methods)] // its name is new and its folder this user's
+pub fn fresh_temp(name: &str) -> std::io::Result<std::path::PathBuf> {
+    fresh_dir(&std::env::temp_dir().join(name))
 }
 
 /// Writes `bytes` to `target` whole or not at all: to a [`fresh_beside`] it, renamed over the name. No reader sees
@@ -220,18 +290,27 @@ pub fn write_atomic(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
 
 /// [`write_atomic`] where no device can stand: what is there is replaced, whatever it is.
 fn replace(target: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let old = std::fs::symlink_metadata(target).ok().filter(|m| m.is_file());
+    let old = std::fs::symlink_metadata(target).ok().filter(|m| m.is_file()).map(|m| m.permissions());
+    place(target, old, |file| std::io::Write::write_all(file, bytes))
+}
+
+/// Puts what `write` writes at `target`, with the permissions `mode`: to a [`fresh_beside`] it, renamed over the name.
+fn place<T>(
+    target: &std::path::Path,
+    mode: Option<std::fs::Permissions>,
+    write: impl FnOnce(&mut std::fs::File) -> std::io::Result<T>,
+) -> std::io::Result<T> {
     let (temporary, mut file) = fresh_beside(target).or_else(|e| match target.parent() {
         Some(dir) if e.kind() == std::io::ErrorKind::NotFound => {
             std::fs::create_dir_all(dir).and_then(|()| fresh_beside(target))
         }
         _ => Err(e),
     })?;
-    std::io::Write::write_all(&mut file, bytes)
-        .and_then(|()| old.map_or(Ok(()), |m| std::fs::set_permissions(&temporary, m.permissions())))
-        .and_then(|()| {
+    write(&mut file)
+        .and_then(|made| mode.map_or(Ok(()), |m| std::fs::set_permissions(&temporary, m)).map(|()| made))
+        .and_then(|made| {
             drop(file);
-            std::fs::rename(&temporary, target)
+            std::fs::rename(&temporary, target).map(|()| made)
         })
         .inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
@@ -251,45 +330,6 @@ pub fn one_line(text: &str) -> String {
 pub fn tool_text(text: &str) -> String {
     let shown = |c| if acts(c) && !matches!(c, '\n' | '\t') { '\u{FFFD}' } else { c };
     text.chars().filter(|c| *c != '\r').map(shown).collect()
-}
-
-/// Text for a terminal: the styles and file links satex writes (`ESC [ … m`,
-/// `ESC ] 8 ; ; … ESC \`) stay, and every other control character, which a
-/// document's text or a file name may carry, shows as `�`: nothing printed
-/// moves the cursor, clears the screen or retitles the terminal.
-pub fn terminal_safe(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        let kept = match c {
-            '\x1b' => {
-                let style = rest[1..].strip_prefix('[').and_then(|r| {
-                    let params = r.find(|c: char| !c.is_ascii_digit() && c != ';' && c != ':')?;
-                    r[params..].starts_with('m').then_some(2 + params + 1)
-                });
-                // not prose: an OSC 8 hyperlink
-                let link = rest[1..].strip_prefix("]8;").and_then(|r| {
-                    let end = r.find("\x1b\\")?;
-                    (!r[..end].contains(|c: char| c.is_control())).then_some(4 + end + 2)
-                });
-                style.or(link)
-            }
-            '\n' | '\t' => Some(1),
-            c if acts(c) => None,
-            c => Some(c.len_utf8()),
-        };
-        match kept {
-            Some(n) => {
-                out.push_str(&rest[..n]);
-                rest = &rest[n..];
-            }
-            None => {
-                out.push('\u{FFFD}');
-                rest = &rest[c.len_utf8()..];
-            }
-        }
-    }
-    out
 }
 
 /// A message of satex's as every one is printed: [`terminal_safe`], and a line break in it (in a file's name, in what
@@ -341,8 +381,21 @@ pub fn fresh_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new().append(true).open(path)
 }
 
+/// `path` to append to, made where it is missing, and an error where a link stands that is not the system's.
+#[allow(clippy::disallowed_methods)] // follows no link
+pub fn append(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::File::options();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    if !of_the_system(path) {
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    }
+    options.open(path)
+}
+
 /// `path` to read and write, never truncated, and an error where a link stands. Windows locks only a handle opened
 /// so, not one to append.
+#[allow(clippy::disallowed_methods)] // follows no link
 pub fn open_rw(path: &std::path::Path, create: bool) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::File::options();
     options.read(true).write(true).create(create).truncate(false);
@@ -354,11 +407,28 @@ pub fn open_rw(path: &std::path::Path, create: bool) -> std::io::Result<std::fs:
 /// Makes `dir` and what is missing above it, for this user alone: caches hold what was read from the documents.
 /// A folder that is there keeps its permissions, a shared cache is the user's choice.
 pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    private().recursive(true).create(dir)
+}
+
+/// The folder `dir` made for this user alone, an error where anything stands.
+pub fn new_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    private().create(dir)
+}
+
+fn private() -> std::fs::DirBuilder {
+    #[allow(unused_mut)]
     let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
+    builder
+}
+
+/// [`private_dir`] for a folder that only satex names: one an older satex made open to others is closed to them.
+pub fn own_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    private_dir(dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
 }
 
 /// `text` if it fits `limit` terminal columns, else its start with `…` in the last one. Every text that is
@@ -486,9 +556,8 @@ pub fn program_id() -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    /// Intuition: a pool starts no more threads than it is given, whatever the work. Pins the pools that
-    /// counted cores themselves (reading a package cache took 8 threads at `--threads 1`), and a pool
-    /// handing back its results out of order.
+    /// Pins the pools that counted cores themselves (reading a package cache took 8 threads at `--threads 1`), and a
+    /// pool handing back its results out of order.
     #[test]
     fn a_pool_starts_no_more_threads_than_the_limit() {
         let items: Vec<u32> = (0..64).collect();
@@ -503,6 +572,63 @@ mod tests {
             let seen = seen.into_inner().unwrap();
             assert!(seen.len() <= workers, "{} threads for {workers}", seen.len());
             assert_eq!(workers == 1, seen.contains(&std::thread::current().id()), "one worker is the caller");
+        }
+    }
+
+    /// Every way to write leaves alone the file that a link at its name points to: the link goes, or the write fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_never_goes_through_a_link() {
+        let dir = super::fresh_temp("satex-through").unwrap();
+        let (theirs, from) = (dir.join("theirs"), dir.join("from"));
+        std::fs::write(&from, "ours\n").unwrap();
+        type Way<'a> = (&'a str, &'a dyn Fn(&std::path::Path) -> bool);
+        let ways: [Way; 5] = [
+            ("write_atomic", &|p| super::write_atomic(p, b"ours\n").is_ok()),
+            ("copy", &|p| super::copy(&from, p).is_ok()),
+            ("fresh_log", &|p| super::fresh_log(p).is_ok()),
+            ("append", &|p| super::append(p).is_ok()),
+            ("open_rw", &|p| super::open_rw(p, true).is_ok()),
+        ];
+        for (name, way) in ways {
+            for there in [true, false] {
+                let _ = std::fs::remove_file(&theirs);
+                if there {
+                    std::fs::write(&theirs, "theirs\n").unwrap();
+                }
+                let at = dir.join(format!("{name}-{there}"));
+                std::os::unix::fs::symlink(&theirs, &at).unwrap();
+                let wrote = way(&at);
+                assert_eq!(std::fs::read_to_string(&theirs).ok().as_deref(), there.then_some("theirs\n"), "{name}");
+                assert_eq!(wrote, !at.is_symlink(), "{name}: written in the link's place, or refused");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A folder satex makes is this user's alone, and one an older satex left open is closed.
+    #[cfg(unix)]
+    #[test]
+    fn own_folders_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = super::fresh_temp("satex-private").unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        let old = dir.join("old");
+        std::fs::create_dir(&old).unwrap();
+        std::fs::set_permissions(&old, PermissionsExt::from_mode(0o755)).unwrap();
+        super::own_dir(&old).unwrap();
+        assert_eq!(mode(&old), 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A temporary's name gives its file's back, and no other name does.
+    #[test]
+    fn a_temporary_is_known_by_its_name() {
+        let made = super::temporary_for(std::path::Path::new("dir/a.postcard"));
+        assert_eq!(super::temporary_of(made.file_name().unwrap().to_str().unwrap()), Some("a.postcard"));
+        for theirs in ["notes.tmp", ".notes.tmp", ".notes.1.tmp", ".notes.a-1.tmp"] {
+            assert_eq!(super::temporary_of(theirs), None, "{theirs}");
         }
     }
 
@@ -521,6 +647,27 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             wrote.unwrap();
             assert_eq!(got.unwrap(), "new\n", "{}", target.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Any line is cut to any width.
+    #[test]
+    fn no_line_is_too_broken() {
+        for text in broken(&["\u{1b}[", "m", "  ", "- "], 14, 10_000) {
+            one_line(&text);
+            tool_text(&text);
+            terminal_safe(&text);
+            message_text(&text);
+            for limit in [0, 1, 2, 5, usize::MAX] {
+                elide(&text, limit);
+                split_at_width(&text, limit);
+                crate::util::progress::wrap(&text, limit, "  ");
+            }
         }
     }
 }

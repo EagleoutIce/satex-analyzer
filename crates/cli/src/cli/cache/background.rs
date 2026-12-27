@@ -123,9 +123,9 @@ pub fn run(
         return Ok(());
     };
     // Its state stays as it was: a later run starts it again.
-    let machine = match shared {
-        true => try_lock(&machine_lock()).map_err(|e| e.to_string())?.map(Some),
-        false => Some(None),
+    let machine = match machine_lock().filter(|_| shared) {
+        Some(lock) => try_lock(&lock).map_err(|e| e.to_string())?.map(Some),
+        None => Some(None),
     };
     let Some(machine) = machine else {
         let _ = writeln!(out, "a background build for another cache runs already");
@@ -356,7 +356,7 @@ mod tests {
         let dir = scratch("stop").join("cache");
         assert!(!running(&dir), "no directory, no builder");
         std::fs::create_dir_all(&dir).unwrap();
-        let cfg = Config::default();
+        let cfg = cfg(&dir);
         assert_eq!(status(&dir).0, "not started");
         let held = try_lock(&file(&dir, "run")).unwrap().expect("the lock");
         assert!(running(&dir) && status(&dir).0 == "running");
@@ -377,8 +377,7 @@ mod tests {
         });
     }
 
-    /// Intuition: a shell's satex and an editor's take turns on one cache folder, and each prepared its caches once.
-    /// Bug pinned: the one state file named the last builder, so every start of either ran a whole build again.
+    /// Bug: the one state file named the last builder, so every start of either ran a whole build again.
     #[test]
     fn two_builds_in_turn_prepare_their_caches_once_each() {
         let dir = scratch("turns");
@@ -387,7 +386,7 @@ mod tests {
         std::fs::write(&kernel, "").unwrap();
         let missing = dir.join("missing");
         let as_other = |f: &dyn Fn()| crate::caches::format::as_build(other, f);
-        let quiet = || assert_eq!(start(&Config::default(), &dir, &missing), Ok(None), "it was done");
+        let quiet = || assert_eq!(start(&cfg(&dir), &dir, &missing), Ok(None), "it was done");
         as_other(&|| set_state(&dir, "done"));
         set_state(&dir, "done");
         quiet();
@@ -407,7 +406,7 @@ mod tests {
         let dir = scratch("log").join("cache");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(file(&dir, "log"), "earlier\n".repeat(1000)).unwrap();
-        start(&Config::default(), &dir, &fake(&dir, "true")).expect("a builder");
+        start(&cfg(&dir), &dir, &fake(&dir, "true")).expect("a builder");
         let log = std::fs::read_to_string(file(&dir, "log")).unwrap();
         assert!(log.starts_with("priority: ") && !log.contains("earlier"), "{} bytes", log.len());
     }
@@ -505,10 +504,15 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let exe = fake(&dir, "exit 0");
         let here = std::env::current_dir().unwrap();
-        let relative = cache.strip_prefix(&here).expect("the scratch is below the test's directory");
+        // up to the folder both share, then down: the scratch need not be below the test's directory
+        let shared = here.components().zip(cache.components()).take_while(|(a, b)| a == b).count();
+        let up = here.components().skip(shared).map(|_| std::path::Component::ParentDir);
+        let relative: PathBuf = up.chain(cache.components().skip(shared)).collect();
         assert!(relative.is_relative());
-        start(&cfg(&dir), relative, &exe).unwrap().expect("started");
-        assert_eq!(starts(&cache), vec![cache.display().to_string()]);
+        start(&cfg(&dir), &relative, &exe).unwrap().expect("started");
+        let started = starts(&cache);
+        assert!(matches!(started.as_slice(), [at] if Path::new(at).is_absolute()), "{started:?}");
+        assert_eq!(Path::new(&started[0]).canonicalize().unwrap(), cache.canonicalize().unwrap());
     }
 
     /// A failed builder is not restarted by every run: its state is `failed` for this satex build,

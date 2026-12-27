@@ -57,7 +57,7 @@ pub fn changed_since(path: &Path, start: std::time::Instant) -> bool {
 mod tests {
     use super::*;
 
-    /// Intuition: a file's time tells two contents apart only once the clock has moved on since the write.
+    /// A file's time tells two contents apart only once the clock has moved on since the write.
     /// Bug pinned: two saves of one size within a tick (one second on some file systems) looked alike, and
     /// the server kept the first one's text for the rest of the session.
     #[test]

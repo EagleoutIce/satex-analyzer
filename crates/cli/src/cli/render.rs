@@ -3,7 +3,6 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use anstyle::{AnsiColor, Color, Style};
 use serde_json::Value as Json;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -12,21 +11,9 @@ use crate::queries::query::Record;
 pub use crate::queries::records::plain;
 pub use crate::queries::records::{edits_by_file, field, file_url, num, rule_id, shown};
 pub use crate::queries::verdict::{self, incomplete, shown_col};
-
-const BOLD: Style = Style::new().bold();
-// Gray, which every terminal shows; SGR 2 (dim) some ignore.
-const DIM: Style = fg(AnsiColor::BrightBlack);
-const NAME: Style = fg(AnsiColor::Cyan);
-const ERROR: Style = fg(AnsiColor::Red).bold();
-const WARNING: Style = fg(AnsiColor::Yellow);
-const INFO: Style = fg(AnsiColor::Blue);
-const IMPRECISION: Style = fg(AnsiColor::Magenta);
-const GOOD: Style = fg(AnsiColor::Green);
-const CACHED: Style = Style::new().underline();
-
-const fn fg(color: AnsiColor) -> Style {
-    Style::new().fg_color(Some(Color::Ansi(color)))
-}
+use crate::util::style::{
+    self, CACHED, ERROR, IMPRECISION, INFO, NAME, SECONDARY, STRONG, SUCCESS, Style, WARNING, paint,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Links(pub bool);
@@ -41,24 +28,21 @@ fn severity_style(value: &str) -> Style {
     }
 }
 
-/// The color of a trace step, in the terminal's own palette.
+/// A trace step's word tells its kind; color only marks a secondary or a doubtful one.
 pub(crate) fn step_style(step: Step) -> Style {
     match step {
-        Step::Expand => fg(AnsiColor::Cyan),
-        Step::Execute => fg(AnsiColor::Blue),
-        Step::Define | Step::Assign => fg(AnsiColor::Green),
-        Step::OpenGroup | Step::CloseGroup => fg(AnsiColor::Magenta),
-        Step::Condition | Step::Branch => fg(AnsiColor::Yellow),
-        Step::OpenFile | Step::CloseFile => DIM,
-        Step::Widen | Step::Undefined => fg(AnsiColor::Red),
+        Step::OpenFile | Step::CloseFile => SECONDARY,
+        Step::Widen => IMPRECISION,
+        Step::Undefined => ERROR,
+        _ => Style::new(),
     }
 }
 
 fn column_style(column: &str) -> Style {
     match column {
-        "name" | "callee" | "key" | "feature" | "subject" | "package" | "class" | "for" => NAME,
+        "name" | "callee" | "key" | "feature" | "subject" | "part_of" | "package" | "class" | "for" => NAME,
         "number" | "code" | "category" | "by" | "status" | "kind" | "tag" | "step" | "file" | "root" | "when"
-        | "context" => DIM,
+        | "context" => SECONDARY,
         _ => Style::new(),
     }
 }
@@ -67,7 +51,7 @@ pub(crate) fn hyperlink(text: &str, target: &str, links: Links) -> String {
     if !links.0 || target.is_empty() {
         return text.to_string();
     }
-    format!("\x1b]8;;{target}\x1b\\{text}\x1b]8;;\x1b\\")
+    style::link(target, text)
 }
 
 pub use crate::util::terminal_safe;
@@ -83,9 +67,9 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 58] = [
+const COLUMNS: [&str; 62] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "char", "letter", "subject", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error",
+    "tag", "name", "callee", "key", "char", "letter", "subject", "part_of", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error", "installed", "newest", "note",
     "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "body", "reference", "root",
     "file", "state",
@@ -102,7 +86,7 @@ fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     (text, format!("{style}{shown}{style:#}"))
 }
 
-/// The colour of `text` in `column`.
+/// The style of `text` in `column`.
 fn value_style(column: &str, text: &str) -> Style {
     match column {
         "severity" => severity_style(text),
@@ -306,7 +290,7 @@ pub fn fields(records: &[Record], links: Links) -> String {
             out.push('\n');
         }
         let name = field(record, "name");
-        let _ = writeln!(out, "{NAME}{name}{NAME:#} {DIM}{}{DIM:#}", position(record));
+        let _ = writeln!(out, "{NAME}{name}{NAME:#} {SECONDARY}{}{SECONDARY:#}", position(record));
         let present: Vec<&str> = COLUMNS
             .iter()
             .copied()
@@ -327,10 +311,10 @@ pub fn fields(records: &[Record], links: Links) -> String {
                     let head = if i == 0 { column } else { "" };
                     for (line, part) in wrap(context, room).into_iter().enumerate() {
                         let head = if line == 0 { head } else { "" };
-                        let _ = writeln!(out, "  {DIM}{head:label$}{DIM:#}  {part}");
+                        let _ = writeln!(out, "  {SECONDARY}{head:label$}{SECONDARY:#}  {part}");
                     }
                     let error = error.as_deref().and_then(|e| e.lines().next()).unwrap_or("no error");
-                    let style = if error == "no error" { DIM } else { column_style("error") };
+                    let style = if error == "no error" { SECONDARY } else { column_style("error") };
                     for part in wrap(error, room.saturating_sub(2).max(MIN_COLUMN)) {
                         let _ = writeln!(out, "{:indent$}  {style}{part}{style:#}", "");
                     }
@@ -351,7 +335,9 @@ pub fn fields(records: &[Record], links: Links) -> String {
                 let shown = if line == 0 { linked(column, &part, record, links) } else { part };
                 match line {
                     0 => {
-                        let _ = writeln!(out, "  {DIM}{column:label$}{DIM:#}  {style}{shown}{style:#}");
+                        // a detail view has no filter to name a field to: words, not `may_expand`
+                        let head = column.replace('_', " ");
+                        let _ = writeln!(out, "  {SECONDARY}{head:label$}{SECONDARY:#}  {style}{shown}{style:#}");
                     }
                     _ => {
                         let _ = writeln!(out, "{:indent$}{style}{shown}{style:#}", "");
@@ -423,8 +409,8 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
 
 /// Columns that repeat another or say least, in the order a narrow terminal
 /// gives them up.
-const DROP_FIRST: [&str; 10] =
-    ["subject", "arity", "takes", "package", "class", "by", "redefined", "context", "uses", "reference"];
+const DROP_FIRST: [&str; 11] =
+    ["subject", "part_of", "arity", "takes", "package", "class", "by", "redefined", "context", "uses", "reference"];
 
 /// The width free text is squeezed to before a column is dropped instead.
 const READABLE: usize = 24;
@@ -444,6 +430,22 @@ fn drop_for_width(records: &[Record], present: &mut Vec<&'static str>, budget: u
         }
         present.retain(|c| *c != column);
     }
+}
+
+/// The rows a terminal shows of a long answer: a few screens.
+pub fn first_screens(mut records: Vec<Record>, hint: Option<String>) -> super::Output {
+    let rows = terminal_size::terminal_size().map_or(40, |(_, terminal_size::Height(h))| usize::from(h).max(24));
+    let more = records.len().saturating_sub(rows * 3);
+    // a few rows over are shown: the line saying they were left out would be as long
+    if more <= rows / 2 {
+        return match hint {
+            Some(hint) => super::Output::Partial(records, hint),
+            None => super::Output::Records(records),
+        };
+    }
+    records.truncate(rows * 3);
+    let left = format!("{more} more rows, `--all` shows them, `--filter` narrows them");
+    super::Output::Partial(records, hint.map_or(left.clone(), |hint| format!("{left}. {hint}")))
 }
 
 pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String {
@@ -468,20 +470,39 @@ pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String
     for (column, slot) in present.iter().zip(&widths) {
         let shown = crate::util::elide(column, *slot);
         let pad = slot - width(&shown);
-        let _ = write!(out, "{BOLD}{shown}{BOLD:#}{:pad$}  ", "");
+        let _ = write!(out, "{STRONG}{shown}{STRONG:#}{:pad$}  ", "");
     }
     out.push('\n');
     for (row, record) in rows.iter().zip(records) {
         for ((text, styled), slot) in row.iter().zip(&widths) {
-            let cut = crate::util::elide(text, *slot);
+            let cut = cell_cut(text, *slot);
             // the last place it stands: a link names it in its address first
             let (before, after) = styled.rsplit_once(text.as_str()).unwrap_or_default();
             let pad = slot - width(&cut);
             let _ = write!(out, "{before}{cut}{after}{:pad$}  ", "");
         }
-        let _ = writeln!(out, "{DIM}{}{DIM:#}", position(record));
+        match position(record) {
+            place if place.is_empty() => out.truncate(out.trim_end_matches(' ').len()),
+            place => _ = write!(out, "{SECONDARY}{place}{SECONDARY:#}"),
+        }
+        out.push('\n');
     }
     out
+}
+
+/// `text` within `limit` columns: a path loses its middle, so that the file it names stays, other text its end.
+fn cell_cut(text: &str, limit: usize) -> String {
+    if width(text) <= limit || !text.contains('/') || text.contains(' ') || limit < MIN_COLUMN {
+        return crate::util::elide(text, limit);
+    }
+    let head = crate::util::split_at_width(text, limit / 3).0;
+    let mut tail = text;
+    while width(tail) + width(head) + 1 > limit {
+        let mut chars = tail.chars();
+        chars.next();
+        tail = chars.as_str();
+    }
+    format!("{head}…{tail}")
 }
 
 /// `file:line:col`, or just the file for a record with no place (a widened
@@ -571,11 +592,11 @@ fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Styl
     let pad = " ".repeat(SNIPPET);
     let _ = writeln!(
         out,
-        "{pad}{DIM}{number} \u{2502}{DIM:#} {DIM}{before}{DIM:#}{style}{mark}{style:#}{DIM}{after}{DIM:#}"
+        "{pad}{SECONDARY}{number} \u{2502}{SECONDARY:#} {SECONDARY}{before}{SECONDARY:#}{style}{mark}{style:#}{SECONDARY}{after}{SECONDARY:#}"
     );
     let under = width(&before);
     let carets = "^".repeat(width(mark).max(1));
-    let _ = writeln!(out, "{pad}{:gutter$} {DIM}\u{2502}{DIM:#} {:under$}{style}{carets}{style:#}", "", "");
+    let _ = writeln!(out, "{pad}{:gutter$} {SECONDARY}\u{2502}{SECONDARY:#} {:under$}{style}{carets}{style:#}", "", "");
     Some(gutter)
 }
 
@@ -592,7 +613,7 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     let room = terminal_width().saturating_sub(indent).max(MIN_COLUMN);
     let shown_place = hyperlink(&place, &location(record), links);
     let mut lines = wrap(&message, room).into_iter();
-    let _ = writeln!(out, "    {DIM}{shown_place}{DIM:#}  {}", lines.next().unwrap_or_default());
+    let _ = writeln!(out, "    {SECONDARY}{shown_place}{SECONDARY:#}  {}", lines.next().unwrap_or_default());
     for line in lines {
         let _ = writeln!(out, "{:indent$}{line}", "");
     }
@@ -600,7 +621,7 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     for place in record.get("related").and_then(Json::as_array).into_iter().flatten() {
         let note = place.get("note").and_then(Json::as_str).unwrap_or("see");
         let at = format!("{}:{}:{}", plain(&place["file"]), place["line"], place["col"]);
-        let _ = writeln!(out, "{:indent$}{DIM}{note}: {at}{DIM:#}", "");
+        let _ = writeln!(out, "{:indent$}{SECONDARY}{note}: {at}{SECONDARY:#}", "");
     }
     // The fix stands under the gutter's bar, or where the source line would.
     let bar = match snippet(out, sources, record, style) {
@@ -623,7 +644,7 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     let fix_room = terminal_width().saturating_sub(bar + width(tag) + 2).max(MIN_COLUMN);
     for (i, line) in wrap(&fix, fix_room).into_iter().enumerate() {
         let head = if i == 0 { format!("{tag}: ") } else { " ".repeat(width(tag) + 2) };
-        let _ = writeln!(out, "{:bar$}{DIM}{head}{line}{DIM:#}", "");
+        let _ = writeln!(out, "{:bar$}{SECONDARY}{head}{line}{SECONDARY:#}", "");
     }
 }
 
@@ -653,7 +674,7 @@ fn findings_section(
         let symbol = severity_symbol(&severity);
         let _ = writeln!(
             out,
-            "\n  {style}{symbol}{style:#} {BOLD}{}{BOLD:#} {DIM}({}){DIM:#}",
+            "\n  {style}{symbol}{style:#} {STRONG}{}{STRONG:#} {SECONDARY}({}){SECONDARY:#}",
             crate::linter::label(&code(&rule[0])),
             rule.len()
         );
@@ -715,19 +736,38 @@ fn tally(parts: &[(usize, &str, Style)]) -> String {
     parts.join(&label(", "))
 }
 
-/// `  3 early findings: 1 error, 2 warnings · press l to list` and the [`EARLY_SHOWN`] worst, one
-/// line each: the rows that stand for `records` while the run goes on, on a terminal.
-pub fn early_line(records: &[Record]) -> String {
+/// The rows that stand for `records` while the run goes on, on a terminal: the [`EARLY_SHOWN`] worst, and all of
+/// them while the listing is open. `waiting` are those the pass `next.0` of at most `next.1` may still change.
+pub fn early_head(records: &[Record], waiting: &[Record], next: (u32, u32)) -> crate::util::progress::Headline {
+    let mut short = early_line(records, EARLY_SHOWN, "list");
+    let mut full = early_line(records, usize::MAX, "close");
+    if !waiting.is_empty() {
+        let (n, (pass, most)) = (waiting.len(), next);
+        let said = label(&format!(" · {n} more may change in pass {pass} of at most {most}"));
+        for text in [&mut short, &mut full] {
+            let at = text.find('\n').unwrap_or(text.len());
+            text.insert_str(at, &said);
+        }
+        // the same rows, under their own heading
+        let rows = early_line(waiting, usize::MAX, "close");
+        let rows = rows.split_once('\n').map_or("", |r| r.1);
+        let _ = write!(full, "\n  {}\n{rows}", label(&format!("waiting for pass {pass}:")));
+    }
+    crate::util::progress::Headline { short, full }
+}
+
+/// `  3 early findings: 1 error, 2 warnings · press l to list` and the `most` worst, one line each.
+fn early_line(records: &[Record], most: usize, key: &str) -> String {
     let count = |level: &str| records.iter().filter(|r| r.get("severity").map(plain).as_deref() == Some(level)).count();
     let counts = tally(&[(count("error"), "error", ERROR), (count("warning"), "warning", WARNING)]);
     let counts = if counts.is_empty() { String::new() } else { format!(": {counts}") };
     let found = plural(records.len(), "early finding");
-    let mut out = format!("  {found}{counts}{}", label(&format!(" · press {BOLD}l{BOLD:#}{DIM} to list")));
+    let mut out = format!("  {found}{counts}{}", label(&format!(" · press {STRONG}l{STRONG:#}{SECONDARY} to {key}")));
     let rank = |r: &&Record| ["error", "warning"].iter().position(|s| *s == field(r, "severity")).unwrap_or(2);
     let mut worst: Vec<&Record> = records.iter().collect();
     worst.sort_by_key(rank);
-    for r in worst.into_iter().take(EARLY_SHOWN) {
-        let style = [ERROR, WARNING, BOLD][rank(&r)];
+    for r in worst.into_iter().take(most) {
+        let style = [ERROR, WARNING, STRONG][rank(&r)];
         let message = field(r, "message");
         let message = message.lines().next().unwrap_or_default();
         let _ = write!(out, "\n    {style}{}{style:#} {} {}", field(r, "code"), label(&place_text(r)), message);
@@ -823,7 +863,7 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let tty = on_terminal();
     let margin = if tty { "  " } else { "" };
     let _ = match counts.is_empty() {
-        true => write!(out, "{margin}{GOOD}no findings{GOOD:#}"),
+        true => write!(out, "{margin}{SUCCESS}no findings{SUCCESS:#}"),
         false => write!(out, "{margin}{counts}"),
     };
     let fixable = |applicability: &str| {
@@ -892,7 +932,7 @@ fn on_terminal() -> bool {
 pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record]) -> String {
     let (weight, verdict) = verdict::coverage(analysis, unchecked(records), on_terminal());
     let style = match weight {
-        verdict::Weight::Good => GOOD,
+        verdict::Weight::Good => SUCCESS,
         verdict::Weight::Warning => WARNING,
         verdict::Weight::Imprecision => IMPRECISION,
     };
@@ -1372,7 +1412,7 @@ fn detail(text: &str) -> String {
 }
 
 fn marker(cached: bool, hit: &str, miss: &'static str) -> String {
-    if cached { format!("{CACHED}{hit}{CACHED:#}{DIM}") } else { miss.to_string() }
+    if cached { format!("{CACHED}{hit}{CACHED:#}{SECONDARY}") } else { miss.to_string() }
 }
 
 fn flatten<'a>(
@@ -1471,8 +1511,14 @@ fn repository_path(path: &str) -> Option<String> {
 
 /// `path` as a SARIF `uri`: relative to the repository, else a `file://` URL.
 fn artifact_uri(path: &str) -> String {
-    let encoded = |p: String| percent_encoding::utf8_percent_encode(&p, crate::util::url::URL_PATH).to_string();
-    repository_path(path).map_or_else(|| file_url(path), encoded)
+    repository_path(path).map_or_else(|| file_url(path), |p| relative_uri(&p))
+}
+
+/// RFC 3986 § 4.2: a `:` in the first segment of a relative reference would end a scheme.
+fn relative_uri(path: &str) -> String {
+    let p = percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH).to_string();
+    let (first, rest) = p.split_at(p.find('/').unwrap_or(p.len()));
+    format!("{}{rest}", first.replace(':', "%3A"))
 }
 
 pub fn github(records: &[Record]) -> String {
@@ -1485,8 +1531,7 @@ pub fn github(records: &[Record]) -> String {
         let message = field(record, "message");
         let title = crate::linter::label(&field(record, "code"));
         let file = field(record, "path");
-        let line = num(record, "line", 1);
-        let column = num(record, "col", 1);
+        let (line, column) = (num(record, "line", 1).max(1), num(record, "col", 1).max(1));
         let (file, title) = (property(&repository_path(&file).unwrap_or(file)), property(&title));
         let _ = writeln!(out, "::{level} file={file},line={line},col={column},title={title}::{}", data(&message));
     }
@@ -1554,16 +1599,16 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             let path = field(record, "path");
             let line = num(record, "line", 1);
             let column = num(record, "col", 1);
+            let mut location = serde_json::json!({ "artifactLocation": { "uri": artifact_uri(&path) } });
+            // § 3.30.5: lines count from 1, a finding without a place has no region
+            if line > 0 {
+                location["region"] = serde_json::json!({ "startLine": line, "startColumn": column.max(1) });
+            }
             let mut result = serde_json::json!({
                 "ruleId": rule_id(&field(record, "code")),
                 "level": level(record, "note"),
                 "message": { "text": field(record, "message") },
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": { "uri": artifact_uri(&path) },
-                        "region": { "startLine": line, "startColumn": column }
-                    }
-                }],
+                "locations": [{ "physicalLocation": location }],
                 "properties": { "fix": record.get("fix") },
             });
             if let Some(fixes) = sarif_fixes(record) {
@@ -1582,13 +1627,13 @@ pub fn sarif(records: &[Record], version: &str) -> String {
                 let place = |r: &Json| {
                     let line = r["line"].as_u64().unwrap_or(1);
                     let text = r.get("note").and_then(Json::as_str).unwrap_or("related");
-                    serde_json::json!({
-                        "physicalLocation": {
-                            "artifactLocation": { "uri": artifact_uri(&plain(r.get("path").unwrap_or(&Json::Null))) },
-                            "region": { "startLine": line, "startColumn": r["col"].as_u64().unwrap_or(1) }
-                        },
-                        "message": { "text": text },
-                    })
+                    let uri = artifact_uri(&plain(r.get("path").unwrap_or(&Json::Null)));
+                    let mut location = serde_json::json!({ "artifactLocation": { "uri": uri } });
+                    if line > 0 {
+                        let column = r["col"].as_u64().unwrap_or(1).max(1);
+                        location["region"] = serde_json::json!({ "startLine": line, "startColumn": column });
+                    }
+                    serde_json::json!({ "physicalLocation": location, "message": { "text": text } })
                 };
                 result["relatedLocations"] = related.iter().map(place).collect();
             }
@@ -1683,7 +1728,7 @@ pub fn gaps(analysis: &crate::analysis::machine::Analysis) -> String {
 }
 
 pub fn heading(text: &str) -> String {
-    format!("{BOLD}{text}{BOLD:#}")
+    format!("{STRONG}{text}{STRONG:#}")
 }
 
 /// A line under a table naming what it leaves out.
@@ -1692,7 +1737,7 @@ pub fn footer(text: &str) -> String {
 }
 
 pub fn label(text: &str) -> String {
-    format!("{DIM}{text}{DIM:#}")
+    format!("{SECONDARY}{text}{SECONDARY:#}")
 }
 
 pub fn subject(text: &str) -> String {
@@ -1700,11 +1745,7 @@ pub fn subject(text: &str) -> String {
 }
 
 pub fn good(text: &str) -> String {
-    format!("{GOOD}{text}{GOOD:#}")
-}
-
-fn paint(style: Style, text: &str) -> String {
-    format!("{style}{text}{style:#}")
+    format!("{SUCCESS}{text}{SUCCESS:#}")
 }
 
 /// Colors one `--stats`/`-v` status line (cache, stats, hotspot, limit),
@@ -1715,17 +1756,11 @@ pub fn status(line: &str) -> String {
         format!("satex: {}", status(rest))
     } else if let Some(rest) = body.strip_prefix("hot ") {
         let (name, rows) = rest.split_once(' ').unwrap_or((rest, ""));
-        let label = match name {
-            "steps" => fg(AnsiColor::Blue).bold(),
-            "forks" => fg(AnsiColor::Magenta).bold(),
-            "joins" => fg(AnsiColor::Green).bold(),
-            _ => fg(AnsiColor::Yellow).bold(),
-        };
         let rows = rows.split("  ").map(|r| match r.split_once(' ') {
-            Some((n, at)) => format!("{} {}", paint(BOLD, n), paint(NAME, at)),
+            Some((n, at)) => format!("{} {}", paint(STRONG, n), paint(NAME, at)),
             None => r.to_string(),
         });
-        format!("hot {} {}", paint(label, name), rows.collect::<Vec<_>>().join("  "))
+        format!("hot {} {}", paint(STRONG, name), rows.collect::<Vec<_>>().join("  "))
     } else if let Some(rest) = body.strip_prefix("limits.") {
         let Some((key, rest)) = rest.split_once(" = ") else { return line.to_string() };
         let (value, rest) = rest.split_once(" was reached ").unwrap_or((rest, ""));
@@ -1734,16 +1769,16 @@ pub fn status(line: &str) -> String {
         format!(
             "limits.{} = {} was reached {} ({}). {}",
             paint(WARNING, key),
-            paint(BOLD, value),
-            paint(BOLD, count),
+            paint(STRONG, value),
+            paint(STRONG, count),
             paint(NAME, at),
-            paint(DIM, advice)
+            paint(SECONDARY, advice)
         )
     } else if body.starts_with("cache ") {
         match body.split_once("rebuilt (") {
-            Some((head, why)) => format!("{head}{} {}", paint(WARNING, "rebuilt"), paint(DIM, &format!("({why}"))),
+            Some((head, why)) => format!("{head}{} {}", paint(STRONG, "rebuilt"), paint(SECONDARY, &format!("({why}"))),
             None => match body.rsplit_once("reused") {
-                Some((head, tail)) => format!("{head}{}{tail}", paint(GOOD, "reused")),
+                Some((head, tail)) => format!("{head}{}{tail}", paint(SUCCESS, "reused")),
                 None => body.to_string(),
             },
         }
@@ -1754,7 +1789,7 @@ pub fn status(line: &str) -> String {
             "budget exhausted" => paint(ERROR, p),
             _ => p.to_string(),
         });
-        let all = std::iter::once(paint(BOLD, first)).chain(rest);
+        let all = std::iter::once(paint(STRONG, first)).chain(rest);
         all.collect::<Vec<_>>().join("  |  ")
     } else {
         body.to_string()
@@ -1806,9 +1841,15 @@ mod tests {
         assert_eq!(text, format!("a.tex:5:1: error raised-error {long}\n"));
     }
 
-    /// Intuition: `raised-error` holds every TeX error, so folding its fourth away hid an error unlike
-    /// the three shown (u16: `\\bar allowed only in math mode` after a `Missing $`). Only repeats of
-    /// a shown message fold; a stopped run's precision error is shown, never withheld.
+    /// SARIF counts lines from 1, and a `:` before the first `/` would read as a scheme.
+    #[test]
+    fn sarif_has_no_line_0_and_no_colon_scheme() {
+        let v = serde_json::json!({ "path": "s:ub/a.tex", "line": 0, "col": 0, "code": "C079", "message": "m" });
+        let text = sarif(&[v.as_object().unwrap().clone()], "0");
+        assert!(!text.contains("startLine"), "{text}");
+        assert_eq!(relative_uri("s:ub/a:b.tex"), "s%3Aub/a:b.tex");
+    }
+
     #[test]
     fn grouping_folds_only_errors_like_those_shown() {
         let record = |line: u64, category: &str, message: &str| {
@@ -1998,7 +2039,7 @@ mod tests {
 
     #[test]
     fn text_for_a_terminal_keeps_only_satex_s_own_styles_and_links() {
-        let ours = format!("{BOLD}x{BOLD:#} \x1b]8;;file:///a.tex\x1b\\a.tex\x1b]8;;\x1b\\\n\tz");
+        let ours = format!("{STRONG}x{STRONG:#} \x1b]8;;file:///a.tex\x1b\\a.tex\x1b]8;;\x1b\\\n\tz");
         assert_eq!(terminal_safe(&ours), ours);
         assert_eq!(terminal_safe("a\x1b]0;title\x07b\x1b[2Jc\rd"), "a\u{FFFD}]0;title\u{FFFD}b\u{FFFD}[2Jc\u{FFFD}d");
         // C1: U+009B alone is `ESC [`
@@ -2113,5 +2154,24 @@ mod tests {
         let path = "u\u{308}".repeat(30);
         assert_eq!(tail(&path, 10), format!("…{}", "u\u{308}".repeat(9)));
         assert_eq!(crate::util::elide(&path, 10), format!("{}…", "u\u{308}".repeat(9)));
+    }
+
+    #[test]
+    fn a_cut_path_keeps_its_file() {
+        let cut = cell_cut("/usr/local/texlive/2026/texmf-dist/tex/latex/base/article.cls", 30);
+        assert!(width(&cut) <= 30 && cut.starts_with("/usr") && cut.ends_with("article.cls"), "{cut}");
+        assert_eq!(
+            cell_cut("a long sentence with no path", 10),
+            crate::util::elide("a long sentence with no path", 10)
+        );
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_and_says_so() {
+        let rows = vec![Record::new(); 100_000];
+        let crate::cli::Output::Partial(shown, said) = first_screens(rows, None) else { panic!("not cut") };
+        assert!(shown.len() < 100_000 && said.contains("`--all` shows them"), "{said}");
+        let crate::cli::Output::Records(all) = first_screens(vec![Record::new(); 3], None) else { panic!("cut") };
+        assert_eq!(all.len(), 3);
     }
 }

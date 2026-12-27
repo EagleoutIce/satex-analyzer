@@ -6,6 +6,8 @@
 //! It needs Node.js with npm and VS Code's `code` command on the `PATH`. Reload
 //! the VS Code window afterwards.
 
+#![forbid(unsafe_code)]
+
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -29,7 +31,7 @@ fn run() -> Result<(), String> {
         satex::project::paths::which(tool).map_err(|_| format!("`{tool}` is not on the PATH"))?;
     }
     if !extension.join("node_modules").is_dir() {
-        step(Command::new("npm").args(["ci", "--no-audit", "--no-fund"]).current_dir(&extension))?;
+        step(Command::new("npm").args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]).current_dir(&extension))?;
     }
     // `scripts/try.mjs`: the release build of satex, bundled into the VSIX,
     // which `code --install-extension` installs.

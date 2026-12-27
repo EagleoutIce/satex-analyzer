@@ -81,7 +81,7 @@ impl Built {
         let record = json!({ "logged": self.logged, "failed": self.failed, "main": self.main });
         let Ok(satex) = std::env::current_exe() else { return false };
         if std::fs::create_dir_all(&self.keep).is_err()
-            || std::fs::write(self.file("explain"), record.to_string()).is_err()
+            || crate::util::write_atomic(&self.file("explain"), record.to_string().as_bytes()).is_err()
         {
             return false;
         }
@@ -102,7 +102,7 @@ impl Built {
         let (keep, job) = (place.keep(), place.job.clone());
         let resume = || {
             let explaining = super::cache::background::try_lock(&keep.join(format!("{job}.explaining"))).ok()??;
-            let _ = std::fs::write(keep.join(format!("{job}.explaining")), std::process::id().to_string());
+            sign(&explaining, &std::process::id().to_string());
             let record: serde_json::Value =
                 serde_json::from_slice(&crate::util::read_whole(keep.join(format!("{job}.explain"))).ok()?).ok()?;
             let logged: Vec<Logged> = serde_json::from_value(record["logged"].clone()).ok()?;
@@ -266,7 +266,8 @@ pub fn watch(
                 continue;
             }
             if board.tty && !screen() {
-                eprintln!("\x1b[2m{}\x1b[0m", "─".repeat(60));
+                let rule = "─".repeat(60);
+                anstream::eprintln!("{}", crate::util::style::paint(crate::util::style::SECONDARY, &rule));
             }
             // the PDF stands where the run proves pdfTeX reads no changed byte
             let now = crate::util::read_to_string(&place.main).ok();
@@ -532,8 +533,8 @@ fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: 
     text.push_str(&stamp(&root, true));
     text.push_str(&kpathsea(&root));
     let _ = std::fs::create_dir_all(&built.keep);
-    let _ = std::fs::write(&json, serde_json::to_vec(records).unwrap_or_default());
-    let _ = std::fs::write(&key, text);
+    let _ = crate::util::write_atomic(&json, &serde_json::to_vec(records).unwrap_or_default());
+    let _ = crate::util::write_atomic(&key, text.as_bytes());
 }
 
 /// The stored records of `head`'s explanation, when its key holds.
@@ -641,6 +642,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             ));
         }
     };
+    if !trusted {
+        no_links_out(place.at(), &job)?;
+    }
     // a build refused above left no file behind
     let old = trust::claim(&dir, place.at()).map_err(|e| format!("cannot create {}: {e}", place.keep().display()))?;
     if let Some(old) = old {
@@ -706,9 +710,18 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             args.extend(["-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f", "-pv-", "-pvc-"]);
             let setting = |key: &str| project.setting(key).filter(|_| trusted);
             if !["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex"].iter().any(|k| setting(k).is_some()) {
+                if engine.has_ptex() {
+                    // Their formats write DVI, which dvipdfmx turns into a PDF.
+                    args.extend(["-e", "$dvipdf=q(dvipdfmx %O -o %D %S)", "-e"]);
+                    args.push(match engine.has_uptex() {
+                        true => "$latex=q(uplatex %O %S)",
+                        false => "$latex=q(platex %O %S)",
+                    });
+                }
                 args.push(match engine {
                     crate::project::config::Engine::LuaTeX => "-lualatex",
                     crate::project::config::Engine::XeTeX => "-xelatex",
+                    _ if engine.has_ptex() => "-pdfdvi",
                     _ => "-pdf",
                 });
             }
@@ -784,7 +797,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let (way, made) = (keep.join(format!("{job}.way")), format!("{:016x}", format_way()));
             if dump.is_some() && crate::util::read_to_string(&way).ok().as_ref() != Some(&made) {
                 args.push("-g");
-                let _ = std::fs::write(&way, made);
+                let _ = crate::util::write_atomic(&way, made.as_bytes());
             }
             let counted = keep.join(format!("{job}.latexmk-stats"));
             let last = super::board::Stats::load(&counted);
@@ -896,7 +909,7 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     let mark = keep.join(format!("{job}.building"));
     let since = std::fs::metadata(&mark).and_then(|m| m.modified()).ok();
     let _ = std::fs::create_dir_all(keep);
-    let _ = std::fs::write(&mark, "");
+    let _ = crate::util::write_atomic(&mark, b"");
     let Some(since) = since else { return false };
     let outputs = crate::util::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
     // the recorder's names are the document's: none leads out of where the build writes
@@ -917,7 +930,7 @@ fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
     let mut outputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
     outputs.sort_unstable();
     outputs.dedup();
-    let _ = std::fs::write(keep.join(format!("{job}.outputs")), outputs.join("\n"));
+    let _ = crate::util::write_atomic(&keep.join(format!("{job}.outputs")), outputs.join("\n").as_bytes());
     let _ = std::fs::remove_file(keep.join(format!("{job}.building")));
 }
 
@@ -982,8 +995,50 @@ pub fn rests(ext: &str) -> bool {
 pub fn is_build_output(file: &Path) -> bool {
     file.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         rests(e)
-            || ["log", "pdf", "fls", "synctex", "gz", "fmt", "bcf", "xdv", "idx", "ilg", "blg", "run.xml"].contains(&e)
+            || [
+                "log",
+                "pdf",
+                "fls",
+                "synctex",
+                "synctex(busy)",
+                "gz",
+                "fmt",
+                "bcf",
+                "xdv",
+                "idx",
+                "ilg",
+                "blg",
+                "run.xml",
+            ]
+            .contains(&e)
     })
+}
+
+/// An error where a file that a build of `job` writes below `at` is a link out of the project: engines write through one,
+/// so a project could name a file of the user's. Beside the job's own files each chapter has an `.aux`. The state folder
+/// is [`trust::claim`]'s: no link in it is a stranger's, and none is written through.
+fn no_links_out(at: &Path, job: &str) -> Result<(), String> {
+    let written = |p: &Path| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let own = name.strip_prefix(job).is_some_and(|rest| rest.starts_with('.')) && is_build_output(p);
+        own || name.ends_with(".aux")
+    };
+    // deeper than chapters are kept, a walk costs more than the build saves
+    let files = walkdir::WalkDir::new(at)
+        .min_depth(1)
+        .max_depth(3)
+        .into_iter()
+        .filter_entry(|e| e.file_name() != KEEP)
+        .flatten()
+        .filter(|e| e.path_is_symlink());
+    let mut files = files.map(|e| e.into_path()).filter(|p| written(p));
+    match files.find(|p| crate::project::paths::behind_link(p).is_err()) {
+        Some(link) => Err(format!(
+            "{} is a link out of the project, and the build would write through it: remove it, or build with `--trust`",
+            link.display()
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Where satex's build keeps its formats and the stamps of its tools' inputs.
@@ -1108,7 +1163,7 @@ fn own(
     }
     let pointer = keep.join(format!("{job}.format"));
     let _ = match &dump {
-        Some(d) => std::fs::write(&pointer, d.fmt.display().to_string()),
+        Some(d) => crate::util::write_atomic(&pointer, d.fmt.display().to_string().as_bytes()),
         None => std::fs::remove_file(&pointer),
     };
     let formats = |args: &[String]| args.iter().any(|a| a.starts_with("-fmt="));
@@ -1147,8 +1202,9 @@ fn own(
     };
     let asked = [ask(&["-all", "ls-R"]), ask(&["-show-path=tex"])];
     let aux = at.join(format!("{job}.aux"));
-    if latex && !aux.exists() {
-        std::fs::write(&aux, seed()).map_err(|e| format!("{}: {e}", aux.display()))?;
+    // the link itself: a dangling one is no missing file
+    if latex && aux.symlink_metadata().is_err() {
+        crate::util::write_atomic(&aux, seed().as_ref()).map_err(|e| format!("{}: {e}", aux.display()))?;
     }
     let mut was = rested();
     // the last build's pass count is the estimate; a build with no `.aux` of its own takes two or more
@@ -1213,7 +1269,7 @@ fn own(
         // the SyncTeX data names its inputs by their whole path
         let whole =
             |name: &str| format!("{}/./{name}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
-        let followed = follow(at, job, warm.then(|| (piped.clone(), whole(main))));
+        let followed = follow(at, job, &keep, warm.then(|| (piped.clone(), whole(main))));
         let snapped = snaps.then(|| snapped(program, &args, &keep, dir, at, main, job, c)).flatten();
         let ran_warm = snapped
             .is_none()
@@ -1227,7 +1283,7 @@ fn own(
                 let path = at.join(format!("{job}.{ext}"));
                 let text = crate::util::read_whole(&path).unwrap_or_default();
                 let text = replaced(&text, given.0.as_bytes(), given.1.as_bytes());
-                let _ = std::fs::write(&path, replaced(&text, piped.as_bytes(), name.as_bytes()));
+                let _ = crate::util::write_atomic(&path, &replaced(&text, piped.as_bytes(), name.as_bytes()));
             }
         }
         let ran_pass = match (snapped.as_ref().map(|s| s.0), ran_warm) {
@@ -1319,15 +1375,13 @@ fn own(
     #[cfg(unix)]
     if rest {
         let raw = std::os::unix::process::ExitStatusExt::into_raw(status);
-        let _ = std::fs::write(
-            &done,
-            format!("{head}{raw}\n{}", reads(dir, at, job, &keep, read_fmt.as_deref(), &databases, &path)),
-        );
+        let read = reads(dir, at, job, &keep, read_fmt.as_deref(), &databases, &path);
+        let _ = crate::util::write_atomic(&done, format!("{head}{raw}\n{read}").as_bytes());
     }
     #[cfg(not(unix))]
     let _ = (rest, head, databases, path, clock);
     let secs = started.elapsed().as_secs_f64();
-    let _ = std::fs::write(&counted, ran.to_string());
+    let _ = crate::util::write_atomic(&counted, ran.to_string().as_bytes());
     super::board::Stats::store(&stats_path, &stats);
     // a candidate's settled one-pass time, by whether memoize was loaded
     if tried
@@ -1338,7 +1392,8 @@ fn own(
         let with = pictures.is_some();
         let other =
             timed(!with).map(|t| format!("{} {t}\n", if with { "without" } else { "with" })).unwrap_or_default();
-        let _ = std::fs::write(&mark, format!("{}{} {}\n", other, if with { "with" } else { "without" }, pass.millis));
+        let now = format!("{} {}\n", if with { "with" } else { "without" }, pass.millis);
+        let _ = crate::util::write_atomic(&mark, (other + &now).as_bytes());
     }
     let settled = match (status.success(), rest) {
         (false, _) => "failed",
@@ -1458,9 +1513,6 @@ pub(super) fn read_by_tex(key: &str) -> bool {
 /// What tells this build from the last besides files: the environment TeX reads, and the clock
 /// at `clock`'s grain (`compile.clock`), unless fixed.
 fn clock_key(clock: &str) -> String {
-    let mut env: Vec<String> =
-        std::env::vars().filter(|(k, _)| read_by_tex(k)).map(|(k, v)| format!("{k}={v}")).collect();
-    env.sort_unstable();
     let fixed =
         std::env::var("FORCE_SOURCE_DATE").is_ok_and(|v| v == "1") && std::env::var("SOURCE_DATE_EPOCH").is_ok();
     let now = crate::util::unix_now().as_secs() / 60;
@@ -1469,7 +1521,16 @@ fn clock_key(clock: &str) -> String {
         (_, "day") => format!("day {}", now / (24 * 60)),
         _ => format!("minute {now}"),
     };
-    format!("{grain} {}", env.join(" "))
+    format!("{grain} {}", environment(&[]))
+}
+
+/// The variables TeX reads, with `more`, as a key on disk: sealed, as a proxy's address or a token among them is no
+/// one's to read who gets the folder.
+pub(super) fn environment(more: &[(&str, &str)]) -> String {
+    let own = std::env::vars().filter(|(k, _)| read_by_tex(k)).map(|(k, v)| format!("{k}={v}"));
+    let mut env: Vec<String> = own.chain(more.iter().map(|(k, v)| format!("{k}={v}"))).collect();
+    env.sort_unstable();
+    trust::sealed(&env.join("\0"))
 }
 
 /// A file's key line: path, content hash and metadata ([`meta`]). A directory's: path with a slash
@@ -1935,13 +1996,13 @@ fn tools(
         if let Some(why) = failure {
             did.push(format!("{name} failed"));
             broken = true;
-            let _ = std::fs::write(stamp.with_extension("failed"), format!("{hash}\n{why}"));
+            let _ = crate::util::write_atomic(&stamp.with_extension("failed"), format!("{hash}\n{why}").as_bytes());
             // an error at its place says why better than the tool's last words
             failed.extend((!erred).then(|| format!("! {why}.")));
             continue;
         }
         let _ = std::fs::remove_file(stamp.with_extension("failed"));
-        std::fs::write(&stamp, hash).map_err(|e| format!("{}: {e}", stamp.display()))?;
+        crate::util::write_atomic(&stamp, hash.as_ref()).map_err(|e| format!("{}: {e}", stamp.display()))?;
         did.push(format!("{name} ran ({})", if missing { "first" } else { "input changed" }));
     }
     Ok((did, failed, broken))
@@ -2196,6 +2257,12 @@ impl Dump {
         #[cfg(unix)]
         {
             let target = self.at("fmt");
+            // passes only read it: a write through the link fails, and a new dump makes the file anew
+            let mode = std::fs::metadata(&target).map(|m| m.permissions());
+            if let Some(mut mode) = mode.ok().filter(|m| !m.readonly()) {
+                mode.set_readonly(true);
+                let _ = std::fs::set_permissions(&target, mode);
+            }
             if std::fs::read_link(&link).ok().as_ref() != Some(&target) {
                 let _ = std::fs::remove_file(&link);
                 if std::os::unix::fs::symlink(&target, &link).is_err() {
@@ -2215,7 +2282,7 @@ impl Dump {
     /// stale one is dumped aside now).
     fn state(&self) -> String {
         if self.usable() {
-            let _ = std::fs::write(self.at("used"), "");
+            let _ = crate::util::write_atomic(&self.at("used"), b"");
             let cut = self.fresh().and_then(|rest| rest.lines().find_map(|l| Some(l.strip_prefix(CUT)?.to_string())));
             return cut
                 .map_or_else(|| "used".into(), |c| format!("used, preamble {}", c.trim_start_matches(':').trim()));
@@ -2231,7 +2298,7 @@ impl Dump {
         let past = since.map(|t| t.elapsed().unwrap_or_default().as_secs());
         if self.timeout > 0 && past.is_some_and(|s| s > 4 * self.timeout) {
             #[cfg(unix)]
-            if let Some(pid) = pid.filter(|&p| p > 1) {
+            if let Some(pid) = pid.filter(|&p| p > 1 && self.lock().is_none()) {
                 // SAFETY: only sends a signal, to the group the dump leads (`detached`)
                 unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
             }
@@ -2265,7 +2332,12 @@ impl Dump {
 
     /// Starts a detached dump of a stale format ([`Dump::aside`]) unless one runs. Returns whether it started one.
     fn start(&self) -> bool {
-        let Some(lock) = self.lock().filter(|_| self.done().is_none()) else { return false };
+        let Some(lock) = self.lock() else { return false };
+        // whoever held it is gone, and its number may be another program's by now
+        sign(&lock, "");
+        if self.done().is_some() {
+            return false;
+        }
         drop(lock);
         // no key until the dump is done: one that ends early is started again. One stopped from outside (a
         // session's end, a shutdown) says nothing and is no fault of the preamble; one that crashed says why.
@@ -2273,10 +2345,10 @@ impl Dump {
         let crashed = std::fs::metadata(self.at("dump.err")).is_ok_and(|m| m.len() > 0);
         if crashed && tries.unwrap_or(0) >= TRIES {
             let why = format!("{UNUSABLE}: the dump crashed, see {}\n", self.at("dump.err").display());
-            let _ = std::fs::write(self.key(), format!("{}{why}", self.head));
+            let _ = crate::util::write_atomic(&self.key(), format!("{}{why}", self.head).as_bytes());
             return false;
         }
-        let _ = std::fs::write(self.at("tries"), (tries.unwrap_or(0) + 1).to_string());
+        let _ = crate::util::write_atomic(&self.at("tries"), (tries.unwrap_or(0) + 1).to_string().as_bytes());
         let _ = std::fs::remove_file(self.key());
         let Ok(satex) = std::env::current_exe() else { return false };
         let job = self.fmt.file_name().unwrap_or_default();
@@ -2285,7 +2357,7 @@ impl Dump {
         command.args(self.shell.then_some("shell"));
         command.envs(self.env.iter().map(|(k, v)| (k, v))).env(TIMEOUT_VAR, self.timeout.to_string());
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
-        let err = std::fs::File::create(self.at("dump.err")).map_or_else(|_| std::process::Stdio::null(), Into::into);
+        let err = crate::util::fresh_log(&self.at("dump.err")).map_or_else(|_| std::process::Stdio::null(), Into::into);
         command.stderr(err);
         // reaped by a thread: a long-lived caller (`satex gui`) keeps no zombie
         let Ok(mut child) = command.spawn() else { return false };
@@ -2309,9 +2381,8 @@ impl Dump {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let Some(_lock) = lock.filter(|_| dump.done().is_none()) else { return };
-        let started = crate::util::unix_now();
-        let _ = std::fs::write(dump.at("dumping"), format!("{} {}", std::process::id(), started.as_secs()));
+        let Some(lock) = lock.filter(|_| dump.done().is_none()) else { return };
+        sign(&lock, &format!("{} {}", std::process::id(), crate::util::unix_now().as_secs()));
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
             command.args(args).current_dir(dir).env(PRINT_LINE.0, PRINT_LINE.1);
@@ -2365,8 +2436,9 @@ impl Dump {
         let mut text = dump.head.clone();
         text.extend(inputs.iter().map(|p| Self::stamp(dir, p)));
         text.extend(note.map(|n| format!("{n}\n")));
-        let _ = std::fs::write(dump.key(), text);
+        let _ = crate::util::write_atomic(&dump.key(), text.as_bytes());
         let _ = std::fs::remove_file(dump.at("tries"));
+        sign(&lock, "");
     }
 
     /// Dumps the preamble, or its lines before `cut` (a copy ending in [`SKIP`]), and proves it.
@@ -2378,7 +2450,7 @@ impl Dump {
                 let copy = self.at("cut.tex");
                 let head: Vec<&str> = self.preamble.split('\n').take(line - 1).collect();
                 let text = format!("{}\n{}", head.join("\n"), SKIP.replace("LINES", &(line - 1).to_string()));
-                std::fs::write(&copy, text).ok()?;
+                crate::util::write_atomic(&copy, text.as_bytes()).ok()?;
                 format!("\"{}\"", copy.display())
             }
             // a name with a space is TeX's file name only quoted
@@ -2391,7 +2463,7 @@ impl Dump {
         let ini = ["-ini", "-interaction=nonstopmode", "-file-line-error", "-recorder"];
         let shell: &[&str] = if self.shell { &["-shell-escape"] } else { &[] };
         let keep = self.at("keep.tex");
-        std::fs::write(&keep, CARRY).ok()?;
+        crate::util::write_atomic(&keep, CARRY.as_ref()).ok()?;
         let keep = format!("\"{}\"", keep.display());
         let dumped =
             run("pdftex", &[&ini[..], shell, &[&out, &name, "&pdflatex", "mylatexformat.ltx", &keep, &input]].concat());
@@ -2429,8 +2501,8 @@ impl Dump {
         let pass = |format: bool| -> Option<Pass> {
             // its own `.aux`, found before the build's: a pass may be writing that one
             let written = std::fs::create_dir_all(probe.parent().unwrap_or(&at)).is_ok()
-                && std::fs::write(&probe, &text).is_ok()
-                && std::fs::write(at.join(format!("{job}.aux")), seed()).is_ok();
+                && crate::util::write_atomic(&probe, text.as_bytes()).is_ok()
+                && crate::util::write_atomic(&at.join(format!("{job}.aux")), seed().as_ref()).is_ok();
             let mut args = vec![
                 "-interaction=nonstopmode".to_string(),
                 "-file-line-error".into(),
@@ -2471,7 +2543,7 @@ impl Dump {
         let dump = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, root, shell)?;
         let link = dump.linked(keep).display().to_string();
         (dump.usable() && !link.contains(char::is_whitespace)).then(|| {
-            let _ = std::fs::write(dump.at("used"), "");
+            let _ = crate::util::write_atomic(&dump.at("used"), b"");
             format!("{PROGNAME} -fmt={link}")
         })
     }
@@ -2479,7 +2551,7 @@ impl Dump {
     /// Marks the format unusable: a pass that read it broke where a pass on the preamble does not.
     fn refuse(&self) {
         let key = crate::util::read_to_string(self.key()).unwrap_or_default();
-        let _ = std::fs::write(self.key(), format!("{key}{UNUSABLE}: broke a pass\n"));
+        let _ = crate::util::write_atomic(&self.key(), format!("{key}{UNUSABLE}: broke a pass\n").as_bytes());
     }
 
     /// The dump's log: what the preamble said while the format was dumped.
@@ -2677,7 +2749,7 @@ fn renamed(lines: &[u8], from: &[u8], to: &[u8], less: &mut i64) -> Vec<u8> {
             out.extend_from_slice(to);
             *less += from.len() as i64 - to.len() as i64;
         } else if let Some(count) = count {
-            let moved = format!("!{}", count - *less);
+            let moved = format!("!{}", count.saturating_sub(*less));
             *less = text.len() as i64 - moved.len() as i64;
             out.extend_from_slice(moved.as_bytes());
         } else {
@@ -2709,11 +2781,13 @@ impl Followed {
 /// uncompressed file stays, which viewers read too. A pass ending without SyncTeX data leaves the
 /// files as they were. `named`: an input's name the data may hold, and the name to put in its place
 /// (a warm engine's pipe).
-fn follow(at: &Path, job: &str, named: Option<(String, String)>) -> Followed {
+fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) -> Followed {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
     let name = |ext: &str| at.join(format!("{job}.{ext}"));
-    let (busy, plain, gz, next) = (name("synctex(busy)"), name("synctex"), name("synctex.gz"), name("synctex.gz.next"));
+    let (busy, plain, gz) = (name("synctex(busy)"), name("synctex"), name("synctex.gz"));
+    // made in the state folder: a name beside the document may be the project's
+    let packed = keep.join(format!("{job}.synctex.gz"));
     let _ = (std::fs::remove_file(&busy), std::fs::remove_file(&plain));
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let ended = done.clone();
@@ -2728,7 +2802,7 @@ fn follow(at: &Path, job: &str, named: Option<(String, String)>) -> Followed {
                 Err(_) => pause(),
             }
         };
-        let Ok(out) = std::fs::File::create(&next) else { return };
+        let Ok((next, out)) = crate::util::fresh_beside(&packed) else { return };
         let gzip = Command::new("gzip").arg("-c").stdin(std::process::Stdio::piped()).stdout(out).spawn();
         let Ok(mut gzip) = gzip else {
             // the uncompressed data is the pass's: no older compressed file beside it
@@ -2809,17 +2883,18 @@ fn open_viewer(viewer: &str, pdf: &Path) {
 fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let path = keep.join(format!("{job}.lock"));
-    let file = std::fs::File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = crate::util::open_rw(&path, true).map_err(|e| format!("{}: {e}", path.display()))?;
     if file.try_lock().is_err() {
         Board::new().say("wait", "another build of this document runs");
         file.lock().map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(file)
+}
+
+/// `text` as all that the lock file `held` holds: who has it.
+fn sign(mut held: &std::fs::File, text: &str) {
+    use std::io::{Seek, Write};
+    let _ = held.set_len(0).and_then(|()| held.rewind()).and_then(|()| held.write_all(text.as_bytes()));
 }
 
 /// Whether the board shows a run itself: the run's own lines stay off stderr.
@@ -3363,8 +3438,7 @@ mod tests {
 
     use super::*;
 
-    /// Intuition: a dump stopped from outside says nothing about the preamble and is started again. Bug pinned:
-    /// three dumps killed with their session made the format "unusable", pointing at an empty file.
+    /// Bug: three dumps killed with their session made the format "unusable", pointing at an empty file.
     #[test]
     fn only_a_dump_that_crashed_stops_being_started() {
         let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-dump-tries")).unwrap();
@@ -3381,8 +3455,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a comment that names `\\begin{document}` ends no preamble. Cut there, an edit
-    /// after it kept the key, and the build read the format of the old preamble.
+    /// The number in a lock that nobody holds is of a process long gone, and by now maybe of another program: it is
+    /// dropped, never signalled. Pins a hung dump's number that outlived its dump.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_nobody_holds_names_no_process() {
+        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-dump-pid")).unwrap();
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let source = "\\documentclass{article}\n\\begin{document}\n";
+        let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
+        let mut other = std::process::Command::new("sleep");
+        std::os::unix::process::CommandExt::process_group(&mut other, 0);
+        let mut other = other.arg("60").spawn().unwrap();
+        std::fs::write(dump.at("dumping"), format!("{} 1", other.id())).unwrap();
+        // no dump starts: this one crashed too often
+        std::fs::write(dump.at("tries"), TRIES.to_string()).unwrap();
+        std::fs::write(dump.at("dump.err"), "thread main panicked").unwrap();
+        dump.state();
+        assert_eq!(dump.holder().0, None);
+        assert!(other.try_wait().unwrap().is_none(), "another program was stopped");
+        let _ = (other.kill(), other.wait());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn an_edit_below_a_comment_that_names_the_body_makes_a_new_format() {
         let dir = std::env::temp_dir().join(format!("satex-dump-key-{}", std::process::id()));
@@ -3509,10 +3604,9 @@ mod tests {
     /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
     /// ConTeXt finds no files; called as the engine, it is no `context`.
     #[cfg(unix)]
-    /// Intuition: a broken `.bib` is found where it is broken, with the tool's own words. Pins
-    /// `satex compile` saying only "bibtex failed (exit 2): (Error may have been on previous
-    /// line)" at main.tex, and biber's errors at a line of its temporary copy, or none. The
-    /// `.blg`s are those BibTeX 0.99e and biber 2.21 wrote; warnings stay warnings.
+    /// Pins `satex compile` saying only "bibtex failed (exit 2): (Error may have been on previous line)" at main.tex,
+    /// and biber's errors at a line of its temporary copy, or none. The `.blg`s are those BibTeX 0.99e and biber 2.21
+    /// wrote; warnings stay warnings.
     #[test]
     fn bibliography_tools_are_heard_at_the_database_line() {
         let dir = std::env::temp_dir().join(format!("satex-blg-{}", std::process::id()));
@@ -3677,9 +3771,8 @@ mod tests {
         assert_eq!(explain(&logged("Emergency stop."), &[got], &[], main).1, None);
     }
 
-    /// Intuition: an error points at what to edit. Bug pinned: a misspelled package was reported at
-    /// `\begin{document}`, where TeX noticed it, and a file ending inside an argument at no line at all, while the
-    /// analysis knew both causes.
+    /// Bug: a misspelled package was reported at `\begin{document}`, where TeX noticed it, and a file ending inside an
+    /// argument at no line at all, while the analysis knew both causes.
     #[test]
     fn an_error_points_at_the_cause_the_analysis_knows() {
         let main = Path::new("main.tex");
@@ -3726,5 +3819,54 @@ mod tests {
         let unended = stop("job aborted, no legal \\end found");
         let both = said(&format!("./a.tex:2: Undefined control sequence.\nl.2 \\foo\n\n{unended}"));
         assert_eq!(both, ["Undefined control sequence.", "Emergency stop: job aborted, no legal \\end found"]);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A log or SyncTeX data of a pass that was stopped anywhere is read as far as it goes.
+    #[test]
+    fn no_log_or_synctex_is_too_broken() {
+        const OWN: [&str; 30] = [
+            "! ",
+            "l.",
+            ":",
+            "\n",
+            "(",
+            ")",
+            "./a.tex",
+            "[",
+            "]",
+            "LaTeX Warning: ",
+            "Package ",
+            "Class ",
+            "Warning: ",
+            "on input line ",
+            "*** (",
+            "Emergency stop.",
+            "Undefined control sequence",
+            "tex error",
+            "lua error",
+            "stack traceback:",
+            "<",
+            ">",
+            "...",
+            "\\",
+            "Input:",
+            "!9223372036854775807",
+            "!",
+            "1:",
+            "error on line ",
+            "in file ",
+        ];
+        for text in crate::util::broken(&OWN, 20, 8000) {
+            parse_log(&text, Path::new("/p"));
+            let mut less = -5;
+            renamed(text.as_bytes(), b"a", b"long name", &mut less);
+            replaced(text.as_bytes(), b"", b"x");
+            replaced(text.as_bytes(), b"a", b"");
+        }
     }
 }

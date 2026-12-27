@@ -209,7 +209,7 @@ impl<'a> Stepper<'a> {
                 let mark = if here { g.arrow } else { ["", g.dot][usize::from(inside)] };
                 let lead = Span::styled(
                     format!("{mark:<2}{:>gutter$}  ", i + 1),
-                    if here || inside { th.accent } else { th.dim },
+                    if here || inside { th.bold } else { th.dim },
                 );
                 if !here {
                     return Line::from([vec![lead], tex(&cut(raw, 0, room), true, th)].concat());
@@ -221,7 +221,7 @@ impl<'a> Stepper<'a> {
                 // a long line is cut around the token
                 let off = (at + width + 8).saturating_sub(room).min(at);
                 let part = |a: usize, b: usize| cut(raw, a, b.min(off + room).saturating_sub(a));
-                let token = Span::styled(part(at, at + width), th.accent.add_modifier(Modifier::REVERSED));
+                let token = Span::styled(part(at, at + width), th.bold.add_modifier(Modifier::REVERSED));
                 Line::from(
                     [
                         vec![lead],
@@ -240,7 +240,7 @@ impl<'a> Stepper<'a> {
         let r = &self.steps[self.at];
         let mut out = vec![Line::from(vec![
             Span::styled(format!("{:<9}", self.str(self.at, "step")), th.bold),
-            Span::styled(self.str(self.at, "name").to_string(), th.accent),
+            Span::styled(self.str(self.at, "name").to_string(), th.name),
             Span::styled(self.str(self.at, "parameters").to_string(), th.dim),
         ])];
         let mut row = |label: &str, text: &str, max: usize| out.extend(rows(label, text, width, max, th));
@@ -337,7 +337,7 @@ impl<'a> Stepper<'a> {
         rows.into_iter()
             .flat_map(|mut row| {
                 if self.at > 0 && !before.contains(&row) {
-                    row[0].spans.insert(0, Span::styled(format!("{} ", g.dot), th.warn));
+                    row[0].spans.insert(0, Span::styled(format!("{} ", g.dot), th.bold));
                 } else {
                     row[0].spans.insert(0, Span::raw("  "));
                 }
@@ -367,7 +367,7 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
                     i += 1;
                 }
                 i = i.max(from + 2).min(chars.len());
-                th.accent.remove_modifier(Modifier::BOLD)
+                th.name
             }
             '%' if file => {
                 i = chars.len();
@@ -376,7 +376,7 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
             // one of several texts, as `{even|odd}`
             '{' if !file && choice(&chars[i..]).is_some() => {
                 i += choice(&chars[i..]).unwrap_or(1);
-                th.warn
+                th.unsure
             }
             _ => {
                 while i < chars.len()
@@ -450,7 +450,7 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
         Line::from(vec![
             Span::styled(place, th.bold),
             Span::raw(" ".repeat(gap)),
-            Span::styled(g.full.repeat(full), th.accent),
+            Span::styled(g.full.repeat(full), th.bold),
             Span::styled(g.empty.repeat(room - full), th.dim),
             Span::raw("  "),
             Span::styled(count, th.dim),
@@ -480,7 +480,7 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
     let keys = match &s.ask {
         Some((ask, typed)) => {
             let what = if *ask == Ask::Line { "line" } else { "name" };
-            vec![Span::styled(format!(" {what}: "), th.accent), Span::raw(format!("{typed}_"))]
+            vec![Span::styled(format!(" {what}: "), th.bold), Span::raw(format!("{typed}_"))]
         }
         None => {
             let short: [(&str, &str); 9] = [
@@ -497,10 +497,10 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
             let mut spans: Vec<Span> = short
                 .iter()
                 .flat_map(|(k, what)| {
-                    [Span::styled(format!(" {k}"), th.accent), Span::styled(format!(" {what} "), th.dim)]
+                    [Span::styled(format!(" {k}"), th.bold), Span::styled(format!(" {what} "), th.dim)]
                 })
                 .collect();
-            spans.push(Span::styled(format!("  {}", s.say), th.warn));
+            spans.push(Span::styled(format!("  {}", s.say), th.bold));
             spans
         }
     };
@@ -508,13 +508,13 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
     if s.help {
         let lines: Vec<Line> = KEYS
             .iter()
-            .map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<13}"), th.accent), Span::raw(*d)]))
+            .map(|(k, d)| Line::from(vec![Span::styled(format!(" {k:<13}"), th.bold), Span::raw(*d)]))
             .collect();
         let all = f.area();
         let (w, h) = (54.min(all.width), (lines.len() as u16 + 2).min(all.height));
         let area = Rect::new((all.width - w) / 2, (all.height - h) / 2, w, h);
         f.render_widget(Clear, area);
-        let block = Block::bordered().border_set(g.border).border_style(th.accent).title(" Keys ");
+        let block = Block::bordered().border_set(g.border).border_style(th.bold).title(" Keys ");
         f.render_widget(Paragraph::new(lines).block(block), area);
     }
 }

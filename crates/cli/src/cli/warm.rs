@@ -155,12 +155,10 @@ fn spawn(keep: &Path) -> Option<std::process::Child> {
     let spec = crate::util::read_to_string(keep.join(DIR).join(SPEC)).ok()?;
     let mut lines = spec.lines();
     let dir = lines.next()?;
-    let count: usize = lines.next()?.parse().ok()?;
-    let env: Vec<(&str, &str)> = lines.by_ref().take(count).filter_map(|l| l.split_once('=')).collect();
     let command: Vec<String> = lines.map(str::to_string).collect();
-    let out = std::fs::File::create(keep.join(DIR).join("out")).ok()?;
+    let out = crate::util::fresh_log(&keep.join(DIR).join("out")).ok()?;
     let mut engine = Command::new(command.first()?);
-    engine.args(&command[1..]).current_dir(dir).envs(env);
+    engine.args(&command[1..]).current_dir(dir);
     engine.stdin(std::process::Stdio::null()).stderr(out.try_clone().ok()?).stdout(out);
     // it outlives the build: nothing the build was handed stays open with it
     super::group::alone(&mut engine);
@@ -205,7 +203,8 @@ const LOADING: std::time::Duration = std::time::Duration::from_millis(500);
 /// `satex`'s first argument for [`reap`], then the keep.
 pub const REAP: &str = "--warm-reap";
 
-/// What the reaper starts: the engine's directory, its environment, its command.
+/// What the reaper starts: the engine's directory, its command. The environment is the reaper's own: on disk it would
+/// be for others to read.
 const SPEC: &str = "spec";
 
 /// The main file's text while the pipe of satex 0.2.5 took its place.
@@ -378,17 +377,13 @@ pub fn start(keep: &Path, dir: &Path, command: &[String], file: &str, env: &[(&s
         return None;
     }
     command.first()?;
-    let mut spec = format!("{}\n{}\n", dir.display(), env.len());
-    for (k, v) in env {
-        spec.push_str(&format!("{k}={v}\n"));
-    }
-    spec.push_str(&command.join("\n"));
-    std::fs::write(at.join(SPEC), spec).ok()?;
+    let spec = format!("{}\n{}", dir.display(), command.join("\n"));
+    crate::util::write_atomic(&at.join(SPEC), spec.as_bytes()).ok()?;
     // its reaper, in a group of its own: it starts the engine, outlives this build and who ends
     // the build's group
     let satex = std::env::current_exe().ok()?;
     let mut reaper = Command::new(satex);
-    reaper.arg(REAP).arg(keep).stdin(std::process::Stdio::null());
+    reaper.arg(REAP).arg(keep).envs(env.iter().copied()).stdin(std::process::Stdio::null());
     reaper.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     std::os::unix::process::CommandExt::process_group(&mut reaper, 0);
     super::group::alone(&mut reaper);

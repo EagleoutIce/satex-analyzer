@@ -16,11 +16,32 @@
 //! `wasm32-unknown-emscripten` is added when missing, and the Emscripten SDK the workflow pins goes to
 //! `target/emsdk` unless `emcc` is on the `PATH` or `EMSDK` names one.
 
+#![forbid(unsafe_code)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use satex::cli::gui::{compile, http};
+
+/// The cookie that carries the token.
+const COOKIE: &str = "satex-playground";
+
+/// The secret of this checkout's servers, kept in `target/playground-token/token`: a newer server asks the
+/// older one to quit with it, and the browser tests read it.
+fn secret(root: &Path) -> Result<String, String> {
+    let dir = root.join("target/playground-token");
+    let file = dir.join("token");
+    let kept = || std::fs::read_to_string(&file).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if let Some(token) = kept() {
+        return Ok(token);
+    }
+    std::fs::create_dir_all(root.join("target"))
+        .and_then(|()| satex::util::private_dir(&dir))
+        .and_then(|()| satex::util::write_atomic(&file, satex::project::trust::token().as_bytes()))
+        .map_err(|e| format!("{}: {e}", file.display()))?;
+    kept().ok_or_else(|| format!("{}: not written", file.display()))
+}
 
 /// When this process started: a build's last line says how long it took in all.
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -64,18 +85,21 @@ fn run() -> Result<(), String> {
         return finish(root, &site, profile, &lock);
     }
     let dev = dev.then(|| root.join("doc/site"));
-    take_over(&port);
+    let token = secret(root)?;
+    take_over(&port, &token);
     let port: u16 = port.parse().map_err(|_| format!("`{port}` is no port"))?;
     if dev.is_some() && root.join(&out).join("play/index.html").is_file() {
         let listener = http::bind(port)?;
         warm(root, &root.join(&out));
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-        println!("playground: dev mode on the existing build in {} at http://127.0.0.1:{port}/play/", out.display());
-        return serve(&root.join(&out), listener, dev);
+        let url = format!("http://127.0.0.1:{port}/play/?token={token}");
+        println!("playground: dev mode on the existing build in {} at {url}", out.display());
+        return serve(&root.join(&out), listener, dev, token);
     }
     let site = root.join(&out);
     let listener = http::bind(port)?;
-    let url = format!("http://127.0.0.1:{}/play/", listener.local_addr().map_err(|e| e.to_string())?.port());
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let url = format!("http://127.0.0.1:{port}/play/?token={token}");
     // A last build serves at once; this one replaces it when done.
     if site.join("play/index.html").is_file() {
         println!("playground: serving the last build at {url} while rebuilding. Ctrl+C stops");
@@ -84,13 +108,13 @@ fn run() -> Result<(), String> {
             Ok(lock) => finished(finish(root, &next, profile, &lock)),
             Err(message) => eprintln!("playground: {message}. The last build stays"),
         });
-        return serve(&site, listener, dev);
+        return serve(&site, listener, dev, token);
     }
     let lock = build(root, &site, profile)?;
     let next = site.clone();
     std::thread::spawn(move || finished(finish(root, &next, profile, &lock)));
     println!("playground: serving {url}. Ctrl+C stops");
-    serve(&site, listener, dev)
+    serve(&site, listener, dev, token)
 }
 
 /// After the fast build: the whole one, swapped in when done. `_lock` keeps other builds out.
@@ -213,6 +237,7 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args([
                 "build",
+                "--locked",
                 "--profile",
                 profile,
                 "--features",
@@ -238,11 +263,25 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
     // Quiet: its progress line would garble the site's; errors still show.
     let built = step(
         cargo()
-            .args(["build", "-q", "--profile", profile, "--target", "wasm32-unknown-emscripten", "--bin", "satex"])
+            .args([
+                "build",
+                "--locked",
+                "-q",
+                "--profile",
+                profile,
+                "--target",
+                "wasm32-unknown-emscripten",
+                "--bin",
+                "satex",
+            ])
             .env("PATH", &path),
     );
     let _ = std::fs::write(&ready, if built.is_ok() { "ok" } else { "failed" });
-    eprintln!("\r\x1b[Kplayground: [3/4] satex, wasm: {}", if built.is_ok() { "built" } else { "failed" });
+    eprintln!(
+        "{}playground: [3/4] satex, wasm: {}",
+        satex::util::style::CLEAR_REST,
+        if built.is_ok() { "built" } else { "failed" }
+    );
     let python = python.join().map_err(|_| "doc/site/build.py's thread panicked".to_string())?;
     built?;
     python?;
@@ -252,11 +291,14 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
 
 /// Serves `site` on 127.0.0.1 like a static host (GitHub Pages): the type by extension, the `.gz` beside
 /// a file for gzip clients (`build.py --precompress`), pages revalidated, and hashed assets kept for good.
-fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>) -> Result<(), String> {
+fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>, token: String) -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let limit = satex::project::config::CompileConfig::default().max_request.as_u64();
     let site = site.canonicalize().map_err(|e| format!("{}: {e}", site.display()))?;
-    http::serve(&listener, move |stream| _ = respond(stream, &site, dev.as_deref(), port, limit));
+    http::serve(&listener, move |stream| {
+        let gate = http::Token(COOKIE, &token);
+        _ = respond(stream, &site, dev.as_deref(), port, limit, &gate);
+    });
     Ok(())
 }
 
@@ -266,8 +308,14 @@ fn respond(
     dev: Option<&Path>,
     port: u16,
     limit: u64,
+    gate: &http::Token,
 ) -> std::io::Result<()> {
-    let Some(req) = http::accept(&mut stream, port, limit, |_| true)? else { return Ok(()) };
+    // the site's files are what any host serves; what runs something needs the token
+    let admitted = |req: &http::Request| !req.path.starts_with("/__satex/") || gate.admits(req);
+    let Some(req) = http::accept(&mut stream, port, limit, admitted)? else { return Ok(()) };
+    if gate.enter(&mut stream, &req)? {
+        return Ok(());
+    }
     let (method, path) = (req.method.as_str(), req.path.as_str());
     // a newer server asks for the port ([`take_over`])
     if method == "POST" && path == "/__satex/quit" {
@@ -348,12 +396,13 @@ fn say(what: &str) {
 }
 
 /// Asks an older playground server on `port` to quit, so this one serves there.
-fn take_over(port: &str) {
+fn take_over(port: &str, token: &str) {
     use std::io::{Read, Write};
     let Ok(port) = port.parse::<u16>() else { return };
     let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { return };
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
-    let _ = stream.write_all(format!("POST /__satex/quit HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes());
+    let quit = format!("POST /__satex/quit HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nCookie: {COOKIE}={token}\r\n\r\n");
+    let _ = stream.write_all(quit.as_bytes());
     let mut reply = String::new();
     let _ = stream.read_to_string(&mut reply);
     if !reply.contains("x-satex-playground: quit") {

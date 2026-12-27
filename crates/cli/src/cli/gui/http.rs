@@ -20,6 +20,32 @@ pub fn location(base: &str, path: &str) -> String {
     format!("Location: {base}{}\r\n", percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH))
 }
 
+/// The secret of a server's page, as (cookie name, secret): `?token=` in the printed address, which
+/// becomes the cookie. Any program of this machine reaches the port, the secret says it is this user.
+pub struct Token<'a>(pub &'static str, pub &'a str);
+
+impl Token<'_> {
+    fn by_link(&self, request: &Request) -> bool {
+        request.param("token").as_deref() == Some(self.1)
+    }
+
+    /// Whether `request` holds the secret.
+    pub fn admits(&self, request: &Request) -> bool {
+        let held = |c: &str| c.split_once('=').is_some_and(|(name, value)| name == self.0 && value == self.1);
+        self.by_link(request) || request.header("cookie").is_some_and(|all| all.split(';').any(|c| held(c.trim())))
+    }
+
+    /// Answers a request by the printed address: the cookie, and the address without the token. Else false.
+    pub fn enter(&self, stream: &mut TcpStream, request: &Request) -> std::io::Result<bool> {
+        if !self.by_link(request) {
+            return Ok(false);
+        }
+        let cookie = format!("Set-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\n", self.0, self.1); // not prose
+        status(stream, "303 See Other", &format!("{cookie}{}", location("", &request.path)))?;
+        Ok(true)
+    }
+}
+
 /// Connections answered at once, more than a page opens. One past them is closed: threads and their stacks end somewhere.
 const CONNECTIONS: usize = 256;
 /// How long a client may say nothing inside a request. A browser opens connections it may never use.
@@ -150,9 +176,39 @@ pub fn send(
     answer(stream, "200 OK", method, name, cache, encoded, body)
 }
 
-/// What a page of this server may do: run the site's scripts, and none that came in with a text as an attribute
-/// (`onfocus=`). No text moves its links to another base.
-const PAGE: &str = "script-src-attr 'none'; base-uri 'none'"; // not prose
+/// What the page `body` of this server may do: run the server's scripts, its own inline ones (each named by its
+/// digest) and the workers it makes of them, and nothing that came into it with a text: no `<script>`, `onfocus=`,
+/// `javascript:` link or frame of its own (a `srcdoc` inherits this). No text moves its links to another base.
+fn page_policy(body: &[u8]) -> String {
+    let mut scripts = "'self' blob: 'wasm-unsafe-eval'".to_string(); // not prose
+    let page = String::from_utf8_lossy(body);
+    let mut rest = page.as_ref();
+    while let Some((attributes, after)) = rest.split_once("<script").and_then(|(_, tag)| tag.split_once('>')) {
+        let Some((text, after)) = after.split_once("</script>") else { break };
+        // a script with a source is the server's file, one of a data type runs nothing
+        if !attributes.contains("src=") && !attributes.contains("json") {
+            scripts.push_str(&format!(" 'sha256-{}'", base64(&crate::util::digest::sha256(text.as_bytes()))));
+        }
+        rest = after;
+    }
+    format!("script-src {scripts}; script-src-attr 'none'; object-src 'self' blob:; base-uri 'none'") // not prose
+}
+
+/// The bytes the hex digits `hex` spell, in base64 (RFC 4648 §4).
+fn base64(hex: &str) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes: Vec<u8> =
+        hex.as_bytes().chunks(2).filter_map(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()).collect();
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let word = (0..3).fold(0u32, |w, i| w << 8 | u32::from(chunk.get(i).copied().unwrap_or(0)));
+        for i in 0..4 {
+            let sextet = DIGITS[(word >> (18 - 6 * i) & 63) as usize];
+            out.push(if i <= chunk.len() { char::from(sextet) } else { '=' });
+        }
+    }
+    out
+}
 
 /// [`send`] with another status: `409 Conflict` and the like, with a body.
 pub fn answer(
@@ -165,8 +221,8 @@ pub fn answer(
     body: Vec<u8>,
 ) -> std::io::Result<()> {
     let kind = content_type(name);
-    let policy = if kind.starts_with("text/html") { PAGE } else { "" };
-    whole(stream, status, method, (kind, policy), cache, encoded, body)
+    let policy = if kind.starts_with("text/html") && !encoded { page_policy(&body) } else { String::new() };
+    whole(stream, status, method, (kind, &policy), cache, encoded, body)
 }
 
 /// A file a build wrote. The project chose its name and its text, and the page's address and cookie are the server's:
@@ -420,6 +476,31 @@ mod tests {
         assert_eq!(cache_control("satex-aa1e200b2fdc.wasm"), "public, max-age=31536000, immutable");
         assert_eq!(cache_control("index.html"), "no-cache");
         assert_eq!(cache_control("guide.html"), "no-cache");
+    }
+
+    #[test]
+    fn a_token_is_held_by_link_or_cookie_only() {
+        let ask = |query: &str, cookie: &str| {
+            let headers = vec![("cookie".to_string(), cookie.to_string())];
+            let request =
+                Request { method: "GET".into(), path: "/".into(), query: query.into(), headers, body: vec![] };
+            Token("c", "s").admits(&request)
+        };
+        assert!(ask("token=s", "") && ask("", "a=b; c=s"));
+        assert!(!ask("", "") && !ask("token=x", "c=x") && !ask("", "d=s"));
+    }
+
+    #[test]
+    fn a_page_runs_its_own_inline_scripts_only() {
+        let page = br#"<script>a()</script><script src="x.js"></script><script type="application/json">{}</script>"#;
+        let policy = page_policy(page);
+        assert_eq!(policy.matches("'sha256-").count(), 1, "{policy}");
+        assert!(!policy.contains("unsafe-inline") && !policy.contains("'unsafe-eval'"), "{policy}");
+        // RFC 4648 §10
+        assert_eq!(
+            (base64("666f6f62"), base64("666f6f"), base64("66")),
+            ("Zm9vYg==".into(), "Zm9v".into(), "Zg==".into())
+        );
     }
 
     #[test]

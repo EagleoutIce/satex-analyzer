@@ -8,9 +8,14 @@ thread_local! {
 
 /// One more piece of `kind`.
 pub fn did(kind: &'static str) {
+    add(kind, 1);
+}
+
+/// `n` more pieces of `kind`.
+pub fn add(kind: &'static str, n: u64) {
     DONE.with_borrow_mut(|done| match done.iter_mut().find(|(k, _)| *k == kind) {
-        Some((_, n)) => *n += 1,
-        None => done.push((kind, 1)),
+        Some((_, count)) => *count += n,
+        None => done.push((kind, n)),
     });
 }
 

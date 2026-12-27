@@ -1,4 +1,5 @@
 //! SaTeX: static analysis for TeX and LaTeX.
+#![forbid(unsafe_code)]
 //!
 //! An abstract interpreter that runs a document the way the engine would: the real
 //! `latex.ltx`, expl3 and package code, with the TeX, e-TeX, pdfTeX and XeTeX primitives
@@ -28,6 +29,8 @@
 //! Entry points: [`analysis::machine::Machine::analyze`] runs a document,
 //! [`queries::query`] answers questions about the result, [`linter`] reports findings,
 //! and [`project::config::Config`] holds every `satex.yaml` setting.
+
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub use satex_cli::cli;
 pub use satex_core::{Analysis, Config, Machine, analyze, invariant};

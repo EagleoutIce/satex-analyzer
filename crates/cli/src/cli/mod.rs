@@ -343,7 +343,7 @@ pub enum Command {
         /// tectonic, make, l3build, engine or satex.
         #[arg(long, conflicts_with = "incremental")]
         system: Option<String>,
-        /// Run what this folder's build files say (latexmkrc, arara directives, xindy styles), now and in later builds.
+        /// Run what this folder's build files say (latexmkrc, arara directives, xindy styles), now and in later builds, and let its settings raise a limit.
         #[arg(long)]
         trust: bool,
         /// Build incrementally: `--system satex` (a preamble format, reruns
@@ -472,7 +472,7 @@ pub enum Command {
         /// Print the address only, do not open a browser.
         #[arg(long)]
         no_open: bool,
-        /// Serve the page's sources from this checkout's `doc/site`.
+        /// Serve the page's sources from `doc/site`: run from the checkout.
         #[arg(long, hide = true)]
         dev: bool,
     },
@@ -516,7 +516,7 @@ pub enum CacheAction {
     /// or `cache.index`'s configured ones when none are given. Builds only
     /// what is missing or stale. `--refresh` rebuilds everything.
     Build {
-        /// Packages to prepare instead of the configured ones.
+        /// Packages to prepare instead of the configured ones: names, or the folder or archive of one no installation has (`./pkg`, `pkg.tar.gz`).
         #[arg(value_name = "PACKAGE")]
         packages: Vec<String>,
         /// Rebuild every package cache too, not just what is missing or stale.
@@ -1051,10 +1051,8 @@ mod position_tests {
         }
     }
 
-    /// Intuition: a place is `[FILE:]LINE[:COL]` wherever it is typed, and a place past its file's end names
-    /// nothing, said one way. Pins three readers of the file part (one took `FILE:LINE` only with a range,
-    /// two cut a Windows path at its drive's colon) and three answers to a line past the end (everything,
-    /// an empty slice, "nothing at").
+    /// Pins three readers of the file part (one took `FILE:LINE` only with a range, two cut a Windows path at its
+    /// drive's colon) and three answers to a line past the end (everything, an empty slice, "nothing at").
     #[test]
     fn a_place_reads_one_way() {
         use crate::queries::query::At;

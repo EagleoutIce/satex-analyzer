@@ -6,7 +6,7 @@
 //! Silent unless stderr is a terminal, so tests, pipes and the LSP see nothing.
 
 use crate::util::lock;
-use anstyle::{AnsiColor, Style};
+use crate::util::style::{self, ESC, SECONDARY, STRONG, SUCCESS, Style};
 use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +20,9 @@ struct Bars {
     /// What each working thread does now; the first one's row stays when its work is done.
     now: Vec<(ThreadId, Detail)>,
     /// Lines for the whole run below its stages ([`headline`]).
-    head: Option<String>,
+    head: Option<Headline>,
+    /// Whether the headline's full listing is up (`l`).
+    open: bool,
     /// What the command works on, in front of the bar ([`title`]).
     title: String,
     total: Total,
@@ -39,6 +41,7 @@ struct Bars {
 static BARS: Mutex<Bars> = Mutex::new(Bars {
     now: Vec::new(),
     head: None,
+    open: false,
     title: String::new(),
     total: Total::NEW,
     keep: None,
@@ -121,11 +124,31 @@ struct Total {
     shown: f64,
     /// Why the next pass is made ([`again`]).
     why: String,
+    /// Whether this run's package caches, and the last run's, held nearly all: cold times say nothing of warm ones.
+    warm: bool,
+    last_warm: bool,
+    /// When the command ends (ms), where that is known to a factor of two.
+    eta: Option<u64>,
 }
 
 impl Total {
-    const NEW: Total =
-        Total { steps: Vec::new(), last: Vec::new(), part: (0.0, 0.0), at: 0.0, shown: 0.0, why: String::new() };
+    const NEW: Total = Total {
+        steps: Vec::new(),
+        last: Vec::new(),
+        part: (0.0, 0.0),
+        at: 0.0,
+        shown: 0.0,
+        why: String::new(),
+        warm: true,
+        last_warm: true,
+        eta: None,
+    };
+
+    /// The last run's stages and cache state, from its file.
+    fn read(&mut self, kept: &str) {
+        let (caches, last): (Vec<_>, Vec<_>) = kept.lines().filter_map(kept_time).partition(|l| l.0 == CACHES);
+        (self.last, self.last_warm) = (last, caches.iter().all(|l| l.1 != 0));
+    }
 
     fn begin(&mut self, stage: Stage, now: u64) {
         // Rules on the bare text, before any pass, are part of the start.
@@ -160,7 +183,9 @@ impl Total {
         step.steps = step.steps.max(steps);
         let known = self.last.iter().find(|l| l.0 == stage.name());
         // Tokens are finer than a file position: the same pass last time, else the one before.
-        let like = known.map(|l| l.2).or(before).filter(|&n| n > 0 && stage != Stage::Rules);
+        // a warm run reads fewer tokens than a cold one
+        let same = known.filter(|_| self.warm == self.last_warm);
+        let like = same.map(|l| l.2).or(before).filter(|&n| n > 0 && stage != Stage::Rules);
         let share = match like {
             Some(n) => steps as f64 / n as f64,
             // A first kernel's files come one by one: what is left of them is unknown.
@@ -168,25 +193,41 @@ impl Total {
             None => share,
         };
         let share = share.clamp(0.0, 1.0);
-        let at = match known {
-            Some(_) if self.timed() => {
-                let left = self.left(share, now).unwrap_or(0) as f64;
-                now as f64 / (now as f64 + left).max(1.0)
-            }
-            _ => self.part.0 + (self.part.1 - self.part.0) * share,
+        let left = self.left(share, now).filter(|_| self.timed());
+        self.eta = left.map(|left| now + left);
+        let at = match left {
+            Some(left) => now as f64 / (now + left).max(1) as f64,
+            None => self.part.0 + (self.part.1 - self.part.0) * share,
         };
         self.at = self.at.max(at.min(NOT_DONE));
     }
 
-    /// The time left (ms) with `share` of the current stage done, where the last run had this stage.
+    /// The time left (ms) with `share` of the current stage done, or `None` where it may be off by more than a
+    /// factor of two. Past a part of a stage its own pace counts: a fifth, half where the last run's caches were
+    /// in another state (a cold stage is slowest at its start).
     fn left(&self, share: f64, now: u64) -> Option<u64> {
         let step = self.steps.last()?;
         let here = self.last.iter().position(|l| l.0 == step.stage.name())?;
-        let spent = now - step.since;
-        // past a fifth of the stage its own pace counts, not the last run's
-        let rest =
-            if share > 0.2 { spent as f64 * (1.0 - share) / share } else { self.last[here].1 as f64 * (1.0 - share) };
-        Some(rest as u64 + self.last[here + 1..].iter().map(|l| l.1).sum::<u64>())
+        let (spent, was) = ((now - step.since) as f64, self.last[here].1.max(1) as f64);
+        let alike = self.warm == self.last_warm;
+        let own = share > if alike { 0.2 } else { 0.5 };
+        let rest = match own {
+            _ if share >= 1.0 => return None,
+            true => spent * (1.0 - share) / share,
+            // not yet twice as slow as the last run
+            false if alike && spent <= 2.0 * was * share + 5000.0 => was * (1.0 - share),
+            false => return None,
+        };
+        let later = self.last[here + 1..].iter().map(|l| l.1).sum::<u64>() as f64;
+        let later = match alike {
+            // at this run's pace
+            true if own => later * spent / share / was,
+            true => later,
+            // unknown, so it must not matter
+            false if later <= rest / 2.0 => later,
+            false => return None,
+        };
+        Some((rest + later) as u64)
     }
 
     /// A tenth of a second later.
@@ -299,23 +340,21 @@ impl Bars {
         if !self.live {
             return Vec::new();
         }
-        let (dim, bold) = (Style::new().dimmed(), Style::new().bold());
-        let [cyan, good] = [AnsiColor::Cyan, AnsiColor::Green].map(|c| Style::new().fg_color(Some(c.into())));
+        let (dim, bold, good) = (SECONDARY, STRONG, SUCCESS);
         let spin = glyphs().spin[(now / 150) as usize % glyphs().spin.len()];
         // The bar keeps its columns in every frame, so the widest time left must fit beside it.
         let title = super::elide(&self.title, 28);
         let room = width.saturating_sub(title.width() + 40).clamp(8, 40);
         let gap = if title.is_empty() { "" } else { "  " };
-        let share = self.total.shown.max(0.001);
-        let left = (now as f64 * (1.0 - share) / share) as u64;
-        let left = match self.total.timed() && self.total.shown >= 0.05 && left >= 5000 {
+        let left = self.total.eta.map_or(0, |end| end.saturating_sub(now));
+        let left = match left >= 5000 {
             // Whole seconds: an estimate.
             true if left < 60_000 => format!(" · about {}s left", left / 1000),
             true => format!(" · about {} left", span(left)),
             false => String::new(),
         };
         let bar = paint(&format!(
-            "  {cyan}{spin}{cyan:#} {bold}{title}{bold:#}{gap}{} {:>3}%  {dim}{}{left}{dim:#}",
+            "  {spin} {bold}{title}{bold:#}{gap}{} {:>3}%  {dim}{}{left}{dim:#}",
             cells(self.total.shown, room),
             (self.total.shown * 100.0) as usize,
             span(now)
@@ -330,7 +369,7 @@ impl Bars {
             paint(&format!("      {dim}{:depth$}{} {file}{dim:#}", "", glyphs().sub, depth = 2 * depth))
         });
         let steps = self.total.steps.iter().map(|s| {
-            let (mark, color) = if s.end.is_some() { (glyphs().ok, good) } else { (spin, cyan) };
+            let (mark, color) = if s.end.is_some() { (glyphs().ok, good) } else { (spin, Style::new()) };
             let mut said = vec![s.why.as_str(), if s.end.is_some() { "" } else { first }];
             said.retain(|t| !t.is_empty());
             let took = span(s.end.unwrap_or(now) - s.since);
@@ -344,9 +383,21 @@ impl Bars {
             true => vec![paint(&format!("    {dim}{first}{dim:#}"))],
             false => steps.collect(),
         };
-        // where the screen is low the bar and the last stages stay
-        let head: Vec<String> = self.head.iter().flat_map(|h| h.lines()).take(height / 2).map(String::from).collect();
-        let loaded = (!self.packages.is_empty())
+        // where the screen is low the bar and the last stages stay; an open listing takes all but two rows
+        let open = self.open && self.head.is_some();
+        let text = self.head.as_ref().map_or("", |h| if open { &h.full } else { &h.short });
+        let mut head: Vec<String> = text.lines().map(String::from).collect();
+        let most = if open { height.saturating_sub(2).max(1) } else { height / 2 };
+        if open && head.len() > most {
+            let more = head.len() + 1 - most;
+            head.truncate(most - 1);
+            head.push(paint(&format!("    {dim}… {more} more{dim:#}")));
+        }
+        head.truncate(most);
+        // the files read make room for the listing
+        let nested: Vec<String> = if open { Vec::new() } else { nested.collect() };
+        let fits = !open || head.len() + steps.len() + 2 <= height;
+        let loaded = (!self.packages.is_empty() && fits)
             .then(|| paint(&format!("    {good}{}{good:#} {:<7} {}", glyphs().ok, "loaded", self.packages)));
         let room = height.max(1).saturating_sub(1 + head.len() + nested.len() + usize::from(loaded.is_some()));
         let from = steps.len().saturating_sub(room);
@@ -442,35 +493,36 @@ fn span(ms: u64) -> String {
 
 /// `  ✓ what  1.2s`: a finished step, the check green and the time dimmed.
 fn ok(what: &str, ms: u64) -> String {
-    let (dim, good) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
+    let (dim, good) = (SECONDARY, SUCCESS);
     paint(&format!("  {good}{}{good:#} {what} {dim}{}{dim:#}", glyphs().ok, span(ms)))
 }
 
 /// The bytes that turn `shown` rows into `rows`, with `above` printed first.
 fn frame(shown: usize, above: &str, rows: &[String]) -> String {
-    let mut frame = String::from("\x1b[?2026h\x1b[?25l");
+    let mut frame = String::from(style::FRAME_OPEN);
     if shown > 1 {
-        frame.push_str(&format!("\x1b[{}A", shown - 1));
+        frame.push_str(&style::up(shown - 1));
     }
     if shown > 0 {
         frame.push('\r');
     }
     for line in above.lines() {
         frame.push_str(line);
-        frame.push_str("\x1b[K\n");
+        frame.push_str(style::ERASE_LINE_END);
+        frame.push('\n');
     }
     // Wrap off (DECAWM): a misreported width clips a long row at the margin
     // instead of wrapping it onto a row the next frame does not reach.
-    frame.push_str("\x1b[?7l");
+    frame.push_str(style::WRAP_OFF);
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
             frame.push('\n');
         }
         frame.push_str(row);
-        frame.push_str("\x1b[K");
+        frame.push_str(style::ERASE_LINE_END);
     }
     // Rows the last frame had and this one has not.
-    frame.push_str("\x1b[J\x1b[?7h\x1b[?25h\x1b[?2026l");
+    frame.push_str(style::FRAME_CLOSE);
     frame
 }
 
@@ -481,7 +533,7 @@ fn fit(line: &str, width: usize) -> String {
     let mut out = String::with_capacity(line.len());
     let (mut used, mut chars) = (0, line.chars().peekable());
     while let Some(c) = chars.next() {
-        if c == '\x1b' {
+        if c == ESC {
             out.push(c);
             // CSI ends at a letter; OSC at BEL or ESC `\`.
             match chars.next() {
@@ -498,8 +550,8 @@ fn fit(line: &str, width: usize) -> String {
                     out.push(']');
                     while let Some(c) = chars.next() {
                         out.push(c);
-                        if c == '\x07' || (c == '\x1b' && chars.peek() == Some(&'\\')) {
-                            if c == '\x1b' {
+                        if c == '\x07' || (c == ESC && chars.peek() == Some(&'\\')) {
+                            if c == ESC {
                                 out.extend(chars.next());
                             }
                             break;
@@ -514,7 +566,7 @@ fn fit(line: &str, width: usize) -> String {
         let w = c.width().unwrap_or(0);
         if used + w > width {
             // Close any color and link the cut left open.
-            out.push_str("\x1b[0m\x1b]8;;\x1b\\");
+            out.push_str(style::RESET);
             break;
         }
         used += w;
@@ -527,9 +579,8 @@ fn fit(line: &str, width: usize) -> String {
 fn cells(share: f64, n: usize) -> String {
     let halves = (share.clamp(0.0, 1.0) * 2.0 * n as f64) as usize;
     let (full, half) = (halves / 2, halves % 2);
-    let (dim, done) = (Style::new().dimmed(), Style::new().fg_color(Some(AnsiColor::Green.into())));
     let (on, part, off) = glyphs().cells;
-    format!("{done}{}{}{done:#}{dim}{}{dim:#}", on.repeat(full), part.repeat(half), off.repeat(n - full - half))
+    format!("{}{}{SECONDARY}{}{SECONDARY:#}", on.repeat(full), part.repeat(half), off.repeat(n - full - half))
 }
 
 /// The run does `text` now. Set it before each stretch of work without a bar, so the row stays true.
@@ -548,11 +599,22 @@ pub fn title(name: &str, keep: Option<PathBuf>) {
     (bars.title, bars.keep) = (name.to_string(), keep);
     let read = |at: PathBuf| crate::util::read_to_string(at).unwrap_or_default();
     let kept = bars.keep.iter().map(|at| read(at.with_file_name(KERNEL_TIME)) + &read(at.clone())).collect::<String>();
-    bars.total.last = kept.lines().filter_map(kept_time).collect();
+    bars.total.read(&kept);
+}
+
+/// Why no cache serves this run, where that is so from its start ([`cold`]).
+static COLD: Mutex<Option<&'static str>> = Mutex::new(None);
+
+/// No cache of this build stands yet, for the reason `why`.
+pub fn cold(why: &'static str) {
+    *lock(&COLD) = Some(why);
 }
 
 /// Beside the documents' times: the kernel's, which is none of one document.
 const KERNEL_TIME: &str = "times-kernel.txt";
+
+/// The line of that file with the run's cache state, in place of a stage's: 1 for warm.
+const CACHES: &str = "caches";
 
 /// A line of the file that keeps the stages' times: name, ms and tokens, separated by tabs.
 fn kept_time(line: &str) -> Option<(String, u64, u64)> {
@@ -605,9 +667,8 @@ pub fn package(cache: &Path, name: &str, read: Option<std::time::Duration>) {
     let mut packages = lock(&PACKAGES);
     let order = packages.len();
     let entry = packages.entry(cache.into()).or_insert_with(|| Package { order, name: name.into(), read: None });
-    if let Some(read) = read {
-        *entry.read.get_or_insert(0) += read.as_millis() as u64;
-    }
+    // a load is stored again at each pause (for a package inside it), each time with the time since it began
+    entry.read = entry.read.max(read.map(|read| read.as_millis() as u64));
 }
 
 /// The packages whose cache files are in `dir`: (only served, read and stored).
@@ -618,26 +679,36 @@ pub fn packages(dir: &Path) -> (usize, usize) {
     (here.len() - read, read)
 }
 
-/// `12 cached: amsmath, tikz, …  3 new: siunitx 1.4s, …`: the first ones served, and those that took longest to read.
-fn packages_said(mut packages: Vec<Package>) -> String {
+/// `12 of 15 cached: amsmath, tikz, …  3 new: siunitx 1.4s, …`: the first ones served, and those that took longest
+/// to read. `why` says why none is served.
+fn packages_said(mut packages: Vec<Package>, why: Option<&str>) -> String {
     /// Names of each kind: more is a list nobody reads while it grows.
     const NAMED: usize = 4;
-    let [good, cyan] = [AnsiColor::Green, AnsiColor::Cyan].map(|c| Style::new().fg_color(Some(c.into())));
-    let dim = Style::new().dimmed();
+    let dim = SECONDARY;
     packages.sort_by_key(|p| (std::cmp::Reverse(p.read), p.order));
-    let of = |style: Style, kind: &str, some: Vec<&Package>| {
+    let named = |some: &[&Package]| {
         let named = some.iter().take(NAMED).map(|p| {
             let name = crate::util::one_line(p.name.trim_end_matches(".sty"));
             p.read.map_or(name.to_string(), |ms| format!("{name} {}", span(ms)))
         });
         let more = (some.len() > NAMED).then(|| "…".to_string());
-        let named: Vec<String> = named.chain(more).collect();
-        let count = some.len();
-        (count > 0).then(|| paint(&format!("{style}{count} {kind}{style:#}{dim}: {}{dim:#}", named.join(", "))))
+        named.chain(more).collect::<Vec<String>>().join(", ")
     };
-    let (new, served) = packages.iter().partition(|p| p.read.is_some());
-    let said = [of(cyan, "new", new), of(good, "cached", served)];
-    said.into_iter().flatten().collect::<Vec<_>>().join("  ")
+    let (new, served): (Vec<&Package>, Vec<&Package>) = packages.iter().partition(|p| p.read.is_some());
+    if packages.is_empty() {
+        return String::new();
+    }
+    let after = match why {
+        _ if !served.is_empty() => format!(": {}", named(&served)),
+        Some(why) => format!(" ({why})"),
+        None => String::new(),
+    };
+    let (good, loud) = (SUCCESS, STRONG);
+    let mut said = format!("{good}{} of {} cached{good:#}{dim}{after}{dim:#}", served.len(), packages.len());
+    if !new.is_empty() {
+        said += &format!("  {loud}{} new{loud:#}{dim}: {}{dim:#}", new.len(), named(&new));
+    }
+    paint(&said)
 }
 
 pub fn set_run(run: u32, runs: u32) {
@@ -666,18 +737,18 @@ pub fn bar(
     let mut said = vec![text.to_string()];
     let mut files = files.iter().map(|(name, path, line)| {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.into());
-        format!(
-            "\x1b]8;;{}\x1b\\{}:{line}\x1b]8;;\x1b\\",
-            crate::util::url::file_url(&path),
-            crate::util::one_line(name)
-        )
+        style::link(&crate::util::url::file_url(&path), &format!("{}:{line}", crate::util::one_line(name)))
     });
     said.extend(files.next());
     said.extend(clock.filter(|&(s, limit)| s * 2 > limit).map(|(s, limit)| format!("{s}s of {limit}s limit")));
     said.retain(|s| !s.is_empty());
-    let packages = packages_said(lock(&PACKAGES).values().cloned().collect());
+    let loaded: Vec<Package> = lock(&PACKAGES).values().cloned().collect();
+    let (why, new) = (*lock(&COLD), loaded.iter().filter(|p| p.read.is_some()).count());
+    let warm = why.is_none() && new * 10 <= loaded.len();
+    let packages = packages_said(loaded, why);
     let mut bars = lock(&BARS);
     bars.packages = packages;
+    bars.total.warm = warm;
     bars.total.reach(stage, share, steps, now_ms());
     bars.say(std::iter::once(said.join(" · ")).chain(files).collect::<Vec<_>>().join("\n"));
 }
@@ -782,8 +853,21 @@ pub fn listen(listener: Listener) -> Listening {
     Listening(id)
 }
 
+thread_local! {
+    static TRIAL: std::cell::Cell<Option<()>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f`, a question beside the document (a quick fix on trial): what it tells is phase `probe`, so no client takes it
+/// for a new analysis of the text.
+pub fn trial<T>(f: impl FnOnce() -> T) -> T {
+    crate::util::slot::within(&TRIAL, Some(()), f).0
+}
+
 /// What the work is now, for the listeners ([`listen`]).
 pub fn tell(mut status: Status) {
+    if !status.text.is_empty() && TRIAL.get().is_some() {
+        status.phase = "probe".into();
+    }
     if !status.text.is_empty() {
         status.run = RUN.load(Ordering::Relaxed).into();
         status.runs = RUNS.load(Ordering::Relaxed).into();
@@ -1013,31 +1097,47 @@ pub fn wrap(line: &str, width: usize, hang: &str) -> String {
     rows.iter().map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n")
 }
 
-/// `line` (or lines) below the stages until [`finish`]; `None` takes it away.
-pub fn headline(line: Option<String>) {
+/// What stands below the stages: `short`, and `full` while the listing is open (`l`), one finding a line.
+#[derive(Default)]
+pub struct Headline {
+    pub short: String,
+    pub full: String,
+}
+
+/// `head` below the stages until [`finish`]; `None` takes it away.
+pub fn headline(head: Option<Headline>) {
     if !active() {
         return;
     }
     let mut bars = lock(&BARS);
-    bars.head = line;
+    bars.head = head.map(|h| Headline { short: paint(&h.short), full: paint(&h.full) });
     bars.start();
 }
 
-/// Findings shown while the run goes on: `line` below the stages, and `listing` printed above them on each `l`
-/// press. `None` where keys cannot be read: the caller prints the listing. Keys are read until the guard drops.
-pub fn findings(line: Option<&str>, listing: std::sync::Arc<std::sync::Mutex<String>>) -> Option<super::keys::Keys> {
+/// Findings shown while the run goes on: `head` below the stages, its full listing opened and closed by `l`.
+/// `None` where keys cannot be read: the caller prints the listing. Keys are read until the guard drops.
+pub fn findings(head: Option<Headline>) -> Option<super::keys::Keys> {
     // a pager at the other end of the output reads the keys itself
     if !active() || !terminal(std::io::stdout()) {
         return None;
     }
     let keys = super::keys::listen(move |key| {
-        let listing = paint(lock(&listing).trim_end());
-        if key.eq_ignore_ascii_case(&b'l') && !listing.is_empty() {
-            message(format_args!("{listing}"));
+        if key.eq_ignore_ascii_case(&b'l') {
+            lock(&BARS).toggle(now_ms(), &mut std::io::stderr().lock());
         }
     })?;
-    headline(line.map(paint));
+    headline(head);
     Some(keys)
+}
+
+impl Bars {
+    /// Opens or closes the listing, in place.
+    fn toggle(&mut self, now: u64, out: &mut impl Write) {
+        if self.head.is_some() {
+            self.open = !self.open;
+            self.draw(now, out, "");
+        }
+    }
 }
 
 /// `text` as standard error shows it.
@@ -1060,23 +1160,25 @@ pub fn finish() {
     {
         let line = |s: &Step| format!("{}\t{}\t{}\n", s.stage.name(), s.end.unwrap_or(now) - s.since, s.steps);
         let (kernel, own): (Vec<&Step>, Vec<&Step>) = bars.total.steps.iter().partition(|s| s.stage == Stage::Kernel);
-        for (at, steps) in [(keep.with_file_name(KERNEL_TIME), kernel), (keep, own)] {
+        let caches = format!("{CACHES}\t{}\t0\n", u8::from(bars.total.warm));
+        for (at, steps, more) in [(keep.with_file_name(KERNEL_TIME), kernel, ""), (keep, own, caches.as_str())] {
             if !steps.is_empty() {
-                let _ = crate::util::write_atomic(&at, steps.into_iter().map(line).collect::<String>().as_bytes());
+                let text = steps.into_iter().map(line).collect::<String>() + more;
+                let _ = crate::util::write_atomic(&at, text.as_bytes());
             }
         }
     }
-    (bars.head, bars.now, bars.live) = (None, Vec::new(), false);
+    (bars.head, bars.open, bars.now, bars.live) = (None, false, Vec::new(), false);
     bars.draw(now, &mut std::io::stderr().lock(), &above);
 }
 
 /// A long step starts: on a terminal the row shows `what` and `why` until [`done`]; elsewhere a line with
-/// `satex:` dimmed, `what` bold yellow, `why` plain, `hint` dimmed (colors only where stderr takes them).
+/// `satex:` dimmed, `what` bold, `why` plain, `hint` dimmed (styles only where stderr takes them).
 pub fn step(what: &str, why: &str, hint: &str) {
     if active() && lock(&BARS).held.is_none() {
         return phase(&format!("{what} · {hint} · {why}"));
     }
-    let (dim, bold) = (Style::new().dimmed(), Style::new().bold().fg_color(Some(AnsiColor::Yellow.into())));
+    let (dim, bold) = (SECONDARY, STRONG);
     let line = format!("{dim}satex:{dim:#} {bold}{what}{bold:#}: {why} {dim}({hint}){dim:#}");
     message(format_args!("{}", paint(&line)));
 }
@@ -1124,12 +1226,11 @@ pub fn compact(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bars, Detail, Stage, Total};
+    use super::{Bars, Detail, Headline, Stage, Total};
     use unicode_width::UnicodeWidthStr;
 
-    /// Intuition: a request waits for the next pause of the run, so the time since the last pause decides when
-    /// one is due, and the longest wait is known. Bug pinned: one kind of pause came every 64th call only, so
-    /// calls that were slow each (a top-level command, a probe) held a completion back for most of a second.
+    /// Bug: one kind of pause came every 64th call only, so calls that were slow each (a top-level command, a probe)
+    /// held a completion back for most of a second.
     #[test]
     fn a_pause_is_due_by_the_clock_not_by_the_count_of_calls() {
         use std::{cell::Cell, rc::Rc, time::Duration};
@@ -1152,9 +1253,7 @@ mod tests {
         assert_eq!(looks.get(), 6);
     }
 
-    /// Intuition: an editor and the tests take an idle status for "the findings are out". A run that starts
-    /// right after one must say so, though the throttle held its text back for 500 ms. Pins the server
-    /// telling idle through a lint seconds long, so a test took the session for done.
+    /// Pins the server telling idle through a lint seconds long, so a test took the session for done.
     #[test]
     fn idle_and_the_step_out_of_it_are_always_told() {
         let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1178,6 +1277,7 @@ mod tests {
         Bars {
             now,
             head: None,
+            open: false,
             title,
             total: Total::NEW,
             keep: None,
@@ -1251,7 +1351,8 @@ mod tests {
     fn the_time_left_needs_a_run_before() {
         let said = |stage: &str| {
             let mut bars = bars(&["a"]);
-            (bars.total.last, bars.total.shown) = (vec![(stage.to_string(), 9000, 100)], 0.25);
+            bars.total.last = vec![(stage.to_string(), 9000, 100)];
+            bars.total.eta = bars.total.timed().then_some(16_000);
             bars.rows(super::SIZE, 4000)[0].contains("about 12s left")
         };
         assert!(said("pass 1") && !said("kernel"));
@@ -1263,7 +1364,7 @@ mod tests {
     fn the_time_left_is_not_cut() {
         for width in [60, 80, 110] {
             let mut bars = bars(&["a"]);
-            (bars.total.last, bars.total.shown) = (vec![("pass 1".to_string(), 9000, 100)], 0.06);
+            bars.total.eta = Some(59_000 + 924_000);
             let row = &bars.rows((width, 24), 59_000)[0];
             assert!(row.contains("about 15m 24s left"), "{width}: {row:?}");
         }
@@ -1334,7 +1435,7 @@ mod tests {
         let (mut bars, mut out) = (bars(&["a"]), Vec::new());
         bars.draw(1000, &mut out, "");
         out.clear();
-        bars.head = Some("2 early findings so far".into());
+        bars.head = Some(Headline { short: "2 early findings so far".into(), ..Headline::default() });
         bars.draw(1000, &mut out, "note\n");
         let text = String::from_utf8(out).unwrap();
         assert_eq!(text.matches("\x1b[?2026h").count(), 1);
@@ -1349,7 +1450,7 @@ mod tests {
     #[test]
     fn a_frame_is_no_taller_than_the_screen() {
         let mut bars = bars(&["now"]);
-        bars.head = Some("head".into());
+        bars.head = Some(Headline { short: "head".into(), ..Headline::default() });
         (1..6).for_each(|n| bars.total.reach(Stage::Pass(n), 0.0, 0, 1000 * u64::from(n)));
         assert_eq!(bars.rows(super::SIZE, 9000).len(), 7);
         let low = bars.rows((super::SIZE.0, 4), 9000);
@@ -1456,14 +1557,18 @@ mod tests {
     #[test]
     fn loaded_packages_are_counted_and_named() {
         let load = |order: usize, name: &str, read| super::Package { order, name: name.into(), read };
-        assert_eq!(super::packages_said(Vec::new()), "");
+        assert_eq!(super::packages_said(Vec::new(), None), "");
         let few = vec![load(0, "one.sty", None), load(1, "quick", Some(200)), load(2, "slow.sty", Some(1400))];
-        let said = super::packages_said(few);
+        let said = super::packages_said(few, None);
+        let said = anstream::adapter::strip_str(&said).to_string();
         let at = |t: &str| said.find(t).unwrap_or_else(|| panic!("no {t} in {said}"));
-        assert!(at("2 new") < at("slow 1.4s") && at("slow") < at("quick") && at("quick") < at("1 cached"), "{said}");
+        assert!(
+            at("1 of 3 cached") < at("2 new") && at("2 new") < at("slow 1.4s") && at("slow") < at("quick"),
+            "{said}"
+        );
         assert!(said.contains("one") && !said.contains(".sty"), "{said}");
-        let many = super::packages_said((0..99).map(|n| load(n, &format!("p{n}"), None)).collect());
-        assert!(many.contains("99 cached") && many.contains("p0") && !many.contains("p50"), "{many}");
+        let many = super::packages_said((0..99).map(|n| load(n, &format!("p{n}"), None)).collect(), None);
+        assert!(many.contains("99 of 99 cached") && many.contains("p0") && !many.contains("p50"), "{many}");
     }
 
     /// A cache build's share counts every file met, data files read by `\read` too: the kernel's first file
@@ -1504,10 +1609,127 @@ mod tests {
     #[test]
     fn a_wide_title_does_not_cut_the_time_left() {
         for title in ["a", "汉"].map(|c| c.repeat(40)) {
-            let total = Total { last: vec![("pass 1".to_string(), 9000, 100)], shown: 0.06, ..Total::NEW };
+            let total = Total { eta: Some(983_000), ..Total::NEW };
             let bars = Bars { title, total, ..bars(&[]) };
             let row = &bars.rows((80, 24), 59_000)[0];
             assert!(row.contains("left"), "{row:?}");
         }
+    }
+
+    /// Bug: `0 cached` was left out, so a run of a new build said only `98 new`.
+    #[test]
+    fn a_run_with_nothing_cached_says_so_and_why() {
+        let read = |order| super::Package { order, name: format!("p{order}"), read: Some(10) };
+        let said = super::packages_said((0..98).map(read).collect(), Some("first run of this satex build"));
+        let said = anstream::adapter::strip_str(&said).to_string();
+        assert!(said.starts_with("0 of 98 cached (first run of this satex build)  98 new: p0"), "{said}");
+    }
+
+    /// Bug: a load stored again at each pause added its time since it began each time: `thesis 2m 08s` after 22 s.
+    #[test]
+    fn a_package_stored_again_keeps_one_time() {
+        let cache = std::path::Path::new("/nonexistent-stored-again/thesis");
+        for seconds in [5, 12, 21] {
+            super::package(cache, "thesis", Some(std::time::Duration::from_secs(seconds)));
+        }
+        super::package(cache, "thesis", None);
+        assert_eq!(super::lock(&super::PACKAGES)[cache].read, Some(21_000));
+    }
+
+    /// `l` opens the listing in place and closes it again, and what is open follows new findings. Bug: each
+    /// press printed the findings once more.
+    #[test]
+    fn l_opens_and_closes_the_listing_in_place() {
+        let head = |n: usize| Headline {
+            short: format!("{n} findings"),
+            full: (0..=n).map(|i| format!("row{i}\n")).collect(),
+        };
+        let (mut bars, mut out) = (bars(&["a"]), Vec::new());
+        bars.toggle(1000, &mut out);
+        assert!(out.is_empty() && !bars.open, "nothing to list yet");
+        bars.head = Some(head(2));
+        let closed = bars.rows((80, 24), 1000);
+        bars.toggle(1000, &mut out);
+        let open = bars.rows((80, 24), 1000);
+        assert!(open.iter().any(|r| r == "row2") && !open.iter().any(|r| r == "2 findings"), "{open:?}");
+        bars.head = Some(head(3));
+        assert!(bars.rows((80, 24), 1000).iter().any(|r| r == "row3"));
+        bars.head = Some(head(2));
+        bars.toggle(1000, &mut out);
+        assert_eq!(bars.rows((80, 24), 1000), closed);
+        assert_eq!(bars.shown.len(), closed.len(), "the frame on screen is the closed one again");
+    }
+
+    /// An open listing longer than the screen shows what fits and counts the rest, at every size.
+    #[test]
+    fn a_long_listing_counts_what_does_not_fit() {
+        let mut bars = bars(&["a"]);
+        bars.total.reach(Stage::Pass(1), 0.5, 10, 0);
+        bars.head = Some(Headline { full: (0..40).map(|i| format!("row{i}\n")).collect(), ..Headline::default() });
+        bars.open = true;
+        for (width, height) in [(80, 24), (20, 8), (80, 3)] {
+            let rows = bars.rows((width, height), 4000);
+            let shown = rows.iter().filter(|r| r.starts_with("row")).count();
+            assert!(rows.len() <= height && (rows[0].contains('%') || width < 40), "{height}: {rows:?}");
+            let more = format!("… {} more", 40 - shown);
+            assert!(rows.iter().any(|r| r.contains(&more)) || height < 4, "{more}: {rows:?}");
+        }
+    }
+
+    /// The last run: two passes and the rules, 60 s, 20 s and 2 s, with warm caches.
+    fn after(warm: bool, last_warm: bool) -> Total {
+        let mut total = Total { warm, ..Total::NEW };
+        let kept =
+            format!("pass 1\t60000\t100\npass 2\t20000\t100\nrules\t2000\t0\ncaches\t{}\t0\n", u8::from(last_warm));
+        total.read(&kept);
+        assert_eq!((total.last.len(), total.last_warm), (3, last_warm));
+        total.reach(Stage::Pass(1), 0.0, 0, 0);
+        total
+    }
+
+    /// Bug: a run whose caches were in another state than the last one's was estimated from its times.
+    #[test]
+    fn another_cache_state_gives_no_time_left_until_this_run_s_pace_says() {
+        for (warm, last) in [(false, true), (true, false)] {
+            let mut total = after(warm, last);
+            assert_eq!(total.left(0.03, 22_000), None);
+            assert_eq!(total.left(0.4, 22_000), None);
+            // later stages would matter: unknown
+            assert_eq!(total.left(0.6, 60_000), None);
+            total.last.truncate(1);
+            assert_eq!(total.left(0.6, 60_000), Some(40_000));
+        }
+    }
+
+    /// The same cache state: the last run's times, then this run's pace for the stage and those to come. A run
+    /// more than twice as slow says nothing until its pace is known.
+    #[test]
+    fn this_run_s_pace_counts_over_the_last_run_s_times() {
+        let total = after(true, true);
+        assert_eq!(total.left(0.1, 6000), Some(54_000 + 22_000));
+        assert_eq!(total.left(0.1, 30_000), None);
+        // twice as slow: 60 s of this stage, 44 s for the rest
+        assert_eq!(total.left(0.5, 60_000), Some(60_000 + 44_000));
+        assert_eq!(total.left(1.0, 60_000), None);
+    }
+}
+
+#[cfg(test)]
+mod trial_tests {
+    use super::*;
+
+    /// A trial's status said `lint`: a client took it for a new analysis and hid the findings, for ever.
+    #[test]
+    fn a_trial_tells_phase_probe() {
+        let heard = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let into = heard.clone();
+        let me = std::thread::current().id();
+        let _listening = listen(Box::new(move |s: &Status| {
+            if std::thread::current().id() == me {
+                lock(&into).push(s.phase.clone());
+            }
+        }));
+        trial(|| tell(Status { text: "lint C001".into(), phase: "lint".into(), ..Default::default() }));
+        assert_eq!(*lock(&heard), ["probe"]);
     }
 }

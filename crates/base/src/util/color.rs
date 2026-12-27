@@ -68,3 +68,20 @@ pub fn hsb([r, g, b]: Rgb) -> [f64; 3] {
     } / 6.0;
     [h, if max == 0.0 { 0.0 } else { d / max }, max]
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A colour special of any spelling names a colour or none.
+    #[test]
+    fn no_colour_special_is_too_broken() {
+        const OWN: [&str; 10] = ["[", "]", "rg", "rgb", "color push", "0", "0.5", "NaN", "inf", "pdf: bc"];
+        for text in crate::util::broken(&OWN, 10, 10_000) {
+            if let Some(rgb) = driver_rgb(&text) {
+                hex(rgb);
+                specs(rgb, true);
+            }
+        }
+    }
+}
