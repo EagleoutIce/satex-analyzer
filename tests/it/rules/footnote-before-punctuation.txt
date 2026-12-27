@@ -1,0 +1,138 @@
+### fire : a period
+A claim⟦!⟧\footnote{A note.}. More text.
+### fire : a comma
+A claim⟦!⟧\footnote{A note.}, More text.
+### fire : a semicolon
+A claim⟦!⟧\footnote{A note.}; More text.
+### fire : a colon
+A claim⟦!⟧\footnote{A note.}: More text.
+### fire : a question mark
+A claim⟦!⟧\footnote{A note.}? More text.
+### fire : a exclamation mark
+A claim⟦!⟧\footnote{A note.}! More text.
+### fire : at the end of the text
+A claim⟦!⟧\footnote{A note.}.
+### fire : at the end of a line
+A claim⟦!⟧\footnote{A note.}.
+More.
+### fire : with a number
+A claim⟦!⟧\footnote[3]{A note.}.
+### fire : a mark alone
+A claim⟦!⟧\footnotemark. More.\footnotetext{A note.}
+### fire : a numbered mark
+A claim⟦!⟧\footnotemark[2]. More.
+### fire : a note over lines
+A claim⟦!⟧\footnote{A note
+over lines.}. More.
+### fire : a note with groups
+A claim⟦!⟧\footnote{A \emph{note}.}. More.
+### fire : an own macro
+\newcommand\note[1]{\footnote{#1}}\begin{document}
+A claim⟦!⟧\note{A note.}. More.
+\end{document}
+### fire : behind a group
+A \emph{claim}⟦!⟧\footnote{A note.}. More.
+### fire : behind a quote
+A ``claim''⟦!⟧\footnote{A note.}. More.
+### fire : behind a parenthesis
+A (claim)⟦!⟧\footnote{A note.}. More.
+### fire : behind a formula
+Of $x$⟦!⟧\footnote{A note.}. More.
+### fire : behind a number
+In 1999⟦!⟧\footnote{A note.}, more.
+### fire : two of them
+A claim⟦!⟧\footnote{A.}, a fact⟦!⟧\footnote{B.}.
+### fire : in a list
+\begin{itemize}\item A claim⟦!⟧\footnote{A note.}.
+\end{itemize}
+### fire : in emphasis
+\emph{A claim⟦!⟧\footnote{A note.}.} More.
+### fire : before a tie
+A claim⟦!⟧\footnote{A note.},~more.
+### fire : before a comment
+A claim⟦!⟧\footnote{A note.}. % so
+More.
+### fire : british
+\usepackage[british]{babel}
+\begin{document}
+A claim⟦!⟧\footnote{A note.}. More.
+\end{document}
+### fire lints.footnote-before-punctuation.languages=[ngerman] : a language of the list
+\usepackage[ngerman]{babel}
+\begin{document}
+Ein Satz⟦!⟧\footnote{Eine Notiz.}. Mehr.
+\end{document}
+### fire : in a quotation
+\begin{quote}A claim⟦!⟧\footnote{A note.}.\end{quote}
+### fire : before a forced line end
+A claim⟦!⟧\footnote{A note.}.\\More.
+### quiet : after a period
+A claim.\footnote{A note.} More.
+### quiet : after a comma
+A claim,\footnote{A note.} More.
+### quiet : after a semicolon
+A claim;\footnote{A note.} More.
+### quiet : after a question mark
+A claim?\footnote{A note.} More.
+### quiet : inside the sentence
+A claim\footnote{A note.} goes on.
+### quiet : at the end without a mark
+A claim\footnote{A note.}
+### quiet : before a dash
+A claim\footnote{A note.}--so it is.
+### quiet : before a parenthesis
+(A claim\footnote{A note.}) More.
+### quiet : French
+\usepackage[french]{babel}
+\begin{document}
+Une phrase\footnote{Une note.}. Encore.
+\end{document}
+### quiet : German
+\usepackage[ngerman]{babel}
+\begin{document}
+Ein Satz\footnote{Eine Notiz.}. Mehr.
+\end{document}
+### quiet : verbatim
+\begin{verbatim}
+A claim\footnote{A note.}.
+\end{verbatim}
+### quiet : verb
+Write \verb|a\footnote{b}.| here.
+### quiet : a comment
+Text. % A claim\footnote{A note.}.
+### quiet : an ellipsis
+A claim\footnote{A note.}... More.
+### quiet : two marks
+A claim\footnote{A note.}?! More.
+### quiet : marks on both sides
+So etc.\footnote{A note.}, more.
+### quiet : a space behind the note
+A claim\footnote{A note.} . More.
+### quiet : a citation
+A claim\cite{a}. More.\begin{thebibliography}{1}\bibitem{a}A.\end{thebibliography}
+### quiet : a raised mark by hand
+A claim\textsuperscript{1}. More.
+### quiet : emphasis
+A \emph{claim}. More.
+### quiet : the text of a mark
+A claim.\footnotemark\footnotetext{A note.}. More.
+### quiet lints.footnote-before-punctuation.languages=[] : switched off
+A claim\footnote{A note.}. More.
+### quiet conventions.ties.footnote=[] : no footnote command
+A claim\footnote{A note.}. More.
+### quiet : an own macro of that name
+\renewcommand\footnote[1]{(#1)}\begin{document}
+A claim\footnote{A note.}. More.
+\end{document}
+### quiet : a decimal point
+A claim\footnote{A note.}.5 more.
+### quiet : a macro never used
+\newcommand\x{A claim\footnote{A note.}.}\begin{document}
+Text.
+\end{document}
+### quiet : a label
+A claim.\footnote{\label{a}A note.} See \ref{a}.
+### quiet : a thanks
+\title{A claim\thanks{A note.}. More.}\author{A}\begin{document}\maketitle Text.\end{document}
+### quiet : after a quote with its period
+A ``claim.''\footnote{A note.} More.

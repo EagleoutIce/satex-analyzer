@@ -86,7 +86,8 @@ fn dash(n: usize) -> &'static str {
 
 fn wrong_dash(report: &mut Report) {
     let analysis = report.analysis;
-    let unicode = matches!(analysis.plugins.engine, Engine::XeTeX | Engine::LuaTeX);
+    let engine = analysis.plugins.engine;
+    let unicode = matches!(engine, Engine::XeTeX | Engine::LuaTeX) || engine.has_ptex();
     let view = report.text();
     // Where a number with a unit stands, so a lone hyphen beside one can
     // be named for what it is.
@@ -103,7 +104,7 @@ fn wrong_dash(report: &mut Report) {
                 done = view.run_of(i, '-');
                 findings.extend(run(analysis, view, &quantities, i, done));
             }
-            _ if !unicode => {
+            _ if !unicode && !among_kanji(view, i, c) => {
                 let spelling = match c {
                     '\u{2013}' => "--",
                     _ => "---",
@@ -120,6 +121,19 @@ fn wrong_dash(report: &mut Report) {
     for finding in findings {
         report.rewrite(finding);
     }
+}
+
+/// Whether the dash, a pair of them in Chinese (GB/T 15834 § 4.11), stands beside a kanji: its font sets both.
+fn among_kanji(view: &View, at: usize, dash: char) -> bool {
+    let kanji = |c: char| matches!(u32::from(c), 0x2E80..=0xFFEF | 0x20000..=0x3FFFF);
+    let next = |step: fn(usize) -> Option<usize>| {
+        let mut i = step(at)?;
+        while view.text_char(i) == Some(dash) {
+            i = step(i)?;
+        }
+        view.text_char(i)
+    };
+    next(|i| i.checked_sub(1)).is_some_and(kanji) || next(|i| i.checked_add(1)).is_some_and(kanji)
 }
 
 /// Whether a number stands on either side of the run, so the hyphen is a
