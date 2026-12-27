@@ -1039,9 +1039,19 @@ fn utf8_read_as_bytes(report: &mut Report) {
     if analysis.plugins.engine.encoding() != crate::project::config::Encoding::Bytes {
         return;
     }
-    let active = |e: &&crate::analysis::facts::Expansion| {
-        analysis.interner.name(e.name).strip_prefix(crate::engine::tex::ACTIVE).is_some_and(|c| c.len() > 1)
+    // A byte whose macro holds the byte itself hands it on for a later reader, as CJK's do in a heading.
+    let byte_of = |name| analysis.interner.name(name).strip_prefix(crate::engine::tex::ACTIVE);
+    let itself = |t: &crate::engine::tex::Token, byte: &str| match t.tok {
+        crate::engine::tex::Tok::Chr(c, crate::engine::tex::Catcode::Active) => byte.chars().eq([c]),
+        _ => t.cs().and_then(byte_of) == Some(byte),
     };
+    let handed_on: crate::fixed::HashSet<&str> = (analysis.facts.defs.iter())
+        .filter_map(|d| Some((byte_of(d.name)?, d.mac.as_ref()?)))
+        .filter(|(byte, mac)| mac.replacement_text.iter().any(|t| itself(t, byte)))
+        .map(|(byte, _)| byte)
+        .collect();
+    let active =
+        |e: &&crate::analysis::facts::Expansion| byte_of(e.name).is_some_and(|c| c.len() > 1 && !handed_on.contains(c));
     let expanded: crate::fixed::HashSet<Span> =
         analysis.facts.expansions.iter().filter(active).map(|e| e.span).collect();
     let mut lines: crate::fixed::HashMap<crate::engine::tex::FileId, Option<Vec<Vec<u8>>>> = Default::default();
@@ -2740,7 +2750,8 @@ fn undefined_glossary_entry(report: &mut Report) {
     }
 }
 
-/// An expl3 function's name against what it was seen, or probed, to take.
+/// An expl3 function's name against what its definition tells it takes. No trial call: each copies the whole run, and
+/// a document's packages define hundreds. One whose text does not tell is not judged.
 fn expl3_signature_mismatch(report: &mut Report) {
     let analysis = report.analysis();
     let mut seen = vec![false; analysis.facts.defs.iter().map(|d| d.name.0 as usize + 1).max().unwrap_or(0)];
@@ -2752,36 +2763,25 @@ fn expl3_signature_mismatch(report: &mut Report) {
         }
         let name = analysis.interner.name(def.name);
         let Some(declared) = crate::engine::tex::expl3_arity(name) else { continue };
-        // A name a package builds for the document (mathtools' `\MT_delim_abs_nostar:`) is not the document's.
-        if !def.spelled && analysis.project_file(def.span.file) {
+        // A library's functions are for the check of that package. A name a package builds for the document (mathtools'
+        // `\MT_delim_abs_nostar:`) is not the document's.
+        if !def.spelled || !analysis.project_file(def.span.file) {
             continue;
         }
-        // Only the meaning in force is what calls and probes describe.
+        // Only the meaning in force is what a call runs.
         let current = analysis.env.meaning(def.name);
-        if !current.as_macro().is_some_and(|m| std::rc::Rc::ptr_eq(m, mac)) {
+        if !current.as_macro().is_some_and(|m| m.same_as(mac)) {
             continue;
         }
-        // Probing costs a run per item: a library's functions are judged by the calls the run saw.
-        let (mandatory, other) = if analysis.project_file(def.span.file) {
-            let Some(spec) = crate::queries::query::signature(analysis, def.name) else { continue };
-            let mandatory = spec.items.iter().filter(|i| matches!(i, crate::engine::tex::ArgType::Mandatory)).count();
-            (mandatory, spec.items.len() - mandatory)
-        } else {
-            let Some(shape) = analysis.facts.shapes.get(&def.name) else { continue };
-            let mandatory = shape.matches("{}").count();
-            (mandatory, shape.matches('*').count() + shape.matches('[').count())
-        };
         // interface3, "Conditionals": the branches may be left to the selector the test ends in
         // (`\@firstoftwo`), which takes them after the function is done.
         let branches = name.chars().rev().take_while(|c| matches!(c, 'T' | 'F')).count();
-        let declared_at_least = (declared as usize).saturating_sub(branches);
-        if (declared_at_least..=declared as usize).contains(&mandatory) && other == 0 {
+        let least = (declared as usize).saturating_sub(branches);
+        let Some(takes) = crate::analysis::probe::told(analysis, def.name).map(usize::from) else { continue };
+        if (least..=declared as usize).contains(&takes) {
             continue;
         }
-        let takes = match other {
-            0 => plural(mandatory, "argument"),
-            _ => format!("{} and {}", plural(mandatory, "mandatory argument"), plural(other, "optional one")),
-        };
+        let takes = plural(takes, "argument");
         let name = analysis.interner.cs(def.name);
         // a primitive's definition stands at the definer (`\cs_set_nopar:Npn`): the name follows on its line
         let line = report.edits().text(def.span.file).map(|(_, text)| text.line(def.span.line).to_string());
@@ -2814,7 +2814,7 @@ fn package_call_error(report: &mut Report) {
         .collect();
     let ended = |&(sym, _): &(Sym, Span)| {
         let last = analysis.facts.defs.iter().rev().find(|d| d.name == sym).and_then(|d| d.mac.as_ref());
-        analysis.env.meaning(sym).as_macro().zip(last).is_some_and(|(m, d)| std::rc::Rc::ptr_eq(d, m))
+        analysis.env.meaning(sym).as_macro().zip(last).is_some_and(|(m, d)| m.same_as(d))
     };
     // the definition the run ended with is the one a document calls
     let defs: Vec<(Sym, Span)> = defs.into_iter().filter(ended).collect();
