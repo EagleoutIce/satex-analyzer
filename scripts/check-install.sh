@@ -15,6 +15,8 @@ for package in "$out"/package/satex-*.crate; do
     name=$(sed -n 's/^name = "\(satex-[a-z]*\)"/\1/p' "$folder/Cargo.toml" | head -1)
     [ "$name" = satex-analyzer ] && program="$folder" || patches+=(--config "patch.crates-io.$name.path=\"$folder\"")
 done
+# Cargo takes a package below the repository for a member of its workspace.
+printf '\n[workspace]\n' >> "$program/Cargo.toml"
 cd "$out"
 cargo install --path "$program" --root "$out/root" --target-dir "$out/build" --profile "${PROFILE:-dev}" "${patches[@]}"
 satex="$out/root/bin/satex"
