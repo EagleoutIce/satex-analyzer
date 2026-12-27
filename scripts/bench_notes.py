@@ -23,7 +23,7 @@ def geomean(xs):
 def entry(data, version):
     entries = json.loads(Path(data).read_text()) if Path(data).exists() else []
     now = next((e for e in entries if e["version"] == version), None)
-    older = [e for e in entries if e["version"] != version and now and e["date"] <= now["date"]]
+    older = [e for e in entries if e["version"] not in (version, "unreleased") and now and e["date"] <= now["date"]]
     return now, max(older, key=lambda e: e["date"], default=None)
 
 

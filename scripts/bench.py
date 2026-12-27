@@ -44,6 +44,10 @@ that is real but under --min-effect percent is named so, and counts as none.
 --max-ratio F asks one thing only: did a document get dearer than F times what OLD needs? It counts instructions, or CPU
 time where Linux does not count them. Two releases may find other things, so results are not compared.
 
+The entry is written after every document, marked `partial` until the last one. A document whose measurement
+fails, and every one left when the environment's BENCH_BUDGET seconds are spent, is named in `unmeasured`.
+Each run keeps the `spread` (fastest, slowest) of --reps runs, the entry the `machine` it ran on.
+
 The release run fails (exit 1, the entry is still written) on an identity failure, or when a document and
 kernel that reached the end in the newest entry of another version in `--baseline` no longer does, or takes
 more than STEPS_FACTOR times its steps there (entries of the same scenario only)."""
@@ -406,7 +410,7 @@ def ab(a, docs, guard):
 
 def regressions(baseline, version, runs, scenario):
     """What `runs` lost against the newest entry of another version in `baseline`."""
-    entries = [e for e in (json.loads(baseline.read_text()) if baseline.exists() else []) if e["version"] != version]
+    entries = [e for e in (json.loads(baseline.read_text()) if baseline.exists() else []) if e["version"] not in (version, "unreleased")]
     if not entries:
         return []
     last = max(entries, key=lambda e: e["date"])
@@ -426,10 +430,28 @@ def regressions(baseline, version, runs, scenario):
 
 
 def merge(data, new):
+    """Folds `new` entries into `data`. A release replaces its entry, an unreleased commit only that commit's."""
     old = json.loads(data.read_text()) if data.exists() else []
-    keep = {e["version"] for e in new}
+    key = lambda e: (e["version"], e["commit"] if e["version"] == "unreleased" else None)
+    keep = {key(e) for e in new}
     data.parent.mkdir(parents=True, exist_ok=True)
-    data.write_text(json.dumps([e for e in old if e["version"] not in keep] + new, indent=1) + "\n")
+    part = data.with_name(data.name + ".part")
+    part.write_text(json.dumps([e for e in old if key(e) not in keep] + new, indent=1) + "\n")
+    part.replace(data)
+
+
+def machine():
+    """What the figures were measured on."""
+    read = lambda f, pattern: next(iter(re.findall(pattern, Path(f).read_text(), re.M)), None) if Path(f).exists() else None
+    mem = read("/proc/meminfo", r"^MemTotal:\s+(\d+)")
+    return {"cpu": read("/proc/cpuinfo", r"^model name\s*:\s*(.+)$"), "cores": os.cpu_count(),
+            "ram_gib": mem and int(mem) // 1048576, "os": f"{platform.system()} {platform.release().split('-')[0]}"}
+
+
+def spread(rs):
+    """The fastest and slowest (smallest and largest) of repeated runs; nothing for a single one."""
+    seen = {k: [r[k] for r in rs if r.get(k) is not None] for k in ("cpu", "wall", "peak")}
+    return {k: [min(v), max(v)] for k, v in seen.items() if len(v) > 1}
 
 
 def release(a, docs, guard):
@@ -438,25 +460,41 @@ def release(a, docs, guard):
         a.version = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M).group(1)
     if a.commit is None:
         a.commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    runs, lost = [], []
+    runs, lost, left = [], [], []
+    # "plain": timed as a user's run. Entries without it (up to 0.2.10) ran with satex's token counters on.
+    entry = {"version": a.version, "date": a.date, "commit": a.commit, "scenario": a.scenario, "timing": "plain", "machine": machine(), "runs": runs}
+    until = time.monotonic() + float(os.environ.get("BENCH_BUDGET") or "inf")
+
+    def write(**more):
+        merge(data, [{**entry, **({"unmeasured": left} if left else {}), **more}])
+
     for doc, skipped in docs:
         for kernel in (k for k in a.kernels if k not in skipped):
-            (rs,), problems = measure([slot], doc, kernel, a, guard, a.reps, a.timeout)
+            name = f"{a.names.get(doc, doc)} ({kernel})"
+            if time.monotonic() > until:
+                left.append(name)
+                continue
+            try:
+                (rs,), problems = measure([slot], doc, kernel, a, guard, a.reps, a.timeout)
+            except Exception as error:  # one broken document never costs the release its entry
+                left.append(name)
+                lost.append(f"{name}: not measured: {error!r}")
+                continue
             best = min(rs, key=lambda r: r["cpu"])
             del best["_items"]
-            r = {"doc": str(a.names.get(doc, doc)), "kernel": kernel, **best}
+            r = {"doc": str(a.names.get(doc, doc)), "kernel": kernel, **best, **({"spread": s} if (s := spread(rs)) else {})}
             print(json.dumps(r), file=sys.stderr, flush=True)
             runs.append(r)
             lost += problems
-    # compared before the merge: --data may be the baseline itself
+            write(partial=True)
+    if left:
+        lost.append(f"{len(left)} runs are not in this entry")
+    # the baseline skips this version, so the partial entry in it changes nothing
     lost += regressions(Path(a.baseline), a.version, runs, a.scenario)
-    # the numbers are kept with what got worse: the page shows both
-    # "plain": timed as a user's run. Entries without it (up to 0.2.10) ran with satex's token counters on.
-    entry = {"version": a.version, "date": a.date, "commit": a.commit, "scenario": a.scenario, "timing": "plain", "runs": runs}
-    merge(data, [{**entry, "regressions": lost} if lost else entry])
+    write()
     print(f"wrote {data}", file=sys.stderr)
     if lost and os.environ.get("GITHUB_ACTIONS"):
-        # the release is out: the page names what got worse, a red run would only send mail
+        # the release is out: a red run would only send mail
         print("::warning title=Slower than the last release::" + "%0A".join(lost))
     elif lost:
         sys.exit("REGRESSION against the last benchmarked version:\n  " + "\n  ".join(lost))
