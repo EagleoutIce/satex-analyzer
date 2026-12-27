@@ -1896,7 +1896,9 @@ impl Engine {
             (None, false) => Vec::new(),
         };
         if input {
-            roots.extend(discovery::scan(&self.searched(path)).candidate_roots(path));
+            let folder = self.searched(path);
+            let cfg = crate::project::config::Config::discover(&folder);
+            roots.extend(discovery::around(&folder, 1, &cfg).candidate_roots(path));
         }
         (input, roots)
     }

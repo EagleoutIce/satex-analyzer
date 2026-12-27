@@ -4526,7 +4526,10 @@ mod environment_tests {
         let analysis = satex_core::analyze(DOCUMENT, Some(std::path::Path::new("/nowhere/a.tex")), &cfg);
         let none = "align align* gather equation itemize figure theorem proof zero aligned split";
         let one = "array minipage multicols tabular thebibliography one optone alignat alignedat";
-        let two = "tabular* tabularx wrapfigure doc";
+        // satex carries no wrapfig: only an installation's is read
+        let wrapfig = analysis.facts.loads.iter().find(|l| l.name == "wrapfig").expect("a load");
+        let read = matches!(wrapfig.status, satex_core::analysis::facts::LoadStatus::Read);
+        let two = if read { "tabular* tabularx doc wrapfigure" } else { "tabular* tabularx doc" };
         for (wanted, names) in [none, one, two].into_iter().enumerate() {
             for name in names.split(' ') {
                 assert_eq!(usize::from(super::environment_arguments(&analysis, name)), wanted, "{name}");

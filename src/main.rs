@@ -945,31 +945,11 @@ fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBu
         return None;
     }
     let dir = satex::project::paths::dir_of(path);
-    // a chapter in `chapters/` is named by the document above it: its folder, then up to two
-    // folders up, never past a repository's top
+    // The document stands beside the file or up to two folders above it, never past a repository's top. The
+    // folders below are not searched: `% !TeX root` names a document elsewhere.
     let folders =
         dir.ancestors().take(3).scan(false, |top, d| (!std::mem::replace(top, d.join(".git").exists())).then_some(d));
-    // a document above names the chapter by its path from there (`chapters/intro`), not by its name alone
-    let spelled = |root: &PathBuf| {
-        let full = |p: &std::path::Path| {
-            std::fs::canonicalize(if p.as_os_str().is_empty() { std::path::Path::new(".") } else { p }).ok()
-        };
-        let (from, at) = (full(&satex::project::paths::dir_of(root)), full(path));
-        let rel = from.zip(at).and_then(|(from, at)| {
-            at.strip_prefix(from).ok().map(|r| r.with_extension("").to_string_lossy().replace('\\', "/"))
-        });
-        rel.is_some_and(|r| satex::util::read_to_string(root).is_ok_and(|t| t.contains(&r)))
-    };
-    let roots = |(k, d): (usize, &std::path::Path)| match k {
-        // of several naming it, one that spells its path comes first: a copy of the project in a folder below reads its own
-        0 => {
-            let mut roots = scan(cli, d, false).naming_roots(path);
-            roots.sort_by_key(|root| !spelled(root));
-            roots
-        }
-        _ => scan(cli, d, true).naming_roots(path).into_iter().filter(spelled).collect(),
-    };
-    let named = || folders.enumerate().map(roots).find(|r| !r.is_empty())?.into_iter().next();
+    let named = || folders.filter_map(|d| scan(cli, d, true).reading_root(path)).next();
     discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
 }
 

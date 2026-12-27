@@ -157,9 +157,12 @@ fn running(ctl: &Path) -> Option<u32> {
     crate::util::read_to_string(ctl.join("running")).ok()?.trim().parse().ok()
 }
 
-/// Whether holder `pid` of snapshot `k` lives.
+/// Whether holder `pid` of snapshot `k` lives. One that ended keeps its name until its parent takes note, which the
+/// first process of a container may never do.
 fn holds(pid: u32, k: usize) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == format!("satex-snap-{k}"))
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let of = stat.split_once(" (").and_then(|(_, rest)| rest.rsplit_once(") "));
+    of.is_some_and(|(name, state)| name == format!("satex-snap-{k}") && !state.starts_with(['Z', 'X']))
 }
 
 /// What parts this pass from every holder but files: command, environment, format, clock grain.
