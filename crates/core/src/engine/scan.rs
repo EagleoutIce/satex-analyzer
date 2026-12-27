@@ -4,6 +4,7 @@
 //! are still consumed, keeping the input in step with the engine's.
 
 use crate::analysis::machine::{Machine, Unk};
+use crate::code::Code;
 use crate::engine::builtins::{Primitive, Special};
 use crate::engine::env::Binding;
 use crate::engine::tex::{Catcode, Meaning, RegKind, Span, Sym, Tok, Token};
@@ -259,7 +260,7 @@ impl Machine<'_> {
             let name = self.out.interner.cs(sym).to_string();
             let message = format!("{name} may expand here, and is read as if it did not");
             let gap = crate::analysis::facts::Severity::Unsupported;
-            self.note_gap_with("unexpanded-name", sym, span, gap, message);
+            self.note_gap_as(gap, Code::UnexpandedName, sym, span, message);
         }
     }
 
@@ -995,7 +996,7 @@ impl Machine<'_> {
             next = self.next_x_token();
         };
         if let Some(span) = big.filter(|_| !unknown) {
-            self.diagnose(crate::analysis::facts::Severity::Warning, "number-too-big", span, "Number too big".into());
+            self.diagnose(Code::NumberTooBig, span, "Number too big".into());
         }
         // Radixes are even: the last digit's parity is the number's.
         self.abs_odd = last.map(|d| d % 2 != 0);
@@ -1045,7 +1046,7 @@ impl Machine<'_> {
         }
         if plain {
             let message = format!("Illegal unit of measure ({inserted} inserted)");
-            self.diagnose(crate::analysis::facts::Severity::Warning, "illegal-unit", token.span, message);
+            self.diagnose(Code::IllegalUnit, token.span, message);
             self.misread(Some(token));
         }
     }
@@ -1053,7 +1054,7 @@ impl Machine<'_> {
     /// A number scan met `t` where TeX wants a number or unit: past a
     /// possible error, a token other than the scan's own end (`\relax`, a
     /// space, the input's end) stood for the number, and the code after it
-    /// runs its data as code ([`crate::analysis::machine::BREAKING`]).
+    /// runs its data as code ([`crate::analysis::facts::Meaning::breaks`]).
     fn misread(&mut self, t: Option<Token>) {
         let end = t.is_none_or(|t| t.is_space() || self.is_relax(t));
         self.dropping_breaks |= self.dropping_possible && !end;
@@ -1081,7 +1082,7 @@ impl Machine<'_> {
         if at.is_some_and(blurred) && self.refute_if(true, &message, span) {
             return None;
         }
-        self.diagnose(crate::analysis::facts::Severity::Warning, "missing-number", span, message);
+        self.diagnose(Code::MissingNumber, span, message);
         self.misread(at);
         Some(0)
     }
@@ -1810,7 +1811,7 @@ impl Machine<'_> {
                 // tex.web § 454: each `l` past `filll` is an error of its own.
                 if order == MAX_FIL_ORDER {
                     let text = "Illegal unit of measure (replaced by filll)".into();
-                    self.diagnose(crate::analysis::facts::Severity::Warning, "illegal-unit", self.read_at, text);
+                    self.diagnose(Code::IllegalUnit, self.read_at, text);
                 }
                 order = (order + 1).min(MAX_FIL_ORDER);
             }
@@ -2045,12 +2046,7 @@ impl Machine<'_> {
     /// tex.web § 408 (`mu_error`): a mu quantity where `mu` is not wanted, or the other way. The value stands, 1mu as 1pt.
     pub(crate) fn mixed_glue(&mut self, is_mu: bool, mu: bool, span: Span) {
         if is_mu != mu {
-            self.diagnose(
-                crate::analysis::facts::Severity::Warning,
-                "incompatible-glue",
-                span,
-                "Incompatible glue units".into(),
-            );
+            self.diagnose(Code::IncompatibleGlue, span, "Incompatible glue units".into());
         }
     }
 
@@ -2061,12 +2057,7 @@ impl Machine<'_> {
             return if negative { -value } else { value };
         }
         // the line TeX prints is the last token's: past a line's end the mouth stands on the next one
-        self.diagnose(
-            crate::analysis::facts::Severity::Warning,
-            "dimension-too-large",
-            self.read_at,
-            "Dimension too large".into(),
-        );
+        self.diagnose(Code::DimensionTooLarge, self.read_at, "Dimension too large".into());
         if negative { -MAX_DIMEN } else { MAX_DIMEN }
     }
 
@@ -2249,7 +2240,7 @@ impl Machine<'_> {
         self.approximated = true;
         self.undecided_scan();
         let gap = crate::analysis::facts::Severity::Assumption;
-        self.note_gap_with("undecided-keyword", t.cs().unwrap_or(self.unknown), t.span, gap, message.into());
+        self.note_gap_as(gap, Code::UndecidedKeyword, t.cs().unwrap_or(self.unknown), t.span, message.into());
     }
 }
 
@@ -2616,8 +2607,7 @@ impl Machine<'_> {
                                     }
                                 } else if !close {
                                     self.diagnose(
-                                        crate::analysis::facts::Severity::Warning,
-                                        "missing-paren",
+                                        Code::MissingParen,
                                         t.span,
                                         "missing ) inserted for expression".into(),
                                     );
@@ -2834,12 +2824,7 @@ impl Machine<'_> {
             self.possible_tex_error("Arithmetic overflow", site);
         }
         if (arith && !unknown) || err.1 {
-            self.diagnose(
-                crate::analysis::facts::Severity::Warning,
-                "arithmetic-overflow",
-                self.read_at,
-                "Arithmetic overflow".into(),
-            );
+            self.diagnose(Code::ArithmeticOverflow, self.read_at, "Arithmetic overflow".into());
         }
         let quantity = match kind {
             RegKind::Count => crate::engine::value::Quantity::Int,

@@ -8,6 +8,7 @@
 //! instead of unfolded.
 
 use crate::analysis::facts::Placed;
+use crate::analysis::facts::{Code, Fault};
 use crate::analysis::facts::{
     Definition, Diagnostic, Expansion, Facts, Load, LoadStatus, MeaningKind, Occurrence, Severity, Wrote,
 };
@@ -179,12 +180,10 @@ pub struct BuildPending {
 }
 
 /// A build run kept while the next one runs, for the report should a budget stop that one.
-/// Held whole, the build held two runs at once (a thesis: run 1's 5 GB under run 2): its tables
-/// share no chunks with the next run's.
+/// Held whole, the build would hold two runs at once: their tables share no chunks.
 enum Report {
     /// The build files as they were before the run. A run is a function of its files, so it is
-    /// rerun from them should the next stop. Most builds never show it, and encoding it cost
-    /// 2.4 to 4.6 s per run on a thesis.
+    /// rerun from them should the next stop. Encoding it on every run is slow.
     Files(Vec<(PathBuf, Option<String>)>),
     /// Encoded as the document cache stores it, where a rerun may not fit the time left or its
     /// files are gone (a run an earlier process left).
@@ -297,7 +296,9 @@ impl Gap<'_> {
         match self {
             Gap::Fatal(_) | Gap::Budget(_) => true,
             // TeX stops at an `\input` of no file, LaTeX goes on past an `\include` (then no `rest`)
-            Gap::Skipped(d) => d.code == "analysis-ended-early" || d.code == "unresolved-input" && d.rest().is_some(),
+            Gap::Skipped(d) => {
+                d.code == Code::AnalysisEndedEarly || d.code == Code::UnresolvedInput && d.rest().is_some()
+            }
             Gap::IncludeOnly => false,
         }
     }
@@ -763,9 +764,6 @@ pub struct Analysis {
     /// inside, and what that found.
     #[serde(skip)]
     pub context_probes: Seen<crate::fixed::Mutex<ContextProbes>, { seen::OPEN }>,
-    /// The fewest arguments each defined name takes, for completion: built once.
-    #[serde(skip)]
-    pub takes: crate::project::told::Told<crate::fixed::HashMap<String, u8>>,
     /// What [`crate::analysis::roles`] reads of the sources: read once.
     #[serde(skip)]
     pub role_sources: crate::project::told::Told<crate::analysis::roles::Sources>,
@@ -887,9 +885,6 @@ const PAUSE_MASK: u64 = (1 << 10) - 1;
 
 /// Collection sizes change slowly: checking them on every token would cost more than it saves.
 const CHECK_INTERVAL: u64 = 256;
-
-/// The finding that names a bug of satex.
-const BUG: &str = "internal-error";
 
 /// How many tokens of an input list a call's shape hashes: an identity
 /// key, not a limit on what runs.
@@ -1193,7 +1188,7 @@ impl Analysis {
     /// Whether a bug of satex ended the run ([`Machine::run_guarded`]): nothing is kept of it, no later run goes on
     /// from it.
     pub fn crashed(&self) -> bool {
-        self.facts.diagnostics.iter().any(|d| d.code == BUG)
+        self.facts.diagnostics.iter().any(|d| d.code == Code::InternalError)
     }
 
     /// Whether `\includeonly` selects parts (`\if@partsw` is not `\iffalse`).
@@ -1207,8 +1202,8 @@ impl Analysis {
     /// unused or never closed rests on.
     pub fn coverage(&self) -> Coverage<'_> {
         let mut gaps: Vec<Gap<'_>> = self.stopped.first().map(|&at| Gap::Fatal(at)).into_iter().collect();
-        let cut = |code: &str| matches!(code, "analysis-ended-early" | "limit-reached");
-        let skipped = |d: &&Diagnostic| cut(d.code) || crate::analysis::facts::LACKS.contains(&d.code);
+        let cut = |code: Code| matches!(code, Code::AnalysisEndedEarly | Code::LimitReached);
+        let skipped = |d: &&Diagnostic| cut(d.code) || d.code.meaning().reach == crate::analysis::facts::Reach::Lacks;
         gaps.extend(self.facts.diagnostics.iter().filter(skipped).map(Gap::Skipped));
         if self.includeonly() {
             gaps.push(Gap::IncludeOnly);
@@ -1220,9 +1215,9 @@ impl Analysis {
         Coverage(gaps)
     }
 
-    /// The assumption a file with no document around it is read under ([`crate::analysis::facts::PREAMBLE`]).
+    /// The assumption a file with no document around it is read under ([`Code::PreambleUnknown`]).
     pub fn preamble_unknown(&self) -> Option<&Diagnostic> {
-        self.facts.diagnostics.iter().find(|d| d.code == crate::analysis::facts::PREAMBLE)
+        self.facts.diagnostics.iter().find(|d| d.code == Code::PreambleUnknown)
     }
 
     /// Whether this run is `prior` apart from what its edited lines typeset: it took `prior`'s
@@ -1262,7 +1257,6 @@ impl Analysis {
                 let _ = to.set(built.clone());
             }
         }
-        self.takes.take(&prior.takes);
         self.tagging.take(&prior.tagging);
         take(&self.scope_rows, &prior.scope_rows);
         take(&self.explained, &prior.explained);
@@ -1737,16 +1731,11 @@ fn note_lines(out: &mut Analysis, own_files: &[u8], mouth: &mut Mouth) {
 
 /// What makes two diagnostics one row: code, place, message, and for an engine error the place
 /// in the user's files it came from, so each cause shows.
-pub(crate) fn diag_key(
-    code: &'static str,
-    span: Span,
-    message: &str,
-    origin: Option<Span>,
-) -> (&'static str, Span, u64) {
+pub(crate) fn diag_key(code: Code, span: Span, message: &str, origin: Option<Span>) -> (Code, Span, u64) {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     message.hash(&mut hasher);
-    if TEX_ERRORS.iter().any(|(c, _)| *c == code) || code == "missing-dollar" {
+    if matches!(code.meaning().fault, Fault::Tex(_)) || code == Code::MissingDollar {
         origin.hash(&mut hasher);
     }
     (code, span, hasher.finish())
@@ -2933,8 +2922,7 @@ pub struct Scratch {
     /// ([`Machine::end_covered`]).
     pub(crate) recut: Option<Recut>,
     /// The gap met `limits.repeat_failures` times at one place: said at the next step.
-    #[serde(with = "crate::fixed::leaked_first")]
-    pub(crate) repeat_cut: Option<(&'static str, Span)>,
+    pub(crate) repeat_cut: Option<(Code, Span)>,
     /// `gaps_raised` and `approximations` when each open conditional's test was read, by its
     /// frame's level and its `\if…` ([`Machine::skip_unsure`]). Two live frames on one key
     /// (paths, a test nesting itself) that differ: [`UNSURE`].
@@ -3159,12 +3147,17 @@ pub struct Machine<'a> {
     /// How often each control sequence is currently being expanded.
     pub(crate) expanding: Vec<u16>,
     pub loaded: Rc<Vec<String>>,
+    /// What the commands that read a file from the project's text meant there: the unread inputs are told by it.
+    /// No state of TeX, so none of a path: gathered over all of them, and no rerun is held apart by it.
+    readers: Rc<Vec<(crate::engine::tex::Meaning, LoadKind)>>,
     /// Options given to `\documentclass`, which packages also see.
     pub class_options: Vec<String>,
     /// The load whose `\Provides…` line has not been seen yet.
     identifying: Option<usize>,
     base: PathBuf,
     resolver: Resolver,
+    /// Whether anything asked the installation: for its files, its folders or its programs' release.
+    asked_installation: bool,
     pub(crate) file_depth: u16,
     /// The choices of the run the command repeats, each with the arm to take now ([`Machine::branch`]).
     script: Vec<Choice>,
@@ -3258,8 +3251,7 @@ pub struct Machine<'a> {
     pub(crate) relating: Option<crate::engine::exec::Narrowing>,
     /// Where each diagnostic was first raised, by code, place and message hash: a repeat is
     /// counted, not stored again.
-    #[serde(with = "crate::fixed::leaked_keys")]
-    pub(crate) diag_seen: crate::fixed::LookupMap<(&'static str, Span, u64), usize>,
+    pub(crate) diag_seen: crate::fixed::LookupMap<(Code, Span, u64), usize>,
     /// The row of every raise, in order: a run's raises are a range of it. Raises before
     /// [`Machine::diag_raised_base`] that no range reaches are dropped
     /// ([`Machine::trim_raised`]), so the log is bounded by what runs in flight raised.
@@ -3550,8 +3542,7 @@ pub struct Machine<'a> {
     pub scanning: usize,
     pub scan_undecided: bool,
     /// Gaps already reported, so one unmodeled name is named once.
-    #[serde(with = "crate::fixed::leaked_set")]
-    pub(crate) gaps: HashSet<(&'static str, Sym)>,
+    pub(crate) gaps: HashSet<(Code, Sym)>,
     /// Whether the current expansion is building a PDF string, where even a robust command is
     /// expanded: why hyperref needs `\texorpdfstring` (hyperref manual, "Special characters").
     pdf_string: bool,
@@ -3604,6 +3595,8 @@ pub struct Machine<'a> {
     /// The call whose argument parts [`crate::analysis::observe::defined_name`] last
     /// computed, and those parts.
     pub call_parts: Option<(Span, Span, std::rc::Rc<[crate::analysis::observe::Part]>)>,
+    /// The environments whose `\end` was read under `\nullfont`, until their group closes.
+    pub(crate) nullfont_ends: Rc<Vec<Rc<str>>>,
     /// Where [`Machine::read_group_body`] collects a body, kept between calls so a long body is
     /// not regrown each time.
     body: Vec<Token>,
@@ -3701,7 +3694,7 @@ pub struct Machine<'a> {
     /// may not be TeX's ([`Machine::certain_error`]).
     pub(crate) dropping_possible: bool,
     /// `dropping` is a possible engine error whose recovery breaks the code's brackets
-    /// ([`BREAKING`]): its path is contained, not run on.
+    /// ([`crate::analysis::facts::Meaning::breaks`]): its path is contained, not run on.
     pub(crate) dropping_breaks: bool,
     /// `dropping` came out of a nested drive: the enclosing run drops its path where another is
     /// surely a run, but contains nothing for it.
@@ -3937,17 +3930,17 @@ impl Scans {
 mod project_files {
     use super::*;
 
-    /// Bug: 7 % of a thesis's lint compared the same paths, 196 000 times.
+    /// Whether a file lies in the project is asked once and kept.
     #[test]
     fn a_file_s_place_is_asked_once() {
-        let dir = std::env::temp_dir().join(format!("satex-place-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("place");
         let inside = dir.join("project/part");
         std::fs::create_dir_all(&inside).unwrap();
         std::fs::write(inside.join("inner.tex"), "\\relax\n").unwrap();
         std::fs::write(dir.join("out.tex"), "\\relax\n").unwrap();
         let mut cfg = Config::default();
         cfg.load.format = false;
-        // INITEX: no character is a brace yet
+        // A bare engine has no brace characters, so `\input` takes no braces here.
         let source = "\\input part/inner \\input ../out \\input part/inner\n";
         let mut run = Machine::analyze(source, Some(&dir.join("project/main.tex")), &cfg);
         let own = |run: &Analysis| (0..run.files.len()).map(|f| run.project_file(f as FileId)).collect::<Vec<_>>();
@@ -3963,7 +3956,6 @@ mod project_files {
         // the answer is of one main file: read as another document's, the same files lie elsewhere
         run.main_file = run.files.iter().position(|f| f.path.ends_with("inner.tex")).unwrap() as FileId;
         assert!(!is(&run, "out.tex") && !is(&run, "main.tex") && is(&run, "inner.tex"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
@@ -4226,6 +4218,7 @@ struct PathState {
     conds: Rc<Vec<CondFrame>>,
     within: Calls,
     env_stack: Rc<Vec<Sym>>,
+    nullfont_ends: Rc<Vec<Rc<str>>>,
     packages: Rc<Vec<(Sym, Vec<String>)>>,
     align_state: i64,
     cell_base: Option<i64>,
@@ -4619,23 +4612,6 @@ struct SiteForks {
 /// stands for unknown text.
 const SPLIT_CATS: u32 = 4;
 
-/// Gaps the repeated-failure cut leaves alone: the ones it would raise itself, the ones that
-/// already end the run, unknown text that ran, and a summary's own assumption that a loop
-/// closed its levels. A path always gets past those, and a loop around them is bounded by its
-/// summary, so cutting there only drops the callers' code that follows.
-const CUT_EXEMPT: [&str; 10] = [
-    "repeated-failure",
-    "budget-exhausted",
-    "limit-reached",
-    "unknown-text-run",
-    "unbalanced-path",
-    "line-budget-cut",
-    "region-skipped",
-    "region-catcodes",
-    "region-groups",
-    "region-writes",
-];
-
 /// [`LineGuard`]'s line and fork charges, held over a cacheable load.
 type HeldCharges = (LookupMap<GuardKey, (u64, u8)>, LookupMap<(GuardKey, Span), SiteForks>);
 
@@ -4703,52 +4679,8 @@ struct Region {
     depth: usize,
 }
 
-/// Gaps the repeated-failure cut takes although they are satex's own imprecision, not a fault
-/// of the document (`argument-ends-in-unknown`: a scan gave up where unknown text may have
-/// opened the group). A path meeting it over and over is as stuck as one meeting a real error.
-const CUT_IMPRECISE: [&str; 1] = ["argument-ends-in-unknown"];
-
 /// An open file, the file call it was pushed under, and the occurrences made before it.
 type FileCall = (FileId, Option<(Sym, Span)>, usize);
-
-/// The engine's own errors, each with the recovery tex.web defines: the run goes on exactly as
-/// TeX does and never widens for them. Each is raised as the error TeX prints (`raised-error`)
-/// and counts toward [`MAX_ERRORS`] (tex.web § 82). A `\csname` hitting an unexpandable token
-/// is one (tex.web § 372: `\endcsname` is inserted), so the assembled text matches the engine's.
-/// A scan that gave up, a file ending inside a group or a widened loop is not: satex does not
-/// know what the engine would have read, so unknown text goes back instead.
-pub const TEX_ERRORS: [(&str, Option<&str>); 21] = [
-    ("missing-endcsname", Some("Missing \\endcsname inserted")),
-    ("missing-sharp", Some("Missing # inserted in alignment preamble")),
-    ("extra-sharp", Some("Only one # is allowed per tab")),
-    ("extra-alignment-tab", Some("Extra alignment tab has been changed to \\cr")),
-    ("misplaced-tab", Some("Misplaced alignment tab character &")),
-    ("extra-endcsname", Some("Extra \\endcsname")),
-    // tex.web § 510: the message names the token
-    ("extra-else", None),
-    ("extra-fi", Some("Extra \\fi")),
-    ("too-many-braces", Some("Too many }'s")),
-    ("script-outside-math", Some("Missing $ inserted")),
-    // tex.web § 1197
-    ("display-half-closed", Some("Display math should end with $$")),
-    // tex.web § 1177: the message names the kind of script
-    ("double-script", None),
-    // tex.web § 1159
-    ("misplaced-limits", Some("Limit controls must follow a math operator")),
-    ("illegal-unit", None),
-    ("missing-number", Some("Missing number, treated as zero")),
-    // Named after the macro in the message itself.
-    ("extra-right-brace", None),
-    ("runaway-argument", None),
-    // tex.web § 1045 `report_illegal_case`: the message names the mode
-    ("macro-parameter-character", None),
-    // tex.web § 479: the message names the macro
-    ("illegal-parameter-number", None),
-    // tex.web § 1215
-    ("missing-cs", None),
-    // tex.web § 1371
-    ("unbalanced-write", None),
-];
 
 /// The files of the tokens a token list still holds, `None` for a file.
 fn list_files(frame: &Frame) -> Option<Vec<FileId>> {
@@ -4759,66 +4691,8 @@ fn list_files(frame: &Frame) -> Option<Vec<FileId>> {
     }
 }
 
-/// Engine errors whose recovery drops or inserts brackets (§§ 395-396,
-/// 1069, 510, 1135): the code after one reads text it never meant to.
-/// So does a misread number ([`Machine::misread`]).
-pub(crate) const BREAKING: [&str; 6] =
-    ["extra-right-brace", "runaway-argument", "too-many-braces", "extra-fi", "extra-else", "extra-endcsname"];
-
-/// Errors and stops of the engine that satex reports as warnings, not through [`TEX_ERRORS`].
-const ENGINE_WARNINGS: [&str; 10] = [
-    "bad-direction",
-    "mismatched-group",
-    "open-at-end",
-    "file-ended",
-    "wrong-mode",
-    "arithmetic-overflow",
-    "number-too-big",
-    "dimension-too-large",
-    "endless-loop",
-    "terminal-read-fatal",
-];
-
 /// What TeX says when it would read from the terminal in a nonstop mode (tex.web § 484).
 pub const TERMINAL_READ: &str = "*** (cannot \\read from terminal in nonstop modes)";
-
-/// Errors of the engine that keep TeX's recovery but carry satex's wording: raised like
-/// [`TEX_ERRORS`] where the path is TeX's, a note otherwise. The arithmetic ones (tex.web
-/// §§ 445, 448, 1236, 1240 and e-TeX's expressions) leave the limit, or the register as it was.
-const ENGINE_ERRORS: [&str; 21] = [
-    // tex.web § 484: "*** (cannot \read from terminal in nonstop modes)"
-    "terminal-read-fatal",
-    // tex.web § 336: "Incomplete \if...", "Forbidden control sequence found"
-    "forbidden-outer",
-    // tex.web § 338: "File ended while scanning ..."
-    "file-ended",
-    "wrong-mode",
-    "arithmetic-overflow",
-    "number-too-big",
-    "dimension-too-large",
-    // tex.web § 408
-    "incompatible-glue",
-    "mismatched-group",
-    "missing-box",
-    "missing-left-brace",
-    // tex.web § 1161
-    "missing-delimiter",
-    // tex.web § 94 `overflow`, of a recursion that never returns
-    "capacity-exceeded",
-    "illegal-in-mode",
-    "invalid-code",
-    // tex.web §§ 433-437: "Bad register code", "Bad number", "Bad mathchar"
-    "bad-register-code",
-    // etex.ch: "Missing ) inserted for expression"
-    "missing-paren",
-    // tex.web § 561
-    "font-not-loadable",
-    "misnumbered-parameter",
-    // tex.web § 428 and e-TeX's `\unless`: "You can't use `...' after \the"
-    "misused-command",
-    // tex.web §§ 826, 976: "Infinite glue shrinkage found in ..."
-    "infinite-shrinkage",
-];
 
 /// The key of [`Machine::outputs`] for every file a shell program may have written unnamed.
 const ANY_OUTPUT: &str = "\u{2}any";
@@ -4837,15 +4711,6 @@ const MAX_ERRORS: u32 = 100;
 /// What TeX says at its hundredth error.
 // not prose: TeX's own words
 const HUNDREDTH: &str = "That makes 100 errors; please try again";
-
-pub const WIDEN_ON: [&str; 6] = [
-    "argument-ends-in-unknown",
-    "unbalanced-conditional",
-    "unbalanced-file",
-    "unbalanced-group",
-    "unterminated-conditional",
-    "repeated-failure",
-];
 
 /// The token that opens a group of this kind, to report where an unclosed one began.
 fn opened_by(kind: GroupKind) -> &'static str {
@@ -6575,8 +6440,7 @@ fn data_lines<'a>(old: &str, new: &'a str) -> impl Iterator<Item = &'a str> {
 }
 
 /// `new` widened into the texts `old` holds, each new text into its nearest ([`nearness`]),
-/// never kept apart, so the reruns settle. A text kept apart per rerun grew the file each run
-/// (a thesis built five times, its readers forking over the copies).
+/// never kept apart: copies would grow the file each run and fork its readers.
 ///
 /// A build ends on a run whose files lie in the ones it read, so only that last text has to
 /// hold what the run wrote: a widened text need not hold the earlier runs' texts. While the
@@ -6590,8 +6454,7 @@ fn data_lines<'a>(old: &str, new: &'a str) -> impl Iterator<Item = &'a str> {
 fn widen_text(old: &str, new: &str, seen: impl Fn(&str) -> bool, ordered: impl Fn(&str) -> bool) -> String {
     let mut texts: Vec<String> = texts_of(old).into_iter().map(str::to_string).collect();
     // The texts this run's paths already put into each: a second goes in as two paths' texts
-    // join, so the text holds both. Followed, it dropped the first, and the runs went round
-    // between the two (a thesis: 6 or 7 `\addvspace` lines).
+    // join, so the text holds both.
     let mut taken = vec![false; texts.len()];
     for t in texts_of(new) {
         match (0..texts.len()).max_by_key(|&i| nearness(&texts[i], t)) {
@@ -7203,8 +7066,7 @@ mod written {
     use crate::engine::tex::{LINE_OR, UNKNOWN_ANY};
 
     /// A line one run wrote and the other did not is that line or none, not a line of any text:
-    /// a reader parts on two known texts instead of running unknown code (a thesis's `.slnc`
-    /// notes, an `\addvspace` in one run's `.lof`).
+    /// a reader parts on two known texts instead of running unknown code.
     #[test]
     fn a_line_one_text_lacks_is_that_line_or_none() {
         let joined = join_written("\\a{1}\n\\b{2}\n\\c{3}\n", "\\a{1}\n\\c{3}\n", true);
@@ -7287,9 +7149,7 @@ mod written {
     }
 
     /// A rerun whose paths wrote two texts (a chapter's 7 or 6 `\\addvspace` lines), one of them
-    /// the file's: the widened file holds both, and the next such run leaves it as it is. It
-    /// held only the second, so the runs went round between the two texts until the run limit
-    /// (a thesis's `.tcc0`).
+    /// the file's: the widened file holds both, and the next such run leaves it as it is.
     #[test]
     fn a_rerun_of_two_texts_keeps_both() {
         use crate::engine::tex::{LINE_OR, TEXT_OR};
@@ -7301,9 +7161,7 @@ mod written {
     }
 
     /// A rerun that wrote a line the joined file holds (the page in the interval, the anchor's
-    /// digits in the unknown digits) leaves the file as it is: the build ends there. Before, the
-    /// join took both apart again and lost the interval, so the line changed on every run (a
-    /// thesis: the glossary's `.toc` line).
+    /// digits in the unknown digits) leaves the file as it is: the build ends there.
     #[test]
     fn a_line_the_file_holds_leaves_it_as_it_is() {
         use crate::engine::tex::{TextClass, written_number, written_unknown};
@@ -7339,8 +7197,7 @@ mod written {
     /// A rerun that wrote its lines in a new order (a page break moved, so a citation's line now
     /// stands before a bookmark's) is read as its own lines, only the numbers apart from the
     /// last run's joined: no line is one of two and none is optional, so a reader parts no
-    /// path. A line only the last run held is gone. Before, each moved line was a choice at both
-    /// places (a thesis: 73 choices in the main `.aux`, each a fork of its reader).
+    /// path. A line only the last run held is gone.
     #[test]
     fn a_rerun_in_a_new_order_keeps_its_own_lines_and_joins_the_numbers() {
         let old = "\\newlabel{x}{{1}{5}}\n\\cite{0}{a}\n\\entry{id=1}\n\\cite{0}{b}\n\\gone{1}\n";
@@ -7759,8 +7616,7 @@ mod cover_tests {
 
     /// Where paths joined, `\a` is one of several texts, and one may call `\a` by way of a macro
     /// `\r`. An `\edef` that expands each text must end there too: what the inner call yields is
-    /// unknown text. Pins the browser's "Maximum call stack size exceeded" on forest read before
-    /// the packages it loads (2026-12-19).
+    /// unknown text.
     #[test]
     fn a_joined_macro_that_calls_itself_expands_to_an_end() {
         let run = || {
@@ -7788,6 +7644,23 @@ mod cover_tests {
                     "{c} is possible"
                 );
             }
+        };
+        std::thread::Builder::new().stack_size(2 << 20).spawn(run).expect("a thread").join().expect("no panic");
+    }
+
+    /// Bug: tokens read outside a run (`\everyjob`, `pretex`) had no backstop, and deep nesting crashed.
+    #[test]
+    fn tokens_read_outside_a_run_stop_at_the_stacks_backstop() {
+        let run = || {
+            let cfg = bare_config();
+            let mut m = Machine::new(&cfg, std::path::PathBuf::new());
+            let chr = |c, cat| Token::new(Tok::Chr(c, cat), Default::default());
+            let cs = |m: &mut Machine, n: &str| Token::new(Tok::Cs(m.intern(n)), Default::default());
+            let (def, number, a) = (cs(&mut m, "def"), cs(&mut m, "number"), cs(&mut m, "a"));
+            // `\def\a{\number\a}`: each number is read from the next one
+            m.push_tokens(Rc::from([def, a, chr('{', Catcode::Begin), number, a, chr('}', Catcode::End)]));
+            while m.command() {}
+            m.run_tokens(Rc::from([a]));
         };
         std::thread::Builder::new().stack_size(2 << 20).spawn(run).expect("a thread").join().expect("no panic");
     }

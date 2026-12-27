@@ -5,8 +5,10 @@
 
 use crate::analysis::machine::{CondLimit, Machine, Unk, Whatsit};
 use crate::caches::programs::Release;
+use crate::code::Code;
 use crate::engine::builtins::DefMode;
 use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Primitive, Special, Syntax};
+use crate::engine::engines::{Assumed, Fonts};
 use crate::engine::env::GroupKind;
 use crate::engine::exec::{Names, primitive_named};
 use crate::engine::mode::group;
@@ -62,16 +64,6 @@ const ETEX_VERSION: i64 = 2;
 
 const ETEX_REVISION: &str = ".6";
 
-/// Assumed where no engine can be asked (a browser, a machine without TeX): pdfTeX 1.40.29,
-/// XeTeX 0.999998 and LuaTeX 1.24.0.
-const PDFTEX_VERSION: i64 = 140;
-
-const PDFTEX_REVISION: &str = "29";
-
-const XETEX_VERSION: i64 = 0;
-
-const LUATEX_VERSION: i64 = 124;
-
 /// XeTeX's math code packing: family from bit 24, class in bits 21-23, slot below (probed, XeTeX 0.999998).
 const UMATH_FAMILY_SHIFT: i64 = 24;
 
@@ -104,8 +96,6 @@ const UDEL_FAMILY_SHIFT: i64 = 21;
 
 /// The character in such a code.
 const UDEL_SLOT: i64 = (1 << UDEL_FAMILY_SHIFT) - 1;
-
-const XETEX_REVISION: &str = ".999998";
 
 /// tex.web § 1259: `at` sizes must be below 2048pt.
 const MAX_AT_SIZE: Scaled = 2048 * UNIT;
@@ -319,23 +309,12 @@ impl Machine<'_> {
         let build = self.build_of(engine);
         let distribution = self.resolver_mut().distribution();
         let year = distribution.year.map(|year| format!(" (TeX Live {year})")).unwrap_or_default();
-        let (version, revision, banner) = match engine {
-            Engine::LuaTeX => {
-                let (major, minor) = (LUATEX_VERSION / 100, LUATEX_VERSION % 100);
-                let name = match build {
-                    Engine::LuaHBTeX => "LuaHBTeX",
-                    Engine::LuaJitTeX => "LuajitTeX",
-                    Engine::LuaJitHBTeX => "LuajitHBTeX",
-                    _ => "LuaTeX",
-                };
-                let banner = format!("This is {name}, Version {major}.{minor}.0{year}");
-                (LUATEX_VERSION, "0", Some(banner))
-            }
-            Engine::XeTeX => (XETEX_VERSION, XETEX_REVISION, None),
-            _ if engine.has_ptex() => {
-                (super::ptex::VERSION, super::ptex::REVISION, Some(super::ptex::RELEASES.to_string()))
-            }
-            _ => (PDFTEX_VERSION, PDFTEX_REVISION, None),
+        let Assumed { version, revision, banner } = engine.props().release.assumed;
+        let banner = if engine.props().lua.is_some() {
+            let (major, minor) = (version / 100, version % 100);
+            Some(format!("This is {}, Version {major}.{minor}.0{year}", build.def().title))
+        } else {
+            banner.map(str::to_string)
         };
         // A machine with no installation at all has nothing to be wrong about.
         if distribution.indexed > 0 {
@@ -359,11 +338,16 @@ impl Machine<'_> {
         revision.strip_prefix('.').and_then(|r| r.parse::<u32>().ok()).is_some_and(|r| r < 999_994)
     }
 
+    /// LuaTeX 1.22 and before takes its math mode parameters as ordinary integers (probed).
+    pub(crate) fn assignable_math_modes(&mut self) -> bool {
+        let engine = self.out.plugins.engine;
+        engine.props().lua.is_some() && self.asked_release(engine).is_some_and(|r| r.version <= 122)
+    }
+
     /// [`crate::engine::builtins::limit`] of the parameter `name` in this run's engine.
     pub(crate) fn limit_of(&mut self, name: Sym) -> Option<crate::engine::builtins::Limit> {
         let engine = self.out.plugins.engine;
-        // LuaTeX 1.22 and before takes its math mode parameters as ordinary integers (probed).
-        let assignable = engine == Engine::LuaTeX && self.asked_release(engine).is_some_and(|r| r.version <= 122);
+        let assignable = self.assignable_math_modes();
         crate::engine::builtins::limit(self.name(name), engine, assignable)
     }
 
@@ -1063,7 +1047,7 @@ impl Machine<'_> {
             L::LastXPos | L::LastYPos if self.assumes("assume_positions", |a| a.assume_positions) => {
                 let at = self.position_span();
                 let text = "a saved position reads as the page's middle: marks are assumed to sit at one point (`analysis.assume_positions`)";
-                self.diagnose(crate::analysis::facts::Severity::Assumption, "position-assumed", at, text.into());
+                self.diagnose(Code::PositionAssumed, at, text.into());
                 let size =
                     self.dimen_parameter(if matches!(item, L::LastXPos) { "pdfpagewidth" } else { "pdfpageheight" });
                 int(if size.lo == size.hi && size.lo > 0 { size.lo / 2 } else { 0 })
@@ -1247,7 +1231,7 @@ impl Machine<'_> {
         if (0..1 << (UDEL_FAMILY_SHIFT + 8)).contains(&code) && code & UDEL_SLOT <= i64::from(char::MAX as u32) {
             return Some(UDEL_FLAG | code);
         }
-        self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, "Invalid delimiter code".into());
+        self.diagnose(Code::InvalidCode, span, "Invalid delimiter code".into());
         Some(0)
     }
 
@@ -1275,7 +1259,7 @@ impl Machine<'_> {
                 if !num && !self.out.plugins.engine.has_luatex() {
                     let name = if math { "Umathcode" } else { "Udelcode" };
                     let text = format!("Can't use \\{name} as a number (try \\{name}num)");
-                    self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", self.read_at, text);
+                    self.diagnose(Code::MisusedCommand, self.read_at, text);
                     return Some(Value::Int(0));
                 }
                 let table = if math { CodeTable::Math } else { CodeTable::Delimiter };
@@ -1444,7 +1428,7 @@ impl Machine<'_> {
                             self.set_engine(&format!("{of}.set"), Value::Int(1), true);
                         }
                     }
-                    None => self.note_gap("unknown-language-code", by, span),
+                    None => self.note_gap(Code::UnknownLanguageCode, by, span),
                 }
             }
             Special::Direction { named } => self.assign_direction(by, named, span),
@@ -1467,9 +1451,7 @@ impl Machine<'_> {
                             break;
                         }
                     }
-                    return self.diagnose(
-                        crate::analysis::facts::Severity::Unsupported,
-                        "unknown-parshape",
+                    return self.diagnose(Code::UnknownParshape,
                         span,
                         "\\parshape was given a number satex could not pin down: its lines are unknown, and the dimensions written after it were read as them".into(),
                     );
@@ -1541,7 +1523,7 @@ impl Machine<'_> {
                         Some(cat) => 1 << cat as u8,
                         None => {
                             let text = format!("invalid code ({n}) for \\kcatcode, which takes 14 to 20");
-                            self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                            self.diagnose(Code::InvalidCode, span, text);
                             return;
                         }
                     },
@@ -1599,8 +1581,7 @@ impl Machine<'_> {
                 let Some(count) = scanned.map(|n| n.max(0)) else {
                     self.weaken_engine(&format!("{name}."), global);
                     return self.diagnose(
-                        crate::analysis::facts::Severity::Unsupported,
-                        "unknown-penalties",
+                        Code::UnknownPenalties,
                         span,
                         format!("\\{name} was given a number satex could not pin down, so its penalties were not read"),
                     );
@@ -2169,7 +2150,7 @@ impl Machine<'_> {
                         "Improper `at' size ({}pt), replaced by 10pt",
                         Value::Dimen(s).render().trim_end_matches("pt")
                     );
-                    self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                    self.diagnose(Code::InvalidCode, span, text);
                     DEFAULT_AT
                 }
                 false => s,
@@ -2179,7 +2160,7 @@ impl Machine<'_> {
                 true => {
                     // tex.web § 1258
                     let text = format!("Illegal magnification has been changed to 1000 ({n})");
-                    self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                    self.diagnose(Code::InvalidCode, span, text);
                     -SCALE_UNITY
                 }
                 false => -n,
@@ -2199,9 +2180,8 @@ impl Machine<'_> {
     /// `load_native_font`). A quoted name is tried as an installed font
     /// first. Unquoted, only after no TFM file has it.
     fn find_font(&mut self, name: &str, quoted: bool) -> FontSource {
-        use crate::project::config::Engine;
-        let engine = self.out.plugins.engine;
-        if engine == Engine::XeTeX && quoted {
+        let fonts = self.out.plugins.engine.props().fonts;
+        if fonts == Fonts::System && quoted {
             match self.native_font_exists(name) {
                 Some(true) => return FontSource::Native,
                 None => return FontSource::Unknown,
@@ -2211,19 +2191,19 @@ impl Machine<'_> {
         if let Some(metrics) = self.find_tfm(name) {
             return FontSource::Tfm(metrics);
         }
-        match engine {
-            Engine::XeTeX if !quoted => match self.native_font_exists(name) {
+        match fonts {
+            Fonts::System if !quoted => match self.native_font_exists(name) {
                 Some(true) => FontSource::Native,
                 Some(false) => FontSource::Missing,
                 None => FontSource::Unknown,
             },
-            Engine::XeTeX => FontSource::Missing,
+            Fonts::System => FontSource::Missing,
             // luaotfload's `define_font` callback, which is Lua, may find it.
-            Engine::LuaTeX if self.luaotfload_lacks(name) => FontSource::Missing,
-            Engine::LuaTeX => FontSource::Unknown,
+            Fonts::Luaotfload if self.luaotfload_lacks(name) => FontSource::Missing,
+            Fonts::Luaotfload => FontSource::Unknown,
             // mktextfm may make it from METAFONT source. A bundle (the playground) holds only
             // what was fetched, so a font not in it may still be installed where TeX runs.
-            _ => {
+            Fonts::Tfm => {
                 let base = self.base().to_path_buf();
                 let resolver = self.resolver_mut();
                 // Nor does a search with no tree to look in say that TeX finds none.
@@ -2324,7 +2304,7 @@ impl Machine<'_> {
     }
 
     /// What LuaTeX's `\fontname` writes after a luaotfload font's name: ` at ⟨size⟩` always
-    /// from LuaTeX 1.22 (TeX Live 2025 and 2026, both checked), in 1.15 only where the size is not
+    /// from LuaTeX 1.22 (TeX Live 2025 and later), in 1.15 only where the size is not
     /// the design size (TeX Live 2022). The versions between are not known. luaotfload's design sizes are whole
     /// tenths of a point, so a size between them is never one. `None` where
     /// that cannot be told.
@@ -2399,7 +2379,7 @@ impl Machine<'_> {
     /// (the kernel's) is found once it has, and then known to exist.
     pub(crate) fn luaotfload_font(&mut self, font: u32) -> bool {
         if font == 0
-            || self.out.plugins.engine != crate::project::config::Engine::LuaTeX
+            || self.out.plugins.engine.props().fonts != Fonts::Luaotfload
             || self.font_native(font) == Some(false)
         {
             return false;
@@ -2432,7 +2412,7 @@ impl Machine<'_> {
             FontSource::Missing => {
                 if self.int_parameter("suppressfontnotfounderror").is_none_or(|v| v <= 0) {
                     let message = format!("font {name} not loadable: metric (TFM) file or installed font not found");
-                    self.diagnose(crate::analysis::facts::Severity::Warning, "font-not-loadable", span, message);
+                    self.diagnose(Code::FontNotLoadable, span, message);
                 }
                 return 0;
             }
@@ -2465,7 +2445,7 @@ impl Machine<'_> {
             Some((font, false)) => font,
             None => {
                 let message = format!("font {name} not loaded: no font number left");
-                self.diagnose(crate::analysis::facts::Severity::Warning, "font-not-loadable", span, message);
+                self.diagnose(Code::FontNotLoadable, span, message);
                 return 0;
             }
         };
@@ -2714,7 +2694,7 @@ impl Machine<'_> {
         }
         let name = self.font_cs(font).map(|cs| format!(" \\{}", self.name(cs))).unwrap_or_default();
         let text = format!("Font{name} has only {params} fontdimen parameters");
-        self.diagnose(crate::analysis::facts::Severity::Warning, "bad-register-code", span, text);
+        self.diagnose(Code::BadRegisterCode, span, text);
         Some(false)
     }
 
@@ -2824,7 +2804,7 @@ impl Machine<'_> {
         match self.font_native(font) {
             Some(false) => {}
             // LuaTeX: the `[file]` name luaotfload loaded, and its size.
-            Some(true) if self.out.plugins.engine == crate::project::config::Engine::LuaTeX => {
+            Some(true) if self.out.plugins.engine.props().fonts == Fonts::Luaotfload => {
                 return self.luaotfload_size_suffix(font).map(|suffix| name + &suffix);
             }
             Some(true) if self.font_field(font, "request") == Value::Dimen(-SCALE_UNITY) => {
@@ -2933,9 +2913,9 @@ impl Machine<'_> {
         let text = format!("pdfTeX error (\\{name}): not allowed in DVI mode (\\pdfoutput <= 0)");
         let pdf = self.writes_pdf();
         match pdf {
-            Some(false) if !lua => self.fatal_error("illegal-in-mode", text, span),
+            Some(false) if !lua => self.fatal_error(Code::IllegalInMode, text, span),
             None if !lua => self.possible_tex_error(&text, span),
-            None => self.note_gap("unknown-output-mode", by, span),
+            None => self.note_gap(Code::UnknownOutputMode, by, span),
             Some(_) => {}
         }
         pdf == Some(false)
@@ -2953,7 +2933,7 @@ impl Machine<'_> {
         }
         if link && self.mode.within(Modes::ANY_VERTICAL) {
             let text = format!("pdfTeX error (ext1): \\{name} cannot be used in vertical mode");
-            self.fatal_error("illegal-in-mode", text, span);
+            self.fatal_error(Code::IllegalInMode, text, span);
             return true;
         }
         let (paged, key) = (self.on_page(), if link { "pdf.links" } else { "pdf.threads" });
@@ -3034,12 +3014,12 @@ impl Machine<'_> {
                     }
                     Some(_) => {
                         let text = "invalid number for \\letcharcode".into();
-                        self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                        self.diagnose(Code::InvalidCode, span, text);
                     }
                     // Any character may be the one: its meaning is read, and lost.
                     None => {
                         self.next_token();
-                        self.note_gap("unknown-letcharcode", by, span);
+                        self.note_gap(Code::UnknownLetcharcode, by, span);
                     }
                 }
             }
@@ -3059,7 +3039,7 @@ impl Machine<'_> {
             }
             Syntax::MathOption => {
                 let text = "\\mathoption is obsolete: LuaTeX ends the run".into();
-                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                self.diagnose(Code::MisusedCommand, span, text);
                 self.halt_capacity("obsolete command");
             }
             Syntax::UseResource => {
@@ -3187,7 +3167,7 @@ impl Machine<'_> {
                 Some(0) => {}
                 Some(_) if !ligatures => {}
                 Some(font) => self.set_font_field(font, Key::Static("letterspace"), Value::Unknown),
-                None => self.note_gap("unknown-font", by, span),
+                None => self.note_gap(Code::UnknownFont, by, span),
             },
             Syntax::Token => {
                 let token = self.next_token();
@@ -3633,12 +3613,7 @@ impl Machine<'_> {
             // tex.web § 1161: "Missing delimiter (. inserted)", the token read
             // again, the delimiter null.
             self.unread(token);
-            self.diagnose(
-                crate::analysis::facts::Severity::Warning,
-                "missing-delimiter",
-                token.span,
-                "missing delimiter (. inserted)".into(),
-            );
+            self.diagnose(Code::MissingDelimiter, token.span, "missing delimiter (. inserted)".into());
             return Some(0);
         }
     }
@@ -3668,7 +3643,7 @@ impl Machine<'_> {
             false => format!("pdfTeX error (ext1): {fault}"),
         };
         if sure {
-            self.fatal_error("misused-command", text, span);
+            self.fatal_error(Code::MisusedCommand, text, span);
             return None;
         }
         self.possible_tex_error(&text, span);
@@ -3832,7 +3807,7 @@ impl Machine<'_> {
             C::NoBackend if self.writes_pdf() == Some(false) => Some(String::new()),
             C::NoBackend => {
                 let text = "this reads a DVI backend, and the run writes a PDF".into();
-                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                self.diagnose(Code::MisusedCommand, span, text);
                 Some(String::new())
             }
             C::Assign { many } => {
@@ -3877,7 +3852,7 @@ impl Machine<'_> {
             // luatex, `scan_pdffeedback`: it reads nothing
             C::Feedback if self.writes_pdf() == Some(false) => {
                 let text = "unexpected use of \\pdffeedback".into();
-                self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+                self.diagnose(Code::MisusedCommand, span, text);
                 Some(String::new())
             }
             C::Feedback => {
@@ -4103,7 +4078,7 @@ impl Machine<'_> {
                 {
                     let at = self.position_span();
                     let text = "a package drew a random number while it loaded: the draw is assumed to be the middle of its range (`analysis.assume_package_random`)";
-                    self.diagnose(crate::analysis::facts::Severity::Assumption, "random-assumed", at, text.into());
+                    self.diagnose(Code::RandomAssumed, at, text.into());
                     return self.text_tokens(&(n / 2).to_string(), span);
                 }
                 return match n {
@@ -4241,7 +4216,7 @@ impl Machine<'_> {
             None => Some(if code == Some(32) { Catcode::Space } else { Catcode::Other }),
             Some(Some(k)) => Some(taken(k).unwrap_or_else(|| {
                 let text = format!("Invalid code ({k}), {RANGES}. 12 is used");
-                self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                self.diagnose(Code::InvalidCode, span, text);
                 Catcode::Other
             })),
             Some(None) => {
@@ -4364,12 +4339,7 @@ impl Machine<'_> {
             // LuaTeX says so and reads the token again, the others drop it.
             if self.out.plugins.engine.has_luatex() {
                 self.unread(token);
-                self.diagnose(
-                    crate::analysis::facts::Severity::Warning,
-                    "misused-command",
-                    span,
-                    "Missing primitive name".into(),
-                );
+                self.diagnose(Code::MisusedCommand, span, "Missing primitive name".into());
             }
             return;
         };
@@ -4486,20 +4456,19 @@ impl Machine<'_> {
 impl Machine<'_> {
     /// The shaping model of a native font loaded by file name, `None` where its sizes are not followed.
     pub(crate) fn native_shaping(&mut self, font: u32) -> Option<Rc<crate::engine::native::Shaping>> {
-        let engine = self.out.plugins.engine;
+        let fonts = self.out.plugins.engine.props().fonts;
         // LuaTeX: a `[file]` name luaotfload's `define_font` callback reads, which LaTeX's
         // format loads (it then sets `\ver@luaotfload.sty`).
-        let native = match engine {
-            crate::project::config::Engine::XeTeX => self.font_native(font) == Some(true),
-            crate::project::config::Engine::LuaTeX => self.luaotfload_font(font),
-            _ => false,
+        let native = match fonts {
+            Fonts::System => self.font_native(font) == Some(true),
+            Fonts::Luaotfload => self.luaotfload_font(font),
+            Fonts::Tfm => false,
         };
         if font == 0 || !native {
             return None;
         }
         let name = self.font_name(font)?;
-        let heights =
-            engine != crate::project::config::Engine::XeTeX || self.int_parameter("XeTeXuseglyphmetrics")? > 0;
+        let heights = fonts != Fonts::System || self.int_parameter("XeTeXuseglyphmetrics")? > 0;
         let key = (name.clone(), heights);
         if let Some(found) = self.scratch.shapings.get(&key) {
             return found.clone();
@@ -4515,7 +4484,7 @@ impl Machine<'_> {
         let shaping = map
             .filter(|m| !m.graphite || !file.contains("/GR"))
             .zip(features)
-            .and_then(|(m, f)| self.shaping(m, f, engine == crate::project::config::Engine::LuaTeX, heights));
+            .and_then(|(m, f)| self.shaping(m, f, fonts == Fonts::Luaotfload, heights));
         self.scratch.shapings.insert(key, shaping.clone());
         shaping
     }

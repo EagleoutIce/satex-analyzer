@@ -1134,7 +1134,7 @@ impl<'a> Machine<'a> {
             .or_else(|| within.then(|| self.inside_apart(&old)).flatten())
             .or_else(|| self.splice(&old, reads, at).err());
         if !within && matches!(differs, Some("page so far" | "mode" | "pages" | "path state")) {
-            self.lax_splice(&old, reads);
+            self.lax_splice(&old, reads, at);
         }
         if self.cfg.verbose >= 2 {
             crate::util::progress::note!(
@@ -1354,10 +1354,13 @@ impl<'a> Machine<'a> {
             return Err("tokens of the edited lines");
         }
         // On a copy of the end: where a record does not splice here, a later line may still meet it.
-        let end = self.checkpoints.on.as_ref().and_then(|t| t.prior.end.as_ref()).ok_or("no end of the last run")?;
-        let mut end = Box::new((**end).clone());
+        let last = self.checkpoints.on.as_ref().and_then(|t| t.prior.end.as_ref()).ok_or("no end of the last run")?;
+        let mut end = Box::new((**last).clone());
         laps.lap("copy of the end");
-        provisional::splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, false, false)?;
+        provisional::splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, false)?;
+        provisional::splice_sites(&self.out, &old.out, &mut end.out, Some(window), (&last.scratch, at))?;
+        let again = (0..old.out.facts.defs.len()).filter(|&r| last.scratch.made_since(r, at)).map(|r| (r, r));
+        self.sites_joined(old, last, at, again, &mut end)?;
         laps.lap("record");
         provisional::splice_records(self, old, &mut end, Some(window))?;
         end.env.carry(&self.env, &delta);
@@ -1365,6 +1368,7 @@ impl<'a> Machine<'a> {
         laps.lap("records, carry");
         end.kp = self.kp.clone();
         end.started = self.started;
+        end.read_by(&self.readers);
         // The rest used what the last run used from here on.
         let (mine, was, now) = (self.env.use_times(), at, self.env.touched.now());
         let Some(taking) = self.checkpoints.on.as_mut() else { return Err("no checkpoints") };
@@ -1385,6 +1389,50 @@ impl<'a> Machine<'a> {
         });
         taking.spliced = Some(end);
         laps.lap("uses, log");
+        Ok(())
+    }
+
+    /// Gives `end` what stands beside its definitions: when each was made again, as this run counts
+    /// ([`crate::engine::env::LastUse`]), and its text per path. Both are this run's, but for the rows the last run made
+    /// after `old`, where its time was `at`: those of before made `again`, paired with this run's, and those it added.
+    /// The paths it began after `old` ([`Machine::path_ids`]) are numbered on from this run's too.
+    fn sites_joined(
+        &self,
+        old: &Machine,
+        last: &Machine,
+        at: u64,
+        again: impl IntoIterator<Item = (usize, usize)>,
+        end: &mut Machine,
+    ) -> Result<(), &'static str> {
+        let (held, mine) = (old.out.facts.defs.len(), self.out.facts.defs.len());
+        let added = (held..last.out.facts.defs.len()).map(|row| (row, mine + row - held));
+        let (mut made, mut texts) = (self.scratch.defs_made.clone(), self.scratch.site_texts.clone());
+        let begun = |id: u64| id > old.path_ids && id != super::BEFORE_PATHS;
+        let numbered_on = |id: u64| id - old.path_ids + self.path_ids;
+        for (row, here) in again.into_iter().chain(added) {
+            let (now, met) = (self.scratch.site_texts.get(&here), old.scratch.site_texts.get(&row));
+            match last.scratch.site_texts.get(&row) {
+                // Joined from the texts of before too.
+                Some(_) if !provisional::same(&now.map(|site| &site.runs), &met.map(|site| &site.runs)) => {
+                    return Err("defs on paths");
+                }
+                Some(site) => {
+                    let mut site = site.clone();
+                    for (id, ..) in site.runs.iter_mut().filter(|run| begun(run.0)) {
+                        *id = numbered_on(*id);
+                    }
+                    texts.insert(here, site)
+                }
+                None => texts.remove(&here),
+            };
+            if let Some(since) = last.scratch.defs_made.get(row).and_then(|time| time.checked_sub(at)) {
+                made.resize(made.len().max(here + 1), 0);
+                made[here] = self.env.touched.now() + since;
+            }
+        }
+        (end.scratch.defs_made, end.scratch.site_texts) = (made, texts);
+        end.path_id = if begun(last.path_id) { numbered_on(last.path_id) } else { self.path_id };
+        end.path_ids = numbered_on(last.path_ids);
         Ok(())
     }
 
@@ -1574,7 +1622,7 @@ impl<'a> Machine<'a> {
             p.summary_of = Rc::new(p.summary_of.iter().map(|&id| turn(id)).collect());
             // Only a call's choices since its record count ([`Machine::learn_forks`]), as the runs may
             // have made more before. The path's id only labels the texts it gives definitions, and the
-            // end takes the last run's.
+            // end counts on from this run's ([`Machine::sites_joined`]).
             (p.learn_forks, p.path_id, p.pages) = (0, 0, 0);
             p.call_recs = Rc::new(
                 p.call_recs
@@ -1720,7 +1768,7 @@ impl<'a> Machine<'a> {
         // run's ([`provisional::rows_by_site`]). The last run's definitions made again in the stretch
         // are listed, with when, as they count.
         let last = &target.machine;
-        let made_again = |r: usize| last.scratch.defs_made.get(r).is_some_and(|&m| m > old.clock);
+        let made_again = |r: usize| last.scratch.made_since(r, old.clock);
         let held = old.machine.out.facts.defs.len();
         let mut again: Vec<(usize, usize)> = (0..held).filter(|&r| made_again(r)).map(|r| (r, r)).collect();
         let joined = match shared {
@@ -1778,19 +1826,14 @@ impl<'a> Machine<'a> {
         let more_lists = self.kp.holds(&t.kp);
         let mut end = Box::new(t.clone());
         let window = None;
-        let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false, joined.is_some())?;
-        if let Some((defs, expansions)) = joined {
-            (end.out.facts.defs, end.out.facts.expansions) = (defs.into(), expansions.into());
+        let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
+        match joined {
+            Some((defs, expansions)) => {
+                (end.out.facts.defs, end.out.facts.expansions) = (defs.into(), expansions.into())
+            }
+            None => provisional::splice_sites(&self.out, &c.out, &mut end.out, window, (&last.scratch, old.clock))?,
         }
-        // When each definition was made again, as this run counts ([`crate::engine::env::LastUse`]).
-        let (mine, then) = (self.out.facts.defs.len(), &last.scratch.defs_made);
-        let added = (held..then.len()).filter(|&r| made_again(r)).map(|r| (r, mine + r - held));
-        let mut made = self.scratch.defs_made.clone();
-        made.resize(end.out.facts.defs.len().max(made.len()), 0);
-        for (r, h) in again.into_iter().chain(added) {
-            made[h] = self.env.touched.now() + then[r] - old.clock;
-        }
-        end.scratch.defs_made = made;
+        self.sites_joined(c, last, old.clock, again, &mut end)?;
         provisional::splice_records(self, c, &mut end, window)?;
         end.env.carry(&self.env, &delta);
         self.records_onto(c, &mut end, apart);
@@ -1892,6 +1935,7 @@ impl<'a> Machine<'a> {
             return Err("files unpacked");
         }
         end.resolver = self.resolver.clone();
+        end.read_by(&self.readers);
         // The kept effects of calls: this run's, which hold any it carried from the run before.
         (end.memos, end.memo_codes, end.memo_seen, end.memo_carry) =
             (self.memos.clone(), self.memo_codes.clone(), self.memo_seen.clone(), self.memo_carry.clone());
@@ -2004,9 +2048,6 @@ impl<'a> Machine<'a> {
             t.expansion_sites.insert_mut(k, s);
         }
         let (n, a) = (f.defs.len(), g.defs.len());
-        let mut rows: HashMap<usize, usize> = HashMap::default();
-        // Rows of sites only the last run met before here: gone with them.
-        let mut lost = crate::fixed::HashSet::default();
         let (mut moved, mut gone) = (Vec::new(), Vec::new());
         for (k, &r) in t.definition_sites.iter() {
             if loose(k.0) {
@@ -2020,13 +2061,11 @@ impl<'a> Machine<'a> {
             // stretch would make it first, so the site is no lost one.
             let again = t.scratch.defs_made.get(r) != c.scratch.defs_made.get(r);
             if r < n && !again && self.definition_sites.get(k).is_none() && c.definition_sites.get(k) == Some(&r) {
-                lost.insert(r);
                 gone.push(*k);
                 continue;
             }
             let row = at(n, a, r, c.definition_sites.get(k).copied(), self.definition_sites.get(k).copied());
             let row = row.ok_or("definition rows numbered apart")?;
-            rows.insert(r, row);
             if row != r {
                 moved.push((*k, row));
             }
@@ -2036,24 +2075,9 @@ impl<'a> Machine<'a> {
         }
         let mine = self.definition_sites.iter().filter(|(k, _)| loose(k.0) || t.definition_sites.get(k).is_none());
         let mine: Vec<_> = mine.map(|(k, r)| (*k, *r)).collect();
-        let runs = |&(_, r): &(_, usize)| Some((r, self.scratch.site_texts.get(&r)?.clone()));
-        let own: Vec<_> = mine.iter().filter_map(runs).collect();
-        let renumbered = n != a || !moved.is_empty() || !lost.is_empty();
         for (k, row) in moved.into_iter().chain(mine) {
             t.definition_sites.insert_mut(k, row);
         }
-        // Keyed by a definition's row: each one a site names.
-        if renumbered {
-            let texts = std::mem::take(&mut t.scratch.site_texts);
-            for (r, runs) in texts.into_iter().filter(|(r, _)| rows.contains_key(r) || !lost.contains(r)) {
-                let row = match r >= n {
-                    true => a + r - n,
-                    false => *rows.get(&r).ok_or("definition rows numbered apart")?,
-                };
-                t.scratch.site_texts.insert(row, runs);
-            }
-        }
-        t.scratch.site_texts.extend(own);
         Ok(())
     }
 
@@ -2841,7 +2865,7 @@ impl<'a> Checkpoints<'a> {
         };
         // The most a rejoin can skip lies between the last run's states ahead.
         let worth = old.first().map_or(0, |c| skippable(&old, c.at)) >= self.least;
-        // -vv: a rerun that is not seeded says why. A thesis ran every second pass in full, unseen.
+        // -vv: a rerun that is not seeded says why. Without that, a repeated full pass goes unnoticed.
         if let Some(end) = self.end.as_ref().filter(|_| !self.meet && self.cfg.cache.rejoin && self.cfg.verbose >= 2) {
             if !worth {
                 crate::util::progress::note!("satex: rerun not seeded: the last run's states save too few steps");

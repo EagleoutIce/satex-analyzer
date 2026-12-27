@@ -4,8 +4,8 @@
 //! `TRT` sets what `TLT` does the other way round, at the same size. The vertical two turn
 //! boxes, which is not followed: once one may be in force, no list has a known size.
 
-use crate::analysis::facts::Severity;
 use crate::analysis::machine::Machine;
+use crate::code::Code;
 use crate::engine::builtins::{Primitive, Special};
 use crate::engine::exec::Names;
 use crate::engine::mode::{BoxState, Item, Modes};
@@ -66,7 +66,7 @@ impl Machine<'_> {
         }
         let found = DIRECTIONS.iter().position(|d| self.scan_keyword(&d.to_lowercase()));
         if found.is_none() {
-            self.diagnose(Severity::Warning, "bad-direction", span, "Bad direction".into());
+            self.diagnose(Code::BadDirection, span, "Bad direction".into());
         }
         self.scan_optional_x_space();
         Some(found.unwrap_or(0) as i64)
@@ -119,7 +119,7 @@ impl Machine<'_> {
         // reads 0 and leaves the register's number.
         if !named {
             let text = "You can't use `\\boxdirection' as a value, 0 is read".into();
-            self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", self.read_at, text);
+            self.diagnose(Code::MisusedCommand, self.read_at, text);
             return Value::Int(0);
         }
         let Some(n) = self.scan_named(Names::Register, self.read_at) else { return Value::Unknown };

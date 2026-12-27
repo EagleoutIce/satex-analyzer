@@ -113,6 +113,8 @@ package.searchers = {
   function(name)
     if harfbuzz[name] then return "\n\tno module '" .. name .. "'" end
     local f, path, file = satex.searcher(name)
+    -- not found: `f` says so
+    if not path then return f end
     return function(...) return within(file, f, ...) end, path
   end,
 }
@@ -121,8 +123,10 @@ local starts = {}
 function require(name)
   local loaded = package.loaded
   if loaded[name] ~= nil then return loaded[name] end
+  local why = ""
   for _, searcher in ipairs(package.searchers) do
     local loader, data = searcher(name)
+    if type(loader) == "string" then why = why .. loader end
     if type(loader) == "function" then
       local ok, r = rawpcall(loader, name, data)
       -- LuaTeX loads the module satex could not run to its end.
@@ -133,7 +137,7 @@ function require(name)
       return loaded[name]
     end
   end
-  error("module '" .. name .. "' not found", 2)
+  error("module '" .. name .. "' not found:" .. why, 2)
 end
 
 -- LuaTeX manual, "The token library".

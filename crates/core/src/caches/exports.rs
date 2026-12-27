@@ -1,6 +1,8 @@
 //! What installed packages define and load, read off their text: proposals
 //! for `load.expect`, which a run then confirms.
 
+use crate::project::config::Limits;
+use crate::util::ends::{CLS, Ends as _, LOADED, STY, class_file, package_file};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 17;
+const VERSION: u32 = 18;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -197,7 +199,7 @@ pub fn definers(analysis: &crate::analysis::machine::Analysis, extra: &[String])
 
 impl Exports {
     /// The index for `roots`, cached while the trees are unchanged.
-    pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String]) -> Exports {
+    pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String], limits: &Limits) -> Exports {
         let stamps = crate::caches::distribution::stamps_for(roots, cache);
         let file = cache.map(|dir| {
             // one file per set of definers: documents with other packages would replace each other's index
@@ -214,8 +216,8 @@ impl Exports {
             return cached;
         }
         let mut exports = Exports { version: VERSION, stamps, definers: definers.to_vec(), ..Exports::default() };
-        let mut found: Vec<(String, PathBuf)> = crate::caches::distribution::files_with(roots, ".sty");
-        found.extend(crate::caches::distribution::files_with(roots, ".cls"));
+        let mut found: Vec<(String, PathBuf)> = crate::caches::distribution::files_with(roots, &package_file(""));
+        found.extend(crate::caches::distribution::files_with(roots, &class_file("")));
         // pgf's and TikZ's libraries, which declare arrow tips, shapes and keys
         let code = crate::caches::distribution::files_with(roots, ".code.tex");
         let library =
@@ -225,35 +227,14 @@ impl Exports {
             found.iter().enumerate().map(|(i, (name, _))| (name.clone(), i as u32)).collect();
         let code: HashMap<String, PathBuf> = code.into_iter().collect();
         let definers: HashSet<&str> = definers.iter().map(String::as_str).collect();
-        for (i, (name, path)) in found.iter().enumerate() {
+        // Reading them all is what a first lint waits for: each file alone, then merged in the files' order.
+        let encoding = crate::engine::source::encoding();
+        let read = crate::util::parallel(limits.workers(READERS), &found, |(name, path)| {
+            crate::engine::source::with(encoding, || FileNames::read(name, path, &code, &definers))
+        });
+        for (i, ((name, _), names)) in found.iter().zip(read).enumerate() {
             exports.files.push(name.clone());
-            let Ok(bytes) = crate::util::read(path) else {
-                exports.loads.push(Vec::new());
-                exports.always.push(Vec::new());
-                continue;
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            let (mut defined, loaded, mentioned, mut outer) = scan(&text, &definers);
-            if name.ends_with(".code.tex") {
-                defined.extend(declared(&text));
-            }
-            if let Some(stem) = name.strip_suffix(".sty").filter(|_| math_font(&text)) {
-                defined.push(format!("mathfont:{stem}"));
-            }
-            // what the code files it inputs define is the package's own, as far as they input more
-            let mut inputs: Vec<String> =
-                loaded.iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")).cloned().collect();
-            let mut read: HashSet<String> = HashSet::default();
-            while let Some(input) = inputs.pop() {
-                let Some(path) = code.get(&input).filter(|_| read.insert(input.clone())) else { continue };
-                let Ok(bytes) = crate::util::read(path) else { continue };
-                let (more, also, _, out) = scan(&String::from_utf8_lossy(&bytes), &definers);
-                defined.extend(more);
-                outer.extend(out);
-                inputs.extend(also.into_iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")));
-            }
-            // a declared `arrow:Kite` is no definition, wherever it stands
-            let inner = defined.iter().filter(|n| !outer.contains(*n) && !n.contains(':')).cloned().collect();
+            let FileNames { defined, inner, mentioned, loaded } = names.unwrap_or_default();
             for (into, names) in
                 [(&mut exports.defines, defined), (&mut exports.inner, inner), (&mut exports.mentions, mentioned)]
             {
@@ -327,7 +308,7 @@ impl Exports {
                 let reach = self.reach(c);
                 let covered = wanted.iter().filter(|w| w.iter().any(|f| reach.contains(f))).count();
                 let name = &self.files[c as usize];
-                (covered > 0).then(|| (name.clone(), covered, name.ends_with(".cls"), reach.len()))
+                (covered > 0).then(|| (name.clone(), covered, name.is_class_file(), reach.len()))
             })
             .collect();
         out.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)).then(a.3.cmp(&b.3)).then(a.0.cmp(&b.0)));
@@ -337,9 +318,9 @@ impl Exports {
     /// The `n` packages loaded most often by others.
     pub fn most_loaded(&self, n: usize) -> Vec<String> {
         let count = self.load_counts();
-        let mut order: Vec<usize> = (0..self.files.len()).filter(|&i| self.files[i].ends_with(".sty")).collect();
+        let mut order: Vec<usize> = (0..self.files.len()).filter(|&i| self.files[i].is_package_file()).collect();
         order.sort_by(|&a, &b| count[b].cmp(&count[a]).then(self.files[a].cmp(&self.files[b])));
-        order.into_iter().take(n).map(|i| self.files[i].trim_end_matches(".sty").to_string()).collect()
+        order.into_iter().take(n).map(|i| self.files[i].without_sty().to_string()).collect()
     }
 
     /// How many files load each file, counted once; the shipped index brings the counts (`file#n`).
@@ -405,21 +386,21 @@ impl Exports {
     /// files than `pick` ([`Exports::package_for`]'s), most loaded first. A run of each says whether it defines it.
     pub fn proposed(&self, name: &str, pick: Option<&str>) -> Vec<String> {
         let Some(files) = self.mentions.get(name) else { return Vec::new() };
-        let floor = pick.and_then(|p| self.position().get(&format!("{p}.sty"))).map_or(0, |&f| self.users(f));
+        let floor = pick.and_then(|p| self.position().get(&package_file(p))).map_or(0, |&f| self.users(f));
         let mut ranked: Vec<_> = (files.iter().copied())
             .filter(|&f| self.package(f))
             .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
             .filter(|(users, _)| users.0 > floor)
             .collect();
         ranked.sort();
-        ranked.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
+        ranked.into_iter().map(|(_, f)| f.without_sty().to_string()).collect()
     }
 
     /// The package `package` is a part of, the one documents load to get it: it always loads `package`, changes its
     /// inside, and is loaded far more (graphicx for graphics, soul for soul-ori, caption for caption3).
     pub fn whole(&self, package: &str) -> Option<&str> {
-        let own = self.position().get(&format!("{package}.sty"))?;
-        self.wholes.get(own).map(|f| f.trim_end_matches(".sty"))
+        let own = self.position().get(&package_file(package))?;
+        self.wholes.get(own).map(|f| f.without_sty())
     }
 
     /// [`Exports::whole`] of every package that has one, from the loads each file makes whatever its options (`firm`).
@@ -443,7 +424,7 @@ impl Exports {
             for part in files {
                 let Some((wholes, users)) = pairs.get(part) else { continue };
                 // an old release beside it (`graphics-2017-06-25.sty`) is no other definer
-                let old = |f: u32| self.files[f as usize].ends_with(".sty") && !self.package(f);
+                let old = |f: u32| self.files[f as usize].is_package_file() && !self.package(f);
                 let mut again = wholes.iter().filter(|w| files.contains(w)).peekable();
                 if again.peek().is_some() && files.iter().all(|&f| users.contains(&f) || old(f)) {
                     inside.extend(again.map(|w| (*part, *w)));
@@ -462,9 +443,9 @@ impl Exports {
     /// The other packages defining `name` themselves, and every name `package` defines plus more,
     /// so each fits where `package` does (xcolor for color's `\\textcolor`). Most loaded first.
     pub fn wider(&self, package: &str, name: &str) -> Vec<String> {
-        let Some(&own) = self.position().get(&format!("{package}.sty")) else { return Vec::new() };
+        let Some(&own) = self.position().get(&package_file(package)) else { return Vec::new() };
         if let Some(shipped) = self.replaced.get(&own) {
-            return shipped.iter().map(|f| f.trim_end_matches(".sty").to_string()).collect();
+            return shipped.iter().map(|f| f.without_sty().to_string()).collect();
         }
         // a name of its own alone: no other package defines all it does
         let widths = self.widths();
@@ -498,7 +479,7 @@ impl Exports {
             .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
             .collect();
         out.sort();
-        out.into_iter().map(|(_, f)| f.trim_end_matches(".sty").to_string()).collect()
+        out.into_iter().map(|(_, f)| f.without_sty().to_string()).collect()
     }
 
     fn widths(&self) -> &[(u32, bool)] {
@@ -518,14 +499,14 @@ impl Exports {
     /// Whether `file` is a package to load by its name: no old release kept beside it for LaTeX's
     /// rollback (ltpkgrollback names those `⟨package⟩-⟨date⟩.sty`: `graphics-2017-06-25.sty`).
     fn package(&self, file: u32) -> bool {
-        let Some(name) = self.files[file as usize].strip_suffix(".sty") else { return false };
+        let Some(name) = self.files[file as usize].package_stem() else { return false };
         let dated = name.len().checked_sub("-2017-06-25".len()).and_then(|at| name.split_at_checked(at));
         !dated.is_some_and(|(of, date)| {
             let parts: Vec<&str> = date.split('-').collect();
             matches!(parts[..], ["", y, m, d] if [(y, 4), (m, 2), (d, 2)]
                 .iter()
                 .all(|(t, n)| t.len() == *n && t.bytes().all(|b| b.is_ascii_digit())))
-                && self.position().contains_key(&format!("{of}.sty"))
+                && self.position().contains_key(&package_file(of))
         })
     }
 
@@ -569,8 +550,8 @@ impl Exports {
                 };
                 // a class's own name is its, though packages define it too; one of classes alone stays with each (`=`)
                 let class = files.iter().any(|f| self.package(*f)).then(|| self.class_for(name)).flatten();
-                let class = class.map(|c| format!("{c}.cls"));
-                let package = || self.package_for(name).map(|p| format!("{p}.sty"));
+                let class = class.map(class_file);
+                let package = || self.package_for(name).map(package_file);
                 let first = class.clone().or_else(package).or_else(library);
                 let others: Vec<String> = self
                     .candidates(name)
@@ -580,7 +561,7 @@ impl Exports {
                     .collect();
                 // an alternative is marked `+`: tried for a call the usual one rejects, never offered first
                 let inner = self.inner.get(name).map_or(&[][..], Vec::as_slice);
-                let loads = |f: &u32| self.files[*f as usize].ends_with(".cls") || self.package(*f);
+                let loads = |f: &u32| self.files[*f as usize].is_class_file() || self.package(*f);
                 let also = files.iter().filter(|f| writable(name) && !inner.contains(*f) && loads(f));
                 let also: Vec<String> =
                     also.map(|&f| self.files[f as usize].clone()).filter(|f| Some(f) != first.as_ref()).collect();
@@ -690,7 +671,7 @@ impl Exports {
     /// The arguments a call of `name` reads once `package` (or a file it loads) is read, as the shipped index's trials
     /// showed them: letters, `None` where it has none, which is no "takes none".
     pub fn arguments(&self, name: &str, package: &str) -> Option<&str> {
-        let own = [".sty", ".cls"].iter().find_map(|ext| self.position().get(&format!("{package}{ext}")).copied());
+        let own = LOADED.iter().find_map(|ext| self.position().get(&format!("{package}.{ext}")).copied());
         let under = self.under.get(name).and_then(|u| u.iter().find(|(f, _)| Some(*f) == own));
         if let Some((_, args)) = under {
             return Some(args);
@@ -793,7 +774,7 @@ impl Exports {
     /// Every class `name` is of ([`Exports::class_for`]), the one most files build on first.
     pub fn classes_for(&self, name: &str) -> Vec<String> {
         let count = self.load_counts();
-        let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
+        let class = |f: &u32| self.files[*f as usize].is_class_file();
         let also = self.also.get(name).into_iter().flatten().copied();
         let (classes, others): (Vec<u32>, Vec<u32>) = self.definers_of(name).chain(also).partition(class);
         // the shipped index names the file a name is of first ([`Exports::names`])
@@ -809,15 +790,15 @@ impl Exports {
         let mut classes = if own { classes } else { Vec::new() };
         classes.sort_by_key(|&f| (named != Some(&f), std::cmp::Reverse(count[f as usize]), &self.files[f as usize]));
         classes.dedup();
-        classes.iter().filter_map(|&f| self.files[f as usize].strip_suffix(".cls").map(str::to_string)).collect()
+        classes.iter().filter_map(|&f| self.files[f as usize].class_stem().map(str::to_string)).collect()
     }
 
     /// The classes that load every one of `packages`, without those that build on another of them, the most used first.
     /// One that loads the file `own` is no answer to what `own` needs, unless every class with `own` builds on it.
     pub fn classes_around(&self, packages: &[String], own: &str) -> Vec<String> {
-        let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
+        let class = |f: &u32| self.files[*f as usize].is_class_file();
         let at = |file: &str| self.position().get(file).copied();
-        let Some(wanted) = packages.iter().map(|p| at(&format!("{p}.sty"))).collect::<Option<Vec<u32>>>() else {
+        let Some(wanted) = packages.iter().map(|p| at(&package_file(p))).collect::<Option<Vec<u32>>>() else {
             return Vec::new();
         };
         let Some(&first) = wanted.first() else { return Vec::new() };
@@ -832,7 +813,7 @@ impl Exports {
             .map(|(c, _)| *c)
             .collect();
         least.sort_by_key(|&f| (std::cmp::Reverse(count[f as usize]), &self.files[f as usize]));
-        least.into_iter().map(|f| self.files[f as usize].trim_end_matches(".cls").to_string()).collect()
+        least.into_iter().map(|f| self.files[f as usize].without_cls().to_string()).collect()
     }
 
     /// The names `keep` takes that are a class's ([`Exports::class_for`]), each with it (`pair`: environments only).
@@ -857,21 +838,21 @@ impl Exports {
         }
         // a code file a package of its name inputs (pgf's `tikz.code.tex`, read by `tikz.sty`) is that package's
         let code = self.defines.get(name)?.iter().map(|&f| self.files[f as usize].as_str());
-        let code = code.filter(|f| !f.ends_with(".sty") && !f.ends_with(".cls"));
-        let own = code.filter_map(|f| Some(format!("{}.sty", f.split('.').next()?)));
+        let code = code.filter(|f| !f.is_package_file() && !f.is_class_file());
+        let own = code.filter_map(|f| f.split('.').next().map(package_file));
         if let Some(own) = own.into_iter().find(|s| self.position().contains_key(s)) {
-            return Some(own.trim_end_matches(".sty").to_string());
+            return Some(own.without_sty().to_string());
         }
         // a package that defines it itself before one that only loads it: `\includegraphics` is
         // graphics', not tikz's, which loads it through graphicx and is loaded more
         if let Some(own) = self.provider(name) {
-            return Some(own.trim_end_matches(".sty").to_string());
+            return Some(own.without_sty().to_string());
         }
         let at = |f: &str| self.load_count(f);
-        let stys = self.providers(&[name.to_string()]).into_iter().filter(|(f, _)| f.ends_with(".sty"));
+        let stys = self.providers(&[name.to_string()]).into_iter().filter(|(f, _)| f.is_package_file());
         // `providers` puts files that load fewer first: the first of the most loaded wins a tie
         let best = stys.enumerate().max_by_key(|(i, (f, _))| (at(f), std::cmp::Reverse(*i)))?;
-        Some(best.1.0.trim_end_matches(".sty").to_string())
+        Some(best.1.0.without_sty().to_string())
     }
 
     /// Whether `file` loads `other`, directly or through what it loads.
@@ -957,14 +938,8 @@ fn writable(name: &str) -> bool {
 /// call on trial does ([`crate::analysis::probe::takes`]).
 type Scanned = (Vec<String>, Vec<(String, bool)>, Vec<String>, HashSet<String>);
 
-/// Of each token, whether it stands outside every group (an option's code, a macro's body), and whether it also stands
-/// in no branch of a switch the file made itself (`\\newif\\ifHy@backref`, set by an option), so it is run whenever the file
-/// is read. What tests the engine or the format (soul's `\\ifx\\documentclass\\@undefined`) counts as always.
-///
-/// A reading of the text alone does not follow category changes, which can swallow a brace (hyperref's
-/// `\\gdef\\Hy@ActiveCarriageReturn{^^M}` reads as an end of line here): every group counted from the start then
-/// never closed, and hyperref's `\\autoref` was no definition of its own. So a token stands in as many groups as are
-/// open before it and as are closed after it, whichever is fewer.
+/// Of each token: outside every group, and outside every switch's branches. A brace may be swallowed by category
+/// changes, so depth is the smaller of the groups open before and closed after.
 fn levels(tokens: &[crate::engine::tex::Token], names: &crate::engine::tex::Interner) -> Vec<(bool, bool)> {
     use crate::engine::tex::{Catcode, Tok};
     let is = |at: usize, of: &[&str]| tokens[at].cs().is_some_and(|cs| of.contains(&names.name(cs)));
@@ -1011,6 +986,50 @@ fn levels(tokens: &[crate::engine::tex::Token], names: &crate::engine::tex::Inte
     out
 }
 
+/// The most threads reading the index's files: beyond, the merge and the disk bound it.
+const READERS: usize = 8;
+
+/// What one file of the index says.
+#[derive(Default)]
+struct FileNames {
+    defined: Vec<String>,
+    /// Those of `defined` made only inside another definition.
+    inner: Vec<String>,
+    mentioned: Vec<String>,
+    /// Each file it loads, and whether it always does.
+    loaded: Vec<(String, bool)>,
+}
+
+impl FileNames {
+    /// The names of the file `name` at `path`, none where it cannot be read. `code`: the code files by name.
+    fn read(name: &str, path: &Path, code: &HashMap<String, PathBuf>, definers: &HashSet<&str>) -> Option<FileNames> {
+        let bytes = crate::util::read(path).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        let (mut defined, loaded, mentioned, mut outer) = scan(&text, definers);
+        if name.ends_with(".code.tex") {
+            defined.extend(declared(&text));
+        }
+        if let Some(stem) = name.package_stem().filter(|_| math_font(&text)) {
+            defined.push(format!("mathfont:{stem}"));
+        }
+        // what the code files it inputs define is the package's own, as far as they input more
+        let mut inputs: Vec<String> =
+            loaded.iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")).cloned().collect();
+        let mut seen: HashSet<String> = HashSet::default();
+        while let Some(input) = inputs.pop() {
+            let Some(path) = code.get(&input).filter(|_| seen.insert(input.clone())) else { continue };
+            let Ok(bytes) = crate::util::read(path) else { continue };
+            let (more, also, _, out) = scan(&String::from_utf8_lossy(&bytes), definers);
+            defined.extend(more);
+            outer.extend(out);
+            inputs.extend(also.into_iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")));
+        }
+        // a declared `arrow:Kite` is no definition, wherever it stands
+        let inner = defined.iter().filter(|n| !outer.contains(*n) && !n.contains(':')).cloned().collect();
+        Some(FileNames { defined, inner, mentioned, loaded })
+    }
+}
+
 /// Names defined after one of `definers`, files loaded, and the names a document can write that
 /// stand after another command that starts its line.
 fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
@@ -1055,8 +1074,8 @@ fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
     for (i, t) in tokens.iter().enumerate() {
         let ext = match t.tok {
             Tok::Cs(cs) => match names.name(cs) {
-                "LoadClass" => ".cls",
-                "RequirePackage" | "usepackage" | "RequirePackageWithOptions" => ".sty",
+                "LoadClass" => CLS,
+                "RequirePackage" | "usepackage" | "RequirePackageWithOptions" => STY,
                 // a code file the package reads as its own text (`tikz.sty`'s `\input{tikz.code.tex}`)
                 "input" => {
                     let braced = group(&tokens[i + 1..]);
@@ -1076,7 +1095,7 @@ fn scan(text: &str, definers: &HashSet<&str>) -> Scanned {
             },
             _ => continue,
         };
-        loaded.extend(group(&tokens[i + 1..]).split(',').map(|n| (format!("{}{ext}", n.trim()), levels[i].1)));
+        loaded.extend(group(&tokens[i + 1..]).split(',').map(|n| (format!("{}.{ext}", n.trim()), levels[i].1)));
     }
     (defined, loaded, mentioned, outer)
 }
@@ -1260,7 +1279,7 @@ mod tests {
         std::fs::write(root.join("tex/p.sty"), "\\newcommand\\a{}\\def\\b{}").unwrap();
         let of = |d: &[&str]| {
             let d: Vec<String> = d.iter().map(|d| d.to_string()).collect();
-            super::Exports::of(std::slice::from_ref(&root), Some(&cache), &d)
+            super::Exports::of(std::slice::from_ref(&root), Some(&cache), &d, &Default::default())
         };
         // A store renames a new file into place, and a use only sets the time: the file itself tells them apart.
         #[cfg(unix)]
@@ -1376,6 +1395,13 @@ mod tests {
         assert_eq!(shipped.load_count("graphics.sty"), 46);
     }
 
+    #[test]
+    fn a_load_is_recorded_by_the_file_it_reads() {
+        let (_, loaded, ..) = super::scan("\\LoadClass{base}\\RequirePackage{one, two}", &Default::default());
+        let files: Vec<&str> = loaded.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(files, ["base.cls", "one.sty", "two.sty"]);
+    }
+
     /// A load in an option's code or in a branch of the file's own switch does not always happen; one after a test of
     /// the format does (soul's `\\ifx\\documentclass\\@undefined … \\else`).
     #[test]
@@ -1413,7 +1439,7 @@ mod tests {
         };
         let row = |n: &str, p: &str, a: &str| (n.to_string(), p.to_string(), Some(a.to_string()));
         assert_eq!(brought("article.cls"), [row("maketitle", "article", ""), row("section", "article", "som")]);
-        // a `+name` may come with an option alone. Bug pinned: thesis.tex was offered `\\cellcolor` and etex's names
+        // a `+name` may come with an option alone. Without it, a document is offered `\\cellcolor` and etex's names
         assert_eq!(brought("xcolor.sty"), [row("colorlet", "xcolor", "omm")]);
         assert_eq!(brought("graphicx.sty"), [row("includegraphics", "graphicx", "soom")]);
         assert_eq!(e.arguments("includegraphics", "graphicx"), Some("soom"));
@@ -1437,7 +1463,8 @@ mod tests {
         write("book.sty", "\\newcommand\\chapter{x}\\newcommand\\lone{x}");
         write("framed.sty", "\\newcommand\\framed{x}\\newcommand\\lone[1]{x}");
         write("user.sty", "\\RequirePackage{framed}");
-        let native = super::Exports::of(std::slice::from_ref(&dir), None, &["newcommand".to_string()]);
+        let native =
+            super::Exports::of(std::slice::from_ref(&dir), None, &["newcommand".to_string()], &Default::default());
         let text = |e: &super::Exports| {
             let mut by: std::collections::BTreeMap<String, Vec<String>> = Default::default();
             e.names(0).into_iter().for_each(|(n, f)| by.entry(f).or_default().push(n));
@@ -1508,16 +1535,10 @@ mod broken_input {
     /// A package file of any shape is scanned for what it defines.
     #[test]
     fn no_scanned_file_is_too_broken() {
-        const OWN: [&str; 24] = [
-            "\\",
+        const OWN: [&str; 18] = [
             "def",
             "newcommand",
-            "{",
-            "}",
-            "[",
-            "]",
             "#",
-            "%",
             "\\def\\",
             "\\DeclareMathAlphabet",
             "\\setmathfont",

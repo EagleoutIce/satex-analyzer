@@ -4,6 +4,7 @@ use crate::analysis::facts::Severity;
 use crate::analysis::graph::ControlDep;
 use crate::analysis::graph::EdgeKind;
 use crate::analysis::machine::{Accum, CondFrame, CondLimit, CondSite, Machine, Narrowed, SourceMark, Step, Unit, Unk};
+use crate::code::Code;
 use crate::engine::builtins::{
     Arith, CodeTable, Cond, DefMode, Deferred, Limit, LoadKind, OccKind, Owned, Prefix, Primitive, Taken, TextOf,
 };
@@ -72,7 +73,7 @@ pub(crate) enum Names {
 impl Names {
     /// The last number `engine` takes, and its error's word. `None`: any.
     pub(crate) fn last(self, engine: Engine) -> Option<(i64, &'static str)> {
-        let lua = engine == Engine::LuaTeX;
+        let lua = engine.props().lua.is_some();
         Some(match self {
             // etex.ch `max_reg_num`; LuaTeX manual § 2.4, "the register ranges"
             Names::Marks if lua => (0xffff, "marks code"),
@@ -99,8 +100,8 @@ impl Names {
     }
 
     /// The code of the row that says a number is out of range.
-    fn refused(self) -> &'static str {
-        if self == Names::Char { "invalid-code" } else { "bad-register-code" }
+    fn refused(self) -> Code {
+        if self == Names::Char { Code::InvalidCode } else { Code::BadRegisterCode }
     }
 }
 
@@ -237,7 +238,7 @@ impl Machine<'_> {
         match what.last(self.out.plugins.engine) {
             Some((most, word)) if !(0..=most).contains(&n) => {
                 let text = format!("Bad {word} ({n}), which must be between 0 and {most}. 0 is used");
-                self.diagnose(Severity::Warning, what.refused(), span, text);
+                self.diagnose_as(Severity::Warning, what.refused(), span, text);
                 0
             }
             _ => n,
@@ -269,7 +270,7 @@ impl Machine<'_> {
     pub(super) fn limit_open(
         &mut self,
         allowed: Num,
-        code: &'static str,
+        code: Code,
         span: Span,
         say: impl Fn(Option<&str>) -> String,
     ) -> Option<i64> {
@@ -277,7 +278,7 @@ impl Machine<'_> {
         let exact = self.abs_exact.as_ref().is_some_and(|members| !members.is_empty());
         let mut used: Vec<Num> = self.take_index()?.iter().filter_map(|part| part.meet(&allowed)).collect();
         match used.is_empty() {
-            true => self.diagnose(Severity::Warning, code, span, say(Some(&read.shown(false)))),
+            true => self.diagnose_as(Severity::Warning, code, span, say(Some(&read.shown(false)))),
             false if read.is_bounded() => self.possible_tex_error(&say(None), span),
             false => {}
         }
@@ -416,7 +417,7 @@ impl Machine<'_> {
             if any_err {
                 // Every member erred: TeX's error on every run.
                 if out.is_empty() {
-                    self.diagnose(Severity::Warning, "arithmetic-overflow", span, "Arithmetic overflow".into());
+                    self.diagnose(Code::ArithmeticOverflow, span, "Arithmetic overflow".into());
                 } else {
                     self.possible_tex_error("Arithmetic overflow", span);
                 }
@@ -466,7 +467,7 @@ impl Machine<'_> {
             }
             Some(num) => num,
             None => {
-                self.diagnose(Severity::Warning, "arithmetic-overflow", span, "Arithmetic overflow".into());
+                self.diagnose(Code::ArithmeticOverflow, span, "Arithmetic overflow".into());
                 current
             }
         };

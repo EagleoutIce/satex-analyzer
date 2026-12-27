@@ -1,6 +1,7 @@
 //! Boxes, leaders and the page builder.
 
 use super::*;
+use crate::code::Code;
 
 /// § 1054: the penalty `\end` breaks the last page at.
 const END_PENALTY: i64 = -0o10000000000;
@@ -644,7 +645,7 @@ impl Machine<'_> {
             _ => Severity::Warning,
         };
         let at = self.file_call.map_or_else(|| self.position_span(), |(_, at)| at);
-        self.diagnose(severity, "infinite-shrinkage", at, format!("Infinite glue shrinkage found {place}"));
+        self.diagnose_as(severity, Code::InfiniteShrinkage, at, format!("Infinite glue shrinkage found {place}"));
     }
 
     /// tex.web §§ 994, 1056: a rule on the main vertical list waits on the
@@ -795,7 +796,7 @@ impl Machine<'_> {
             Some(tokens) => {
                 if !tokens.is_empty() {
                     let message = format!("Output loop---{most} consecutive dead cycles");
-                    self.diagnose(Severity::Imprecision, "output-loop", span, message);
+                    self.diagnose(Code::OutputLoop, span, message);
                 }
                 self.ship_pending();
                 self.set_box(Some(OUTPUT_BOX), BoxState::Void, true, None);
@@ -807,8 +808,7 @@ impl Machine<'_> {
             None => {
                 self.ship_pending();
                 self.diagnose(
-                    Severity::Assumption,
-                    "unknown-token-list",
+                    Code::UnknownTokenList,
                     span,
                     "\\output is unknown here, and what it holds was not run".into(),
                 )

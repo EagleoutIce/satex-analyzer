@@ -1,6 +1,7 @@
 //! Tokenizing, reading values, skipping conditional text.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::tex::LineState;
 
 /// Deep enough for the `\@currname`-style indirections packages use.
@@ -167,7 +168,7 @@ impl<'a> Machine<'a> {
                 self.probe_scans(t, "cs");
                 self.unread(t);
                 // tex.web § 1215: the definition is of a name nothing calls.
-                self.diagnose(Severity::Warning, "missing-cs", t.span, "Missing control sequence inserted".into());
+                self.diagnose(Code::MissingCs, t.span, "Missing control sequence inserted".into());
                 Some(self.intern(&format!("{}inaccessible", crate::engine::tex::FROZEN)))
             }
         }
@@ -517,7 +518,7 @@ impl<'a> Machine<'a> {
         };
         let message =
             format!("{what} may hold a conditional, `\\else`, `\\or` or `\\fi`, and is skipped as if it held none");
-        self.note_gap_with("unknown-kind", sym, span, Severity::Assumption, message);
+        self.note_gap_with(Code::UnknownKind, sym, span, message);
     }
 
     /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].
@@ -575,7 +576,7 @@ impl<'a> Machine<'a> {
                         "skipping a conditional begun at {name}:{} after an approximation ran past the text it stands in, which is taken as unknown text",
                         at.line
                     );
-                    self.diagnose(Severity::Assumption, "undecided-condition", at, message);
+                    self.diagnose(Code::UndecidedCondition, at, message);
                     self.scan_stop = Some(scan);
                     return None;
                 }
@@ -601,9 +602,7 @@ impl<'a> Machine<'a> {
                 let home = matches!(self.input.last(), Some(Frame::File { conds, .. }) if level >= *conds);
                 if home && self.skip_unsure(at, level) {
                     let name = self.out.short_name(at.file).to_string();
-                    self.diagnose(
-                        Severity::Assumption,
-                        "unbalanced-conditional",
+                    self.diagnose(Code::UnbalancedConditional,
                         end,
                         format!(
                             "skipping a conditional begun at {name}:{} after an approximation reached the end of the file it began in. The {} conditional(s) its skipped text opened are assumed to end there too",
@@ -631,8 +630,7 @@ impl<'a> Machine<'a> {
                 let name = self.out.short_name(at.file).to_string();
                 let on = if ends { "it ends there" } else { "both its end there and the skip on are analyzed" };
                 self.diagnose(
-                    Severity::Imprecision,
-                    "conditional-crosses-file",
+                    Code::ConditionalCrossesFile,
                     t.span,
                     format!("skipping a conditional begun at {name}:{} reached another file's text. {on}", at.line),
                 );
@@ -652,12 +650,7 @@ impl<'a> Machine<'a> {
                 _ => {}
             }
         }
-        self.diagnose(
-            Severity::Unsupported,
-            "unterminated-conditional",
-            at,
-            "no matching \\fi before the input ends".into(),
-        );
+        self.diagnose(Code::UnterminatedConditional, at, "no matching \\fi before the input ends".into());
         None
     }
 }

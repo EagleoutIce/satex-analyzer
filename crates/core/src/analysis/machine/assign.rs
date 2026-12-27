@@ -1,6 +1,7 @@
 //! Assignments and catcode changes.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     /// `\aftergroup⟨token⟩` (tex.web § 326).
@@ -183,9 +184,7 @@ impl<'a> Machine<'a> {
     }
 
     fn structural_kept(&mut self, span: Span) {
-        self.diagnose(
-            Severity::Assumption,
-            "unknown-char-catcode",
+        self.diagnose(Code::UnknownCharCatcode,
             span,
             "\\catcode of a character satex could not pin down: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
         );

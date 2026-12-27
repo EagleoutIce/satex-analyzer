@@ -9,7 +9,6 @@
 use crate::analysis::facts::Load;
 use crate::analysis::machine::{Analysis, Machine};
 use crate::analysis::probe::State;
-use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Catcode, Meaning, Tok};
 
 /// What an accessor returned: `Empty` and each text, below a set of them, below `Unknown`.
@@ -375,12 +374,8 @@ fn files(analysis: &Analysis) -> Vec<(usize, String)> {
 }
 
 fn file_name(load: &Load) -> Option<String> {
-    let ext = match load.kind {
-        LoadKind::Class => "cls",
-        LoadKind::Package => "sty",
-        _ => return None,
-    };
-    (load.status == crate::analysis::facts::LoadStatus::Read).then(|| format!("{}.{ext}", load.name))
+    let read = load.status == crate::analysis::facts::LoadStatus::Read;
+    load.kind.file(&load.name).filter(|_| read)
 }
 
 /// [`evaluate`] in the preamble, else at the end of the run; empty when neither could be made.

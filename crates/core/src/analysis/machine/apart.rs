@@ -24,7 +24,7 @@ impl Analysis {
             // made of the definitions alone
             defined: _,
             // answers: who asks reads what made them, or [`OPEN`]
-            probes: _, faults: _, context_probes: _, takes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
+            probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
             scope_rows: _, explained: _, said: _ } = prior;
         let Facts { defs, touched, job_ended, written_files, absent, found, unread, raw_read, shapes, types, length_fonts, vars,
             letters, expansions, loads, occurrences, literals, diagnostics, skips, csnames, slots, groups, raised, spaces,

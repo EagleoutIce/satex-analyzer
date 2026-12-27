@@ -1,6 +1,7 @@
 //! Paragraph ends, groups, choices and mode commands.
 
 use super::*;
+use crate::code::Code;
 
 impl Machine<'_> {
     /// `\par` (tex.web § 1094).
@@ -57,7 +58,7 @@ impl Machine<'_> {
                 }
             }
         }
-        self.diagnose(Severity::Warning, "missing-left-brace", span, "missing { inserted".into());
+        self.diagnose(Code::MissingLeftBrace, span, "missing { inserted".into());
         span
     }
 
@@ -835,12 +836,7 @@ impl Machine<'_> {
             {
                 self.unread(next);
                 if !self.is_unknown(next) {
-                    self.diagnose(
-                        Severity::Warning,
-                        "display-half-closed",
-                        span,
-                        "Display math should end with $$".into(),
-                    );
+                    self.diagnose(Code::DisplayHalfClosed, span, "Display math should end with $$".into());
                 }
             }
             if !display {
@@ -925,7 +921,7 @@ impl Machine<'_> {
         });
         if display {
             // tex.web §§ 1146-1149: the last line's width is not followed; the line's width and
-            // indent are those of every line where they are alike.
+            // indent span those of every line.
             let [z, reach] = self.line_shape();
             let s = if z.is_any() || reach.is_any() { Dim::ANY } else { reach.reduced_by(z) };
             for (name, v) in [("predisplaysize", Dim::ANY), ("displaywidth", z), ("displayindent", s)] {
@@ -954,7 +950,7 @@ impl Machine<'_> {
 
     /// An error of a command where it stands.
     pub(crate) fn mode_error(&mut self, span: Span, message: String) {
-        self.diagnose(Severity::Warning, "illegal-in-mode", span, message);
+        self.diagnose(Code::IllegalInMode, span, message);
     }
 
     pub(crate) fn mode_command(&mut self, cmd: ModeCmd, by: Sym, span: Span) {
@@ -1036,7 +1032,7 @@ impl Machine<'_> {
                     let class = self.scan_named(Names::Insert, span);
                     if class == Some(OUTPUT_BOX) {
                         // tex.web § 1099
-                        self.diagnose(Severity::Warning, "bad-register-code", span, "You can't \\insert255".into());
+                        self.diagnose(Code::BadRegisterCode, span, "You can't \\insert255".into());
                     }
                     self.insert_begins(class);
                 }
@@ -1180,7 +1176,7 @@ impl Machine<'_> {
                     _ if closes => {
                         if matches!(kind, Some(GroupKind::Math { .. })) {
                             let msg = format!("Extra \\{}", self.name(self.env.identity(by)));
-                            self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+                            self.diagnose(Code::MismatchedGroup, span, msg);
                         }
                         if math {
                             *self.natural = None;

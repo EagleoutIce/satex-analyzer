@@ -1,6 +1,7 @@
 //! Reading tokens: input frames, pushing back, groups.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     /// Whether the kernel is being read, as an `-ini` run reads it.
@@ -64,6 +65,7 @@ impl<'a> Machine<'a> {
     }
 
     pub fn resolver_mut(&mut self) -> &mut Resolver {
+        self.asked_installation = true;
         &mut self.resolver
     }
 
@@ -744,7 +746,7 @@ impl<'a> Machine<'a> {
         let said = self.incomplete_if().unwrap_or_else(|| {
             format!("Forbidden control sequence found while scanning {what}{of}: \\{name} is \\outer, so the scan stops here")
         });
-        self.diagnose(Severity::Warning, "forbidden-outer", token.span, said);
+        self.diagnose(Code::ForbiddenOuter, token.span, said);
         self.unread(token);
         self.unread(Token::new(recovery, token.span));
         Some(Token::new(Tok::Chr(' ', Catcode::Space), token.span))
@@ -787,7 +789,7 @@ impl<'a> Machine<'a> {
         }
         let said =
             self.incomplete_if().unwrap_or_else(|| format!("file ended while scanning {what}. {recovery} inserted"));
-        self.diagnose(Severity::Warning, "file-ended", span, said);
+        self.diagnose(Code::FileEnded, span, said);
         if recovery != "}" || file == Some(self.out.main_file) {
             return false;
         }
@@ -920,9 +922,9 @@ impl<'a> Machine<'a> {
         self.drop_conditionals(depth);
         let name = self.out.short_name(file).to_string();
         let at = format!("{}:{}", self.out.short_name(opened.file), opened.line);
-        self.diagnose(
+        self.diagnose_as(
             Severity::Unsupported,
-            "unbalanced-conditional",
+            Code::UnbalancedConditional,
             Span::new(file, 0, 0),
             format!("end of {name} occurred inside {open} unfinished conditional(s), the outermost begun at {at}"),
         );
@@ -947,9 +949,9 @@ impl<'a> Machine<'a> {
         // Assumption: a finished package closes the groups it opened. The main file's end is the
         // job's, which nothing reads past: there the open groups are a fact, no assumption.
         let severity = if file == self.out.main_file { Severity::Info } else { Severity::Assumption };
-        self.diagnose(
+        self.diagnose_as(
             severity,
-            "unbalanced-file",
+            Code::UnbalancedFile,
             Span::new(file, 0, 0),
             format!("end of {name} occurred inside a group at level {open}. Opened by {}", where_from.join(", ")),
         );
@@ -1368,7 +1370,7 @@ impl<'a> Machine<'a> {
         let msg = format!("TeX capacity exceeded, sorry [grouping levels={most}]");
         if self.surely_run() && !self.env.many_groups() {
             let msg = format!("{msg}: TeX stops here, and so does satex");
-            self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+            self.diagnose(Code::CapacityExceeded, span, msg);
             self.halted = true;
         } else {
             self.possible_tex_error(&msg, span);
@@ -1400,8 +1402,7 @@ impl<'a> Machine<'a> {
             self.env.set_top_many();
         } else {
             self.diagnose(
-                Severity::Assumption,
-                "unbalanced-path",
+                Code::UnbalancedPath,
                 token.span,
                 "a closer met any number of open groups and no more paths could part. One of them is assumed to close"
                     .into(),
@@ -1429,9 +1430,7 @@ impl<'a> Machine<'a> {
             self.mint();
             self.group_dropped(nest, span);
         }
-        self.diagnose(
-            Severity::Assumption,
-            "unbalanced-path",
+        self.diagnose(Code::UnbalancedPath,
             span,
             "a `}` after a cut met groups the cut text opened. They are assumed closed, as their closers went with the text".into(),
         );
@@ -1449,12 +1448,12 @@ impl<'a> Machine<'a> {
         let Some(kind) = self.env.group_kind() else {
             // tex.web § 1068: a `}` at the bottom level is deleted.
             if closer == GroupKind::Simple {
-                self.diagnose(Severity::Warning, "too-many-braces", span, "`}` closes no group".into());
+                self.diagnose(Code::TooManyBraces, span, "`}` closes no group".into());
             }
             // § 1066 `off_save`: so is an `\endgroup`, "Extra \endgroup". After
             // a cut the group it closes may have opened in the text cut.
             if closer == GroupKind::SemiSimple && !self.after_cut() && !self.approximated {
-                self.diagnose(Severity::Warning, "mismatched-group", span, "Extra \\endgroup".into());
+                self.diagnose(Code::MismatchedGroup, span, "Extra \\endgroup".into());
             }
             return;
         };
@@ -1465,7 +1464,7 @@ impl<'a> Machine<'a> {
                 }
                 // tex.web § 1069: a `}` that meets `\begingroup` or `$` is deleted.
                 let msg = format!("extra }}, or forgotten {}", name_of(kind));
-                self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+                self.diagnose(Code::MismatchedGroup, span, msg);
                 self.align_state += 1;
                 return;
             }
@@ -1474,7 +1473,7 @@ impl<'a> Machine<'a> {
             // `\right` comes with a delimiter, the empty one
             let empty = if kind == GroupKind::MathLeft { "." } else { "" };
             let msg = format!("missing {}{empty} inserted before {}", name_of(kind), name_of(closer));
-            self.diagnose(Severity::Warning, "mismatched-group", span, msg);
+            self.diagnose(Code::MismatchedGroup, span, msg);
             self.unread(token);
             // The `}` put in is read, so a cell's `&` or `\cr` counts it (§ 1127 then puts a `{` before that).
             self.align_state -= i64::from(kind == GroupKind::Simple);

@@ -24,6 +24,7 @@
 //! so a segment installs into a run that numbers them differently. Every file a segment
 //! opened is stamped, and every file name it looked up must still resolve the same.
 
+use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -510,6 +511,8 @@ struct CachedOccurrence {
     typed: Typed,
     #[serde(default)]
     arg: Option<(Span, Span)>,
+    #[serde(default)]
+    draws: bool,
 }
 
 /// What one segment read from the initial state.
@@ -521,7 +524,7 @@ struct Reads {
     /// moves them to where the same text is now.
     places: Vec<Span>,
     /// Gaps found already reported.
-    gaps: Vec<(String, Sym)>,
+    gaps: Vec<(Code, Sym)>,
     /// Text copies (by `[ReadKind::Copy]`): name, original length, growth room.
     copies: Vec<(Sym, u32, i64)>,
     /// Tests decided on values the segment did not key on: each must come out the same.
@@ -589,6 +592,8 @@ struct Lists {
     end_line: i32,
     /// The packages read: every one in a snapshot, those added since the load began in a change.
     loaded: Vec<String>,
+    /// [`Machine::readers`], kept as `loaded` is: a package's own `\input` command is defined and used there.
+    readers: Vec<(crate::engine::tex::Meaning, LoadKind)>,
     class_options: Vec<String>,
     verbatim: Keyed<String, ()>,
     section: Option<String>,
@@ -633,6 +638,7 @@ impl Lists {
     fn changed_since(mut self, from: &Lists) -> Lists {
         // A load only adds to them (one path records).
         self.loaded = self.loaded.split_off(from.loaded.len().min(self.loaded.len()));
+        self.readers = self.readers.split_off(from.readers.len().min(self.readers.len()));
         self.verbatim = changed(&from.verbatim, &self.verbatim);
         self.streams = changed(&from.streams, &self.streams);
         self.outputs = changed(&from.outputs, &self.outputs);
@@ -660,7 +666,7 @@ fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>
 /// after ([`crate::analysis::facts::Diagnostic::after`]). A row only refuted paths
 /// raised still counts, but is not reported ([`Machine::retract`]).
 /// Last: how many of the segment's occurrences and of its [`Effect::expansions`] come before it.
-type CachedDiagnostic = (u8, String, String, Span, Option<(String, Sym)>, u32, bool, (u32, u32));
+type CachedDiagnostic = (u8, Code, String, Span, Option<(Code, Sym)>, u32, bool, (u32, u32));
 
 /// A color definition: name, value, model, where defined and via which command.
 #[derive(Serialize, Deserialize)]
@@ -835,7 +841,7 @@ struct Effect {
     /// and the vertices its contexts name by number.
     left: Option<(crate::analysis::observe::Left, Vec<VRef>)>,
     shapes: Vec<(Sym, String)>,
-    gaps: Vec<(String, Sym)>,
+    gaps: Vec<(Code, Sym)>,
     scalars: Scalars,
     lists: Option<Lists>,
     carried: CarriedDelta,
@@ -845,9 +851,8 @@ struct Effect {
     /// What the load read and wrote in the segment, and each load that ended in it, by a place
     /// in its file ([`crate::analysis::facts::Facts::touched`]).
     touched: (Touched, Vec<(Span, Touched)>),
-    /// Where Lua ran: the runs a replay runs again ([`crate::plugins::lua::run::replay`]), and
-    /// [`Machine::lua_home`].
-    lua: Option<(u64, Vec<Rc<crate::plugins::lua::run::LuaRun>>)>,
+    /// Where Lua ran, and the runs a replay runs again ([`crate::plugins::lua::run::replay`]).
+    lua: Option<(LuaHome, Vec<Rc<crate::plugins::lua::run::LuaRun>>)>,
 }
 
 /// An [`Effect`] with its bulk lists cut into chunks, so a replay decodes them in parallel.
@@ -1039,8 +1044,8 @@ pub(super) struct Log {
     /// Sites first reached (for identifying a site's first segment).
     first_seen: HashSet<(Span, Sym)>,
     pub(super) shapes: Vec<(Sym, String)>,
-    pub(super) gaps_seen: Vec<(&'static str, Sym)>,
-    pub(super) gaps_new: Vec<(&'static str, Sym, usize)>,
+    pub(super) gaps_seen: Vec<(Code, Sym)>,
+    pub(super) gaps_new: Vec<(Code, Sym, usize)>,
     /// Rows from before the segment it counted into, each once, with the count then.
     rows: Vec<(usize, u32)>,
     rows_seen: HashSet<usize>,
@@ -1323,7 +1328,7 @@ pub(super) struct Recorder {
     /// The names asked for before the segment ([`crate::engine::loader::Resolver::asked`]).
     lookups: usize,
     /// Initial segment state; reads of load changes compare against it.
-    seg_gaps: HashSet<(&'static str, Sym)>,
+    seg_gaps: HashSet<(Code, Sym)>,
     seg_vertices: NodeId,
     /// The files written and the looks at the lists ([`Machine::list_looks`]) at segment start.
     seg_outputs: super::Outputs,
@@ -1583,6 +1588,15 @@ fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> 
     hash.0
 }
 
+/// The places a package's Lua may have learned: its cache holds only where they are the same.
+#[derive(Serialize, Deserialize)]
+struct LuaHome {
+    /// [`Machine::trees`].
+    trees: u64,
+    /// The project's folder, if a run was told it.
+    folder: Option<PathBuf>,
+}
+
 const MEANING: u8 = 1;
 const VALUE: u8 = 2;
 const KEPT: u8 = 4;
@@ -1670,15 +1684,18 @@ impl super::Analysis {
         Self::slot_print(None, None, kind)
     }
 
-    /// Whose answers this run may take: a run's of the same engine and settings. `None` where nothing is cached.
+    /// Whose answers this run may take: a run's of the same engine and settings, of any installation: an answer that
+    /// hangs on one says so ([`Machine::asked_installation`]). `None` where nothing is cached.
     pub(crate) fn answers_key(&self) -> Option<u64> {
         crate::caches::format::enabled_cache_dir(&self.settings).filter(|_| self.settings.cache.answers)?;
         let (roots, cfg) = (self.answer_roots(), crate::analysis::probe::sandbox_config(&self.settings));
         let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
         let limits = &self.settings.limits;
         let mut hash = Digest::new();
-        hash.put(&(self.plugins.format_engine(), self.distribution.year, limits.probe_steps, limits.probe_contexts));
-        let settings = cfg.interpretation(&local, self.plugins.shell_escape());
+        hash.put(&(self.plugins.format_engine(), limits.probe_steps, limits.probe_contexts));
+        let mut settings = cfg.interpretation(&local, self.plugins.shell_escape());
+        // an answer that hangs on the release holds it ([`Self::answers_installation`])
+        settings.texlive.year = None;
         hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
         Some(hash.0)
     }
@@ -1714,9 +1731,11 @@ impl super::Analysis {
         read
     }
 
-    /// The installation's index a name is looked up in.
-    pub(crate) fn answers_index(&self) -> u64 {
-        crate::caches::distribution::index_id(&self.distribution.roots)
+    /// The installation an answer may hang on: its trees and its release.
+    pub(crate) fn answers_installation(&self) -> u64 {
+        let mut hash = Digest::new();
+        hash.put(&(crate::caches::distribution::index_id(&self.distribution.roots), self.distribution.year));
+        hash.0
     }
 }
 
@@ -1811,10 +1830,10 @@ impl Machine<'_> {
         )
     }
 
-    /// Where the TeX trees and the document stand: paths Lua was told stay as they were.
-    fn lua_home(&self) -> u64 {
+    /// Where the TeX trees stand.
+    fn trees(&self) -> u64 {
         let mut hash = Digest::new();
-        hash.put(&(&self.out.distribution.roots, &self.out.distribution.bundle, &self.base));
+        hash.put(&(&self.out.distribution.roots, &self.out.distribution.bundle));
         hash.0
     }
 
@@ -2119,6 +2138,7 @@ impl Machine<'_> {
             catcodes: self.catcodes.changes(&CatcodeTable::latex()),
             end_line: self.end_line.0,
             loaded: self.loaded.to_vec(),
+            readers: self.readers.to_vec(),
             class_options: self.class_options.clone(),
             wild: self.wild.clone(),
             verbatim: keyed(self.verbatim_environments.iter().map(|n| (n.clone(), ()))),
@@ -2388,6 +2408,7 @@ impl Machine<'_> {
             degraded_at: _,
             base: _,
             resolver: _,
+            asked_installation: _,
             dont_expand: _,
             par: _,
             end_template: _,
@@ -2456,6 +2477,7 @@ impl Machine<'_> {
             outputs: _,
             pending: _,
             loaded: _,
+            readers: _,
             class_options: _,
             identifying: _,
             last_named_cs: _,
@@ -2613,6 +2635,7 @@ impl Machine<'_> {
             line_defined,
             stream_files,
             call_parts: _,
+            nullfont_ends: _,
             body: _,
             spare_args: _,
             key_names,
@@ -3513,7 +3536,7 @@ impl Machine<'_> {
         }
         for (code, sym) in &reads.gaps {
             if let (Some(sym), Some(rec)) = (here(self, *sym), self.package_capture.as_mut()) {
-                rec.log.gaps_seen.push((leak(code), sym));
+                rec.log.gaps_seen.push((*code, sym));
             }
         }
         // A test or passed-on value over leaves the recording has not written stands as
@@ -3751,7 +3774,8 @@ impl Machine<'_> {
         }
         // Lua may hold and print a register's number or a file's place, which no replay moves.
         if let Some((home, runs)) = &st.lua {
-            if *home != self.lua_home() || shift.values().any(|by| *by != 0) {
+            let same = home.trees == self.trees() && home.folder.as_ref().is_none_or(|f| *f == self.base);
+            if !same || shift.values().any(|by| *by != 0) {
                 return Err(("its Lua may hold register numbers or paths that moved", false));
             }
             if !crate::plugins::lua::run::replay(self, runs) {
@@ -4125,6 +4149,7 @@ impl Machine<'_> {
                 written: o.written.iter().map(|s| span_in(*s, site)).collect(),
                 typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_in(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_in(a, site), span_in(b, site))),
+                draws: o.draws,
                 package: o.package,
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
@@ -4173,15 +4198,14 @@ impl Machine<'_> {
                 && self.gaps.iter().any(|(c, s)| c == gap_code && s == sym)
             {
                 if let Some(rec) = self.package_capture.as_mut() {
-                    rec.log.gaps_seen.push((leak(gap_code), *sym));
+                    rec.log.gaps_seen.push((*gap_code, *sym));
                 }
                 continue;
             }
             let span = span_in(*span, site);
             // Loading stops the origin search: only an own file is one.
             let origin = self.own_file(span.file).then_some(span);
-            let (severity, code, message) =
-                (SEVERITIES[*severity as usize], leak(code), relocate_text(message, &relocate));
+            let (severity, code, message) = (SEVERITIES[*severity as usize], *code, relocate_text(message, &relocate));
             let key = super::diag_key(code, span, &message, origin);
             let row = match self.diag_row(key, severity, &message) {
                 Some(i) => {
@@ -4203,11 +4227,11 @@ impl Machine<'_> {
                 }
             };
             if let (Some((gap_code, sym)), Some(rec)) = (gap, self.package_capture.as_mut()) {
-                rec.log.gaps_new.push((leak(gap_code), *sym, row));
+                rec.log.gaps_new.push((*gap_code, *sym, row));
             }
         }
         for (code, sym) in &st.gaps {
-            self.gaps.insert((leak(code), *sym));
+            self.gaps.insert((*code, *sym));
         }
         for (field, text, source) in &st.metadata {
             let field = leak(field);
@@ -4255,6 +4279,7 @@ impl Machine<'_> {
             self.end_line = EndLineChar(lists.end_line);
             let from = &before.lists;
             self.loaded = Rc::new([&from.loaded[..], &lists.loaded[..]].concat());
+            self.read_by(&lists.readers);
             // only the class sets them, while none are set (as `load` does): a package's replay keeps the run's
             if self.class_options.is_empty() {
                 self.class_options = lists.class_options.clone();
@@ -5494,6 +5519,7 @@ impl Machine<'_> {
                 written: o.written.iter().map(|s| span_out(*s, site)).collect(),
                 typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_out(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_out(a, site), span_out(b, site))),
+                draws: o.draws,
             })
             .collect();
         let colors: Vec<CachedColorDef> = self
@@ -5534,7 +5560,7 @@ impl Machine<'_> {
             .iter()
             .map(|e| (e.stack, index_of(&STACK_OPS, &e.op), span_out(e.span, site), e.certain))
             .collect();
-        let gap_of: HashMap<usize, (&'static str, Sym)> =
+        let gap_of: HashMap<usize, (Code, Sym)> =
             rec.log.gaps_new[m.gaps_new..].iter().map(|(code, sym, at)| (*at, (*code, *sym))).collect();
         let diagnostics = rec
             .log
@@ -5547,10 +5573,10 @@ impl Machine<'_> {
                 (d.count > then).then(|| {
                     (
                         index_of(&SEVERITIES, &d.severity),
-                        d.code.to_string(),
+                        d.code,
                         d.message.clone(),
                         span_out(d.span, site),
-                        gap_of.get(&i).map(|(code, sym)| (code.to_string(), *sym)),
+                        gap_of.get(&i).map(|(code, sym)| (*code, *sym)),
                         d.count - then,
                         self.diag_live.get(i).is_none_or(|&n| n > 0),
                         (
@@ -5741,13 +5767,16 @@ impl Machine<'_> {
                 })
                 .collect(),
             shapes: rec.log.shapes[m.shapes..].to_vec(),
-            gaps: rec.log.gaps_new[m.gaps_new..].iter().map(|(code, sym, _)| (code.to_string(), *sym)).collect(),
+            gaps: rec.log.gaps_new[m.gaps_new..].iter().map(|(code, sym, _)| (*code, *sym)).collect(),
             scalars,
             lists: lists.clone(),
             carried: self.carried.delta(&before.carried),
             children: rec.log.children[m.children..].to_vec(),
             touched: (touched, ended),
-            lua: crate::plugins::lua::run::since(self, m.lua)?.map(|runs| (self.lua_home(), runs)),
+            lua: crate::plugins::lua::run::since(self, m.lua)?.map(|runs| {
+                let told = runs.iter().any(|run| run.names(&self.base.to_string_lossy()));
+                (LuaHome { trees: self.trees(), folder: told.then(|| self.base.clone()) }, runs)
+            }),
         };
 
         // Reads against initial state (allocation counters are no dependencies; replay uses its own).
@@ -5788,7 +5817,7 @@ impl Machine<'_> {
         let gaps = rec.log.gaps_seen[m.gaps_seen..]
             .iter()
             .filter(|g| rec.seg_gaps.contains(g))
-            .map(|(code, sym)| (code.to_string(), *sym))
+            .map(|(code, sym)| (*code, *sym))
             .collect();
         // What the segment passes on must have a value where it is served.
         let dec = |h: &Hole| h.src.expr().cloned();
@@ -6342,9 +6371,14 @@ mod tests {
     const GUARD: &str = "\\ProvidesPackage{guard}[2020/01/01 v1]\n\\def\\guardone{1}\n\\relax\n\
 \\def\\guardtwo{2}\n\\relax\n\\ifdefined\\userflag\\def\\guardflagged{}\\fi\n\\def\\guardthree{3}\n";
 
-    fn project(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("satex-graft-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn project(name: &str) -> crate::util::TestDir {
+        let dir = crate::util::TestDir::new(&format!("graft-{name}"));
+        fill(&dir);
+        dir
+    }
+
+    /// Puts the package and the kernel cache into `dir`.
+    fn fill(dir: &Path) {
         let cache = dir.join("cache");
         std::fs::create_dir_all(&cache).expect("temporary directory");
         std::fs::write(dir.join("guard.sty"), GUARD).expect("guard.sty");
@@ -6354,7 +6388,6 @@ mod tests {
                 std::fs::copy(entry.path(), cache.join(&name)).expect("kernel cache copied");
             }
         }
-        dir
     }
 
     fn analyze(dir: &Path, source: &str) -> Analysis {
@@ -6541,7 +6574,9 @@ mod tests {
         let _serial = crate::util::lock(&SERIAL);
         let dir = project("at-once");
         let direct = [PLAIN, FLAGGED].map(|doc| facts(&analyze(&dir, doc)));
-        let dir = project("at-once");
+        // the same paths, as the facts name them, with no package cached
+        std::fs::remove_dir_all(&dir).expect("removed");
+        fill(&dir);
         let first = analyze(&dir, PLAIN);
         let path = cache_of(&first, "guard").expect("a cache for guard");
         // The second run finds no cache, and the first one's is there when it stores.

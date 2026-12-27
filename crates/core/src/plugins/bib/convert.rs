@@ -655,10 +655,8 @@ mod broken_input {
     /// A pasted reference in any format, cut anywhere, is converted or gives nothing.
     #[test]
     fn no_pasted_reference_is_too_broken() {
-        const OWN: [&str; 40] = [
+        const OWN: [&str; 36] = [
             "@book{",
-            "}",
-            "{",
             ",",
             "=",
             "TY  - ",
@@ -672,8 +670,6 @@ mod broken_input {
             "%A ",
             "%D ",
             "%T ",
-            "[",
-            "]",
             ":",
             "\"",
             "\"author\"",

@@ -9,6 +9,7 @@ use super::NameStyle;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::uncommented_text as uncommented;
+use crate::util::kpathsea::Format;
 
 /// The entry types and fields of a style.
 #[derive(Default, Clone, Debug)]
@@ -217,9 +218,8 @@ pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<P
         .chain(shipped)
         .chain(dirs.dirs.iter().map(|d| d.join(file)))
         .find(|p| crate::project::overlay::is_file(p));
-    let roots = &analysis.distribution.roots;
-    found.or_else(|| crate::caches::distribution::file_under(roots, "bibtex/bst", file)).or_else(|| {
-        let indexed = crate::caches::distribution::files_with(roots, file);
+    found.or_else(|| analysis.distribution.find(Format::Bst, file)).or_else(|| {
+        let indexed = crate::caches::distribution::files_with(&analysis.distribution.roots, file);
         indexed.into_iter().find(|(n, _)| n == file).map(|(_, p)| p)
     })
 }
@@ -609,14 +609,11 @@ mod broken_input {
     /// A `.bst`, `.bbx`, `.def` or data model a project brings is read however it ends.
     #[test]
     fn no_style_file_is_too_broken() {
-        const OWN: [&str; 36] = [
+        const OWN: [&str; 30] = [
             "ENTRY",
             "FUNCTION",
             "MACRO",
-            "{",
-            "}",
             "\"",
-            "%",
             "#",
             "'",
             ":=",
@@ -638,11 +635,8 @@ mod broken_input {
             "typesource=",
             "fieldsource=",
             "fieldtarget=",
-            "[",
-            "]",
             "=",
             ",",
-            "\\",
             "*",
             "\\field",
             "datatype=",

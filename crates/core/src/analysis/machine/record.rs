@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::analysis::facts::Typed;
+use crate::analysis::facts::{Code, Fault, Reach, Repeat};
 use crate::engine::env::{Defs, Made};
 
 /// Whether `file` is the one a trace's lines refer to: the one `name` names, else the main file.
@@ -187,8 +188,7 @@ impl<'a> Machine<'a> {
         if self.out.trace.len() >= self.cfg.limits.trace {
             self.trace_full = true;
             self.diagnose(
-                Severity::Unsupported,
-                "trace-truncated",
+                Code::TraceTruncated,
                 span,
                 format!("trace stopped after {} events (limits.trace)", self.cfg.limits.trace),
             );
@@ -268,15 +268,20 @@ impl<'a> Machine<'a> {
     }
 
     /// Records a construct satex cannot follow yet, once per name and code, so the run reports it instead of silently doing nothing.
-    pub fn note_gap(&mut self, code: &'static str, name: Sym, span: Span) {
+    pub fn note_gap(&mut self, code: Code, name: Sym, span: Span) {
         let cs = self.out.interner.cs(name).to_string();
         let message = format!("{cs} is not interpreted here, so its effect is not in this analysis");
-        self.note_gap_with(code, name, span, Severity::Imprecision, message);
+        self.note_gap_with(code, name, span, message);
     }
 
-    /// A gap whose subject is not a control sequence: it brings its own message and severity. `name` still keys it, so one
-    /// subject is recorded once.
-    pub fn note_gap_with(&mut self, code: &'static str, name: Sym, span: Span, severity: Severity, message: String) {
+    /// A gap whose subject is not a control sequence: it brings its own message. `name` still keys it, so one subject is
+    /// recorded once.
+    pub fn note_gap_with(&mut self, code: Code, name: Sym, span: Span, message: String) {
+        self.note_gap_as(code.severity(), code, name, span, message);
+    }
+
+    /// [`Machine::note_gap_with`] at another severity than the declared one.
+    pub fn note_gap_as(&mut self, severity: Severity, code: Code, name: Sym, span: Span, message: String) {
         if !self.gaps.insert((code, name)) {
             self.raise_gap(severity, code);
             if let Some(capture) = &mut self.package_capture {
@@ -284,25 +289,25 @@ impl<'a> Machine<'a> {
             }
             return;
         }
-        self.diagnose(severity, code, span, message);
+        self.diagnose_as(severity, code, span, message);
         let row = self.last_raised;
         if let Some(capture) = &mut self.package_capture {
             capture.log.gaps_new.push((code, name, row));
         }
     }
 
-    /// The gap an undefined `name` leaves where the preamble is unknown ([`crate::analysis::facts::PREAMBLE`]).
+    /// The gap an undefined `name` leaves where the preamble is unknown ([`Code::PreambleUnknown`]).
     pub(super) fn note_unknown_command(&mut self, name: Sym, span: Span) {
         if self.out.preamble_unknown().is_some() && self.project_file(span.file) {
             let text = format!("`{}` is not defined in this file: what it does and reads is unknown", self.name(name));
-            let code = crate::analysis::facts::UNKNOWN_COMMAND;
-            self.note_gap_with(code, name, span, Severity::Unsupported, text);
+            let code = Code::CommandUnknown;
+            self.note_gap_with(code, name, span, text);
         }
     }
 
     /// A gap the constructs around it widen for, reported before or not.
-    pub(super) fn raise_gap(&mut self, severity: Severity, code: &'static str) {
-        if matches!(severity, Severity::Unsupported | Severity::Assumption) && WIDEN_ON.contains(&code) {
+    pub(super) fn raise_gap(&mut self, severity: Severity, code: Code) {
+        if matches!(severity, Severity::Unsupported | Severity::Assumption) && code.meaning().widens {
             self.widen_around();
         }
     }
@@ -318,25 +323,30 @@ impl<'a> Machine<'a> {
     /// ([`Machine::library_runaway`]): a join keeps no tie between two names, so the arm's text may never stand beside
     /// what the path read before. A possible one that leaves library code open is contained instead
     /// ([`Machine::contain_fault`]), which follows no more code. Returns whether the arm may be no run at all.
-    fn library_error(&mut self, text: &str, code: &'static str, span: Span) -> bool {
+    fn library_error(&mut self, text: &str, code: Code, span: Span) -> bool {
         let joined = self.blind || self.on_joined || self.took_unknown_arm();
-        let contained = self.approximated && BREAKING.contains(&code);
+        let contained = self.approximated && code.meaning().breaks;
         if self.refute_if(joined && !contained, text, span) {
             return true;
         }
         self.certain_error(text, false, span);
-        self.dropping_breaks |= self.dropping_possible && BREAKING.contains(&code);
+        self.dropping_breaks |= self.dropping_possible && code.meaning().breaks;
         joined && self.dropping.is_some()
     }
 
-    pub fn diagnose(&mut self, mut severity: Severity, code: &'static str, span: Span, message: String) {
+    pub fn diagnose(&mut self, code: Code, span: Span, message: String) {
+        self.diagnose_as(code.severity(), code, span, message);
+    }
+
+    /// [`Machine::diagnose`] at another severity than the declared one.
+    pub fn diagnose_as(&mut self, mut severity: Severity, code: Code, span: Span, message: String) {
         // Text a refused choice gave up ([`Machine::scan_stop`]) is not read.
         if self.scan_stop.is_some() {
             return;
         }
         // Said again, a finding only counts up: a kept effect does not replay that.
         self.env.memo_odd();
-        if crate::analysis::facts::SKIPS.contains(&code) {
+        if code.meaning().reach == Reach::Skipped {
             self.mark_skip();
         }
         // TeX's message about text a cut left after its `\unknown` is unknown: that text may have been taken as arguments.
@@ -346,29 +356,29 @@ impl<'a> Machine<'a> {
         // An engine error after an approximation elsewhere on the path may have no part in it, so it is said as a possible
         // one. What drops the path stays strict ([`Machine::certain_error`]).
         if severity == Severity::Warning && self.approximated {
-            match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
-                Some((_, text)) => self.possible_tex_error(text.unwrap_or(&message), span),
-                None if ENGINE_ERRORS.contains(&code) => self.possible_tex_error(&capitalized(&message), span),
-                None => {}
+            match code.meaning().fault {
+                Fault::Tex(text) => self.possible_tex_error(text.unwrap_or(&message), span),
+                Fault::Error => self.possible_tex_error(&capitalized(&message), span),
+                _ => {}
             }
         }
         // Engine errors satex reports itself, met on a path that approximated since the paths parted: the approximation may
         // be what led there, so they are not TeX's for certain.
-        let engine = ENGINE_WARNINGS.contains(&code) || ENGINE_ERRORS.contains(&code);
+        let engine = matches!(code.meaning().fault, Fault::Error | Fault::Warning);
         if severity == Severity::Warning && self.approximated && engine {
             severity = Severity::Imprecision;
         }
         self.raise_gap(severity, code);
         let opened = match code {
-            "mismatched-group" => self.env.open_group_sites().next_back(),
+            Code::MismatchedGroup => self.env.open_group_sites().next_back(),
             // A display stands where it was cut off, a formula in a line where it began.
-            "missing-dollar" => self.env.open_math().filter(|(display, _)| !display).map(|m| m.1),
+            Code::MissingDollar => self.env.open_math().filter(|(display, _)| !display).map(|m| m.1),
             _ => None,
         };
-        match TEX_ERRORS.iter().find(|(c, _)| *c == code) {
+        match code.meaning().fault {
             // An engine error on a command satex approximated may not be TeX's: it is satex's gap, cut when it repeats. On a
             // path that approximated since the paths parted, [`Machine::certain_error`] judges it a possible error, not TeX's.
-            Some((_, text))
+            Fault::Tex(text)
                 if self.scratch.approximations != self.scratch.approximations_at_command
                     || self.behind_cut()
                     || self.approximated =>
@@ -379,25 +389,25 @@ impl<'a> Machine<'a> {
                     false => Severity::Unsupported,
                 };
             }
-            Some((_, text)) => {
+            Fault::Tex(text) => {
                 let text = text.map_or_else(|| message.clone(), str::to_string);
                 self.library_error(&text, code, span);
                 self.tex_error(&text, span);
             }
             // The engine's other errors, on a path TeX takes: raised as TeX prints them.
-            None if severity == Severity::Warning
-                && ENGINE_ERRORS.contains(&code)
-                && self.scratch.approximations == self.scratch.approximations_at_command
-                && !self.approximated =>
+            Fault::Error
+                if severity == Severity::Warning
+                    && self.scratch.approximations == self.scratch.approximations_at_command
+                    && !self.approximated =>
             {
                 self.tex_error_at(&capitalized(&message), self.raised_at(span), opened.unwrap_or(span));
             }
             // An assumption that is no premise marks its path like a gap.
-            None if crate::analysis::facts::approximates(severity, code) => {
+            _ if crate::analysis::facts::approximates(severity, code) => {
                 self.scratch.approximations += 1;
                 self.approximated = true;
             }
-            None => {}
+            _ => {}
         }
         // What TeX does on an arm (raised above as it may be) is not done in every run ([`Machine::exact`]): its row is no
         // certain one.
@@ -406,11 +416,11 @@ impl<'a> Machine<'a> {
         }
         let mut origin = self.user_origin(span);
         // A runaway read its file to where it gave up: no frame of the user's is left.
-        if code == "runaway-argument" {
+        if code == Code::RunawayArgument {
             origin = origin.or(self.project_site);
         }
-        let engines = |c: &str| ENGINE_ERRORS.contains(&c) || TEX_ERRORS.iter().any(|(e, _)| *e == c);
-        if origin.is_some() && (opened.is_some() || engines(code)) {
+        let engines = matches!(code.meaning().fault, Fault::Tex(_) | Fault::Error);
+        if origin.is_some() && (opened.is_some() || engines) {
             origin = self.raised(span).or(origin);
         }
         let key = diag_key(code, span, &message, origin);
@@ -421,12 +431,12 @@ impl<'a> Machine<'a> {
             // The same gap at the same place again is one path repeating itself, not new information: it is counted up to
             // `limits.repeat_failures`, then the path is given up.
             let bound = self.cfg.limits.repeat_failures;
-            let cuts =
-                matches!(severity, Severity::Unsupported | Severity::Assumption) || CUT_IMPRECISE.contains(&code);
+            let cuts = matches!(severity, Severity::Unsupported | Severity::Assumption)
+                || code.meaning().repeat == Repeat::Cuts;
             if self.undo_mark != NO_UNDO {
                 self.undo.push(Undo::Count(i, d.count));
             }
-            if cuts && bound > 0 && !CUT_EXEMPT.contains(&code) {
+            if cuts && bound > 0 && code.meaning().repeat != Repeat::Never {
                 if d.count >= bound {
                     return;
                 }
@@ -458,7 +468,7 @@ impl<'a> Machine<'a> {
 
     /// A new row, counted into from now on. Rows made before without a
     /// raise (a cached package's) stay.
-    pub(crate) fn push_row(&mut self, key: (&'static str, Span, u64), row: Diagnostic) {
+    pub(crate) fn push_row(&mut self, key: (Code, Span, u64), row: Diagnostic) {
         let n = self.out.facts.diagnostics.len();
         self.diag_seen.insert(key, n);
         self.diag_live.resize(n + 1, 1);
@@ -466,7 +476,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The row a diagnostic with `key` counts into, if there is one.
-    pub(crate) fn diag_row(&self, key: (&'static str, Span, u64), severity: Severity, message: &str) -> Option<usize> {
+    pub(crate) fn diag_row(&self, key: (Code, Span, u64), severity: Severity, message: &str) -> Option<usize> {
         let i = *self.diag_seen.get(&key)?;
         let d = self.out.facts.diagnostics.get(i)?;
         (d.severity == severity && d.message == message).then_some(i)
@@ -681,7 +691,8 @@ impl<'a> Machine<'a> {
         }
         self.out.facts.occurrences.push(Occurrence {
             kind,
-            arg: context.arg(&key, span),
+            arg: context.arg(kind, &key, span),
+            draws: false,
             key,
             detail,
             span,
@@ -952,18 +963,20 @@ mod tests {
     /// Pins "Bad register code", "Missing ) inserted" and a missing font, all found by the run and all dropped.
     #[test]
     fn every_warning_the_run_raises_has_a_registered_kind() {
-        use crate::analysis::machine::{ENGINE_ERRORS, ENGINE_WARNINGS, TEX_ERRORS};
+        use crate::analysis::facts::{Code, Fault, Severity};
         // satex's own, each with a rule or a note that reads it
         let own = [
-            "argument-ends-in-unknown",
-            "bib-unreadable",
-            "missing-end",
-            "no-format",
-            "preload-unreadable",
-            "stalled-line-skipped",
-            "too-many-errors",
+            Code::ArgumentEndsInUnknown,
+            Code::BibUnreadable,
+            Code::InvalidUtf8,
+            Code::MissingDollar,
+            Code::MissingEnd,
+            Code::NoFormat,
+            Code::PreloadUnreadable,
+            Code::StalledLineSkipped,
+            Code::TooManyErrors,
         ];
-        let raised = regex::Regex::new(r#"Severity::Warning,\s*"([a-z-]+)""#).unwrap();
+        let raised = regex::Regex::new(r"diagnose_as\(\s*Severity::Warning,\s*(?:\w+::)*Code::(\w+)").unwrap();
         let mut folders = ["/src", "/../reports/src", "/../editor/src", "/../../src"]
             .map(|dir| std::path::PathBuf::from(format!("{}{dir}", env!("CARGO_MANIFEST_DIR"))))
             .to_vec();
@@ -977,12 +990,18 @@ mod tests {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 for kind in raised.captures_iter(&text).map(|c| c[1].to_string()) {
                     seen += 1;
-                    let known = TEX_ERRORS.iter().any(|(k, _)| *k == kind)
-                        || [&ENGINE_ERRORS[..], &ENGINE_WARNINGS[..], &own[..]].iter().any(|l| l.contains(&&*kind));
+                    let code = Code::ALL.iter().find(|c| c.as_str().replace('-', "").eq_ignore_ascii_case(&kind));
+                    let known = code.is_some_and(|c| c.meaning().fault != Fault::No || own.contains(c));
                     if !known {
                         lost.push(format!("{}: {kind}", path.display()));
                     }
                 }
+            }
+        }
+        for &code in Code::ALL.iter().filter(|c| c.meaning().severity == Some(Severity::Warning)) {
+            seen += 1;
+            if code.meaning().fault == Fault::No && !own.contains(&code) {
+                lost.push(format!("declared: {code}"));
             }
         }
         assert!(seen > 20 && lost.is_empty(), "{seen} seen, in no list: {lost:#?}");

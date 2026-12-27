@@ -1,6 +1,7 @@
 //! Character codes, case changes and catcodes.
 
 use super::*;
+use crate::code::Code;
 use crate::engine::tex::{ANY_CAT, Cats, UNKNOWN_ANY, char_of};
 
 /// tex.web § 1288: the character `c` of case code `code` shifts to: itself for 0.
@@ -20,7 +21,7 @@ impl Machine<'_> {
             Some(n) => Some(self.valid_code(name, n, (most, signed), span)),
             None => {
                 let least = if signed { value::WORD_MIN } else { 0 };
-                self.limit_open(Num::range(least, most), "invalid-code", span, |read| match read {
+                self.limit_open(Num::range(least, most), Code::InvalidCode, span, |read| match read {
                     Some(n) => format!("invalid code ({n}) for \\{name}, which takes at most {most}. 0 is used"),
                     None => format!("Invalid code for \\{name}"),
                 })
@@ -74,8 +75,7 @@ impl Machine<'_> {
                 false => "every code it may name is unknown",
             };
             return self.diagnose(
-                Severity::Imprecision,
-                "unknown-char-code",
+                Code::UnknownCharCode,
                 span,
                 format!("\\{} of a character satex could not pin down: {what}", table.as_str()),
             );
@@ -255,8 +255,7 @@ impl Machine<'_> {
         // A cut dropped the operands: the skipped region's category changes are assumed put back.
         if (self.scan_end(id) || self.cutting()) && (chars.is_none() || catcode.is_none()) {
             return self.diagnose(
-                Severity::Assumption,
-                "region-catcodes",
+                Code::RegionCatcodes,
                 span,
                 "a \\catcode in a skipped expansion lost its operands to the cut. Categories are assumed unchanged"
                     .into(),
@@ -295,9 +294,7 @@ impl Machine<'_> {
                     None => self.set_catcodes_reach(part, cats, span),
                 }
             }
-            return self.diagnose(
-                Severity::Imprecision,
-                "unknown-catcode",
+            return self.diagnose(Code::UnknownCatcode,
                 span,
                 "\\catcode of a character or with a value satex could not pin down. Each category it may name is its old one or the one assigned".into(),
             );

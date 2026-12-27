@@ -6,6 +6,7 @@
 //! the batch run copied them from, so a finding in `my.sty` points at the line of `my.dtx`.
 
 use crate::project::paths::same_file;
+use crate::util::ends::{BATCH, DOCSTRIP, class_file, package_file};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -26,11 +27,8 @@ named_enum! {
 
 impl Literate {
     pub fn of(path: &Path) -> Option<Literate> {
-        match path.extension()?.to_str()? {
-            "dtx" | "fdd" => Some(Literate::Dtx),
-            "ins" => Some(Literate::Ins),
-            _ => None,
-        }
+        let ext = path.extension()?.to_str()?;
+        DOCSTRIP.contains(&ext).then(|| if ext == BATCH { Literate::Ins } else { Literate::Dtx })
     }
 }
 
@@ -206,8 +204,7 @@ pub fn assumed(dtx: &Path, source: &str) -> (String, String) {
     let file = dtx.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
     let stem = dtx.file_stem().map(|n| n.to_string_lossy()).unwrap_or_default();
     let class = ["\\ProvidesClass", "\\ProvidesExplClass"].iter().any(|declares| source.contains(declares));
-    let extension = if class { "cls" } else { "sty" };
-    let name = format!("{stem}.{extension}");
+    let name = if class { class_file(&stem) } else { package_file(&stem) };
     let batch = format!(
         "\\input docstrip\n\\keepsilent\n\\askforoverwritefalse\n\\nopreamble\\nopostamble\n\
          \\generate{{\\file{{{name}}}{{\\from{{{file}}}{{{}}}}}}}\n\\endbatchfile\n",

@@ -1,6 +1,7 @@
 //! Expanding once, producing text, \the, \meaning and \csname.
 
 use super::*;
+use crate::code::Code;
 
 impl Machine<'_> {
     /// One step of expansion, as `\expandafter` asks: an unexpandable token stays (tex.web § 367).
@@ -365,7 +366,7 @@ impl Machine<'_> {
     /// tex.web § 428: "You can't use `…' after \the", which gives zero.
     fn the_nothing(&mut self, token: Token) -> Vec<Token> {
         let text = "You can't use this token after \\the: it gives 0";
-        self.diagnose(Severity::Warning, "misused-command", token.span, text.into());
+        self.diagnose(Code::MisusedCommand, token.span, text.into());
         self.text_tokens("0", token.span)
     }
 
@@ -1169,8 +1170,7 @@ impl Machine<'_> {
             // tex.web § 373: `\endcsname` is inserted, the name is what
             // was built, and the token that stopped it is read again.
             self.diagnose(
-                Severity::Warning,
-                "missing-endcsname",
+                Code::MissingEndcsname,
                 span,
                 format!("\\csname has no \\endcsname: {why} after `{}`", n.names[0].1),
             );
@@ -1196,8 +1196,7 @@ impl Machine<'_> {
                 n.closed = true;
                 self.unread(t);
                 self.diagnose(
-                    Severity::Assumption,
-                    "unknown-name-brace",
+                    Code::UnknownNameBrace,
                     t.span,
                     "a brace after an unknown part of a \\csname name: the name ends there and is unknown".into(),
                 );

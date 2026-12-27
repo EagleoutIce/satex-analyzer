@@ -1,6 +1,7 @@
 //! Reading undelimited arguments.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     /// `read` as the argument scan of a call of `sym`, its last argument ending in unknown text
@@ -91,7 +92,7 @@ impl<'a> Machine<'a> {
         if runaway == Runaway::FileEnded {
             let name = self.name(sym).to_string();
             let message = format!("File ended while scanning use of \\{name}: its argument never closes");
-            self.diagnose(Severity::Warning, "runaway-argument", span, message);
+            self.diagnose(Code::RunawayArgument, span, message);
         }
         None
     }
@@ -210,7 +211,7 @@ impl<'a> Machine<'a> {
         match self.runaway {
             Runaway::FileEnded => {}
             _ => {
-                self.diagnose(Severity::Unsupported, "unbalanced-group", at, "group never closes".into());
+                self.diagnose(Code::UnbalancedGroup, at, "group never closes".into());
                 self.unread_all(&out);
             }
         }
@@ -280,9 +281,7 @@ impl<'a> Machine<'a> {
     pub fn read_undelimited(&mut self) -> Vec<Token> {
         if self.step_depth + self.read_depth >= self.cfg.limits.nesting || self.stack_spent() {
             let span = self.position_span();
-            self.diagnose(
-                Severity::Unsupported,
-                "argument-nesting-widened",
+            self.diagnose(Code::ArgumentNestingWidened,
                 span,
                 format!("argument reads nested deeper than limits.nesting ({}): the argument is unknown text, and what it would take stays to be read", self.cfg.limits.nesting),
             );
@@ -395,9 +394,7 @@ impl<'a> Machine<'a> {
                 }
                 // No more paths may part by sign: whole, said so.
                 self.read_whole.insert(sym);
-                self.diagnose(
-                    Severity::Assumption,
-                    "digits-read-as-one-token",
+                self.diagnose(Code::DigitsReadAsOneToken,
                     t.span,
                     "a number of unknown digits was read as one argument where TeX reads its first digit, since no more paths may part. The macro is assumed to put it back together whole".into(),
                 );
@@ -454,9 +451,7 @@ impl<'a> Machine<'a> {
                     let rest = self.unknown_text(Unk::Class(class, false, len, &[]), t.span);
                     self.unread(rest);
                 }
-                self.diagnose(
-                    Severity::Assumption,
-                    "rest-or-next-argument",
+                self.diagnose(Code::RestOrNextArgument,
                     t.span,
                     "unknown text that may be empty was read as an argument where no more paths may part: the argument is its first token or the argument after it, which stays to be read".into(),
                 );
@@ -484,9 +479,7 @@ impl<'a> Machine<'a> {
                 // A text with no first argument of its own: the token stands
                 // for its texts as one argument, and said so.
                 false => {
-                    self.diagnose(
-                        Severity::Assumption,
-                        "one-of-read-as-one-token",
+                    self.diagnose(Code::OneOfReadAsOneToken,
                         t.span,
                         "text that is one of several was read as one argument. Where its texts have more tokens than one, the rest is assumed not to matter".into(),
                     );
@@ -554,9 +547,7 @@ impl<'a> Machine<'a> {
     /// No more paths may part over digits `t` a read takes apart: it takes
     /// the longest spelling, one place per read, and says so.
     pub(super) fn longest_digits(&mut self, t: Token) {
-        self.diagnose(
-            Severity::Assumption,
-            "digits-read-longest",
+        self.diagnose(Code::DigitsReadLongest,
             t.span,
             "no more paths may part over unknown digits read one by one: they are taken to have the most digits they may".into(),
         );
@@ -785,7 +776,7 @@ impl<'a> Machine<'a> {
             && let Some(scan) = self.scans.iter().rposition(|a| a.text)
         {
             let message = "an argument may end inside unknown text, but no more paths may part: the expansion it is in is taken as unknown text";
-            self.diagnose(Severity::Imprecision, "unforked-argument-end", span, message.into());
+            self.diagnose(Code::UnforkedArgumentEnd, span, message.into());
             self.scan_stop = Some(scan);
         }
         arm
@@ -824,7 +815,7 @@ impl<'a> Machine<'a> {
     /// what the call and the lists below it raise are possible errors, as behind a cut.
     pub(super) fn end_refused(&mut self, span: Span, message: &str) {
         self.taint_after_cut();
-        self.diagnose(Severity::Imprecision, "unforked-argument-end", span, message.into());
+        self.diagnose(Code::UnforkedArgumentEnd, span, message.into());
     }
 
     /// What an argument end no path took leaves to run: `tail`, the unknown

@@ -1,6 +1,7 @@
 //! Definitions and their sites.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     pub fn define(&mut self, name: Sym, meaning: Meaning, by: Sym, mode: DefMode, span: Span) -> NodeId {
@@ -122,8 +123,7 @@ impl<'a> Machine<'a> {
                 false => "it is assumed to be a new name",
             };
             self.diagnose(
-                Severity::Assumption,
-                "unknown-name-defines-fresh",
+                Code::UnknownNameDefinesFresh,
                 span,
                 format!("a name built from unknown text was defined. {said}"),
             );
@@ -132,7 +132,7 @@ impl<'a> Machine<'a> {
             // Assumption past the bound: it redefines no name with a meaning.
             if !self.may_reach(&prefix, &suffix, self.name_gap_class(name), (0, None), &meaning, global) {
                 let said = "past limits.text_names names it may spell, it is assumed to redefine none of them";
-                self.diagnose(Severity::Assumption, "unknown-name-defines-fresh", span, said.into());
+                self.diagnose(Code::UnknownNameDefinesFresh, span, said.into());
             }
             self.numbered_may_be(name, &meaning, |p, s| {
                 (p.starts_with(prefix.as_str()) || prefix.starts_with(p))
@@ -147,8 +147,7 @@ impl<'a> Machine<'a> {
             self.wild.add(prefix, suffix, digits, Some(meaning.clone()), self.env.sets.meanings);
             self.widen_wild();
             self.diagnose(
-                Severity::Imprecision,
-                "unknown-name",
+                Code::UnknownName,
                 span,
                 "a name built from unknown text was defined. Which one is not known".into(),
             );
@@ -587,9 +586,9 @@ impl<'a> Machine<'a> {
         self.out.observed.clear(name);
     }
 
-    /// Whether it looked a file up in the installation's index.
-    pub(crate) fn searched(&self) -> bool {
-        self.resolver.lookups().next().is_some()
+    /// Whether what it did may hang on the installation.
+    pub(crate) fn asked_installation(&self) -> bool {
+        self.asked_installation || self.resolver.lookups().next().is_some()
     }
 
     /// A machine starting where `analysis` ended, or at `\begin{document}` with `preamble`, to run [`crate::analysis::probe`]s in.
@@ -621,6 +620,7 @@ impl<'a> Machine<'a> {
         m.env.set_value(mode, crate::engine::value::Value::Unknown, true);
         m.env.fit(m.out.interner.len());
         [&mut m.out.calls, &mut m.out.observed].into_iter().for_each(|calls| calls.fit(m.out.interner.len()));
+        m.asked_installation = false;
         Some(m)
     }
 }

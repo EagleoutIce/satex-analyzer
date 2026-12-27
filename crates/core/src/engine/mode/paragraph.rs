@@ -1,6 +1,7 @@
 //! Mode tests, paragraphs and line breaking.
 
 use super::*;
+use crate::code::Code;
 
 /// The modes `\ifvmode`, `\ifhmode`, `\ifmmode` and `\ifinner` test for.
 fn mode_class(cond: Cond) -> Option<Modes> {
@@ -64,8 +65,7 @@ impl Machine<'_> {
             }
             Some(_) => {}
             None => self.diagnose(
-                Severity::Assumption,
-                "unknown-token-list",
+                Code::UnknownTokenList,
                 span,
                 format!("\\{name} is unknown here, and what it holds was not run"),
             ),
@@ -401,14 +401,14 @@ impl Machine<'_> {
         }
     }
 
-    /// The width every line is packed to, and its shift right of the reference point:
-    /// its indent (tex.web § 889 `shift_amount`). An alike `\parshape` (§ 848), as `\list` sets, gives both.
+    /// The width a line is packed to, and that with its shift right of the reference point: its indent (tex.web § 889
+    /// `shift_amount`). Of a `\parshape` (§ 848) each spans what its lines have.
     pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
         let parshape = self.intern("\u{4}parshape");
         match self.env.value(parshape) {
             Value::Int(0) => {}
             Value::Unknown if self.env.get(parshape).is_none() => {}
-            _ => return self.uniform_par_shape().map_or([Dim::ANY; 2], |(i, l)| [Dim::exact(l), Dim::exact(i + l)]),
+            _ => return self.par_shape_span().unwrap_or([Dim::ANY; 2]),
         }
         if self.dimen_parameter("hangindent") != Dim::exact(0) {
             return [Dim::ANY; 2];
@@ -417,25 +417,23 @@ impl Machine<'_> {
         [hsize, hsize]
     }
 
-    /// The indent and length of every `\parshape` line, where all are known and alike.
-    pub(super) fn uniform_par_shape(&mut self) -> Option<(Scaled, Scaled)> {
+    /// The least and greatest length of a `\parshape` line, and of its indent and length together.
+    fn par_shape_span(&mut self) -> Option<[Dim; 2]> {
         let lines = self.engine_slot_int("parshape", "parshape")?;
         if !(1..=i64::from(self.limits.parshape_lines)).contains(&lines) {
             return None;
         }
-        let mut shape = None;
+        let mut span: Option<[Dim; 2]> = None;
         for k in 1..=lines {
             let (i, l) = (
                 self.engine_sym_fmt(format_args!("parshape.i{k}")),
                 self.engine_sym_fmt(format_args!("parshape.l{k}")),
             );
             let (i, l) = (self.env.value(i).as_dimen()?, self.env.value(l).as_dimen()?);
-            if shape.is_some_and(|s| s != (i, l)) {
-                return None;
-            }
-            shape = Some((i, l));
+            let [width, reach] = [Dim::exact(l), Dim::exact(i + l)];
+            span = Some(span.map_or([width, reach], |[w, r]| [w.join(width), r.join(reach)]));
         }
-        shape
+        span
     }
 
     /// `\baselineskip`, `\lineskip` and `\lineskiplimit` (tex.web § 679).
@@ -792,7 +790,7 @@ impl Machine<'_> {
             } else {
                 "missing } inserted before vertical material"
             };
-            self.diagnose(Severity::Warning, "mismatched-group", token.span, msg.into());
+            self.diagnose(Code::MismatchedGroup, token.span, msg.into());
             if !hrule {
                 self.unread(token);
                 self.close_group(kind, token);
@@ -828,7 +826,7 @@ impl Machine<'_> {
                     "\\par was put before this command and the paragraph did not end: TeX puts it there again forever",
                 ),
             };
-            self.diagnose(severity, "par-assumed-to-end-paragraph", token.span, message.into());
+            self.diagnose_as(severity, Code::ParAssumedToEndParagraph, token.span, message.into());
             self.par_inserted = None;
             self.end_graf();
             self.normal_paragraph(false);
@@ -1300,7 +1298,7 @@ impl Machine<'_> {
 
     pub(super) fn breaks_cut(&mut self, span: Span) {
         let message = "more ways to break pages here than satex follows: page numbers from here on may differ";
-        self.diagnose(Severity::Imprecision, "page-breaks-cut", span, message.into());
+        self.diagnose(Code::PageBreaksCut, span, message.into());
     }
 
     /// `p` under a `name` no document redefines.

@@ -1157,9 +1157,9 @@ impl<'a> Machine<'a> {
             (false, true) => Severity::Assumption,
             _ => Severity::Imprecision,
         };
-        self.diagnose(
+        self.diagnose_as(
             severity,
-            "joined-code-may-define",
+            crate::analysis::facts::Code::JoinedCodeMayDefine,
             span,
             format!(
                 "{what} may have run: {} may be defined and {quantities} registers, parameters or codes may hold any value{raises}{more}",

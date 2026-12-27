@@ -7,6 +7,7 @@ use super::{
     DbError, EXTRACTOR, Flags, MAX_RELEASES, NameKind, PackageFact, Presence, Provider, Runs, Store, VerSet,
     VersionInfo,
 };
+use crate::util::ends::{CLS, Ends as _, package_file};
 pub use satex_tex::tlver::extract::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -411,7 +412,7 @@ fn file_name(path: &str) -> &str {
 
 /// What `extract` runs alone: packages and classes.
 fn runnable(path: &str) -> bool {
-    path.ends_with(".sty") || path.ends_with(".cls")
+    path.is_load_file()
 }
 
 /// Joins a package and a file of its own the package reads on request, as one probe (`tcolorbox.sty>tcbtheorems.code.tex`).
@@ -429,7 +430,7 @@ pub fn companions(
     let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_string();
     let owners: HashMap<&str, String> = files
         .iter()
-        .filter(|f| f.path.ends_with(".sty") && !f.package.is_empty() && base(&f.path) == format!("{}.sty", f.package))
+        .filter(|f| f.path.is_package_file() && !f.package.is_empty() && base(&f.path) == package_file(&f.package))
         .filter(|f| wanted(&base(&f.path)))
         .map(|f| (f.package.as_str(), base(&f.path)))
         .collect();
@@ -472,11 +473,6 @@ pub const KERNEL: &str = "tex/latex/base/latex.ltx";
 /// Plain TeX's, run as its own probe: a plain document reads no LaTeX file.
 pub const PLAIN: &str = "tex/plain/base/plain.tex";
 
-const ENGINE_LIST: [crate::project::config::Engine; 3] = {
-    use crate::project::config::Engine;
-    [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX]
-};
-
 /// Bytes at a file's start searched for its `\Provides…` line.
 const IDENT_WINDOW: usize = 16 * 1024;
 
@@ -508,7 +504,7 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         .or_else(|| root.components().rev().find_map(|c| crate::caches::distribution::year(c.as_os_str().to_str()?)))
         .ok_or_else(|| DbError::Corrupt(format!("{}: no TeX Live year", root.display())))?;
     // The kernel's date keys the shard: an unreadable `latex.ltx` or a missing date would key every such tree alike.
-    let ltx = dist.join("tex/latex/base/latex.ltx");
+    let ltx = dist.join(KERNEL);
     let latex = std::fs::read_to_string(&ltx).map_err(|e| DbError::Corrupt(format!("{}: {e}", ltx.display())))?;
     let (version, patch) = crate::caches::distribution::kernel_version(&latex)
         .ok_or_else(|| DbError::Corrupt(format!("{}: no \\fmtversion", ltx.display())))?;
@@ -602,9 +598,8 @@ pub fn releases(text: &str) -> Vec<String> {
 fn engines(root: &Path) -> Vec<(crate::project::config::Engine, PathBuf)> {
     let platforms: Vec<PathBuf> =
         std::fs::read_dir(root.join("bin")).into_iter().flatten().flatten().map(|e| e.path()).collect();
-    ENGINE_LIST
-        .iter()
-        .filter_map(|&e| Some((e, platforms.iter().map(|p| p.join(e.as_str())).find(|b| b.is_file())?)))
+    crate::project::config::Engine::latex_choices()
+        .filter_map(|e| Some((e, platforms.iter().map(|p| p.join(e.as_str())).find(|b| b.is_file())?)))
         .collect()
 }
 
@@ -636,23 +631,19 @@ fn kind(name: &str, m: &crate::engine::tex::Meaning) -> Option<NameKind> {
     })
 }
 
-/// Diagnostics of code a run did not follow: what that code defines is missing from it.
-const LEFT_OUT: [&str; 6] =
-    ["limit-reached", "line-budget-cut", "stalled-line-skipped", "region-skipped", "fault-contained", "paths-budget"];
-
 /// The line that runs `file` (a `.sty` or `.cls` base name, or `plain.tex`; none: the kernel and article).
 fn document(file: Option<&str>) -> String {
     // a file of a package that the package reads at the document's request (`\\tcbuselibrary`, an option):
     // read after the package as such a request reads it
     if let Some((package, input)) = file.and_then(|f| f.split_once(COMPANION)) {
-        let p = package.strip_suffix(".sty").unwrap_or(package);
+        let p = package.package_stem().unwrap_or(package);
         return format!(
             "\\documentclass{{article}}\\usepackage{{{p}}}\\makeatletter\\input{{{input}}}\\makeatother\\begin{{document}}\\gdef\\satextlvend{{}}\\end{{document}}\n"
         );
     }
     let (class, package) = match file.and_then(|f| f.rsplit_once('.')) {
         Some((_, "tex")) => return "\\gdef\\satextlvend{}\\bye\n".into(),
-        Some((c, "cls")) => (c, String::new()),
+        Some((c, CLS)) => (c, String::new()),
         Some((p, _)) => ("article", format!("\\usepackage{{{p}}}")),
         None => ("article", String::new()),
     };
@@ -702,7 +693,7 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
     let a = crate::Machine::analyze(&document(file), None, &cfg);
     let ended = a.env.peek(a.interner.lookup("satextlvend").map_or(u32::MAX, |s| s.0)).is_some();
     // the end alone does not say the file was read: a budget or a fault may have left code out on the way there
-    let skipped = a.facts.diagnostics.iter().find(|d| LEFT_OUT.contains(&d.code));
+    let skipped = a.facts.diagnostics.iter().find(|d| d.code.meaning().left_out);
     let status = match (ended, a.format.as_ref().is_none_or(|f| f.complete()), skipped) {
         (true, true, None) => Status::Ok,
         (false, ..) => Status::Partial("the run stopped before the document's end".into()),
@@ -845,7 +836,7 @@ pub struct Report {
 /// An installation's snapshot name: its path and its package database's time, which
 /// `tlmgr update` changes.
 pub fn tree_id(root: &Path) -> String {
-    let stamp = std::fs::metadata(root.join("tlpkg/texlive.tlpdb")).and_then(|m| m.modified()).ok();
+    let stamp = std::fs::metadata(super::tlpdb::file(root)).and_then(|m| m.modified()).ok();
     let stamp = stamp.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     format!("{}@{stamp}", root.display())
 }

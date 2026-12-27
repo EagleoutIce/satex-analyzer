@@ -2,24 +2,15 @@
 //! The run checks or assumes a condition, or changes a setting, where it reads them (doc/src/wiki/lints.md.in, "Assertions").
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::builtins::Cond;
 use crate::engine::exec::Narrowing;
 use crate::engine::tex::Directive;
 use crate::engine::value::{Num, Value};
 use std::borrow::Cow;
 
-/// The diagnostic codes a directive raises, one per outcome on a path.
-/// `crate::linter::assertions` joins them over the paths.
-pub const HOLDS: &str = "assert-holds";
-pub const FAILS: &str = "assert-fails";
-pub const OPEN: &str = "assert-open";
-pub const ASSUMED: &str = "assumed";
-pub const INVALID: &str = "directive-invalid";
-pub const SKIPPED: &str = "directive-skipped";
 /// Why a condition in an argument or a definition is not judged ([`Directive::stored`]).
 const STORED: &str = "which TeX reads before the code ahead of it has run";
-pub const CODES: &[&str] = &[HOLDS, FAILS, OPEN, ASSUMED, INVALID, SKIPPED];
-
 /// The directives: name, argument as a usage line, what it does. Hover,
 /// completion, the docs and the messages below read this table.
 pub const DIRECTIVES: [(&str, &str, &str); 4] = [
@@ -165,7 +156,7 @@ impl Machine<'_> {
         let (file, directives) = (mouth.file, std::mem::take(&mut Rc::make_mut(mouth).directives));
         if self.own_file(file) {
             for d in directives {
-                self.diagnose(Severity::Info, SKIPPED, d.span, format!("\\satex@{}", d.text.trim()));
+                self.diagnose(Code::DirectiveSkipped, d.span, format!("\\satex@{}", d.text.trim()));
             }
         }
     }
@@ -184,7 +175,7 @@ impl Machine<'_> {
         if let Some(error) = d.text.strip_prefix(crate::engine::tex::INPUT_ERROR) {
             return self.tex_error_at(error, d.span, d.span);
         }
-        let invalid = |m: &mut Self, message: String| m.diagnose(Severity::Info, INVALID, d.span, message);
+        let invalid = |m: &mut Self, message: String| m.diagnose(Code::DirectiveInvalid, d.span, message);
         let Some((kind, arg)) = split_directive(&d.text) else {
             let name = d.text.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or_default();
             let form = usage(name).map(|u| format!(": `{u}`")).unwrap_or_default();
@@ -214,20 +205,21 @@ impl Machine<'_> {
         let assumed = self.assumptions();
         let (code, message) = match combine(&atoms) {
             _ if d.stored == Some(true) => {
-                (OPEN, format!("`{text}` is not decided: it stands in an argument, {STORED}"))
+                (Code::AssertOpen, format!("`{text}` is not decided: it stands in an argument, {STORED}"))
             }
             Some(v) if !assumed.is_empty() => {
                 let verdict = if v { "holds" } else { "fails" };
-                (OPEN, format!("`{text}` {verdict} if {}{}", assumed.join(", "), self.witness(&atoms)))
+                (Code::AssertOpen, format!("`{text}` {verdict} if {}{}", assumed.join(", "), self.witness(&atoms)))
             }
-            Some(true) => (HOLDS, format!("`{text}` holds{}", self.witness(&atoms))),
-            Some(false) if self.exact_path() => (FAILS, format!("`{text}` fails{}", self.witness(&atoms))),
-            Some(false) => {
-                (OPEN, format!("`{text}` fails on a path the analysis approximated{}", self.witness(&atoms)))
-            }
-            None => (OPEN, format!("`{text}` is not decided{}", self.witness(&atoms))),
+            Some(true) => (Code::AssertHolds, format!("`{text}` holds{}", self.witness(&atoms))),
+            Some(false) if self.exact_path() => (Code::AssertFails, format!("`{text}` fails{}", self.witness(&atoms))),
+            Some(false) => (
+                Code::AssertOpen,
+                format!("`{text}` fails on a path the analysis approximated{}", self.witness(&atoms)),
+            ),
+            None => (Code::AssertOpen, format!("`{text}` is not decided{}", self.witness(&atoms))),
         };
-        self.diagnose(Severity::Info, code, span, message);
+        self.diagnose_as(Severity::Info, code, span, message);
     }
 
     /// `%\satex@assume{cond}`: paths where `cond` fails are dropped, and a
@@ -239,7 +231,7 @@ impl Machine<'_> {
             _ if d.stored == Some(true) => format!("not applied, it stands in an argument, {STORED}"),
             Some(true) => "already holds".to_string(),
             Some(false) => {
-                self.diagnose(Severity::Info, ASSUMED, span, format!("`{text}` fails here: the path is dropped"));
+                self.diagnose(Code::Assumed, span, format!("`{text}` fails here: the path is dropped"));
                 return self.end_path();
             }
             None if atoms.len() == 1 => {
@@ -259,7 +251,7 @@ impl Machine<'_> {
             }
             None => "not decided, and a disjunction narrows nothing".into(),
         };
-        self.diagnose(Severity::Info, ASSUMED, span, format!("`{text}` assumed: {note}"));
+        self.diagnose(Code::Assumed, span, format!("`{text}` assumed: {note}"));
     }
 
     /// `%\satex@configure{key=value, …}`: settings changed until the
@@ -273,16 +265,16 @@ impl Machine<'_> {
                     setting.trim(),
                     usage("configure").unwrap_or_default()
                 );
-                return self.diagnose(Severity::Info, INVALID, span, message);
+                return self.diagnose(Code::DirectiveInvalid, span, message);
             };
             let key = key.trim().replace('/', ".");
             if crate::project::config::user_key(&key) {
                 let message = format!("`{key}` is set only in the user's own config");
-                return self.diagnose(Severity::Info, INVALID, span, message);
+                return self.diagnose(Code::DirectiveInvalid, span, message);
             }
             let before = cfg.clone();
             if let Err(e) = cfg.set(&key, value.trim()) {
-                return self.diagnose(Severity::Info, INVALID, span, e);
+                return self.diagnose(Code::DirectiveInvalid, span, e);
             }
             if let Some(at) = cfg.raised(self.base_cfg).first()
                 && !crate::project::trust::trusted(self.base_cfg, self.out.main_path())
@@ -292,7 +284,7 @@ impl Machine<'_> {
                     "`{at}` stays {used}: only a document in a folder you trust raises a limit. Trust it \
                      (`satex compile --trust`) or set `{at}` in your own config"
                 );
-                return self.diagnose(Severity::Info, INVALID, span, message);
+                return self.diagnose(Code::DirectiveInvalid, span, message);
             }
             // what the run itself never reads (a rule, a report) is no setting of a stretch of text
             let all = |c: &Config| serde_json::to_string(c).unwrap_or_default();
@@ -301,7 +293,7 @@ impl Machine<'_> {
             if all(&before) != all(&cfg) && run(&before) == run(&cfg) {
                 let message =
                     format!("`{key}` has no effect here, it goes into satex.yaml: only the run reads this line");
-                return self.diagnose(Severity::Info, INVALID, span, message);
+                return self.diagnose(Code::DirectiveInvalid, span, message);
             }
         }
         let depth = self.env.depth();
@@ -329,7 +321,7 @@ impl Machine<'_> {
         let clauses = match clauses(text) {
             Ok(clauses) => clauses,
             Err(message) => {
-                self.diagnose(Severity::Info, INVALID, span, format!("`{text}`: {message}"));
+                self.diagnose(Code::DirectiveInvalid, span, format!("`{text}`: {message}"));
                 return None;
             }
         };
@@ -339,7 +331,7 @@ impl Machine<'_> {
                 match self.atom(span, test) {
                     Ok(atom) => atoms.push((negate, atom)),
                     Err(message) => {
-                        self.diagnose(Severity::Info, INVALID, span, format!("`{test}`: {message}"));
+                        self.diagnose(Code::DirectiveInvalid, span, format!("`{test}`: {message}"));
                         return None;
                     }
                 }
@@ -674,9 +666,9 @@ mod broken_input {
     /// A `% satex:` directive typed half or wrong is reported, never the end of the run.
     #[test]
     fn no_directive_is_too_broken() {
-        const OWN: [&str; 26] = [
-            "assert", "assume", "{", "}", "[", "]", "(", ")", "\\", "<", ">", "=", "!", "!=", "<=", ",", "@", "pt",
-            "type", "\\ifx", "#1", "defined", "count", "off", "%", "&&",
+        const OWN: [&str; 20] = [
+            "assert", "assume", "(", ")", "<", ">", "=", "!", "!=", "<=", ",", "@", "pt", "type", "\\ifx", "#1",
+            "defined", "count", "off", "&&",
         ];
         for text in crate::util::broken(&OWN, 10, 10_000) {
             split_directive(&text);

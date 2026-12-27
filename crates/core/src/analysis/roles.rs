@@ -471,7 +471,7 @@ fn roles_at(analysis: &Analysis, sources: &Sources, cmd: &str, depth: usize) -> 
         RoleKind::Type(_) => false,
     };
     if body.is_none() && !out.iter().any(decides) {
-        out.extend(seed(analysis, cmd));
+        out.extend(seed(cmd));
     }
     out
 }
@@ -792,9 +792,9 @@ fn param_after(analysis: &Analysis, group: &[Token]) -> Option<(usize, String)> 
     before.iter().all(|t| matches!(t.tok, Tok::Chr(..))).then(|| (usize::from(n).saturating_sub(1), prefix))
 }
 
-/// The conventions of the kernel and common packages, for a command whose
-/// meaning is theirs: where its first braced argument is a key or a name.
-fn seed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
+/// Stopgap: a table of names for the kernel's and common packages' commands, saying where the first braced
+/// argument is a key or a name. Probing the call replaces it.
+fn seed(cmd: &str) -> Vec<Role> {
     use LoadKind as L;
     use OccKind as O;
     let first = |kind| vec![Role { arg: 0, kind, prefix: String::new(), suffix: String::new() }];
@@ -813,8 +813,6 @@ fn seed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
         "ref" | "eqref" | "pageref" | "autoref" | "nameref" | "cref" | "Cref" | "cpageref" | "Cpageref" | "vref"
         | "Vref" | "labelcref" | "subref" => first(RoleKind::Occ(O::Ref)),
         "cite" | "nocite" => first(RoleKind::Occ(O::Cite)),
-        // a command no file defined: its name is all there is. A defined one is probed (`\citestyle` names no entry)
-        c if c.contains("cite") && !analysis.defined(c) => first(RoleKind::Occ(O::Cite)),
         // minted's lexer, which only Pygments reads
         "minted" | "mintinline" | "inputminted" | "newminted" | "newmint" | "newmintinline" | "newmintedfile" => {
             first(RoleKind::Type(Ty::Key(KeyKind::Language)))
@@ -1090,8 +1088,7 @@ mod tests {
     /// the run knows, names with characters that are no letters too.
     #[test]
     fn a_name_finds_what_a_look_through_the_run_finds() {
-        let dir = std::env::temp_dir().join(format!("satex-roles-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("roles");
         for file in ["one.tex", "two.tex"] {
             std::fs::write(dir.join(file), "\\relax\n").unwrap();
         }
@@ -1122,7 +1119,6 @@ mod tests {
                 looked += seen.named.get(name_run(name)).map_or(0, Vec::len);
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(found >= 3, "the calls are seen: {found}");
         assert!(looked <= 2 * found, "{looked} calls looked at for {found}");
         assert!(roles(&analysis, "taker").iter().any(|r| r.arg == 0 && matches!(r.kind, RoleKind::Load(_))));

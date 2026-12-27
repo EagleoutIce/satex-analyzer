@@ -6,6 +6,7 @@
 //! on or the user asked for an install. Every answer is cached against the manager's own stamp, as
 //! [`crate::caches::distribution::probed`] caches a locator's.
 
+use crate::util::ends::Ends as _;
 use std::path::{Path, PathBuf};
 
 use crate::analysis::facts::LoadStatus;
@@ -228,22 +229,11 @@ pub struct Missing {
 /// for: the name it names plus the extension of its kind.
 pub fn file_of(name: &str, kind: LoadKind) -> Option<String> {
     let name = name.trim();
-    let extension = match kind {
-        LoadKind::Class => "cls",
-        LoadKind::Package | LoadKind::Inherited => "sty",
-        _ => return None,
-    };
-    if name.is_empty() {
-        return None;
-    }
-    // A package name may carry a dot of its own, so only a TeX extension counts.
-    match Path::new(name).extension().and_then(|e| e.to_str()) {
-        Some("sty" | "cls" | "tex" | "def" | "ltx") => Some(name.to_string()),
-        _ => Some(format!("{name}.{extension}")),
-    }
+    let file = kind.file(name).filter(|_| !name.is_empty())?;
+    // a name that carries the ending already is the file's
+    Some(if name.is_load_file() { name.to_string() } else { file })
 }
 
-/// The kernel's own error when `\IfFileExists` finds nothing
 /// The kernel's own error when `\IfFileExists` finds nothing (latex.ltx, `\@missingfileerror`), which is all
 /// a `\usepackage` of a missing package leaves behind: no `\input` reaches, so no load names the file.
 fn missing_file_error(text: &str) -> Option<String> {
@@ -271,11 +261,15 @@ pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     for occurrence in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message) {
         let Some(file) = missing_file_error(&occurrence.key) else { continue };
         // a package or class is named without its ending
-        let stem = file.strip_suffix(".sty").or_else(|| file.strip_suffix(".cls"));
-        let name = stem.unwrap_or(&file).to_string();
+        let name = file.load_stem().to_string();
         add(file, name, occurrence.span);
     }
     out
+}
+
+/// The files of the packages and classes the run looked for and did not find.
+pub fn lacking(analysis: &Analysis) -> Vec<String> {
+    unresolved(analysis).into_iter().map(|missing| missing.file).filter(|file| file.is_load_file()).collect()
 }
 
 /// The package this distribution would install for a file the search could not find, while

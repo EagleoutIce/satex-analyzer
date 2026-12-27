@@ -16,6 +16,7 @@ use crate::analysis::machine::{Machine, Unk};
 use crate::engine::builtins::{CodeTable, LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, LineState, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::{Value, parse_dimen};
+use crate::project::config::ShellEscape;
 use crate::util::digest::Digest;
 use mlua::chunk::ChunkMode;
 use mlua::{
@@ -191,6 +192,24 @@ pub(crate) struct LuaRun {
     taint: Taint,
     /// [`LAST_RUN`] after it.
     last: i64,
+}
+
+impl LuaRun {
+    /// Whether the run was given `text`, in its code or by a library call.
+    pub(crate) fn names(&self, text: &str) -> bool {
+        let within = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains(text);
+        let code = match &self.what {
+            What::Chunk(code) => within(code.as_bytes()),
+            What::Function(..) | What::Lost => false,
+        };
+        let told = |call: &Call| match &call.answer {
+            Answer::Values(values) => values.iter().any(|v| matches!(v, Kept::Text(t) if within(t))),
+            Answer::Error(why) => within(why.as_bytes()),
+            Answer::Module(_) | Answer::Unknown => false,
+        };
+        let calls = self.calls.iter().flatten();
+        code || calls.into_iter().any(|call| told(call) || call.runs.iter().any(|run| run.names(text)))
+    }
 }
 
 #[derive(Clone, Hash, serde::Serialize, serde::Deserialize)]
@@ -1205,7 +1224,7 @@ fn enter(
     }
     if let Some((key, value)) = &cut {
         let what = format!("{key} ({value}) was reached. The result of this Lua is unknown");
-        m.diagnose(crate::analysis::facts::Severity::Unsupported, "limit-reached", span, what);
+        m.diagnose(crate::analysis::facts::Code::LimitReached, span, what);
     }
     let mut unfinished = Taint::default();
     let mut lost = lost;
@@ -3015,14 +3034,19 @@ fn loaded(lua: &State, name: &str) -> R<mlua::Function> {
     lua.load(source).set_name(format!("@{name}")).set_mode(ChunkMode::Text).into_function()
 }
 
-/// The searcher `require` asks after `package.preload`: a module satex
-/// cannot find may still exist, so it is unknown rather than missing.
+/// The searcher `require` asks after `package.preload`. A module neither the run nor the installation has is
+/// missing, as LuaTeX says it, unless the run may have written it or a program it may run may bring it.
 fn searcher<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
-    match compile(run, lua, Module { name, file: false })? {
-        Some((f, path, file)) => ret(lua, (f, path, file)),
-        None => unknown(lua),
+    if let Some((f, path, file)) = compile(run, lua, Module { name: name.clone(), file: false })? {
+        return ret(lua, (f, path, file));
     }
+    let run = run.borrow();
+    let files = [format!("{name}.lua"), format!("{}.lua", name.replace('.', "/"))];
+    if run.m.shell_escape() == ShellEscape::Full || files.iter().any(|f| run.m.written_text(f).is_some()) {
+        return unknown(lua);
+    }
+    ret(lua, format!("\n\t[kpse lua searcher] file not found: '{name}'"))
 }
 
 /// `loadfile(name)`, which `dofile` runs.

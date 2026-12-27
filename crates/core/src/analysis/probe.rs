@@ -538,7 +538,7 @@ fn recalled(analysis: &Analysis, ask: Ask, sym: Sym, at: State) -> Option<(Said,
         syms: found.syms.iter().map(|s| s.0).collect(),
         kinds: found.kinds.iter().map(|s| s.0).collect(),
         made: found.made.into_iter().collect(),
-        searched: found.searched,
+        asked_installation: found.asked_installation,
     };
     let steps = if let Said::Takes(_, steps) = found.said { steps } else { 0 };
     Some((found.said, Kept { found: (), reads: Some(reads), files: found.files, steps }))
@@ -550,8 +550,14 @@ fn keep<T>(base: &Base, ask: Ask, (sym, at): (Sym, State), said: Said, kept: &Ke
         let syms = reads.syms.iter().map(|s| Sym(*s)).collect();
         let made = reads.made.iter().cloned().collect();
         let kinds = reads.kinds.difference(&reads.syms).map(|s| Sym(*s)).collect();
-        let found =
-            super::answers::Found { said, syms, kinds, made, files: kept.files.clone(), searched: reads.searched };
+        let found = super::answers::Found {
+            said,
+            syms,
+            kinds,
+            made,
+            files: kept.files.clone(),
+            asked_installation: reads.asked_installation,
+        };
         super::answers::add(base.analysis, ask, (sym, at), found);
     }
 }
@@ -686,14 +692,14 @@ pub struct Reads {
     kinds: crate::fixed::HashSet<u32>,
     /// Names the probe made up, undefined in the analysis (`\csname`).
     made: std::collections::BTreeSet<String>,
-    /// Whether they looked a file up in the installation's index.
-    searched: bool,
+    /// Whether they asked the installation.
+    asked_installation: bool,
 }
 
 impl Reads {
     /// Adds what `machine` read since it noted its reads ([`Machine::note_reads`]), over `analysis`' names.
     fn add(&mut self, analysis: &Analysis, machine: &Machine) {
-        self.searched |= machine.searched();
+        self.asked_installation |= machine.asked_installation();
         let known = analysis.interner.len();
         for (of, used) in [&mut self.syms, &mut self.kinds].into_iter().zip(machine.env.used()) {
             for i in used {
@@ -707,7 +713,7 @@ impl Reads {
     }
 
     fn join(&mut self, other: &Reads) {
-        self.searched |= other.searched;
+        self.asked_installation |= other.asked_installation;
         self.syms.extend(&other.syms);
         self.kinds.extend(&other.kinds);
         self.made.extend(other.made.iter().cloned());
@@ -1033,6 +1039,24 @@ pub fn work_out(analysis: &Analysis, syms: impl IntoIterator<Item = Sym>) {
             takes(analysis, sym);
         }
         crate::util::progress::pause();
+    }
+}
+
+/// What `\begin{env}` reads, `sym` being `\env`: its call's answer at the run's end, read up to the body. One refused
+/// before its body (`alignedat` outside math) is asked where it can be called.
+pub fn begun(analysis: &Analysis, sym: Sym) -> Option<Probed> {
+    let called = probe(analysis, sym, State::End);
+    match called.as_ref().is_some_and(|p| p.refused() && !p.body) {
+        true => takes(analysis, sym),
+        false => called,
+    }
+}
+
+/// [`begun`] as far as it is kept, with no run: `None` while it is not known.
+pub fn begun_known(analysis: &Analysis, sym: Sym) -> Option<Option<Probed>> {
+    match known(analysis, sym, State::End)? {
+        Some(p) if p.refused() && !p.body => taken(analysis, sym),
+        called => Some(called),
     }
 }
 
@@ -2327,19 +2351,49 @@ mod tests {
     /// Bug: an answer taken from the store no longer said so, and one kept on it outlived the index.
     #[test]
     fn an_answer_taken_from_the_store_still_stands_on_the_index() {
-        let dir = std::env::temp_dir().join(format!("satex-recalled-{}", std::process::id()));
+        let dir = crate::util::TestDir::new("recalled");
         let mut cfg = Config::default();
         (cfg.load.format, cfg.texmf.kpsewhich) = (false, false);
-        (cfg.cache.enabled, cfg.cache.answers, cfg.cache.dir) = (true, true, Some(dir.clone()));
+        (cfg.cache.enabled, cfg.cache.answers, cfg.cache.dir) = (true, true, Some(dir.to_path_buf()));
         let analysis = Machine::analyze("\\def\\looks{}\\def\\plain{}", None, &cfg);
-        for (name, searched) in [("looks", true), ("plain", false)] {
+        for (name, asked_installation) in [("looks", true), ("plain", false)] {
             let sym = analysis.interner.lookup(name).expect("a name of the run");
-            let reads = Some(Reads { syms: [sym.0].into_iter().collect(), searched, ..Default::default() });
+            let reads = Some(Reads { syms: [sym.0].into_iter().collect(), asked_installation, ..Default::default() });
             let kept = Kept { found: (), reads, files: Vec::new(), steps: 0 };
             keep(&Base::of(&analysis, State::End), Ask::Math, (sym, State::End), Said::Math(false), &kept);
             let (_, back) = recalled(&analysis, Ask::Math, sym, State::End).expect("kept");
-            assert_eq!(back.reads.expect("its names").searched, searched, "\\{name}");
+            assert_eq!(back.reads.expect("its names").asked_installation, asked_installation, "\\{name}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a trial found serves another TeX Live, unless the trial asked the engine for its release.
+    #[test]
+    fn an_answer_serves_another_release_that_binds_its_names_alike() {
+        let dir = crate::util::TestDir::new("releases");
+        // no format: braces and `#` are the source's to give their meaning
+        let source = concat!(
+            "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 ",
+            "\\def\\plain#1{#1}\\def\\asks#1{\\number\\pdftexversion #1}",
+        );
+        let of = |year: u32| {
+            let mut cfg = Config::default();
+            (cfg.load.format, cfg.texmf.kpsewhich, cfg.texlive.year) = (false, false, Some(year));
+            (cfg.cache.enabled, cfg.cache.answers, cfg.cache.dir) = (true, true, Some(dir.to_path_buf()));
+            let analysis = Machine::analyze(source, None, &cfg);
+            (cfg, analysis)
+        };
+        let (_cfg, analysis) = of(2026);
+        for (name, asked) in [("plain", false), ("asks", true)] {
+            let sym = analysis.interner.lookup(name).expect("a name of the run");
+            probe(&analysis, sym, State::End).expect("what it takes");
+            let probes = crate::util::lock(&analysis.probes);
+            let reads = probes[&(sym, State::End)].reads.as_ref().expect("its reads");
+            assert_eq!(reads.asked_installation, asked, "\\{name}");
+        }
+        let (_cfg, older) = of(2023);
+        let sym = older.interner.lookup("plain").expect("a name of the run");
+        assert!(recalled(&older, Ask::Takes, sym, State::End).is_some(), "asked anew");
+        let sym = older.interner.lookup("asks").expect("a name of the run");
+        assert!(recalled(&older, Ask::Takes, sym, State::End).is_none(), "another release's answer");
     }
 }

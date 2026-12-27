@@ -7,7 +7,7 @@
 extern crate satex_base;
 use satex_base::push_shared;
 pub use satex_base::{fixed, invariant};
-pub use satex_tex::text;
+pub use satex_tex::{code, text};
 
 pub mod analysis;
 pub mod caches;

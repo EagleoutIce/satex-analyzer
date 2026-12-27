@@ -1,6 +1,7 @@
 //! Control sequences, expansion counting and macro calls.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::analysis::facts::Conditional;
 
 impl<'a> Machine<'a> {
@@ -48,7 +49,7 @@ impl<'a> Machine<'a> {
                 };
                 if let Some(what) = what {
                     let message = format!("{what} runs here, assumed to change no state");
-                    self.diagnose(Severity::Assumption, "unknown-text-run", span, message);
+                    self.diagnose(Code::UnknownTextRun, span, message);
                 }
             }
         }
@@ -170,8 +171,7 @@ impl<'a> Machine<'a> {
                 // Unknown text no region's summary bounds: assumed to touch nothing.
                 if sym == self.unknown && !self.scratch.summarized.contains(&span) {
                     self.diagnose(
-                        Severity::Assumption,
-                        "unknown-text-run",
+                        Code::UnknownTextRun,
                         span,
                         "unknown text runs here, assumed to change no state".into(),
                     );
@@ -561,8 +561,7 @@ impl<'a> Machine<'a> {
         let font = self.intern("\u{4}font");
         self.env.set_value(font, crate::engine::value::Value::Unknown, false);
         self.diagnose(
-            Severity::Imprecision,
-            "unknown-font",
+            Code::UnknownFont,
             span,
             "a font selected by an unknown size, family or shape: some font with unknown metrics".to_string(),
         );
@@ -795,7 +794,7 @@ impl<'a> Machine<'a> {
         *at = self.env.assignments;
         if surely && widen {
             let said = format!("\\{} changed only numbers in {rounds} rounds: possible endless loop", self.name(key.1));
-            self.diagnose(Severity::Info, "endless-loop", key.0, said);
+            self.diagnose(Code::EndlessLoop, key.0, said);
             self.approximated = true;
         }
         same
@@ -846,8 +845,7 @@ impl<'a> Machine<'a> {
             }
         }
         self.diagnose(
-            Severity::Imprecision,
-            "recursion-widened",
+            Code::RecursionWidened,
             span,
             format!("\\{}: {reason}. What it would expand to and assign is not known", self.name(sym)),
         );
@@ -1030,7 +1028,7 @@ impl<'a> Machine<'a> {
                     "the arguments of \\{} go on past the end of a text run on its own. The call is dropped",
                     self.name(sym)
                 );
-                self.diagnose(Severity::Imprecision, "argument-ends-in-unknown", span, message);
+                self.diagnose(Code::ArgumentEndsInUnknown, span, message);
             }
             return;
         }
@@ -1093,7 +1091,7 @@ impl<'a> Machine<'a> {
                 Runaway::Mismatch => format!("Use of \\{name} doesn't match its definition. The call is abandoned"),
                 _ => return,
             };
-            self.diagnose(Severity::Warning, "runaway-argument", span, message);
+            self.diagnose(Code::RunawayArgument, span, message);
             return;
         }
         self.record_argument_values(sym, node, &arguments);
@@ -1242,7 +1240,7 @@ impl<'a> Machine<'a> {
                 };
                 let ends = if certain { "an endless loop" } else { "possible endless loop" };
                 let said = format!("\\{} meets the state it was in before: {ends}", self.name(sym));
-                self.diagnose(severity, "endless-loop", span, said);
+                self.diagnose_as(severity, Code::EndlessLoop, span, said);
                 if !alone && carried.is_none() {
                     return self.end_path();
                 }
@@ -1323,7 +1321,7 @@ impl<'a> Machine<'a> {
                         }
                         let ends = if certain { ": TeX stops here, and so does satex" } else { "" };
                         let msg = format!("TeX capacity exceeded, sorry (\\{} never returns){ends}", self.name(sym));
-                        self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+                        self.diagnose(Code::CapacityExceeded, span, msg);
                     }
                     self.cut_call(sym, span, key, true, reason);
                     if certain {
@@ -1367,8 +1365,7 @@ impl<'a> Machine<'a> {
         };
         let Some(body) = substitute_parts(&m, &arguments, limit) else {
             self.diagnose(
-                Severity::Unsupported,
-                "expansion-too-large",
+                Code::ExpansionTooLarge,
                 span,
                 format!("\\{} would expand beyond the token limit", self.name(sym)),
             );
@@ -1545,8 +1542,7 @@ impl<'a> Machine<'a> {
         if self.stub_said.insert(sym) {
             let name = self.name(sym).to_string();
             self.diagnose(
-                Severity::Assumption,
-                "stubbed",
+                Code::Stubbed,
                 span,
                 format!("\\{name} was stubbed: its internals were not followed (`stubs:` in satex.yaml)"),
             );

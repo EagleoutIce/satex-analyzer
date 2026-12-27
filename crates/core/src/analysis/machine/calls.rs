@@ -9,14 +9,15 @@
 //! each value widened to its type (`analysis.assume_call_learned_effect`).
 //! A value the runs left is kept only where what they read is what the call reads.
 
+use crate::analysis::facts::Code;
 use std::rc::Rc;
 
 use super::Machine;
-use crate::analysis::facts::{Severity, Typed};
+use crate::analysis::facts::Typed;
 use crate::analysis::graph::DependencyGraph;
 use crate::analysis::graph::charges::CallEdges;
 use crate::engine::env::{Binding, Defs, Made, NodeId};
-use crate::engine::tex::{Meaning, Span, Sym, Tok, Token};
+use crate::engine::tex::{FileId, Meaning, Span, Sym, Tok, Token};
 
 /// Identifies a call: the macro's definition, the call site, and a hash of
 /// the control sequences in its arguments (a call may write the names it is given).
@@ -578,6 +579,11 @@ impl Spots {
     fn has(&self, at: &Span) -> bool {
         self.lines >> (at.line % 64) & 1 == 1 && self.at.binary_search_by_key(&span_key(*at), |s| span_key(*s)).is_ok()
     }
+
+    /// Those of `spans` it has: a long text is sorted no further than that.
+    fn among(&self, spans: impl Iterator<Item = Span>) -> Spots {
+        Spots::of(spans.filter(|s| self.has(s)))
+    }
 }
 
 /// Whether the main loop sets `t` as a letter, another character or a space.
@@ -587,7 +593,7 @@ pub(super) fn is_text(t: &Token) -> bool {
 }
 
 /// An order on places.
-fn span_key(s: Span) -> (crate::engine::tex::FileId, u32, u32) {
+fn span_key(s: Span) -> (FileId, u32, u32) {
     (s.file, s.line, s.col)
 }
 
@@ -1034,7 +1040,7 @@ fn merged(e: &Memo, n: &Memo, values: usize, graph: &DependencyGraph) -> Option<
             && a.as_ref().map(|p| p.print(value)) == b.as_ref().map(|p| p.print(value))
             && same_part(a.as_deref(), b.as_deref(), value)
     };
-    // Cheap checks first: they tell most variants apart (on a thesis, 9 in 10 differ in the stand).
+    // Cheap checks first: they tell most variants apart.
     let rest = |m: &Memo| {
         m.rest.as_ref().map(|(c, r, open)| {
             (c.is_some(), c.iter().chain(&r[..]).map(|t| (t.tok, t.span)).collect::<Vec<_>>(), open.clone())
@@ -1166,7 +1172,8 @@ fn counted(uses: &[&[(Use, u32)]]) -> Rc<[(Use, u32)]> {
 #[derive(Debug, Clone)]
 pub(crate) struct Part(Rc<Printed>);
 
-/// A binding and its [`read_print`]s, for its meaning alone and with its value, once asked (0: not yet).
+/// A binding, with its [`read_print`]s, for its meaning alone and with its value (0: not asked yet), and the files its
+/// tokens stand in, once asked.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Printed {
     b: Binding,
@@ -1174,12 +1181,19 @@ struct Printed {
     made: bool,
     #[serde(skip)]
     prints: [std::cell::Cell<u64>; 2],
+    #[serde(skip)]
+    files: std::cell::OnceCell<Box<[FileId]>>,
 }
 
 impl Part {
     /// `b` as `kept` of it.
     fn new(b: &Binding, kept: &dyn Fn(&Binding) -> Binding) -> Part {
-        Part(Rc::new(Printed { b: kept(b), made: !b.defs.is_empty(), prints: Default::default() }))
+        Part(Rc::new(Printed {
+            b: kept(b),
+            made: !b.defs.is_empty(),
+            prints: Default::default(),
+            files: Default::default(),
+        }))
     }
 
     /// Whether a read of `now` finds what one of `kept` found.
@@ -1195,6 +1209,20 @@ impl Part {
             known.set(read_print(value, Some(self)));
         }
         known.get()
+    }
+
+    /// The files its tokens stand in: mostly one, a package's.
+    fn files(&self) -> &[FileId] {
+        self.0.files.get_or_init(|| {
+            let mut files = Vec::new();
+            carries_where(self, &mut |s| {
+                if s.line > 0 && !files.contains(&s.file) {
+                    files.push(s.file);
+                }
+                false
+            });
+            files.into()
+        })
     }
 }
 
@@ -1467,14 +1495,14 @@ pub(crate) struct MemoCode {
 /// the user's, and the sides so far.
 struct Side {
     at: usize,
-    file: crate::engine::tex::FileId,
+    file: FileId,
     own: bool,
     out: u64,
 }
 
 impl Default for Side {
     fn default() -> Self {
-        Self { at: 0, file: crate::engine::tex::FileId::MAX, own: false, out: 0 }
+        Self { at: 0, file: FileId::MAX, own: false, out: 0 }
     }
 }
 
@@ -1618,7 +1646,7 @@ pub(crate) fn code_id(code: &Rc<crate::engine::tex::MacroDef>, files: &[super::F
     let mut h = crate::engine::tex::NameHash.build_hasher();
     (code.arity(), code.parameter_text.items.len(), code.parameter_text.brace_end).hash(&mut h);
     (code.long, code.outer, code.protected, code.arg_spec.is_some()).hash(&mut h);
-    let mut paths: Vec<(crate::engine::tex::FileId, u64)> = Vec::new();
+    let mut paths: Vec<(FileId, u64)> = Vec::new();
     for t in code.replacement_text.iter() {
         let f = t.span.file;
         let path = match paths.iter().find(|p| p.0 == f) {
@@ -2234,8 +2262,7 @@ impl Machine<'_> {
         }
         if !reported {
             self.diagnose(
-                Severity::Imprecision,
-                "call-summarized",
+                Code::CallSummarized,
                 span,
                 "a call with unknown operands met again here: what it does is the join of its first runs".to_string(),
             );
@@ -2554,9 +2581,7 @@ impl Machine<'_> {
         let reported = std::mem::replace(&mut entry.reported, true);
         self.approximated = true;
         if !reported {
-            self.diagnose(
-                Severity::Assumption,
-                "call-learned-effect",
+            self.diagnose(Code::CallLearnedEffect,
                 span,
                 "a call whose run forks on unknown values is assumed to leave what its runs on other values left: each value of its type (`analysis.assume_call_learned_effect`)".to_string(),
             );
@@ -3365,7 +3390,7 @@ impl Machine<'_> {
     ) -> Vec<Span> {
         let mut out: Vec<Span> = Vec::new();
         // Most tokens are a package's, many in a row of one file.
-        let mut last = (crate::engine::tex::FileId::MAX, false);
+        let mut last = (FileId::MAX, false);
         let mut note = |s: Span| {
             if s.file != last.0 {
                 last = (s.file, self.own_file(s.file));
@@ -3675,6 +3700,23 @@ impl Machine<'_> {
         side.out
     }
 
+    /// [`Self::sides_of`] of a kept read: 0 where no file its tokens stand in is the user's or makes the call.
+    fn sides_of_part(&self, part: &Part) -> u64 {
+        let calling = self.file_call.map(|c| c.1.file);
+        match part.files().iter().any(|&f| Some(f) == calling || self.holds_own_text(f)) {
+            true => self.sides_of(part),
+            false => 0,
+        }
+    }
+
+    /// [`Machine::own_file`] for a shared borrow: an answer not yet kept is asked again.
+    fn holds_own_text(&self, file: FileId) -> bool {
+        match self.own_files.get(usize::from(file)) {
+            Some(&known @ 1..) => known == 2,
+            _ => self.project_file(file),
+        }
+    }
+
     /// Takes the next token's place into `side`.
     fn side(&self, side: &mut Side, s: Span) {
         use std::hash::BuildHasher;
@@ -3685,10 +3727,7 @@ impl Machine<'_> {
         }
         if side.file != s.file {
             side.file = s.file;
-            side.own = match self.own_files.get(usize::from(s.file)) {
-                Some(&known @ 1..) => known == 2,
-                _ => self.project_file(s.file),
-            };
+            side.own = self.holds_own_text(s.file);
         }
         let written = crate::analysis::machine::written_by(self.file_call, s);
         if side.own || written {
@@ -4136,8 +4175,8 @@ impl Machine<'_> {
             })
             .collect();
         let sides = (self.sides(rec.args.iter().flatten().chain(rec.code.replacement_text.iter()).map(|t| t.span)), {
-            let read = (0..).zip(&reads).filter_map(|(i, r)| Some((i, r.2.as_deref()?)));
-            read.map(|(i, b)| (i, self.sides_of(b))).filter(|r| r.1 != 0).collect()
+            let read = (0..).zip(&reads).filter_map(|(i, r)| Some((i, r.2.as_ref()?)));
+            read.map(|(i, part)| (i, self.sides_of_part(part))).filter(|r| r.1 != 0).collect()
         });
         // The user's tokens it wrote: a replay writes them where they stand there ([`Memo::places`]),
         // so each came from an argument, its own text, which its key names ([`memo_key`]), or
@@ -4152,19 +4191,21 @@ impl Machine<'_> {
         carried.extend(list.ops.iter().flatten().map(|c| c.2).filter(|s| s.line > 0 && self.own_file(s.file)));
         carried.sort_unstable_by_key(|s| span_key(*s));
         carried.dedup();
-        let none = carried.is_empty() && vars.is_empty();
-        let spots =
-            |t: &mut dyn Iterator<Item = &Token>| if none { Spots::default() } else { Spots::of(t.map(|t| t.span)) };
-        let code = spots(&mut rec.code.replacement_text.iter());
-        let from_args = spots(&mut rec.args.iter().flatten());
-        let mut stale: Vec<Span> = carried.iter().filter(|s| !from_args.has(s) && !code.has(s)).copied().collect();
+        let code = || rec.code.replacement_text.iter().map(|t| t.span);
+        let args = || rec.args.iter().flatten().map(|t| t.span);
         let wrote = Spots::of(carried.iter().copied());
+        let given = wrote.among(args().chain(code()));
+        let mut stale: Vec<Span> = carried.iter().filter(|s| !given.has(s)).copied().collect();
         let mut held = Vec::new();
         // Every read that holds one, so that the places they have are compared.
         let mut pinned = Vec::new();
         for (i, r) in reads.iter().enumerate() {
-            let Some(b) = r.2.as_deref().filter(|b| wrote.lines != 0 && carries_where(b, &mut |s| wrote.has(&s)))
-            else {
+            let wrote_one = |b: &&Part| {
+                wrote.lines != 0
+                    && b.files().iter().any(|&f| self.holds_own_text(f))
+                    && carries_where(b, &mut |s| wrote.has(&s))
+            };
+            let Some(b) = r.2.as_ref().filter(wrote_one) else {
                 continue;
             };
             held.extend(spans_of(b));
@@ -4177,9 +4218,7 @@ impl Machine<'_> {
         }
         let pinned: Rc<[u32]> = pinned.into();
         // Its variables at its arguments move with them.
-        for v in vars.iter().filter(|v| from_args.has(&v.span)) {
-            carried.push(v.span);
-        }
+        carried.extend(Spots::of(vars.iter().map(|v| v.span)).among(args()).at);
         let uses = self.uses_since(start.uses);
         let texts = (0..).zip(uses.iter()).filter_map(|(k, &(u, _))| match u {
             Use::Definition(site) => {
@@ -4228,9 +4267,8 @@ impl Machine<'_> {
             Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) => held.has(&at).then_some(at),
             Use::Definition(..) | Use::Call(..) => None,
         }));
-        carried.sort_unstable_by_key(|s| span_key(*s));
-        carried.dedup();
-        let fixed = carried.iter().filter(|s| code.has(s)).copied().collect();
+        let carried = Spots::of(carried);
+        let fixed = carried.among(code()).at.into();
         Some(Memo {
             edges,
             met: Met::default(),
@@ -4267,7 +4305,7 @@ impl Machine<'_> {
             carried: false,
             foreign: false,
             colors,
-            carried_spans: carried.into(),
+            carried_spans: carried.at.into(),
             pinned,
             fixed,
             sites,
@@ -4735,9 +4773,9 @@ impl Machine<'_> {
 
     /// The number this run gives file `f` of the run before: the one of its path. `None` for
     /// a file this run has not read (yet).
-    fn file_here(&self, carry: &MemoCarry, f: crate::engine::tex::FileId) -> Option<crate::engine::tex::FileId> {
+    fn file_here(&self, carry: &MemoCarry, f: FileId) -> Option<FileId> {
         let path = carry.paths.get(usize::from(f))?;
-        self.file_index(path).map(|i| i as crate::engine::tex::FileId)
+        self.file_index(path).map(|i| i as FileId)
     }
 
     /// `m`, kept by the run before, with every place in this run's file numbers: a file is
@@ -4880,9 +4918,7 @@ impl Machine<'_> {
         let b = Binding { meaning: Meaning::Macro(Rc::new(d)), may: None, ..b };
         self.env.set(tl, b, false);
         self.approximated = true;
-        self.diagnose(
-            Severity::Assumption,
-            "message-output-only",
+        self.diagnose(Code::MessageOutputOnly,
             span,
             "a message over unknown text is assumed to change nothing but the text it writes: its wrapped text is unknown"
                 .to_string(),

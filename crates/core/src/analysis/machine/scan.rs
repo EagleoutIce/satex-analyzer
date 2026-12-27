@@ -1,12 +1,17 @@
 //! Math operands, scans and expansion into token lists.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     /// Run a token list to completion, then return.
     pub fn run_tokens(&mut self, toks: Rc<[Token]>) {
         if toks.is_empty() {
             return;
+        }
+        // Before or after a run (`\everyjob`, a query) nothing has put the stack under this one.
+        if self.stack_base == 0 {
+            return self.on_own_stack(|m| m.run_tokens(toks));
         }
         self.within_boundary(toks, |m, base| {
             m.drive(Unit::Command, |m| m.input.len() <= base);
@@ -95,7 +100,7 @@ impl<'a> Machine<'a> {
                 false
             }
             Some(false) if math => {
-                self.diagnose(Severity::Warning, "missing-left-brace", token.span, "missing { inserted".into());
+                self.diagnose(Code::MissingLeftBrace, token.span, "missing { inserted".into());
                 self.unread(token);
                 self.unread(Token::new(Tok::Chr('{', Catcode::Begin), token.span));
                 true
@@ -104,8 +109,7 @@ impl<'a> Machine<'a> {
                 self.degree_read();
                 self.possible_tex_error("Missing { inserted", at);
                 self.diagnose(
-                    Severity::Imprecision,
-                    "math-operand-undecided",
+                    Code::MathOperandUndecided,
                     at,
                     "the operand after this may be no character or `{`: TeX may insert a `{` here".into(),
                 );
@@ -623,9 +627,7 @@ impl<'a> Machine<'a> {
     /// ([`Machine::scan_spent`]).
     pub(crate) fn end_number_scan(&mut self, text: Option<usize>) {
         let (span, limit) = (self.position_span(), self.limits.scan_forks);
-        self.diagnose(
-            Severity::Assumption,
-            "undecided-number",
+        self.diagnose(Code::UndecidedNumber,
             span,
             format!("a number was scanned through more than {limit} undecided choices (limits.scan_forks): the expansion around it leaves unknown text, and what it assigned is unknown"),
         );
@@ -992,7 +994,7 @@ impl<'a> Machine<'a> {
                 false => self.out.interner.cs(sym).to_string(),
             };
             let message = format!("{name} may take what stands behind it: the rest of this expansion is unknown text");
-            self.note_gap_with("unexpanded-name", sym, span, Severity::Imprecision, message);
+            self.note_gap_as(Severity::Imprecision, Code::UnexpandedName, sym, span, message);
         }
         out.push(self.unknown_text(Unk::Any, span));
         match self.scans.iter().rposition(|a| a.text) {
@@ -1249,8 +1251,7 @@ impl<'a> Machine<'a> {
     pub(super) fn body_lost_its_end(&mut self, at: Span, out: &mut Vec<Token>) {
         let name = self.out.short_name(at.file).to_string();
         self.diagnose(
-            Severity::Unsupported,
-            "body-crosses-file",
+            Code::BodyCrossesFile,
             at,
             format!(
                 "a definition body that began in a macro reached the text of {name} at line {}, after a gap: \
@@ -1375,7 +1376,7 @@ impl<'a> Machine<'a> {
         if math && self.env.list_code() == Some(crate::engine::mode::group::ALIGN) && self.templates_lost() {
             let text = "the alignment's templates are not followed here: whether its cells are formulas is not known";
             let by = token.cs().unwrap_or(self.unknown);
-            self.note_gap_with("open-alignment", by, token.span, Severity::Unsupported, text.into());
+            self.note_gap_with(Code::OpenAlignment, by, token.span, text.into());
             return false;
         }
         // the primitive's own name: `\par`, not expl3's `\tex_par:D` for it
@@ -1383,8 +1384,8 @@ impl<'a> Machine<'a> {
             Tok::Cs(sym) => format!("\\{}", self.name(self.env.identity(sym))),
             _ => "a script".into(),
         };
-        let code = if math { "script-outside-math" } else { "missing-dollar" };
-        self.diagnose(Severity::Warning, code, token.span, format!("missing $ inserted before {what}"));
+        let code = if math { Code::ScriptOutsideMath } else { Code::MissingDollar };
+        self.diagnose_as(Severity::Warning, code, token.span, format!("missing $ inserted before {what}"));
         self.unread(token);
         self.unread(Token::new(Tok::Chr('$', Catcode::Math), token.span));
         true

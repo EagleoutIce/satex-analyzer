@@ -1,6 +1,7 @@
 //! Material scans and alignments.
 
 use super::*;
+use crate::code::Code;
 
 /// A cell's `vdone` once its `v` part is read to the end, 1 while it is being read.
 const V_READ: i64 = 2;
@@ -29,7 +30,7 @@ impl Machine<'_> {
             Material::Glyph => match self.current_font().and_then(|font| self.font_native(font)) {
                 Some(false) => {
                     let text = "Cannot use \\XeTeXglyph with a font that is no OpenType or AAT font".into();
-                    self.diagnose(Severity::Warning, "illegal-in-mode", span, text);
+                    self.diagnose(Code::IllegalInMode, span, text);
                 }
                 _ => {
                     let g = self.scan_int();
@@ -496,7 +497,7 @@ impl Machine<'_> {
             None => 0,
             Some(value) => value.as_int().unwrap_or_else(|| {
                 let message = "the alignment's cell is not known here, read as its first".to_string();
-                self.note_gap_with("open-alignment", sym, self.read_at, Severity::Unsupported, message);
+                self.note_gap_with(Code::OpenAlignment, sym, self.read_at, message);
                 0
             }),
         }
@@ -569,8 +570,7 @@ impl Machine<'_> {
                 } else if ends {
                     // § 783: the `#` is taken to stand before this token.
                     self.diagnose(
-                        Severity::Warning,
-                        "missing-sharp",
+                        Code::MissingSharp,
                         t.span,
                         "a template of the alignment's preamble has no `#`".into(),
                     );
@@ -591,13 +591,13 @@ impl Machine<'_> {
                     break true;
                 }
             } else if param {
-                self.diagnose(Severity::Warning, "extra-sharp", t.span, "a template has a second `#`".into());
+                self.diagnose(Code::ExtraSharp, t.span, "a template has a second `#`".into());
             } else {
                 v.push(t);
             }
         };
         if !ended || columns.is_empty() {
-            self.diagnose(Severity::Warning, "file-ended", span, "the input ended in the alignment's preamble".into());
+            self.diagnose(Code::FileEnded, span, "the input ended in the alignment's preamble".into());
             return false;
         }
         // The state lives at the alignment's level (`tpl_set`).
@@ -765,7 +765,7 @@ impl Machine<'_> {
             }
         };
         let text = format!("missing {closer} inserted before the cell's end");
-        self.diagnose(Severity::Warning, "mismatched-group", token.span, text);
+        self.diagnose(Code::MismatchedGroup, token.span, text);
         self.unread(token);
         match tok {
             Some(tok) => self.unread(Token::new(tok, token.span)),
@@ -793,7 +793,7 @@ impl Machine<'_> {
             self.possible_tex_error(MISSING, token.span);
             return false;
         }
-        self.diagnose(Severity::Warning, "mismatched-group", token.span, MISSING.into());
+        self.diagnose(Code::MismatchedGroup, token.span, MISSING.into());
         // The `\cr` ends the cell at its own brace count, or with up to two `{` put in (§ 1127). In the `u` and `v` parts and
         // behind a `{` left open TeX meets the `}` again and again, until its hundredth error.
         let read = i64::from(matches!(token.tok, Tok::Chr(_, Catcode::End)));
@@ -826,7 +826,7 @@ impl Machine<'_> {
             return self.misplaced(token);
         }
         let (c, cat) = if open > 0 { ('}', Catcode::End) } else { ('{', Catcode::Begin) };
-        self.diagnose(Severity::Warning, "missing-left-brace", token.span, format!("missing {c} inserted"));
+        self.diagnose(Code::MissingLeftBrace, token.span, format!("missing {c} inserted"));
         self.unread(token);
         self.unread(Token::new(Tok::Chr(c, cat), token.span));
         // putting the brace back and reading it cancel out: the cell is one brace nearer its level
@@ -837,11 +837,11 @@ impl Machine<'_> {
     pub(super) fn misplaced(&mut self, token: Token) {
         let (code, text) = match token.tok {
             Tok::Cs(by) if self.env.meaning(by) != Meaning::Primitive(Primitive::AlignTab) => {
-                ("illegal-in-mode", format!("Misplaced \\{}", self.name(self.env.identity(by))))
+                (Code::IllegalInMode, format!("Misplaced \\{}", self.name(self.env.identity(by))))
             }
-            _ => ("misplaced-tab", "an `&` stands where no alignment takes it".into()),
+            _ => (Code::MisplacedTab, "an `&` stands where no alignment takes it".into()),
         };
-        self.diagnose(Severity::Warning, code, token.span, text);
+        self.diagnose_as(Severity::Warning, code, token.span, text);
     }
 
     /// What reading `toks` adds to `align_state` (§§ 347, 357): its explicit
@@ -952,12 +952,7 @@ impl Machine<'_> {
         let j = self.tpl_int("col") + 1;
         if j >= self.tpl_int("n") && self.tpl_int("period") < 0 {
             // § 792: the row ends as at a `\cr`.
-            self.diagnose(
-                Severity::Warning,
-                "extra-alignment-tab",
-                span,
-                "a row has more cells than the preamble has templates".into(),
-            );
+            self.diagnose(Code::ExtraAlignmentTab, span, "a row has more cells than the preamble has templates".into());
             if spans {
                 self.tpl_fail();
             }
@@ -1341,7 +1336,7 @@ impl Machine<'_> {
                     return self.leader_glue([w, h, d]);
                 }
                 _ => {
-                    self.diagnose(Severity::Warning, "missing-box", span, "a <box> was supposed to be here".into());
+                    self.diagnose(Code::MissingBox, span, "a <box> was supposed to be here".into());
                     self.unread(token);
                     return;
                 }
@@ -1536,7 +1531,7 @@ impl Machine<'_> {
                     s @ (BoxState::Void | BoxState::HBox) => {
                         if s == BoxState::HBox {
                             let text = "\\vsplit needs a \\vbox".into();
-                            self.diagnose(Severity::Warning, "misused-command", span, text);
+                            self.diagnose(Code::MisusedCommand, span, text);
                         }
                         for key in ["marks.split", "disc.split"] {
                             self.set_list_slot(key, Some(Default::default()));
@@ -1572,7 +1567,7 @@ impl Machine<'_> {
                         // pdfTeX manual, "\\ignoreprimitiveerror": 1 makes a warning of this error alone.
                         if infinite > 0 && self.int_parameter("ignoreprimitiveerror").is_none_or(|v| v & 1 == 0) {
                             let message = "Infinite glue shrinkage found in box being split";
-                            self.diagnose(Severity::Warning, "infinite-shrinkage", span, message.into());
+                            self.diagnose(Code::InfiniteShrinkage, span, message.into());
                         }
                         Some((parts, h, m))
                     }

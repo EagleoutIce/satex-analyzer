@@ -1,17 +1,12 @@
 //! What the pTeX family adds to TeX: kanji on a list, Japanese fonts, writing directions, its numbers and texts.
 
 use crate::analysis::machine::Machine;
+use crate::code::Code;
 use crate::engine::builtins::{CodeTable, Direction, PtexNumber, PtexText};
 use crate::engine::kanji;
 use crate::engine::mode::{Dim, Last, Modes, Natural, Nest};
 use crate::engine::tex::{Span, Sym};
 use crate::engine::value::Value;
-
-/// The release assumed without an engine to ask: TeX Live 2026's, `\ptexversion` and `\ptexrevision`, then
-/// `\ptexminorversion`, `\uptexversion`, `\uptexrevision` and `\epTeXversion`.
-pub(super) const VERSION: i64 = 4;
-pub(super) const REVISION: &str = ".2";
-pub(super) const RELEASES: &str = "1|2|.02|251130";
 
 /// Stands for the font of a kanji where a list keeps its last character: what follows one is set apart from it.
 const KANJI: u32 = u32::MAX;
@@ -119,7 +114,7 @@ impl Machine<'_> {
                 true => format!("Improper `{name}`: no list starts here"),
                 false => format!("Use `{name}` at the top of the list"),
             };
-            return self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+            return self.diagnose(Code::MisusedCommand, span, text);
         }
         let was = self.direction();
         // An error, and nothing turns, on a page that holds something.

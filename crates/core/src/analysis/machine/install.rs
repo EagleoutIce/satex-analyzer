@@ -1,6 +1,7 @@
 //! Installing the run state: parameters, clock, output, kernel format, preloads.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
     /// tex.web §§ 222-240: INITEX zeroes every parameter, glue and token list, then sets a few.
@@ -10,8 +11,7 @@ impl<'a> Machine<'a> {
         let engine = self.out.plugins.engine;
         let binary = self.resolver_mut().distribution().program(engine.as_str());
         let table = crate::engine::builtins::initial_meanings_of(&mut self.out.interner, engine, binary.as_deref());
-        let assignable = engine == crate::project::config::Engine::LuaTeX
-            && self.asked_release(engine).is_some_and(|r| r.version <= 122);
+        let assignable = self.assignable_math_modes();
         for (sym, meaning) in table {
             let zero = match meaning {
                 // A range-checked parameter starts where the engine does, not always at zero.
@@ -273,8 +273,7 @@ impl<'a> Machine<'a> {
             return;
         }
         self.diagnose(
-            Severity::Assumption,
-            "clock-assumed",
+            Code::ClockAssumed,
             span,
             format!("the document is assumed to be compiled at {at} (`clock:` in satex.yaml sets or unsets the date)"),
         );
@@ -298,7 +297,7 @@ impl<'a> Machine<'a> {
 
     /// Whether `\creationdate` prints more than the date ([`Machine::xetex_date_overreads`]).
     pub(super) fn date_overreads(&mut self) -> bool {
-        self.out.plugins.engine == crate::project::config::Engine::XeTeX && self.xetex_date_overreads()
+        self.out.plugins.engine.includes(&crate::engine::engines::XETEX) && self.xetex_date_overreads()
     }
 
     /// When the file on disk at `path` was last written, kept with the caches as what the run read of the
@@ -352,6 +351,17 @@ impl<'a> Machine<'a> {
 
     /// Installs the kernel, from its cache or by reading it. `built`: the run before built and
     /// stored the kernel. Returns whether this one did: its names then hold the build's, which the
+    /// A file found in the project's folder where every other project finds another of that name: a project may lie in
+    /// a TeX tree (a package opened where it is installed).
+    fn preferred(&self) -> Option<String> {
+        let own = |(key, hit): (&(String, LoadKind), &Option<PathBuf>)| {
+            let hit = hit.as_ref().filter(|hit| hit.starts_with(&self.base))?;
+            let others = crate::caches::distribution::tex_file(&self.out.distribution.roots, &key.0);
+            (others.as_ref() != Some(hit)).then(|| hit.display().to_string())
+        };
+        self.resolver.lookups().find_map(own)
+    }
+
     /// cache left out in part ([`Format::compacted`]), so the caller starts over.
     pub(super) fn install_format(&mut self, built: Option<FormatInfo>, document: Option<&Path>) -> bool {
         // A ConTeXt run never reads a kernel file: its format builds on ConTeXt's own Lua layer,
@@ -362,8 +372,7 @@ impl<'a> Machine<'a> {
                 self.unread_kernel();
                 *self.catcodes = crate::engine::tex::CatcodeTable::context();
                 self.diagnose(
-                    Severity::Unsupported,
-                    "context-kernel",
+                    Code::ContextKernel,
                     Span::default(),
                     "ConTeXt's kernel is not interpreted: what its commands do, what they store and set later, \
                      which characters are special and what the document defines are unknown here"
@@ -625,11 +634,10 @@ impl<'a> Machine<'a> {
                 message += ": the document itself is not analyzed";
                 crate::project::config::warn(format!("satex: warning: {message}"));
             }
-            self.diagnose(Severity::Unsupported, "format-truncated", Span::default(), message);
+            self.diagnose(Code::FormatTruncated, Span::default(), message);
         } else if !format.complete() {
             self.diagnose(
-                Severity::Unsupported,
-                "format-incomplete",
+                Code::FormatIncomplete,
                 Span::default(),
                 format!(
                     "{} was interpreted to line {reached} of {lines}. Names defined after that \
@@ -699,8 +707,14 @@ will look undefined",
         self.out.facts.found.extend(found);
         // A kernel that read a file outside the TeX trees, or asked for a setting that is not the
         // default here, is this project's own.
-        let shared = captured.as_ref().is_some_and(Format::shared) && self.unusual(&read).is_none();
-        let preload_key = keys[usize::from(!shared)];
+        let own = captured.as_ref().and_then(|c| match c.foreign().map(str::to_string).or_else(|| self.preferred()) {
+            Some(file) => Some(format!("it read {file}, which other projects do not find")),
+            None => self.unusual(&read).map(|name| format!("it was read under another {name}")),
+        });
+        if let Some(why) = own.as_ref().filter(|_| self.cfg.verbose >= 1) {
+            crate::util::progress::note!("satex: only this project uses this kernel cache: {why}");
+        }
+        let preload_key = keys[usize::from(own.is_some() || captured.is_none())];
         if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
             format.cache = Some(cache_file(dir, preload_key).display().to_string());
         }
@@ -802,7 +816,7 @@ will look undefined",
 
     /// Whether a kernel cache says all its build looked up: LuaTeX's own file searches are not among it.
     fn checks_lookups(&self) -> bool {
-        self.out.plugins.engine != crate::project::config::Engine::LuaTeX
+        self.out.plugins.engine.props().lua.is_none()
     }
 
     /// The kernel cache this run may install and the key it has: one whose every file lookup
@@ -875,9 +889,7 @@ will look undefined",
         use crate::plugins::{Kernel, code_words, discovery};
         let plugins = &self.out.plugins;
         let class = self.cfg.load.alone.clone();
-        let named = path?
-            .extension()
-            .is_none_or(|e| self.cfg.load.tex_extensions.iter().any(|known| e.eq_ignore_ascii_case(known.as_str())));
+        let named = path.map(|p| p.extension().is_none() || self.cfg.load.may_be_source(p))?;
         if !named
             || kind != LoadKind::Input
             || self.out.literate.is_some()
@@ -913,7 +925,7 @@ will look undefined",
              document of class `{class}`, and what the real preamble loads and defines is not known"
         );
         let whole = Span::new(self.out.main_file, 1, 1);
-        self.diagnose(Severity::Assumption, crate::analysis::facts::PREAMBLE, whole, message);
+        self.diagnose(Code::PreambleUnknown, whole, message);
         let (open, close) = ("\\begin{document}\n", "\\end{document}\n");
         Some(match only {
             true => (before, format!("{open}{close}")),
@@ -952,12 +964,7 @@ will look undefined",
             return false;
         };
         let Ok(text) = crate::project::overlay::read_bytes(&source).map(|b| crate::engine::source::decode(&b)) else {
-            self.diagnose(
-                Severity::Warning,
-                "preload-unreadable",
-                Span::default(),
-                format!("cannot read {}", source.display()),
-            );
+            self.diagnose(Code::PreloadUnreadable, Span::default(), format!("cannot read {}", source.display()));
             return false;
         };
         let text = crate::plugins::preload::dumped_part(&text).to_string();
@@ -978,12 +985,7 @@ will look undefined",
         if !self.halted {
             return false;
         }
-        self.diagnose(
-            Severity::Unsupported,
-            "preload-truncated",
-            Span::default(),
-            format!("{} was not read to the end", source.display()),
-        );
+        self.diagnose(Code::PreloadTruncated, Span::default(), format!("{} was not read to the end", source.display()));
         true
     }
 
@@ -1016,7 +1018,7 @@ will look undefined",
         let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         let message =
             format!("{name} is not cached here ({why}) and this run builds none: what its commands do is unknown");
-        self.diagnose(Severity::Unsupported, "kernel-not-cached", Span::default(), message);
+        self.diagnose(Code::KernelNotCached, Span::default(), message);
     }
 
     /// No format: the run starts from the engine's primitives, as `initex` does. Only a requested
@@ -1024,8 +1026,7 @@ will look undefined",
     pub(super) fn run_without_format(&mut self) {
         if self.cfg.load.format {
             self.diagnose(
-                Severity::Warning,
-                "no-format",
+                Code::NoFormat,
                 Span::default(),
                 "no latex.ltx was found, only the engine's primitives are known".into(),
             );
@@ -1152,7 +1153,9 @@ will look undefined",
     pub(crate) fn leave_load(&mut self) {
         self.drop_call_recs();
         self.forget_settled_calls();
-        self.scratch = Scratch::default();
+        // When each definition was last made again stays: a run that rejoins the last one asks it of rows from before.
+        let defs_made = std::mem::take(&mut self.scratch.defs_made);
+        self.scratch = Scratch { defs_made, ..Scratch::default() };
         // The last-read places stand in the load's own call (its options), after a read and a replay
         // alike: a later row is raised at the call either way ([`Machine::raised_at`]).
         (self.project_site, self.project_call, self.typed_at, self.text_site, self.built_name) = Default::default();

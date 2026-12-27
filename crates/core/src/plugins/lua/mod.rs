@@ -8,6 +8,7 @@
 //! What a chunk or function that does not run to its end may have done to TeX is
 //! unknown, as far as the code it reaches tells ([`reach`]).
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::{Load, LoadStatus};
 use crate::analysis::machine::{LateLua, LateRun, Machine, Unk, Whatsit};
 use crate::engine::builtins::{LoadKind, LuaOp, OccKind, Primitive};
@@ -103,7 +104,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
             match run::chunk(m, &code, span) {
                 Some((tokens, unknown)) => {
                     if unknown {
-                        m.note_gap("lua-output", by, span);
+                        m.note_gap(Code::LuaOutput, by, span);
                     }
                     put_back(m, tokens);
                 }
@@ -111,7 +112,7 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                     m.adds_anything();
                     unfinished(m, &code, span, 0);
                     let (_, of) = may_have_run(m, by, &run::Code::Chunk(&code), span);
-                    m.note_gap("lua-output", by, span);
+                    m.note_gap(Code::LuaOutput, by, span);
                     let unknown = m.unknown_text(of, span);
                     m.push_tokens(Rc::from(vec![unknown]));
                 }
@@ -177,7 +178,7 @@ fn scan_table(m: &mut Machine, by: Sym, span: Span) -> Option<i64> {
             });
         }
         if n.is_none() {
-            m.note_gap("catcode-table", by, span);
+            m.note_gap(Code::CatcodeTable, by, span);
         }
     }
     n
@@ -194,14 +195,14 @@ fn select(m: &mut Machine, n: i64, by: Sym, span: Span) {
             let table = m.catcodes.clone();
             store(m, current, &table);
         }
-        None => m.note_gap("catcode-table", by, span),
+        None => m.note_gap(Code::CatcodeTable, by, span),
     }
     let global = m.prefixes.global;
     m.env.set_value(slot, Value::Int(n), global);
     let table = stored(m, n);
     let held = table_slot(m, n);
     if table.is_none() && m.env.get(held).is_some() {
-        m.note_gap("catcode-table", by, span);
+        m.note_gap(Code::CatcodeTable, by, span);
     }
     if let Some(table) = table {
         let changed = m.catcodes.disagreements(&table);
@@ -456,7 +457,7 @@ impl LateRun for LateLua {
                 origin = id.and_then(|id| run::origin(m, id, false));
                 match &origin {
                     Some(origin) => run::Code::Function(origin),
-                    None => return m.note_gap("lua-function", by, span),
+                    None => return m.note_gap(Code::LuaFunction, by, span),
                 }
             }
         };
@@ -644,7 +645,7 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
     match id.and_then(|id| run::function(m, id, bytecode, span)) {
         Some((tokens, unknown)) => {
             if unknown {
-                m.note_gap("lua-function", by, span);
+                m.note_gap(Code::LuaFunction, by, span);
             }
             put_back(m, tokens);
             true
@@ -654,7 +655,7 @@ pub fn call(m: &mut Machine, id: Option<i64>, bytecode: bool, by: Sym, span: Spa
                 Some(origin) => may_have_run(m, by, &run::Code::Function(origin), span).1,
                 None => Unk::Any,
             };
-            m.note_gap("lua-function", by, span);
+            m.note_gap(Code::LuaFunction, by, span);
             m.widen_mode(true);
             let unknown = m.unknown_text(of, span);
             m.push_tokens(Rc::from(vec![unknown]));
@@ -718,6 +719,22 @@ mod tests {
         assert_eq!(of(1), "function(x)\n  f(function() end)\nend");
         assert_eq!((of(2).as_str(), of(3).as_str()), ("function() end", "function() g() end"));
         assert_eq!(function_text(text, 0), None);
+    }
+
+    /// Bug: a module satex found nowhere stopped the chunk, also one the chunk asked for under `pcall` (lualibs
+    /// asks for `ffi`). LuaTeX without full shell escape answers `false` and names the module (luahbtex 1.24).
+    #[test]
+    fn a_module_nobody_has_is_an_error_the_chunk_catches() {
+        use crate::analysis::machine::Machine;
+        use crate::{plugins::Kernel, project::config::Config};
+        let engine = Some(crate::project::config::Engine::LuaTeX);
+        let cfg = Config { engine, kernel: Some(Kernel::None), ..Config::default() };
+        let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\directlua{local ok, why = pcall(require, 'satex.nosuch') \
+                      if not ok and why:find([[module 'satex.nosuch' not found:]], 1, true) then \
+                      tex.sprint('\\string\\\\def\\string\\\\no{}') end}";
+        let run = Machine::analyze(source, None, &cfg);
+        let no = run.interner.lookup("no").map(|sym| run.env.meaning(sym));
+        assert!(matches!(no, Some(crate::engine::tex::Meaning::Macro(_))), "{no:?}");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::fixed::HashMap;
+use crate::util::ends::{CLS, LOADED, TEX};
 use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
@@ -10,17 +11,11 @@ pub use satex_tex::engine::loader::*;
 /// reads `appendix.sty`.
 fn extensions(kind: LoadKind) -> &'static [&'static str] {
     match kind {
-        LoadKind::Class => &["cls"],
-        LoadKind::Package | LoadKind::Inherited => &["sty", "cls"],
+        LoadKind::Class => &[CLS],
+        LoadKind::Package | LoadKind::Inherited => &LOADED,
         LoadKind::Lua => &["lua"],
-        _ => &["tex"],
+        _ => &[TEX],
     }
-}
-
-/// Whether `path` names a file TeX reads as source: not an image, a `.bib` or a Lua module.
-pub fn tex_source(path: &Path) -> bool {
-    const SOURCES: [&str; 8] = ["tex", "ltx", "sty", "cls", "def", "cfg", "clo", "fd"];
-    path.extension().and_then(|e| e.to_str()).is_none_or(|e| SOURCES.contains(&e))
 }
 
 /// The program that reads the source `path`, where it is one of kpathsea's other than TeX (kpathsea manual, "Supported
@@ -166,7 +161,7 @@ impl Resolver {
 
     /// Where the development tree has `name`, for a development format.
     pub(crate) fn dev_file(&self, name: &str) -> Option<PathBuf> {
-        self.dev.then(|| distribution::file_under(&self.distribution().roots, "tex/latex-dev", name)).flatten()
+        self.dev.then(|| self.distribution().find(crate::util::kpathsea::Format::DevTex, name)).flatten()
     }
 
     fn trees(&self) -> &Trees {
@@ -476,9 +471,8 @@ mod tests {
         assert!(!candidates("notes", LoadKind::Package).contains(&"notes".to_string()));
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("satex-loader-{name}"));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn scratch(name: &str) -> crate::util::TestDir {
+        let dir = crate::util::TestDir::new(&format!("loader-{name}"));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("MyPkg.sty"), "").unwrap();
         std::fs::write(dir.join("sub").join("Deep.tex"), "").unwrap();
@@ -487,9 +481,8 @@ mod tests {
 
     /// A document directory beside a template directory: the shape
     /// `\documentclass{../template/x}` names.
-    fn tree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("satex-loader-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn tree(name: &str) -> crate::util::TestDir {
+        let dir = crate::util::TestDir::new(&format!("loader-{name}"));
         std::fs::create_dir_all(dir.join("doc").join("deeper")).unwrap();
         std::fs::create_dir_all(dir.join("template")).unwrap();
         std::fs::write(dir.join("template").join("MyCls.cls"), "").unwrap();
@@ -508,7 +501,6 @@ mod tests {
             assert_eq!(exact_file(&dir, "MYPKG.STY", fs), None, "{fs:?}");
             assert_eq!(exact_file(&dir, "sub/deep.tex", fs), None, "{fs:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -518,7 +510,6 @@ mod tests {
         assert!(FOLDING.is_file(&dir.join("mypkg.sty")));
         assert!(!HOST.is_file(&dir.join("mypkg.sty")) || cfg!(any(windows, target_os = "macos")));
         assert!(!FOLDING.is_file(&dir.join("other.sty")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -528,7 +519,6 @@ mod tests {
             assert_eq!(exact_file(&dir, "nothing.sty", fs), None, "{fs:?}");
             assert_eq!(exact_file(&dir, "sub", fs), None, "{fs:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -552,7 +542,6 @@ mod tests {
             // `..` names a directory, not a file, and leads nowhere alone.
             assert_eq!(exact_file(&doc, "../template", fs), None, "{fs:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -567,7 +556,6 @@ mod tests {
             assert_eq!(exact_file(&doc, "./local.sty", fs), None, "{fs:?}");
             assert_eq!(exact_file(&doc, "deeper/../local.sty", fs), None, "{fs:?}");
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -590,7 +578,6 @@ mod tests {
             crate::project::overlay::other_case(&doc.join("../template/mycls.cls")),
             Some("MyCls.cls".to_string())
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A directory is listed only for a name that was not found, or that the
@@ -616,14 +603,11 @@ mod tests {
         assert!(!HOST.case_counts(&dir, "123".as_ref()), "a name without letters has no other case");
         std::fs::write(dir.join("THERE.STY"), "").unwrap();
         assert!(!HOST.case_counts(&dir, "there.sty".as_ref()), "both there: the listing tells");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn case_mismatch_is_detected_when_file_exists_with_different_case() {
-        let dir = std::env::temp_dir().join("satex-loader-case-mismatch");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("loader-case-mismatch");
         // Create files with specific cases: MyPkg.sty and Deep.tex
         std::fs::write(dir.join("MyPkg.sty"), "").unwrap();
         std::fs::write(dir.join("Deep.tex"), "").unwrap();
@@ -648,7 +632,5 @@ mod tests {
             assert_eq!(mypkg_lower, Some("MyPkg.sty".to_string()), "case mismatch should be detected");
             assert_eq!(deep_lower, Some("Deep.tex".to_string()), "case mismatch should be detected");
         }
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,6 +1,7 @@
 //! Executing commands, prefixes and definitions.
 
 use super::*;
+use crate::code::Code;
 
 impl Machine<'_> {
     pub fn execute(&mut self, p: Primitive, by: Sym, span: Span) {
@@ -162,8 +163,7 @@ impl Machine<'_> {
         }
         if scope {
             self.diagnose(
-                Severity::Imprecision,
-                "unknown-globaldefs",
+                Code::UnknownGlobaldefs,
                 span,
                 "\\globaldefs holds a number satex does not know, so the assignment is local or global".into(),
             );
@@ -213,7 +213,7 @@ impl Machine<'_> {
         if main {
             if global || shape {
                 let text = format!("You can't use a prefix with {}", name(self));
-                self.diagnose(Severity::Warning, "misused-command", span, text);
+                self.diagnose(Code::MisusedCommand, span, text);
             }
             let immediate = self.prefixes.immediate && p == Some(P::Write);
             self.prefixes = crate::analysis::machine::Prefixes { immediate, ..Default::default() };
@@ -230,7 +230,7 @@ impl Machine<'_> {
                 )
             {
                 let text = format!("You can't use `\\long' or `\\outer' or `\\protected' with {}", name(self));
-                self.diagnose(Severity::Warning, "misused-command", span, text);
+                self.diagnose(Code::MisusedCommand, span, text);
             }
         }
     }
@@ -355,9 +355,7 @@ impl Machine<'_> {
                 }
             }
             // tex.web § 1135: "Extra \endcsname", ignored.
-            P::Endcsname => {
-                self.diagnose(Severity::Warning, "extra-endcsname", span, "\\endcsname without \\csname".into())
-            }
+            P::Endcsname => self.diagnose(Code::ExtraEndcsname, span, "\\endcsname without \\csname".into()),
 
             P::If(crate::engine::builtins::Cond::Condition) => {}
             P::If(cond) => self.conditional(cond, by, span, false),
@@ -378,7 +376,7 @@ impl Machine<'_> {
                     }
                     _ => {
                         let text = "You can't use `\\unless' before what is no conditional, or `\\ifcase'";
-                        self.diagnose(Severity::Warning, "misused-command", next.span, text.into());
+                        self.diagnose(Code::MisusedCommand, next.span, text.into());
                         self.unread(next);
                     }
                 }
@@ -564,7 +562,7 @@ impl Machine<'_> {
             // LuaTeX's `\alignmark` is a `#`, which no mode takes (§ 1045).
             P::AlignMark => {
                 let text = "You can't use `macro parameter character #' here".into();
-                self.diagnose(Severity::Warning, "macro-parameter-character", span, text);
+                self.diagnose(Code::MacroParameterCharacter, span, text);
             }
             P::GlueParameter { .. }
             | P::TokensParameter
@@ -602,7 +600,7 @@ impl Machine<'_> {
                     .is_some_and(|next| param(self, next) || crate::engine::tex::param_ref(next, arity).is_some());
                 if !ok {
                     let text = format!("Illegal parameter number in definition of \\{}", self.name(name));
-                    self.diagnose(Severity::Warning, "illegal-parameter-number", body[i].span, text);
+                    self.diagnose(Code::IllegalParameterNumber, body[i].span, text);
                 } else {
                     i += 1;
                 }
@@ -669,8 +667,7 @@ impl Machine<'_> {
             if pattern.len() >= self.cfg.limits.expansion_tokens {
                 self.unread_all(&pattern);
                 self.diagnose(
-                    Severity::Unsupported,
-                    "unterminated-definition",
+                    Code::UnterminatedDefinition,
                     span,
                     format!("\\{} has no replacement text", self.name(name)),
                 );
@@ -687,12 +684,7 @@ impl Machine<'_> {
                 }
                 // tex.web § 475: "Missing { inserted", and the body is empty.
                 Some(t) if t.is_cat(Catcode::End) => {
-                    self.diagnose(
-                        Severity::Warning,
-                        "missing-left-brace",
-                        t.span,
-                        "Missing { inserted before }".into(),
-                    );
+                    self.diagnose(Code::MissingLeftBrace, t.span, "Missing { inserted before }".into());
                     self.unread(t);
                     break;
                 }
@@ -721,7 +713,7 @@ impl Machine<'_> {
             } else {
                 "You already have nine parameters"
             };
-            self.diagnose(Severity::Warning, "misnumbered-parameter", at, text.into());
+            self.diagnose(Code::MisnumberedParameter, at, text.into());
         }
         // tex.web § 477: an `\edef` body is expanded up to its balancing `}`. A conditional
         // satex cannot decide takes its true arm. The name's own text in the body is copied through.

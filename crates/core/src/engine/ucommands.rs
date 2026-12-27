@@ -4,6 +4,7 @@
 
 use crate::analysis::facts::Severity;
 use crate::analysis::machine::Machine;
+use crate::code::Code;
 use crate::engine::builtins::UMath;
 use crate::engine::env::GroupKind;
 use crate::engine::mode::Modes;
@@ -113,7 +114,7 @@ impl Machine<'_> {
     /// its `$` would, whatever its kind, with an error where they differ.
     fn umath_shift(&mut self, start: bool, display: bool, by: Sym, span: Span) {
         let token = Token::new(Tok::Cs(by), span);
-        let error = |m: &mut Self, code: &'static str, text: String| m.diagnose(Severity::Warning, code, span, text);
+        let error = |m: &mut Self, code: Code, text: String| m.diagnose_as(Severity::Warning, code, span, text);
         let open = match self.env.group_kind() {
             Some(GroupKind::Math { display }) => Some(display),
             _ => None,
@@ -122,7 +123,7 @@ impl Machine<'_> {
         let nested = start && self.mode.within(Modes::ANY_MATH);
         if nested && open.is_some() || !start && open.is_none() && !self.mode.meets(Modes::ANY_MATH) {
             let text = format!("You can't use `\\{}' here", self.name(by));
-            error(self, "misused-command", text);
+            error(self, Code::MisusedCommand, text);
             if !nested {
                 return;
             }
@@ -132,7 +133,7 @@ impl Machine<'_> {
                 && (nested || open != display)
             {
                 let (kind, end) = if open { ("Display", "display") } else { ("Inline", "") };
-                error(self, "display-half-closed", format!("{kind} math should end with \\Ustop{end}math"));
+                error(self, Code::DisplayHalfClosed, format!("{kind} math should end with \\Ustop{end}math"));
             }
             return self.math_shift(token, Some(display));
         }
@@ -140,7 +141,7 @@ impl Machine<'_> {
             return;
         }
         if display && !self.mode.meets(Modes::HORIZONTAL) {
-            return error(self, "misused-command", "You can't use `\\Ustartdisplaymath' in a box".into());
+            return error(self, Code::MisusedCommand, "You can't use `\\Ustartdisplaymath' in a box".into());
         }
         self.math_shift(token, Some(display));
     }

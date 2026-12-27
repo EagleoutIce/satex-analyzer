@@ -357,9 +357,9 @@ mod broken_input {
     /// A name field of any shape splits into names, and any name is formatted by any template.
     #[test]
     fn no_name_field_is_too_broken() {
-        const OWN: [&str; 22] = [
-            "and", " and ", ",", "{", "}", "\\", "{\\", "\\'", "~", "-", ".", "von", "family=", "given=", "{f.}",
-            "{vv~}", "{ll}", "{jj", "ff", "}{", "=", "  ",
+        const OWN: [&str; 19] = [
+            "and", " and ", ",", "{\\", "\\'", "~", "-", ".", "von", "family=", "given=", "{f.}", "{vv~}", "{ll}",
+            "{jj", "ff", "}{", "=", "  ",
         ];
         for text in crate::util::broken(&OWN, 12, 10_000) {
             von(&text);

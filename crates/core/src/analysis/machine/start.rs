@@ -1,6 +1,8 @@
 //! Running a document: setup, build passes, begin and conclude.
 
 use super::*;
+use crate::analysis::facts::Code;
+use crate::util::ends::{Ends as _, class_file, package_file};
 use crate::util::slot::Held;
 
 /// The file a bibliography or index tool makes: where, and its text, None where the tool writes none.
@@ -33,9 +35,9 @@ const FIRST_NAMES: [&str; 18] = [
 ];
 
 /// A finding of the run as a whole, made where no machine is at hand to diagnose it.
-fn finding(severity: Severity, code: &'static str, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
+fn finding(code: Code, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
     crate::analysis::facts::Diagnostic {
-        severity,
+        severity: code.severity(),
         code,
         span,
         message,
@@ -191,7 +193,6 @@ impl<'a> Machine<'a> {
                 faults: Default::default(),
                 sandboxes: Default::default(),
                 context_probes: Default::default(),
-                takes: Default::default(),
                 role_sources: Default::default(),
                 tagging: Default::default(),
                 probed_roles: Default::default(),
@@ -241,9 +242,11 @@ impl<'a> Machine<'a> {
             load_start: None,
             expanding: Vec::new(),
             loaded: Rc::default(),
+            readers: Rc::default(),
             class_options: Vec::new(),
             identifying: None,
             resolver,
+            asked_installation: false,
             base,
             file_depth: 0,
             script: Vec::new(),
@@ -419,6 +422,7 @@ impl<'a> Machine<'a> {
             line_defined: None,
             stream_files: HashMap::default(),
             call_parts: None,
+            nullfont_ends: Default::default(),
             body: Vec::new(),
             spare_args: Default::default(),
             key_names: Vec::new(),
@@ -515,7 +519,7 @@ impl<'a> Machine<'a> {
         let Err(bug) = crate::util::guard::caught(|| self.run()) else { return };
         self.out.exhausted = true;
         let span = self.position_span();
-        self.diagnose(Severity::Unsupported, BUG, span, bug.message("here"));
+        self.diagnose(Code::InternalError, span, bug.message("here"));
     }
 
     /// [`Machine::analyze_expecting`], or what the document cache
@@ -603,7 +607,7 @@ impl<'a> Machine<'a> {
         let main = |a: &Analysis| Some(a.main_file);
         let assume = |a: &mut Analysis, message: String| {
             let at = Span { file: a.main_file, line: 1, col: 1 };
-            a.facts.diagnostics.push(finding(Severity::Assumption, "expected-load", at, message));
+            a.facts.diagnostics.push(finding(Code::ExpectedLoad, at, message));
         };
         let (mut best, mut engine) = (first, None);
         if let Some((program, of, names)) = Machine::expected_engine(&best) {
@@ -623,7 +627,7 @@ impl<'a> Machine<'a> {
             Machine::expecting(&best, main, class, |expect| run(engine.map(|e| e.1), expect))
         {
             // the premises of the run before hold for this one too
-            let said = best.facts.diagnostics.iter().filter(|d| d.code == "expected-load");
+            let said = best.facts.diagnostics.iter().filter(|d| d.code == Code::ExpectedLoad);
             second.facts.diagnostics.extend(said.cloned().collect::<Vec<_>>());
             assume(&mut second, expected.message());
             best = second;
@@ -678,7 +682,12 @@ impl<'a> Machine<'a> {
         }
         let cache = crate::caches::format::enabled_cache_dir(&first.settings);
         let definers = crate::caches::exports::definers(first, &first.settings.conventions.definers);
-        let exports = crate::caches::exports::Exports::of(&first.distribution.roots, cache.as_deref(), &definers);
+        let exports = crate::caches::exports::Exports::of(
+            &first.distribution.roots,
+            cache.as_deref(),
+            &definers,
+            &first.settings.limits,
+        );
 
         // what the file asked for before it raised an error
         let mut tested: Vec<&str> = Vec::new();
@@ -695,16 +704,15 @@ impl<'a> Machine<'a> {
             tested.sort_unstable();
             tested.dedup();
         }
-        let extension = |l: &Load| if l.kind == LoadKind::Class { "cls" } else { "sty" };
         let loads = first.facts.loads.iter().filter(|l| l.file.is_some());
-        let loaded: HashSet<String> = loads.map(|l| format!("{}.{}", l.name, extension(l))).collect();
+        let loaded: HashSet<String> = loads.filter_map(|l| l.kind.file(&l.name)).collect();
         let fits = |file: &str| file != name && !loaded.contains(file) && !exports.reaches(file, &name);
         let known = |file: &str| exports.files.iter().any(|f| f == file);
 
         // classes by how much of what the file says they answer
         let mut classes: Vec<(String, usize)> = Vec::new();
         let mut vote = |class: &str, by: usize| {
-            if fits(&format!("{class}.cls")) {
+            if fits(&class_file(class)) {
                 match classes.iter_mut().find(|(c, _)| c == class) {
                     Some((_, votes)) => *votes = votes.saturating_add(by),
                     None => classes.push((class.to_string(), by)),
@@ -712,22 +720,22 @@ impl<'a> Machine<'a> {
             }
         };
         if !class {
-            let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.strip_suffix(".cls"));
+            let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.class_stem());
             asked.for_each(|c| vote(c, usize::MAX));
             let words = lacks.errors.iter().flat_map(|e| e.split(|c: char| !c.is_alphanumeric() && c != '-'));
             let words = words.flat_map(|w| [w].into_iter().chain(w.split('-').filter(move |p| *p != w)));
-            words.filter(|w| !w.is_empty() && known(&format!("{w}.cls"))).for_each(|w| vote(w, usize::MAX));
+            words.filter(|w| !w.is_empty() && known(&class_file(w))).for_each(|w| vote(w, usize::MAX));
             let of = names.iter().map(|n| n.as_str()).chain(tested.iter().copied());
             of.for_each(|n| exports.classes_for(n).iter().for_each(|c| vote(c, 1)));
         }
         classes.sort_by_key(|(_, votes)| std::cmp::Reverse(*votes));
 
         let mut packages: Vec<String> = names.iter().filter_map(|n| exports.package_for(n)).collect();
-        packages.retain(|p| fits(&format!("{p}.sty")));
+        packages.retain(|p| fits(&package_file(p)));
         packages.sort();
         packages.dedup();
-        let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.strip_suffix(".sty"));
-        let asked: Vec<String> = asked.filter(|p| fits(&format!("{p}.sty"))).map(str::to_string).collect();
+        let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.package_stem());
+        let asked: Vec<String> = asked.filter(|p| fits(&package_file(p))).map(str::to_string).collect();
 
         // a second run and whether what it read first lacks names itself, which is then no file to read alone
         let mut attempt = |class: Option<&String>, packages: &[String], among: &[String]| {
@@ -815,7 +823,12 @@ impl<'a> Machine<'a> {
         }
         crate::util::progress::message(format_args!(
             "satex: a run on cached packages hit a bug, so it runs once more without them. Please report it: {}",
-            analysis.facts.diagnostics.iter().find(|d| d.code == BUG).map_or("", |d| d.message.as_str())
+            analysis
+                .facts
+                .diagnostics
+                .iter()
+                .find(|d| d.code == Code::InternalError)
+                .map_or("", |d| d.message.as_str())
         ));
         crate::util::slot::within(&package_cache::LIVE, true, run).0
     }
@@ -945,9 +958,10 @@ impl<'a> Machine<'a> {
             // A budget stopped it: no other run, and the last one that ran
             // to its end says more than this one.
             if analysis.exhausted {
-                let bugs: Vec<Diagnostic> = (analysis.facts.diagnostics.iter().filter(|d| d.code == BUG))
-                    .map(|d| Diagnostic { span: Span::default(), origin: None, ..d.clone() })
-                    .collect();
+                let bugs: Vec<Diagnostic> =
+                    (analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InternalError))
+                        .map(|d| Diagnostic { span: Span::default(), origin: None, ..d.clone() })
+                        .collect();
                 // A hit's place names a file of this run's table: kept by path.
                 let hits = |a: &mut Analysis| -> Vec<(LimitHit, Option<String>)> {
                     let hits = std::mem::take(&mut a.limits);
@@ -986,15 +1000,17 @@ impl<'a> Machine<'a> {
                 }
                 let why = if bugs.is_empty() { "a budget" } else { "a bug of satex" };
                 earlier.facts.diagnostics.extend(bugs);
-                earlier.facts.diagnostics.push(finding(
-                    Severity::Imprecision,
-                    "budget-exhausted",
+                earlier.facts.diagnostics.push(Diagnostic {
+                    severity: Severity::Imprecision,
+                    ..finding(
+                    Code::BudgetExhausted,
                     Span::default(),
                     format!(
                         "build run {run} stopped at {why}. This report is of run {} of the build, which read an older state of the build's files",
                         run - 1
                     ),
-                ));
+                    )
+                });
                 break earlier;
             }
             // the run started with the earlier runs' caching ([`Checkpoints::build_caching`])
@@ -1044,8 +1060,8 @@ impl<'a> Machine<'a> {
             let mut narrows = false;
             // The run before the last moved no line that the one before it moved, and none is read as a join: the
             // build is settling. So the next run reads the files as they stand, and ends the build where it leaves
-            // them so. Only where it moves a line once more does one run past the bound read the join. Bug: a
-            // document LaTeX settles in four runs read its page numbers as any number in the fourth.
+            // them so. Only where it moves a line once more does one run past the bound read the join: read
+            // earlier, page numbers that are settling would be any number.
             if run + 1 == runs && run > u32::from(cfg.limits.build_widen_after) && !confirms && widened.is_empty() {
                 let moves_on = analysis.written.iter().any(|(name, text)| {
                     let at = base.join(name);
@@ -1212,9 +1228,7 @@ impl<'a> Machine<'a> {
             names.dedup();
             let ends = !changed.iter().any(|c| c.2) || run >= runs && !narrows;
             if ends && !names.is_empty() {
-                analysis.facts.diagnostics.push(finding(
-                    Severity::Imprecision,
-                    "build-widened",
+                analysis.facts.diagnostics.push(finding(Code::BuildWidened,
                     Span::default(),
                     format!(
                         "the last build run read {} as the join of what the runs before wrote: a number that moved is any number of its sign, a text any of its kind",
@@ -1234,9 +1248,7 @@ impl<'a> Machine<'a> {
             });
             if let Some((at, ..)) = worse {
                 let name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                analysis.facts.diagnostics.push(finding(
-                    Severity::Imprecision,
-                    "build-unsettled",
+                analysis.facts.diagnostics.push(finding(Code::BuildUnsettled,
                     Span::default(),
                     format!("build run {run} wrote lines of {name} it did not know: the build ends at this run, which read the files of the run before"),
                 ));
@@ -1351,8 +1363,7 @@ impl<'a> Machine<'a> {
         analysis.facts.diagnostics.extend(bugs.into_iter().flatten());
         for file in unreadable {
             analysis.facts.diagnostics.push(finding(
-                Severity::Warning,
-                "bib-unreadable",
+                Code::BibUnreadable,
                 Span::default(),
                 format!("cannot read {}: the citations from it are not known", file.display()),
             ));
@@ -1378,7 +1389,7 @@ impl<'a> Machine<'a> {
             Ok(made) => (made, None),
             Err(bug) => {
                 let any = at.map(|at| (at, Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))));
-                (any, Some(finding(Severity::Unsupported, BUG, Span::default(), bug.message(doing))))
+                (any, Some(finding(Code::InternalError, Span::default(), bug.message(doing))))
             }
         }
     }
@@ -1578,10 +1589,13 @@ impl<'a> Machine<'a> {
         // A list not known: the last `.bbl` stays, or with none the file is any text.
         let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else { return any_text(at) };
         let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
-        // The control entry gives its options by place (blx-bibtex.def, `\blx@ctrl`).
-        let places = [("useprefix", 4), ("labeldateparts", 9), ("maxsortnames", 14), ("minsortnames", 15)];
+        // The control entry gives its options by place: the macro that writes it names each place.
+        let writer = analysis.interner.lookup("blx@ctrl").map(|sym| analysis.env.meaning(sym));
         let value = |key: &str| match &control {
-            Some(c) => c.get(places.iter().find(|(name, _)| *name == key)?.1).copied(),
+            Some(c) => {
+                let Some(crate::engine::tex::Meaning::Macro(writer)) = &writer else { return None };
+                c.get(control_place(&writer.replacement_text, &analysis.interner, key)?).copied()
+            }
             None => option(key)?.strip_prefix("<bcf:value>")?.split('<').next(),
         };
         let on = |key: &str| value(key) == Some("1");
@@ -1768,7 +1782,7 @@ impl<'a> Machine<'a> {
         let own: HashSet<&str> = words.windows(2).filter(|w| defines(&w[0], w[1].0)).map(|w| w[1].0).collect();
         let lacks = |w: &str| !out.interner.lookup(w).is_some_and(|sym| kernel.is_defined(sym));
         let mut found: Vec<&str> = words.iter().map(|w| w.0).filter(|w| !own.contains(w) && lacks(w)).collect();
-        for (file, holds) in [("plain.tex".to_string(), true), (format!("{}.cls", cfg.load.alone), false)] {
+        for (file, holds) in [("plain.tex".to_string(), true), (class_file(&cfg.load.alone), false)] {
             if !found.is_empty() {
                 // without the file (a playground without a class) nothing is told apart
                 let Some(text) = written(&file) else { return Vec::new() };
@@ -1927,8 +1941,7 @@ impl<'a> Machine<'a> {
         }
         match &product {
             Some((name, made)) if made.assumed => m.diagnose(
-                Severity::Assumption,
-                "product-assumed",
+                Code::ProductAssumed,
                 Span { file: id, line: 1, col: 1 },
                 format!(
                     "no batch file makes a file of this source: `{name}` is assumed to be all its code but \
@@ -1936,8 +1949,7 @@ impl<'a> Machine<'a> {
                 ),
             ),
             None if literate == Some(Literate::Dtx) && !cfg.load.product.is_empty() => m.diagnose(
-                Severity::Unsupported,
-                "product-not-made",
+                Code::ProductNotMade,
                 Span { file: id, line: 1, col: 1 },
                 format!("no batch run makes `{}` of this source: it is read as written", cfg.load.product),
             ),
@@ -2055,8 +2067,7 @@ impl<'a> Machine<'a> {
         if let Some((key, at)) = m.degraded_at {
             let (percent, times) = (m.limits.degrade_at_percent, m.pressure);
             m.diagnose(
-                Severity::Imprecision,
-                "precision-degraded",
+                Code::PrecisionDegraded,
                 at,
                 format!(
                     "{percent}% of limits.{key} used: the limits that only cost time (paths, sets, choices, \
@@ -2345,6 +2356,24 @@ struct IndexMarks {
     encap: char,
 }
 
+/// The place of option `key` in a BibTeX control entry, as `writer`, the text of the macro that writes it,
+/// lists them: each `:`-separated part of its `options` names what it prints (`\blx@KEY`, `{blx@KEY}`).
+fn control_place(writer: &[Token], it: &Interner, key: &str) -> Option<usize> {
+    let mut text = String::new();
+    for token in writer {
+        match token.tok {
+            Tok::Cs(sym) => text.extend([" ", it.name(sym), " "]),
+            // a group's end ends a name: `{blx@debug}{1}`
+            Tok::Chr(_, Catcode::Begin | Catcode::End) => text.push(' '),
+            Tok::Chr(c, _) => text.push(c),
+            Tok::Param(_) => {}
+        }
+    }
+    let listed = text.split_once("options")?.1.split_once('{')?.1;
+    let name = format!("blx@{key}");
+    listed.split(':').position(|part| part.split(['\\', ' ']).any(|word| word == name))
+}
+
 impl IndexMarks {
     const GIND: Self = Self { actual: '=', quote: '!', level: '>', encap: '|' };
     const DEFAULT: Self = Self { actual: '@', quote: '"', level: '!', encap: '|' };
@@ -2353,6 +2382,7 @@ impl IndexMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analysis::machine::bare_config;
 
     /// A bug in the making of a `.bbl` costs what the file holds, never the findings of the whole document. Pins a name
     /// list the reader crashed on: `satex lint` ended without one finding.
@@ -2363,7 +2393,7 @@ mod tests {
         let (place, text) = made.expect("a file");
         assert!(place == at && text.is_some_and(|t| t.starts_with(crate::engine::tex::UNKNOWN_ANY)));
         let bug = bug.expect("a finding");
-        assert!(bug.code == BUG && bug.message.contains("making the bibliography"), "{}", bug.message);
+        assert!(bug.code == Code::InternalError && bug.message.contains("making the bibliography"), "{}", bug.message);
         let (made, bug) = Machine::contained("", None, || Some((at, None)));
         assert!(made.is_some() && bug.is_none());
     }
@@ -2393,6 +2423,30 @@ mod tests {
         assert_eq!(shown, [r"\emph{B}", "c!d"]);
         assert_eq!(format, None);
     }
+
+    /// The places of a BibTeX control entry's options are read off `\blx@ctrl` as blx-bibtex.def writes it,
+    /// and off one patched to list one more before them.
+    #[test]
+    fn a_control_entry_is_read_by_what_writes_it() {
+        let written = r"\noexpand\iftoggle{blx@debug}{1}{0}:\noexpand\iftoggle{blx@useprefix}{1}{0}:%
+\noexpand\iftoggle{blx@labeldateparts}{1}{0}:\noexpand\csuse{blx@sorting@\noexpand\blx@sorting}:%
+\noexpand\blx@maxsortnames:\noexpand\blx@minsortnames";
+        for (listed, shift) in [(written.to_string(), 0), (format!("0:{written}"), 1)] {
+            let source = format!(
+                "\\catcode123=1 \\catcode125=2 \\catcode64=11 \\def\\blx@bcfversion{{3.11}}\n\
+                 \\edef\\blx@ctrl{{@Control\\string{{biblatex-control, options = \\string{{\\blx@bcfversion:%\n\
+                 {listed}\\string}},\\string}}}}\n"
+            );
+            let run = Machine::analyze(&source, None, &bare_config());
+            let sym = run.interner.lookup("blx@ctrl").expect("defined");
+            let crate::engine::tex::Meaning::Macro(writer) = run.env.meaning(sym) else { panic!("a macro") };
+            let place = |key| control_place(&writer.replacement_text, &run.interner, key);
+            assert_eq!(place("useprefix"), Some(2 + shift));
+            assert_eq!(place("labeldateparts"), Some(3 + shift));
+            assert_eq!(place("maxsortnames"), Some(5 + shift));
+            assert_eq!(place("minsortnames"), Some(6 + shift));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2402,7 +2456,7 @@ mod broken_input {
     /// Index entries, however their special characters fall, make an index or none.
     #[test]
     fn no_index_entry_is_too_broken() {
-        const OWN: [&str; 12] = ["\\indexentry{", "}{", "}", "{", "!", "@", "|", "\"", "|(", "|)", "\\", "="];
+        const OWN: [&str; 9] = ["\\indexentry{", "}{", "!", "@", "|", "\"", "|(", "|)", "="];
         for text in crate::util::broken(&OWN, 14, 10_000) {
             for marks in [IndexMarks::DEFAULT, IndexMarks::GIND] {
                 Machine::index_entry(&text, marks);

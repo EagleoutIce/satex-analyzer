@@ -1,6 +1,7 @@
 //! Path restore and splits of one-of values.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
@@ -21,6 +22,7 @@ impl<'a> Machine<'a> {
         stack conds: conds;
         stack within: within;
         share env_stack: env_stack;
+        share nullfont_ends: nullfont_ends;
         share packages: packages;
         copy align_state: align_state;
         copy cell_base: cell_base;
@@ -128,6 +130,7 @@ impl<'a> Machine<'a> {
             Rc::make_mut(&mut self.within).truncate(calls);
         }
         self.env_stack = state.env_stack;
+        self.nullfont_ends = state.nullfont_ends;
         self.packages = state.packages;
         *self.quantity = state.quantity;
         self.noexpanded = state.noexpanded;
@@ -273,7 +276,7 @@ impl<'a> Machine<'a> {
         self.approximated = true;
         let name = self.out.interner.cs(sym).to_string();
         let message = format!("{name} has several meanings that act differently where it is read here. One is assumed");
-        self.diagnose(Severity::Assumption, "undecided-kind", span, message);
+        self.diagnose(Code::UndecidedKind, span, message);
         false
     }
 

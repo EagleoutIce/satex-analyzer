@@ -1,6 +1,7 @@
 //! Reading delimited arguments and matching parameter text.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 /// In [`Scratch::split_rests`]: the next read of the rest finds no delimiter in it.
 const WALKED: u16 = u16::MAX;
@@ -43,8 +44,7 @@ impl<'a> Machine<'a> {
             m.unread_rest(out[k], delimiter, span);
             m.scan_abandoned = true;
             m.diagnose(
-                Severity::Imprecision,
-                "argument-ends-in-unknown",
+                Code::ArgumentEndsInUnknown,
                 span,
                 format!("a delimited argument {ran} after unknown text. It is taken to end in that text"),
             );
@@ -99,9 +99,9 @@ impl<'a> Machine<'a> {
             m.give_back(out, k, mark.as_ref());
             m.runaway = Runaway::No;
             m.scan_abandoned = true;
-            m.diagnose(
+            m.diagnose_as(
                 Severity::Warning,
-                "argument-ends-in-unknown",
+                Code::ArgumentEndsInUnknown,
                 span,
                 format!("a delimited argument begun in library code ran on through the document to {end}. The document text is given back and the argument is unknown"),
             );
@@ -383,14 +383,13 @@ impl<'a> Machine<'a> {
                     unknown_at = unknown_at.or(Some(out.len()));
                 }
             }
+            // The `\fi` of a known argument is a token as any other (tex.web § 391): no conditional is looked at.
             let closes = nesting.feed(self.cond_prim(t)).is_some();
-            if closes {
+            let unknown = joined_at.or(unknown_at).filter(|_| closes);
+            if unknown.is_some() {
                 self.note_conds(true);
             }
-            if closes
-                && !self.conds.is_empty()
-                && let Some(k) = joined_at.or(unknown_at)
-            {
+            if let Some(k) = unknown.filter(|_| !self.conds.is_empty()) {
                 out.push(t);
                 return ends_in_unknown(
                     self,
@@ -437,8 +436,7 @@ impl<'a> Machine<'a> {
                     }
                     self.unread(t);
                     self.diagnose(
-                        Severity::Imprecision,
-                        "argument-ends-in-unknown",
+                        Code::ArgumentEndsInUnknown,
                         t.span,
                         "a delimited argument ran into the end of a group after unknown text. \
                          Where it really ends is not known"

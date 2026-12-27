@@ -3,6 +3,7 @@
 //! `check_for_post_char_toks`). xeCJK and ucharclasses switch fonts and set glue with them.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::builtins::{Material, ModeCmd};
 use crate::engine::mode::Modes;
 use crate::engine::tex::RegKind;
@@ -186,8 +187,7 @@ impl Machine<'_> {
 
     fn unknown_inter_char(&mut self, span: Span) {
         self.diagnose(
-            Severity::Assumption,
-            "unknown-token-list",
+            Code::UnknownTokenList,
             span,
             "\\XeTeXinterchartoks is unknown here, and what it holds was not run".into(),
         );

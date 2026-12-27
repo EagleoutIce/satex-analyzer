@@ -1,6 +1,7 @@
 //! One step: characters, budget, faults, guard lines, resync.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 /// Waiting paths whose square charges a step to its line once more.
 const WAITING_PER_STEP: usize = 16;
@@ -76,7 +77,7 @@ impl<'a> Machine<'a> {
             match self.tail_scripted(sup) {
                 Some(true) if sure => {
                     double = true;
-                    self.diagnose(Severity::Warning, "double-script", token.span, text.into());
+                    self.diagnose(Code::DoubleScript, token.span, text.into());
                 }
                 Some(false) => {}
                 _ => self.possible_tex_error(text, token.span),
@@ -245,12 +246,7 @@ impl<'a> Machine<'a> {
             }
             // tex.web § 1128: an `&` with no alignment open is deleted.
             Some(Catcode::Tab) if !self.mode.is_empty() && !self.env.in_alignment() => {
-                self.diagnose(
-                    Severity::Warning,
-                    "misplaced-tab",
-                    token.span,
-                    "an `&` stands where no alignment is open".into(),
-                );
+                self.diagnose(Code::MisplacedTab, token.span, "an `&` stands where no alignment is open".into());
             }
             // tex.web § 785: an `&` ends a cell, and between rows begins one.
             Some(Catcode::Tab) => {
@@ -269,7 +265,7 @@ impl<'a> Machine<'a> {
                 let modes = self.mode.names();
                 let mode = if modes.len() == 1 { modes[0] } else { "this" };
                 let msg = format!("You can't use `macro parameter character #' in {mode} mode");
-                self.diagnose(Severity::Warning, "macro-parameter-character", token.span, msg);
+                self.diagnose(Code::MacroParameterCharacter, token.span, msg);
             }
             // tex.web § 785: spaces between rows are skipped.
             Some(Catcode::Space) if self.between_rows() => {}
@@ -588,8 +584,7 @@ impl<'a> Machine<'a> {
         self.stop_run();
         let at = self.position_span();
         self.diagnose(
-            Severity::Unsupported,
-            "budget-exhausted",
+            Code::BudgetExhausted,
             at,
             format!("analysis stopped here: {reason} (limits.{key}) exceeded, nothing after it is checked"),
         );
@@ -736,8 +731,7 @@ impl<'a> Machine<'a> {
                 self.pop_conditional();
             }
             self.diagnose(
-                Severity::Assumption,
-                "unbalanced-path",
+                Code::UnbalancedPath,
                 span,
                 "the output routine ended inside conditionals it opened. They are assumed closed with it".into(),
             );
@@ -790,9 +784,7 @@ impl<'a> Machine<'a> {
             return;
         }
         let shown = self.out.interner.cs(sym);
-        self.diagnose(
-            Severity::Assumption,
-            "variable-kind-shape",
+        self.diagnose(Code::VariableKindShape,
             self.position_span(),
             format!("{shown} was widened past its kind's shape. It is assumed to hold a value of its kind, as the module's functions write"),
         );
@@ -905,8 +897,7 @@ impl<'a> Machine<'a> {
         if cut {
             let at = self.position_span();
             self.diagnose(
-                Severity::Imprecision,
-                "scan-cut-at-resync",
+                Code::ScanCutAtResync,
                 at,
                 "a scan that began in text the analysis gave up ends there. What it would have read is unknown".into(),
             );
@@ -957,9 +948,7 @@ impl<'a> Machine<'a> {
         }
         let span = self.position_span();
         let balanced = Self::closed_note(self.give_up_lists(true, false, false));
-        self.diagnose(
-            Severity::Imprecision,
-            "fault-contained",
+        self.diagnose(Code::FaultContained,
             span,
             format!(
                 "library code raised `{}`, maybe only on approximated values. The call is summarized: what it assigned is unknown{balanced}",
@@ -998,9 +987,7 @@ impl<'a> Machine<'a> {
             self.limit_reached("stack", self.position_span());
         } else {
             let (file, line) = self.position();
-            self.diagnose(
-                Severity::Unsupported,
-                "nesting-widened",
+            self.diagnose(Code::NestingWidened,
                 Span::default(),
                 format!(
                     "an expansion at {file}:{line} nested deeper than limits.nesting ({}). What it assigned is unknown{balanced}",
@@ -1033,8 +1020,7 @@ impl<'a> Machine<'a> {
         self.may_run_dropped(&rest, 0, &[], at);
         let file = self.out.short_name(at.file).to_string();
         self.diagnose(
-            Severity::Warning,
-            "stalled-line-skipped",
+            Code::StalledLineSkipped,
             Span::new(at.file, line, col),
             format!("analysis was cut at {file}:{line}. The rest of the line from column {col} was not analyzed"),
         );
@@ -1147,9 +1133,7 @@ impl<'a> Machine<'a> {
             self.limit_reached(name, call);
         }
         if level == 1 && !behind {
-            self.diagnose(
-                Severity::Unsupported,
-                "line-budget-cut",
+            self.diagnose(Code::LineBudgetCut,
                 call,
                 format!("analysis spent more than {limit} steps at {file}:{}. The expansion it was in was cut: what it assigned is unknown", at.line),
             );
@@ -1161,8 +1145,7 @@ impl<'a> Machine<'a> {
         if !behind && level >= 2 && stuck {
             self.stop_run();
             self.diagnose(
-                Severity::Unsupported,
-                "budget-exhausted",
+                Code::BudgetExhausted,
                 at,
                 format!("analysis stopped: {file}:{} overran limits.{name} after its rest was skipped", at.line),
             );
@@ -1210,9 +1193,7 @@ impl<'a> Machine<'a> {
         if *count == limit + 1 {
             let file = self.out.short_name(site.file).to_string();
             let at = self.position_span();
-            self.diagnose(
-                Severity::Imprecision,
-                "site-forks-widened",
+            self.diagnose(Code::SiteForksWidened,
                 site,
                 format!(
                     "more than {limit} undecided choices were made at {file}:{} while line {} was read. Later ones there are widened",
@@ -1228,9 +1209,7 @@ impl<'a> Machine<'a> {
         if !self.guard_seen.cut {
             let at = self.region.span;
             let file = self.out.short_name(at.file).to_string();
-            self.diagnose(
-                Severity::Imprecision,
-                "region-skipped",
+            self.diagnose(Code::RegionSkipped,
                 at,
                 format!("analysis skipped the rest of the expansion after {file}:{}: it passed limits.{key}. What it assigned is unknown", at.line),
             );
@@ -1282,9 +1261,7 @@ impl<'a> Machine<'a> {
         // lists leaves them open.
         let from = self.region.depth.min(self.env.depth());
         if self.env.depth() > from && !self.env.many_since(from) {
-            self.diagnose(
-                Severity::Assumption,
-                "region-groups",
+            self.diagnose(Code::RegionGroups,
                 self.region.span,
                 "a skipped expansion opened groups of different kinds. They are closed as its rest might, and assumed not left open".to_string(),
             );
@@ -1315,8 +1292,7 @@ impl<'a> Machine<'a> {
         if !changed.is_empty() {
             let chars: String = changed.iter().map(|r| r.0).collect();
             self.diagnose(
-                Severity::Assumption,
-                "region-catcodes",
+                Code::RegionCatcodes,
                 self.region.span,
                 format!("a skipped expansion changed the category of {chars:?}. Each is its old one or the one set"),
             );
@@ -1327,8 +1303,7 @@ impl<'a> Machine<'a> {
         self.note_outputs();
         if !self.stream_files.is_empty() {
             self.diagnose(
-                Severity::Assumption,
-                "region-writes",
+                Code::RegionWrites,
                 self.region.span,
                 "a skipped expansion may have written more to the files open for writing. That is assumed not done"
                     .to_string(),
@@ -1339,11 +1314,10 @@ impl<'a> Machine<'a> {
     /// A gap met `limits.repeat_failures` times at one place: said once.
     /// The loop it is in is bounded by the loop summaries, the stall cut
     /// and the region share, which keep a continuation.
-    pub(super) fn abandon_repeat(&mut self, code: &'static str, at: Span) {
+    pub(super) fn abandon_repeat(&mut self, code: Code, at: Span) {
         let file = self.out.short_name(at.file).to_string();
         self.diagnose(
-            Severity::Unsupported,
-            "repeated-failure",
+            Code::RepeatedFailure,
             at,
             format!("{code} at {file}:{} was met {} times", at.line, self.cfg.limits.repeat_failures),
         );

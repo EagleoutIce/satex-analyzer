@@ -9,6 +9,7 @@
 //! starts from files on disk. It ends when a run writes what it read, the same test as for a
 //! build from nothing, mostly after one run.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::{Analysis, BuildPending, Machine, Unfinished};
 use crate::caches::distribution::Installation;
 use crate::caches::format::{self, Digest};
@@ -573,7 +574,7 @@ fn serve(
     analysis.package_caches = vec![("document".into(), file.display().to_string(), "cached".into())];
     // As a package cache that read the clock does under `clock: now`.
     if cfg.clock == Clock::Now
-        && let Some(d) = analysis.facts.diagnostics.iter_mut().find(|d| d.code == "clock-assumed")
+        && let Some(d) = analysis.facts.diagnostics.iter_mut().find(|d| d.code == Code::ClockAssumed)
     {
         d.message.push_str(". the document cache keeps the date of the run that cached it");
     }
@@ -786,11 +787,8 @@ impl Recording {
 mod tests {
     use super::*;
 
-    fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("satex-docrace-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).expect("dir");
-        d
+    fn dir(name: &str) -> crate::util::TestDir {
+        crate::util::TestDir::new(&format!("docrace-{name}"))
     }
 
     fn read_of(path: &Path, text: &str) -> Read {
@@ -855,7 +853,6 @@ mod tests {
         overlay::set(&part, "\\relax\\relax\n".into());
         assert_eq!((ask(), ask()), (2, 2), "a text it read, unsaved");
         [d.join("open.tex"), part].iter().for_each(|p| overlay::remove(p));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Bug: a save between judgement and rewrite paired the newest text's print with the older text, so the next lint
@@ -890,7 +887,6 @@ mod tests {
         assert_eq!(&bytes[at..], b"rest");
         assert_eq!(head.texts[0].1, judged);
         assert!(!head.reads[0].holds(), "the stored run holds for a text nobody judged");
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Bug: the texts were read after the run, so a file written meanwhile was kept as if the run had read it, and an
@@ -908,7 +904,6 @@ mod tests {
         let other = Read { print: read.print ^ 1, ..read.clone() };
         std::fs::write(&part, "as read\n").expect("part");
         assert_eq!(kept_text(&part, &[read, other]), None);
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
 

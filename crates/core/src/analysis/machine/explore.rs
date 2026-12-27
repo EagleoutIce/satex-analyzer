@@ -6,6 +6,7 @@
 //! a fixpoint and is widened after `widen_after` passes.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::builtins::CodeTable;
 use crate::engine::env::{Fork, PathEnv, Reach};
 use crate::engine::exec::codes::shifted_char;
@@ -488,8 +489,7 @@ impl Machine<'_> {
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
         let building = self.page_building(span)?;
         self.diagnose(
-            Severity::Assumption,
-            "page-one-arm",
+            Code::PageOneArm,
             span,
             match building {
                 true => {
@@ -856,9 +856,9 @@ impl Machine<'_> {
                         match forced {
                             Some(joined) if refused => joined,
                             Some(joined) => {
-                                self.diagnose(
+                                self.diagnose_as(
                                     Severity::Assumption,
-                                    "unjoined-lookahead",
+                                    Code::UnjoinedLookahead,
                                     span,
                                     "paths a look ahead parted into end apart past the choices one command may make. They are joined, as deep in conditionals and groups as the deepest".into(),
                                 );
@@ -866,9 +866,7 @@ impl Machine<'_> {
                             }
                             None => {
                                 if arm.is_none() || stale {
-                                    self.diagnose(
-                                        Severity::Unsupported,
-                                        "unjoined-lookahead",
+                                    self.diagnose(Code::UnjoinedLookahead,
                                         span,
                                         "paths a look ahead parted into end apart in different files past the choices one command may make. The first is followed".into(),
                                     );
@@ -1198,9 +1196,9 @@ impl Machine<'_> {
                 self.input.len()
             );
         }
-        self.diagnose(
+        self.diagnose_as(
             Severity::Imprecision,
-            "analysis-ended-early",
+            Code::AnalysisEndedEarly,
             span,
             "every path was dropped here before the input ended. The run goes on after the expansion they were in, and what it assigned is unknown".into(),
         );
@@ -2006,8 +2004,7 @@ impl Machine<'_> {
                 // Widen: join the deepest level's state into this one. The call it made, with every level below,
                 // expands to unknown text.
                 self.diagnose(
-                    Severity::Imprecision,
-                    "recursion-widened",
+                    Code::RecursionWidened,
                     span,
                     format!(
                         "\\{} decides a recursion and could not be decided. Its deeper levels are widened",
@@ -2119,8 +2116,7 @@ impl Machine<'_> {
         head.config = Config::new(joined.state.clone(), joined.env.clone(), false);
         let widened = if widen { ", widened" } else { "" };
         self.diagnose(
-            Severity::Imprecision,
-            "undecided-loop",
+            Code::UndecidedLoop,
             span,
             format!(
                 "\\{} decides a loop and could not be decided. Every number of passes is joined{widened}",
@@ -2393,8 +2389,7 @@ impl Machine<'_> {
         let carried = cut && l.is_some_and(|l| self.exits_carry(paths, fork, l, progress, span));
         let dropped = cut && !carried && self.unwind(depth, span);
         self.diagnose(
-            Severity::Imprecision,
-            "recursion-widened",
+            Code::RecursionWidened,
             span,
             format!(
                 "\\{} decides a loop met {} times. It is summarized, so what it writes may hold anything",
@@ -2547,8 +2542,7 @@ impl Machine<'_> {
         self.may_run_dropped(&dropped, groups, &[], span);
         if (groups, conds) != (0, 0) && (conds as i64 > closes.0 || groups as i64 > closes.1) {
             self.diagnose(
-                Severity::Assumption,
-                "unbalanced-path",
+                Code::UnbalancedPath,
                 span,
                 "a loop opened conditionals or groups it was summarized in. They are assumed closed".into(),
             );
@@ -2654,8 +2648,7 @@ impl Machine<'_> {
     /// `analysis.assume_compiles`: a path that raised a certain error was dropped.
     fn report_dropped(&mut self, error: &str, span: Span) {
         self.diagnose(
-            Severity::Assumption,
-            "assumed-compiles",
+            Code::AssumedCompiles,
             span,
             format!("a path raising {error} was dropped: the document is assumed to compile"),
         );
@@ -2688,8 +2681,7 @@ impl Machine<'_> {
         let kept = if left == 0 { String::new() } else { format!(", {} stay apart", left + 1) };
         if count > 1 {
             self.diagnose(
-                Severity::Imprecision,
-                "paths-joined-at",
+                Code::PathsJoinedAt,
                 span,
                 format!("{count} paths arrived at a join point and were joined{kept}. They differed in {apart}"),
             );
@@ -2887,9 +2879,7 @@ impl Machine<'_> {
             self.catcodes = catcodes;
             self.group_dropped(nest, span);
         }
-        self.diagnose(
-            Severity::Assumption,
-            "unbalanced-path",
+        self.diagnose(Code::UnbalancedPath,
             span,
             "a path stood here in more groups than another. The groups are assumed closed, as a package closes what it opens".into(),
         );
@@ -2960,8 +2950,7 @@ impl Machine<'_> {
             return;
         }
         self.diagnose(
-            Severity::Imprecision,
-            "paths-widened",
+            Code::PathsWidened,
             self.own_site(span),
             format!("more than {bound} paths waited. Those at one point were joined"),
         );
@@ -3875,7 +3864,7 @@ impl Machine<'_> {
             // Alike, or the caller's to join ([`Key`], [`same_code`], [`Machine::widen_input`]).
             input: _, source_progress: _, lines_read: _, prefixes: _, script_groups: _, job_ended: _,
             // Follow the input's files and calls.
-            packages: _, file_depth: _, within: _, env_stack: _, file_calls: _, identifying: _,
+            packages: _, file_depth: _, within: _, env_stack: _, nullfont_ends: _, file_calls: _, identifying: _,
             // Set around the scan both run in, or used up by its command.
             par: _, long_argument: _, runaway: _, edef_depth: _, pdf_string: _, noexpanded: _,
             // Where paths part, meet and are cut: the analysis' own, no TeX state.

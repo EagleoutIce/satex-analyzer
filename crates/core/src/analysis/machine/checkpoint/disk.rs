@@ -35,7 +35,7 @@ type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 /// What is written to it in blocks of [`BLOCK`], each packed on a thread of its own, behind
 /// their sizes ([`Packer::finish`]). A few blocks wait unpacked at a time, never the whole
-/// encoding: a thesis's took 2.3 GB, as much again while its buffer grew.
+/// encoding: for a large document that is gigabytes, as much again while the buffer grows.
 struct Packer {
     raw: Vec<Vec<u8>>,
     sizes: Vec<(u64, u64)>,
@@ -551,8 +551,8 @@ mod tests {
     }
 
     /// The packer streams: blocks are packed a batch at a time while the state is still being
-    /// encoded, never the whole encoding at once (a thesis's 2.3 GB buffer, doubled while it
-    /// grew). Writes of any size across block and batch borders must read back as written,
+    /// encoded, never the whole encoding at once: its buffer would double while it grows.
+    /// Writes of any size across block and batch borders must read back as written,
     /// in full blocks but the last, as the reader takes them.
     #[test]
     fn a_streamed_encoding_reads_back_whole() {

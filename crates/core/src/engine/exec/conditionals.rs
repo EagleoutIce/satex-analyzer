@@ -1,6 +1,7 @@
 //! Conditionals: tests, undecided arms, \else and \fi.
 
 use super::*;
+use crate::code::Code;
 use crate::engine::value::Value;
 
 /// A level that a closer behind a cut ended: 1 while it may be open still.
@@ -881,9 +882,7 @@ impl Machine<'_> {
         let found = loop {
             match self.pass_outer(false, span, base, kind) {
                 // tex.web § 500: "Extra \or", and the skip goes on.
-                Some((Primitive::Or, mark)) => {
-                    self.diagnose(Severity::Warning, "extra-else", mark, "Extra \\or".into())
-                }
+                Some((Primitive::Or, mark)) => self.diagnose(Code::ExtraElse, mark, "Extra \\or".into()),
                 found => break found,
             }
         };
@@ -924,7 +923,7 @@ impl Machine<'_> {
             "\\{} could not be decided past the choices one command may make. {taken} is taken as unknown text",
             self.name(by)
         );
-        self.diagnose(Severity::Assumption, "undecided-condition", span, message);
+        self.diagnose(Code::UndecidedCondition, span, message);
         self.record_with(Step::Branch, by, span, || Some("widened"));
         if scan.is_some() {
             self.scan_stop = scan;
@@ -1208,7 +1207,7 @@ impl Machine<'_> {
             Some(CondLimit::Or) | None => false,
         };
         if extra {
-            self.diagnose(Severity::Warning, "extra-else", span, format!("Extra \\{}", if or { "or" } else { "else" }));
+            self.diagnose(Code::ExtraElse, span, format!("Extra \\{}", if or { "or" } else { "else" }));
             return;
         }
         if let Some(frame) = self.conds.last() {
@@ -1218,12 +1217,7 @@ impl Machine<'_> {
             None => {
                 // tex.web § 510: "Extra \else", ignored.
                 self.level_missed();
-                self.diagnose(
-                    Severity::Warning,
-                    "extra-else",
-                    span,
-                    format!("Extra \\{}", if or { "or" } else { "else" }),
-                )
+                self.diagnose(Code::ExtraElse, span, format!("Extra \\{}", if or { "or" } else { "else" }))
             }
             Some(frame) => {
                 let at = frame.at;
@@ -1268,9 +1262,7 @@ impl Machine<'_> {
             unfold(self, 1);
             Rc::make_mut(&mut self.conds).last_mut().expect("alike").many = true;
         } else {
-            self.diagnose(
-                Severity::Assumption,
-                "unbalanced-path",
+            self.diagnose(Code::UnbalancedPath,
                 span,
                 "a closer met any number of open conditionals and no more paths could part. It is assumed to be one of them"
                     .into(),
@@ -1290,7 +1282,7 @@ impl Machine<'_> {
         if self.conds.is_empty() {
             // tex.web § 510: "Extra \fi", ignored.
             self.level_missed();
-            self.diagnose(Severity::Warning, "extra-fi", span, "\\fi outside a conditional".into());
+            self.diagnose(Code::ExtraFi, span, "\\fi outside a conditional".into());
             return;
         }
         if let Some(frame) = self.conds.last() {

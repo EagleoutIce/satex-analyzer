@@ -3,6 +3,7 @@
 
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
+use crate::code::Code;
 use crate::engine::builtins::CodeTable;
 use crate::engine::mode::Natural;
 use crate::engine::tfm::LigKern;
@@ -361,7 +362,7 @@ impl Machine<'_> {
             && let Some((_, at)) = self.file_call
         {
             let message = "Infinite glue shrinkage found in a paragraph";
-            self.diagnose(crate::analysis::facts::Severity::Warning, "infinite-shrinkage", at, message.into());
+            self.diagnose(Code::InfiniteShrinkage, at, message.into());
         }
         let (mut items, start) = self.segment(n)?;
         items.iter_mut().for_each(|k| _ = finite_shrink(k));

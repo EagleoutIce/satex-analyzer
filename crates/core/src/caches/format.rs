@@ -1,5 +1,6 @@
 //! Format cache: interpret `latex.ltx` once, cache for reuse.
 
+use crate::analysis::facts::Code;
 use crate::analysis::facts::{Diagnostic, Severity};
 use crate::analysis::graph::Calls;
 use crate::analysis::machine::Machine;
@@ -43,7 +44,7 @@ pub(crate) const SEVERITIES: [Severity; 5] =
     [Severity::Info, Severity::Warning, Severity::Imprecision, Severity::Unsupported, Severity::Assumption];
 
 /// A diagnostic the kernel build raised: severity index, code, message, span, count.
-type CachedDiagnostic = (u8, String, String, Span, u32);
+type CachedDiagnostic = (u8, Code, String, Span, u32);
 
 /// Consecutive names' numbers, all dimensions or all integers.
 #[derive(Clone)]
@@ -207,7 +208,7 @@ pub struct Format {
     /// Diagnosed while the kernel was interpreted. Installing runs raise them again, so the answer does not depend on the cache.
     diagnostics: Vec<CachedDiagnostic>,
     /// Gaps the kernel build recorded, so a document reaching one deduplicates against it.
-    gaps: Vec<(String, u32)>,
+    gaps: Vec<(Code, u32)>,
     /// Commands the kernel defined names with; the name follows each ([`crate::caches::exports::written`]).
     definers: Vec<String>,
     /// LuaTeX's `lua.bytecode` registers at `\dump` ([`crate::plugins::lua::fresh`]).
@@ -303,6 +304,8 @@ impl Roots {
             let dist = roots.iter().all(|(t, _)| t != "TEXMF-DIST");
             roots.push((if dist { "TEXMF-DIST" } else { "SATEX-BUNDLE" }.into(), bundle.to_path_buf()));
         }
+        // A project within a TeX tree (a package opened where it is installed) is that tree's part.
+        let project = project.filter(|p| !roots.iter().any(|(_, root)| p.starts_with(root)));
         roots.extend(project.map(|p| ("PROJECT".to_string(), p.to_path_buf())));
         // The deepest root claims a path first.
         roots.sort_by_key(|(_, root)| std::cmp::Reverse(root.components().count()));
@@ -837,20 +840,16 @@ impl Format {
     }
 
     /// Keep the kernel build's diagnostics and gaps, so an installing run reports them again.
-    pub(crate) fn diagnosed(
-        mut self,
-        diagnostics: &[Diagnostic],
-        gaps: &crate::fixed::HashSet<(&'static str, Sym)>,
-    ) -> Format {
+    pub(crate) fn diagnosed(mut self, diagnostics: &[Diagnostic], gaps: &crate::fixed::HashSet<(Code, Sym)>) -> Format {
         self.diagnostics = diagnostics
             .iter()
             .map(|d| {
                 let severity = SEVERITIES.iter().position(|s| *s == d.severity).unwrap_or(0) as u8;
-                (severity, d.code.to_string(), d.message.clone(), d.span, d.count)
+                (severity, d.code, d.message.clone(), d.span, d.count)
             })
             .collect();
         // Sorted: the file must not depend on hash order.
-        self.gaps = gaps.iter().map(|(code, sym)| ((*code).to_string(), sym.0)).collect();
+        self.gaps = gaps.iter().map(|&(code, sym)| (code, sym.0)).collect();
         self.gaps.sort();
         self
     }
@@ -966,7 +965,7 @@ impl Format {
             calls: self.calls.renamed(to).into(),
             bindings,
             sites: self.sites.iter().map(|&(sym, file, line, col)| (to(sym), file, line, col)).collect(),
-            gaps: self.gaps.iter().map(|(code, sym)| (code.clone(), to(*sym))).collect(),
+            gaps: self.gaps.iter().map(|(code, sym)| (*code, to(*sym))).collect(),
             aliases: self.aliases.iter().map(|&(a, b)| (to(a), to(b))).collect(),
             source: self.source.clone(),
             catcodes: self.catcodes.clone(),
@@ -1080,12 +1079,12 @@ impl Format {
             .map(|(name, kind, hit)| (name.as_str(), *kind, hit.as_ref().map(|p| roots.decode(p).into())))
     }
 
-    /// Whether every project may install the capture: all it read and found lies in a TeX tree.
-    /// A file without a hash was written by the kernel itself (`texsys.aux`).
-    pub(crate) fn shared(&self) -> bool {
-        let tree = |p: &String| p.starts_with('$') && !p.starts_with("$PROJECT/");
+    /// The first file outside every TeX tree that the capture read or found: only this project may
+    /// install such a capture. A file without a hash was written by the kernel itself (`texsys.aux`).
+    pub(crate) fn foreign(&self) -> Option<&str> {
+        let tree = |p: &&String| p.starts_with('$') && !p.starts_with("$PROJECT/");
         let read = self.files.iter().zip(&self.hashes).filter(|(_, hash)| hash.is_some()).map(|(file, _)| &file.0);
-        read.chain(self.lookups.iter().filter_map(|l| l.2.as_ref())).all(tree)
+        read.chain(self.lookups.iter().filter_map(|l| l.2.as_ref())).find(|p| !tree(p)).map(String::as_str)
     }
 
     pub(crate) fn with_catcodes(mut self, catcodes: Vec<(char, u8)>) -> Format {
@@ -1106,10 +1105,10 @@ impl Machine<'_> {
     /// Raise again the diagnostics the kernel build raised.
     pub(crate) fn restore_format_diagnostics(&mut self, format: &Format) {
         for (severity, code, message, span, count) in &format.diagnostics {
-            let code = leak(code);
+            let code = *code;
             let severity = SEVERITIES[usize::from(*severity).min(SEVERITIES.len() - 1)];
             let before = self.out.facts.diagnostics.len();
-            self.diagnose(severity, code, *span, message.clone());
+            self.diagnose_as(severity, code, *span, message.clone());
             // The row it landed on, new or merged. It now counts once, where the build counted `count` times.
             let at = match self.out.facts.diagnostics.len() > before {
                 true => Some(before),
@@ -1125,7 +1124,7 @@ impl Machine<'_> {
             }
         }
         for (code, sym) in &format.gaps {
-            self.gaps.insert((leak(code), Sym(*sym)));
+            self.gaps.insert((*code, Sym(*sym)));
         }
     }
 }
@@ -1268,8 +1267,8 @@ mod tests {
             lines: 1,
             sites: Vec::new(),
             aliases: Vec::new(),
-            diagnostics: vec![(1, "invalid-code".into(), "invalid code (8217)".into(), Span::new(3, 2, 1), 2)],
-            gaps: vec![("unsupported-primitive".into(), 0)],
+            diagnostics: vec![(1, Code::InvalidCode, "invalid code (8217)".into(), Span::new(3, 2, 1), 2)],
+            gaps: vec![(Code::UnknownTextRun, 0)],
             definers: vec!["def".into()],
             lua: vec![(1, b"return {}".to_vec())],
             lookups: vec![("texsys.cfg".into(), LoadKind::Input, None)],
@@ -1307,14 +1306,14 @@ mod tests {
         let text =
             |sym| Meaning::Macro(Rc::new(MacroDef { replacement_text: vec![call(sym)].into(), ..(**mac).clone() }));
         format.bindings = vec![(2, text(4), body.2.clone(), Some(vec![text(4), text(0)]), false)];
-        (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![("gap".into(), 2)]);
+        (format.sites, format.aliases, format.gaps) = (vec![(2, 1, 7, 1)], vec![(4, 2)], vec![(Code::MissingBox, 2)]);
         format.typed = vec![4, 0];
         let small = format.compacted(1).expect("renumbered");
         assert_eq!(small.typed, [2, 0]);
         assert!(small.names.iter().eq(["had", "mymacro", "other"]));
         assert_eq!(
             (small.sites, small.aliases, small.gaps),
-            (vec![(1, 1, 7, 1)], vec![(2, 1)], vec![("gap".into(), 1)])
+            (vec![(1, 1, 7, 1)], vec![(2, 1)], vec![(Code::MissingBox, 1)])
         );
         let [(1, meaning, _, Some(may), false)] = &small.bindings[..] else { panic!("one binding of `mymacro`") };
         let called = |m: &Meaning| m.as_macro().map(|m| (m.replacement_text[0].tok, m.replacement_text[0].span));
@@ -1651,8 +1650,7 @@ mod tests {
     /// Bug: every cache ever used stayed open, so after a thousand no file could be opened and every run failed.
     #[test]
     fn a_long_session_holds_a_bounded_number_of_files_open() {
-        let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("marks");
         let files: Vec<PathBuf> = (0..MARKED + 20).map(|i| dir.join(format!("kept-{i}.postcard"))).collect();
         for file in &files {
             std::fs::write(file, "x").unwrap();
@@ -1660,7 +1658,6 @@ mod tests {
         }
         assert!(crate::util::lock(&IN_USE).len() <= MARKED);
         assert!(in_use(files.last().unwrap()), "the last one used is held");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Bug: the oldest cache was one a process runs on, so the cache crossing the bound stayed and nothing newer was

@@ -1,6 +1,7 @@
 //! Display and inline math: atoms, fractions, delimiters, scripts.
 
 use super::*;
+use crate::code::Code;
 use crate::engine::linebreak::Kp;
 use crate::engine::umath::{MathParam, size_style, style_number};
 
@@ -1316,7 +1317,7 @@ impl Machine<'_> {
         let text = "Limit controls must follow a math operator";
         match *self.material & (OP | NO_OP) {
             OP => {}
-            tail if tail & OP == 0 => self.diagnose(Severity::Warning, "misplaced-limits", span, text.into()),
+            tail if tail & OP == 0 => self.diagnose(Code::MisplacedLimits, span, text.into()),
             _ => self.possible_tex_error(text, span),
         }
         let Some(mut n) = *self.natural else { return };

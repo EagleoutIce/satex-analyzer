@@ -3,6 +3,7 @@
 use super::*;
 use crate::analysis::facts::Typed;
 use crate::analysis::machine::WriteText;
+use crate::code::Code;
 
 /// The `\write` stream that goes to the shell (TeX Live, "Shell escape").
 const SHELL_ESCAPE_STREAM: i64 = 18;
@@ -65,7 +66,7 @@ impl Machine<'_> {
                 .any(|t| t.cs().is_some_and(|s| self.name(s).starts_with(crate::engine::tex::UNKNOWN_PREFIX))) => {}
             found => {
                 let text = "Unbalanced write command";
-                self.diagnose(Severity::Warning, "unbalanced-write", span, text.into());
+                self.diagnose(Code::UnbalancedWrite, span, text.into());
                 // The `}` was taken: the scan ran into `\endwrite`, a fatal error.
                 self.halted |= found.is_none() && self.surely_run();
                 out.truncate(found?);
@@ -321,8 +322,7 @@ impl Machine<'_> {
         // The log case writes nothing read back.
         let Some(stream) = number else {
             self.diagnose(
-                Severity::Imprecision,
-                "unknown-write-stream",
+                Code::UnknownWriteStream,
                 span,
                 "\\write to a stream satex could not pin down. The shell and every open file may get it".into(),
             );
@@ -461,8 +461,7 @@ impl Machine<'_> {
             }
             let what = if open == Some(false) { "the terminal" } else { "a stream satex could not pin down" };
             self.diagnose(
-                Severity::Imprecision,
-                "terminal-read",
+                Code::TerminalRead,
                 span,
                 format!("\\{} reads from {what}, so what it gives is unknown", self.name(by)),
             );
@@ -490,7 +489,7 @@ impl Machine<'_> {
                         self.name(name),
                         self.name(outer)
                     );
-                    self.diagnose(Severity::Warning, "forbidden-outer", span, text);
+                    self.diagnose(Code::ForbiddenOuter, span, text);
                     body.push(Token::new(Tok::Chr(' ', Catcode::Space), t.span));
                     if depth == 0 {
                         break;
@@ -524,15 +523,15 @@ impl Machine<'_> {
         if level > 1 {
             return false;
         }
-        self.fatal_error("terminal-read-fatal", crate::analysis::machine::TERMINAL_READ.into(), span);
+        self.fatal_error(Code::TerminalReadFatal, crate::analysis::machine::TERMINAL_READ.into(), span);
         true
     }
 
     /// tex.web § 93: the run ends here.
-    pub(crate) fn fatal_error(&mut self, code: &'static str, message: String, span: Span) {
+    pub(crate) fn fatal_error(&mut self, code: Code, message: String, span: Span) {
         // On a join's unknown arm the state may differ (a stream closed): not certain TeX behavior.
         let severity = if self.took_unknown_arm() { Severity::Imprecision } else { Severity::Warning };
-        self.diagnose(severity, code, span, message);
+        self.diagnose_as(severity, code, span, message);
         self.halted = true;
     }
 

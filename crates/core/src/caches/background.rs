@@ -21,7 +21,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::project::config::{Background, Config};
+use crate::project::config::{Config, Consent};
 
 /// `command` without the descriptors this process was handed, only its standard three. A helper that
 /// outlives its starter (a format dump, an analysis aside, a warm engine and its reaper) must not keep
@@ -76,12 +76,12 @@ pub fn opted_out(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
 }
 
 /// The answer kept beside the caches when the global config took none.
-pub fn recorded(dir: &Path) -> Option<Background> {
-    Background::parse(std::fs::read_to_string(file(dir, "answer")).ok()?.trim())
+pub fn recorded(dir: &Path) -> Option<Consent> {
+    Consent::parse(std::fs::read_to_string(file(dir, "answer")).ok()?.trim())
 }
 
 /// Records `choice` as `cache.background` in the config file `file`.
-pub fn record(file: &Path, choice: Background) -> Result<(), String> {
+pub fn record(file: &Path, choice: Consent) -> Result<(), String> {
     crate::project::config::record_scalar(file, &["cache"], "background", choice.as_str())
 }
 

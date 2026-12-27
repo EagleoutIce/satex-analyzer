@@ -10,6 +10,7 @@
 //! in the engine (`load.unpack`, [`crate::project::literate`]), so `\usepackage{pkg}` reads what docstrip
 //! writes, and the package's folders stand on the search path ahead of the distribution.
 
+use crate::util::ends::{BATCH, Ends as _};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,7 @@ pub struct Package {
 impl Package {
     /// The names `\\usepackage` loads its styles by, those its documented sources are named for included.
     pub fn loadable(&self) -> Vec<String> {
-        let style = |p: &&PathBuf| p.extension().is_some_and(|e| e == "sty" || e == "dtx");
+        let style = |p: &&PathBuf| p.extension().is_some_and(|e| e == "dtx") || p.is_package_file();
         let names: BTreeSet<String> =
             self.roots.iter().filter(style).filter_map(|p| Some(p.file_stem()?.to_str()?.to_string())).collect();
         names.into_iter().collect()
@@ -173,12 +174,35 @@ impl Files<'_> {
     }
 }
 
+/// The files of the archive `bytes`, checked against `limits` as they come.
+fn read<'a>(bytes: &[u8], limits: &'a Archive) -> Result<Files<'a>, String> {
+    let mut found = Files { limits, files: BTreeMap::new(), folders: BTreeSet::new(), size: 0 };
+    match Format::sniff(bytes).ok_or("not an archive")? {
+        Format::Zip => unzip(bytes, &mut found)?,
+        Format::Tar(compression) => untar(&decompress(compression, bytes, limits)?, &mut found)?,
+    }
+    Ok(found)
+}
+
+/// Each file of the archive `bytes` by its path inside it.
+pub fn files(bytes: &[u8], limits: &Archive) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
+    Ok(read(bytes, limits)?.files)
+}
+
+/// The one file `bytes` packs (`.xz`, `.gz`, `.bz2`), at most `archive.max_size` long.
+pub fn unpacked(bytes: &[u8], limits: &Archive) -> Result<Vec<u8>, String> {
+    match Format::sniff(bytes) {
+        Some(Format::Tar(compression)) => decompress(compression, bytes, limits),
+        _ => Err("not compressed".into()),
+    }
+}
+
 const MARKER: &str = ".satex-unpacked";
 
 /// `bytes` unpacked below the cache folder, once per archive: the folder it unpacks to.
 #[allow(clippy::disallowed_methods)] // only into a folder made anew
 fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
-    let format = Format::sniff(bytes).ok_or("not an archive")?;
+    Format::sniff(bytes).ok_or("not an archive")?;
     let base = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir);
     let store = base.ok_or("no cache folder to unpack into")?.join("archives");
     crate::util::private_dir(&store).map_err(|e| format!("{}: {e}", store.display()))?;
@@ -193,11 +217,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
         }
         return Ok(single(&dir));
     }
-    let mut found = Files { limits: &cfg.archive, files: BTreeMap::new(), folders: BTreeSet::new(), size: 0 };
-    match format {
-        Format::Zip => unzip(bytes, &mut found)?,
-        Format::Tar(compression) => untar(&decompress(compression, bytes, &cfg.archive)?, &mut found)?,
-    }
+    let found = read(bytes, &cfg.archive)?;
     if found.files.is_empty() {
         return Err("it holds no files".into());
     }
@@ -437,7 +457,7 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         walk.filter_map(|e| e.ok()).filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
     files.sort();
     let ext = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
-    let batches: Vec<PathBuf> = files.iter().filter(|p| ext(p) == "ins").cloned().collect();
+    let batches: Vec<PathBuf> = files.iter().filter(|p| ext(p) == BATCH).cloned().collect();
     // what the batch files write is no root: the documented source it comes from is
     let written = crate::project::literate::unpacked(&batches, cfg);
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -445,9 +465,11 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         .iter()
         .filter(|p| match ext(p).as_str() {
             "dtx" => true,
-            "sty" | "cls" => !written.contains_key(&*p.file_name().unwrap_or_default().to_string_lossy()),
-            "tex" => crate::util::read_to_string(p).is_ok_and(|t| crate::plugins::discovery::is_document(&t)),
-            _ => false,
+            _ if p.is_load_file() => !written.contains_key(&*p.file_name().unwrap_or_default().to_string_lossy()),
+            _ => {
+                cfg.load.may_be_source(p)
+                    && crate::util::read_to_string(p).is_ok_and(|t| crate::plugins::discovery::is_document(&t))
+            }
         })
         .cloned()
         .collect();
@@ -457,7 +479,7 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         let kind = match ext(p).as_str() {
             "dtx" if batches.iter().any(|b| stem(b) == stem(p)) => 0,
             "dtx" => 1,
-            "sty" | "cls" => 2,
+            _ if p.is_load_file() => 2,
             _ => 3,
         };
         (kind, p.strip_prefix(root).map_or(0, |r| r.components().count()))
@@ -469,12 +491,8 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         );
     }
     roots.extend(batches.first().filter(|_| roots.is_empty()).cloned());
-    let readable = ["sty", "cls", "clo", "def", "cfg", "tex", "dtx", "ins", "fd", "ldf", "code"];
-    let mut dirs: Vec<PathBuf> = files
-        .iter()
-        .filter(|p| readable.contains(&ext(p).as_str()))
-        .filter_map(|p| p.parent().map(Path::to_path_buf))
-        .collect();
+    // every folder: a run may ask for any name
+    let mut dirs: Vec<PathBuf> = files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     dirs.insert(0, root.to_path_buf());
     dirs.sort_by_key(|d| d.components().count());
     dirs.dedup();

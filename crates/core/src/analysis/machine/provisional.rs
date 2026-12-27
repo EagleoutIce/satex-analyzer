@@ -8,7 +8,7 @@ use std::rc::Rc;
 impl Machine<'_> {
     /// [`super::RunHooks::provisional`]: the state equals `old`'s but for the page being built, so the
     /// last run's rest, spliced in, is what the lax page model shows. Its pages are not exact. Once per run, this run goes on exact.
-    pub(super) fn lax_splice(&mut self, old: &Machine, reads: usize) {
+    pub(super) fn lax_splice(&mut self, old: &Machine, reads: usize, at: u64) {
         if !self.checkpoints.on.as_mut().is_some_and(|t| t.prior.rest_holds(reads)) {
             return;
         }
@@ -41,7 +41,8 @@ impl Machine<'_> {
             return;
         }
         let (id, source, mut end) = (*id, source.clone(), (**end).clone());
-        if splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, true, false).is_err()
+        if splice_out(&self.out, &old.out, &mut end.out, Some(window), since.2, true).is_err()
+            || splice_sites(&self.out, &old.out, &mut end.out, Some(window), (&end.scratch, at)).is_err()
             || splice_records(self, old, &mut end, Some(window)).is_err()
         {
             return;
@@ -114,6 +115,19 @@ pub(super) fn same<T: serde::Serialize + ?Sized>(a: &T, b: &T) -> bool {
 /// Rows are kept per index and a site's row is updated in place, so a row both runs hold differently must
 /// lie on an edited line no token of which is left. Only differing rows are read and written.
 fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: impl Fn(&T) -> bool) -> bool {
+    rows_or(new, at, end, edited, |_| false, |_, _, _, _| None)
+}
+
+/// [`rows`], but a row `remade` by the rest is what `again` makes of it: of its index, this run's row, the last run's
+/// then and at its end.
+fn rows_or<T: PartialEq + Clone, R: Rows<T>>(
+    new: &R,
+    at: &R,
+    end: &mut R,
+    edited: impl Fn(&T) -> bool,
+    remade: impl Fn(usize) -> bool,
+    again: impl Fn(usize, &T, &T, &T) -> Option<T>,
+) -> bool {
     if end.count() < at.count() {
         return false;
     }
@@ -123,6 +137,8 @@ fn rows<T: PartialEq + Clone, R: Rows<T>>(new: &R, at: &R, end: &mut R, edited: 
     // The row this run holds at `i`, if the end may take it: the rest left the last run's alone.
     let mine = |i: usize, end: &dyn Fn(usize) -> Option<T>| match (new.row(i), at.row(i)) {
         (Some(mine), Some(was)) if mine == was => Some(end(i)),
+        (Some(mine), Some(was)) if remade(i) => again(i, mine, was, &end(i)?).map(Some),
+        (None, Some(_)) if remade(i) => None,
         (Some(mine), Some(was)) if end(i).as_ref() == Some(was) && edited(mine) && edited(was) => {
             Some(Some(mine.clone()))
         }
@@ -208,7 +224,8 @@ pub(super) fn expansion_rerun(
     })
 }
 
-type Definitions = crate::fixed::Chunked<crate::analysis::facts::Definition>;
+use crate::analysis::facts::Definition;
+type Definitions = crate::fixed::Chunked<Definition>;
 
 /// The definitions of a run rejoining the last one: this run's (`mine`), then the rows the last run
 /// added after `at`. A row made again since (`made`) has the text it left, certain only if all were
@@ -245,13 +262,81 @@ pub(super) fn definitions_by_site(
     }
     let mut out = mine.clone();
     for (&r, &h) in &again {
-        if !at[r].certain && mine[h].certain || mine[h].cds.iter().any(|c| !at[r].cds.contains(c)) {
+        if !rest_tells(&mine[h], &at[r]) {
             return None;
         }
-        crate::analysis::facts::Definition::rerun(&mut out, h, end[r].certain, end[r].mac.clone(), &end[r].cds);
+        Definition::rerun(&mut out, h, end[r].certain, end[r].mac.clone(), &end[r].cds);
     }
     out.extend(end.iter_from(n).cloned());
     Some((out, again.into_iter().collect()))
+}
+
+/// Whether what the last run's rest did to its row `at` tells what it does to `mine`: not where only `at` was uncertain
+/// or outside a conditional.
+fn rest_tells(mine: &Definition, at: &Definition) -> bool {
+    (at.certain || !mine.certain) && mine.cds.iter().all(|c| at.cds.contains(c))
+}
+
+/// `mine` made again by the rest that made `end` of `at`, where only what a run anew changes differs
+/// ([`Definition::rerun`]).
+fn definition_rerun(mine: &Definition, at: &Definition, end: &Definition) -> Option<Definition> {
+    let bare = |d: &Definition| Definition { mac: None, certain: false, cds: Vec::new(), ..d.clone() };
+    (rest_tells(mine, at) && bare(mine) == bare(at) && bare(at) == bare(end)).then(|| Definition {
+        certain: mine.certain && end.certain,
+        cds: mine.cds.iter().filter(|c| end.cds.contains(c)).cloned().collect(),
+        ..end.clone()
+    })
+}
+
+/// What the last run's rest did to a definition it held.
+#[derive(Clone, Copy, PartialEq)]
+enum Rest {
+    Left,
+    Remade,
+    /// Made again on some paths: its text is joined from those of before too.
+    Joined,
+}
+
+impl super::Scratch {
+    /// Whether the run made definition `row` again from its time `at` on.
+    pub(super) fn made_since(&self, row: usize, at: u64) -> bool {
+        self.defs_made.get(row).is_some_and(|&made| made >= at)
+    }
+
+    /// What the run did to definition `row` from its time `at` on.
+    fn did(&self, row: usize, at: u64) -> Rest {
+        match self.made_since(row, at) {
+            true if self.site_texts.contains_key(&row) => Rest::Joined,
+            true => Rest::Remade,
+            false => Rest::Left,
+        }
+    }
+}
+
+/// [`splice_out`] for the definitions and expansions, whose rows both runs number alike. `scratch` is what the last run
+/// left, `at` its time where the two meet.
+pub(super) fn splice_sites(
+    new: &Analysis,
+    old: &Analysis,
+    end: &mut Analysis,
+    window: Option<Window>,
+    (scratch, at): (&super::Scratch, u64),
+) -> Result<(), &'static str> {
+    let edited = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
+    let (new, old, end) = (&new.facts, &old.facts, &mut end.facts);
+    let defs = rows_or(
+        &*new.defs,
+        &*old.defs,
+        &mut *end.defs,
+        |r| edited(&r.span) || r.call.as_ref().is_some_and(edited),
+        |row| scratch.did(row, at) != Rest::Left,
+        |row, mine, was, end| definition_rerun(mine, was, end).filter(|_| scratch.did(row, at) == Rest::Remade),
+    );
+    if !defs {
+        return Err("defs");
+    }
+    let expansions = rows(&*new.expansions, &*old.expansions, &mut *end.expansions, |r| edited(&r.span));
+    expansions.then_some(()).ok_or("expansions")
 }
 
 /// A list [`rows`] reads by index: a `Vec`, or a [`crate::fixed::Chunked`] checkpoints share.
@@ -674,9 +759,10 @@ members! { HashSet: std::hash::Hash, Eq; BTreeSet: Ord; }
 /// The last run's end `end` with this run's record up to here (`new`) in place of its own (`at`).
 /// Every field is listed: a new one must say how. One bound to `_` is kept from the end: equal here, so the
 /// rest left it as the last run's end has it. Rows may differ on the edited lines of `window`,
-/// or anywhere without one ([`Machine::rejoin`]). End names are this run's where it holds them all, else must equal its own.
+/// or anywhere without one ([`Machine::rejoin`]). Definitions and expansions are left to [`splice_sites`]. End names are
+/// this run's where it holds them all, else must equal its own.
 #[rustfmt::skip]
-pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool, joined: bool) -> Result<Move, &'static str> {
+pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, window: Option<Window>, resume: u32, lax: bool) -> Result<Move, &'static str> {
     let span = |s: &Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
     let line = |k: &(crate::engine::tex::FileId, u32)| window.is_none_or(|w| k.0 == w.0 && (w.1..=w.2).contains(&k.1));
     // Kept as the run's end has them: its clock and the caches filled after it.
@@ -685,10 +771,10 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         font_states: _, env: _, wild: _, catcodes: _, facts, trace, typeset, steps, step_epoch, load_steps, served_steps, limits, lines, exhausted: _, stopped: _,
         journal_size: _, held_tokens_left: _, loop_heads, peak_paths, peak_output_paths, forks, output_forks, call_memo, call_memo_carried,
         joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
-        cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, takes: _, run: _, since: _, stored,
+        cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, defined: _, scope_rows: _, explained: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
-    let crate::analysis::facts::Facts { defs, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
-        letters, expansions, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
+    let crate::analysis::facts::Facts { defs: _, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
+        letters, expansions: _, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _, reads } = facts;
     // spliced, it is no stored copy
@@ -781,10 +867,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     }
     let checks = [
         // Made in a package's file by a call on an edited line: that call's place moved.
-        (joined || rows(&*n.defs, &*a.defs, &mut **defs, |r| span(&r.span) || r.call.as_ref().is_some_and(span)), "defs"),
         (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
         (rows(&*n.letters, &*a.letters, &mut **letters, |r| span(&r.0)), "letters"),
-        (joined || rows(&*n.expansions, &*a.expansions, &mut **expansions, |r| span(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| span(&r.span)), "loads"),
         (rows(&*n.reads, &*a.reads, &mut **reads, |r| span(&r.1)), "names read"),
         // Raised in a package's file by a call on an edited line: that call's place moved.

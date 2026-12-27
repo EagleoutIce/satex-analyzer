@@ -218,13 +218,12 @@ fn a_layer_of_another_layout_is_stale_and_dropped() {
     struct OldRow(String, String, u64, Option<(String, String)>);
     #[derive(serde::Serialize)]
     struct OldShard(String, VersionInfo, Vec<OldRow>);
-    let dir = std::env::temp_dir().join(format!("satex-tlver-stale-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::util::TestDir::new("tlver-stale");
     let old = OldShard("tlver-1".into(), VersionInfo::default(), vec![OldRow("a.sty".into(), "a".into(), 1, None)]);
     let raw = postcard::to_allocvec(&old).unwrap();
     std::fs::write(dir.join("2019-0.shard"), zstd::bulk::compress(&raw, 3).unwrap()).unwrap();
-    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(_))));
-    assert!(Layer(dir.clone()).load_current().unwrap().0.is_empty());
+    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(_))));
+    assert!(Layer(dir.to_path_buf()).load_current().unwrap().0.is_empty());
     assert!(!dir.exists());
 }
 
@@ -250,7 +249,7 @@ fn identification_lines() {
 #[test]
 fn walk_pack_and_build_a_fake_tree() {
     use super::extract::{Layer, build_dir, pack, walk};
-    let root = std::env::temp_dir().join(format!("satex-tlver-{}", std::process::id()));
+    let root = crate::util::TestDir::new("tlver");
     let write = |rel: &str, text: &str| {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -284,13 +283,12 @@ fn walk_pack_and_build_a_fake_tree() {
     let (store, _) = build_dir(&db, false).unwrap();
     let db = Db::open(store.encode()).unwrap();
     assert_eq!(db.first_with_date("foo.sty", "2024/01/01"), Some(2024));
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_pack_of_unchanged_facts_is_the_same_bytes() {
     use super::extract::{Layer, pack};
-    let root = std::env::temp_dir().join(format!("satex-tlver-same-{}", std::process::id()));
+    let root = crate::util::TestDir::new("tlver-same");
     let (base, local) = (Layer(root.join("base")), Layer(root.join("local")));
     let runs = |digests: &[u64]| -> Blobs {
         digests.iter().map(|d| ((*d, "k26".to_string()), blob(Status::Ok, &["x"]))).collect()
@@ -311,7 +309,6 @@ fn a_pack_of_unchanged_facts_is_the_same_bytes() {
     std::fs::remove_file(path).unwrap();
     local.save_shard(&shard(2026, "k26", &[("tex/latex/x/x.sty", 9)])).unwrap();
     assert!(packed("3.tlp") != first, "a changed file is published");
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// The speed budget: a document asks a few hundred names of every release at
@@ -439,19 +436,17 @@ fn first_format_is_refused() {
     v1.extend(header);
     assert!(matches!(Db::open(v1), Err(DbError::Stale(e)) if e == "tlver-1"));
 
-    let dir = std::env::temp_dir().join(format!("satex-tlver-v1-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::util::TestDir::new("tlver-v1");
     type BlobV1 = (Status, Vec<(String, NameKind)>);
     let blobs_v1: Vec<((u64, String), BlobV1)> =
         vec![((1, "k".into()), (Status::Ok, vec![("x".into(), NameKind::Macro)]))];
     std::fs::write(dir.join("blobs.tlb"), zst(postcard::to_allocvec(&blobs_v1).unwrap())).unwrap();
-    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(_))));
+    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(_))));
     std::fs::remove_file(dir.join("blobs.tlb")).unwrap();
     let mut old = shard(2025, "k", &[]);
     old.extractor = "tlver-1".into();
     std::fs::write(dir.join("p.tlp"), zst(postcard::to_allocvec(&(vec![old], blobs_v1)).unwrap())).unwrap();
-    assert!(matches!(Layer(dir.clone()).load(), Err(DbError::Stale(e)) if e == "tlver-1"));
-    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(e)) if e == "tlver-1"));
 }
 
 /// Two builds of the same layers give the same bytes and the same row order: `tlver query` listed a

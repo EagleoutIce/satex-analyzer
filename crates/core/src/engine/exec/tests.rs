@@ -1,6 +1,7 @@
 //! Evaluating tests and scanning values and internal quantities.
 
 use super::*;
+use crate::code::Code;
 
 impl Machine<'_> {
     pub(super) fn eval_test(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {
@@ -479,7 +480,7 @@ impl Machine<'_> {
         if known && !self.scan_undecided && !self.is_unknown(token) {
             let text = format!("Missing = inserted for \\{}", self.name(self.env.identity(by)));
             // of the kind of e-TeX's "Missing ) inserted"
-            self.diagnose(Severity::Warning, "missing-paren", self.read_at, text);
+            self.diagnose(Code::MissingParen, self.read_at, text);
         }
         Some('=')
     }
@@ -560,8 +561,7 @@ impl Machine<'_> {
                 let name = self.name(named).to_string();
                 let modes = modes.names().join(" or ");
                 self.diagnose(
-                    Severity::Warning,
-                    "wrong-mode",
+                    Code::WrongMode,
                     span,
                     format!("\\{name} can only be set in {modes} mode. This assignment does nothing"),
                 );
@@ -590,7 +590,7 @@ impl Machine<'_> {
                 // \prevdepth" read as zero, and as an integer under `\the`.
                 Some(false) => {
                     let (message, span) = (format!("Improper \\{}", self.name(named)), self.read_at);
-                    self.diagnose(Severity::Warning, "wrong-mode", span, message);
+                    self.diagnose(Code::WrongMode, span, message);
                     Some(Value::Int(0))
                 }
                 // The horizontal list carries its own space factor as it

@@ -42,8 +42,8 @@ struct Answer {
     reads: Vec<u32>,
     /// The files its runs read or looked for, under the roots' tags.
     files: Vec<Read>,
-    /// The installation whose index it looked a file up in.
-    index: Option<u64>,
+    /// The installation it asked for a file, a folder or a release.
+    installation: Option<u64>,
     said: Said,
 }
 
@@ -159,7 +159,7 @@ impl Store {
 impl Answer {
     /// Whether both stand on the same: then one is enough.
     fn asks_as(&self, other: &Answer) -> bool {
-        (self.world, &self.reads, self.index) == (other.world, &other.reads, other.index)
+        (self.world, &self.reads, self.installation) == (other.world, &other.reads, other.installation)
     }
 }
 
@@ -230,8 +230,8 @@ pub(crate) struct Found {
     pub(crate) kinds: Vec<Sym>,
     pub(crate) made: Vec<String>,
     pub(crate) files: Vec<Read>,
-    /// Whether its runs looked files up in the installation's index.
-    pub(crate) searched: bool,
+    /// Whether its runs asked the installation.
+    pub(crate) asked_installation: bool,
 }
 
 /// The answer to `asked` of `sym` at `at` where all it read is as it was.
@@ -245,7 +245,7 @@ pub(crate) fn find(analysis: &Analysis, asked: Asked, sym: Sym, at: State) -> Op
         let answers = key.and_then(|key| store.at.answers.get(&key)).map(|at| &store.answers[*at].1);
         let stands = |a: &&Answer| {
             Some(a.world) == world(analysis, at)
-                && a.index.is_none_or(|i| i == analysis.answers_index())
+                && a.installation.is_none_or(|i| i == analysis.answers_installation())
                 && hold(analysis, at, store, &a.reads)
         };
         let found = answers.and_then(|all| {
@@ -267,7 +267,14 @@ pub(crate) fn find(analysis: &Analysis, asked: Asked, sym: Sym, at: State) -> Op
         }
         let unnamed = answer.reads.iter().filter(|r| held[r] == Some(None));
         let made = unnamed.map(|r| store.names[store.bound[*r as usize].0 as usize].clone()).collect();
-        Some(Found { said: answer.said.clone(), syms, kinds, made, files, searched: answer.index.is_some() })
+        Some(Found {
+            said: answer.said.clone(),
+            syms,
+            kinds,
+            made,
+            files,
+            asked_installation: answer.installation.is_some(),
+        })
     });
     found.flatten()
 }
@@ -303,7 +310,7 @@ pub(crate) fn add(analysis: &Analysis, asked: Asked, (sym, at): (Sym, State), fo
     let names = syms.iter().map(|(s, kind)| (analysis.interner.name(*s), *kind)).zip(said);
     let unbound = found.made.iter().map(|n| ((n.as_str(), false), analysis.unbound_print(false)));
     let files = found.files.into_iter().map(|r| analysis.answers_file(r, true)).collect();
-    let index = found.searched.then(|| analysis.answers_index());
+    let installation = found.asked_installation.then(|| analysis.answers_installation());
     let _ = with(analysis, |store| {
         let bind = |((name, kind), print)| {
             let name = store.name(name);
@@ -312,7 +319,7 @@ pub(crate) fn add(analysis: &Analysis, asked: Asked, (sym, at): (Sym, State), fo
         let mut reads: Vec<u32> = names.chain(unbound).map(bind).collect();
         reads.sort_unstable();
         let key = (asked, store.name(analysis.interner.name(sym)), within(analysis, at).map(|env| store.name(env)));
-        store.add(key, Answer { world, reads, files, index, said: found.said });
+        store.add(key, Answer { world, reads, files, installation, said: found.said });
     });
 }
 

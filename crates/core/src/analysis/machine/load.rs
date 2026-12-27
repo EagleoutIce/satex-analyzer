@@ -1,8 +1,10 @@
 //! Loading files, end of input and end of job.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::source::{DEFAULT_ENCODING, Foreign};
 use crate::engine::value::Value;
+use crate::util::ends::Ends as _;
 
 impl<'a> Machine<'a> {
     /// A file the run reads without loading it as TeX source (`\openin`, an image). It is still an analysis file.
@@ -19,6 +21,15 @@ impl<'a> Machine<'a> {
             return self.file_ids.get(Path::new(path)).copied();
         }
         self.out.files.iter().position(|f| Path::new(&f.path) == Path::new(path))
+    }
+
+    /// Takes the `readers` of a run into the state of the last one it goes on from.
+    pub(super) fn read_by(&mut self, readers: &[(crate::engine::tex::Meaning, LoadKind)]) {
+        for reader in readers {
+            if !self.readers.contains(reader) {
+                Rc::make_mut(&mut self.readers).push(reader.clone());
+            }
+        }
     }
 
     /// Whether a package's load is being recorded for its cache.
@@ -131,7 +142,7 @@ impl<'a> Machine<'a> {
         };
         let at = file.filter(|&f| self.own_file(f)).map_or(call, |file| Span { file, line, col });
         let message = format!("{name} holds bytes that are not UTF-8 ({bytes}), {then}");
-        self.diagnose(severity, "invalid-utf8", at, message);
+        self.diagnose_as(severity, Code::InvalidUtf8, at, message);
     }
 
     /// XeTeX reads the lines to come `how`, in every open file or in the innermost: what that changes is unknown there.
@@ -149,7 +160,7 @@ impl<'a> Machine<'a> {
             }
         }
         if changed {
-            self.note_gap("foreign-input", by, span);
+            self.note_gap(Code::ForeignInput, by, span);
         }
     }
 
@@ -177,7 +188,7 @@ impl<'a> Machine<'a> {
             if let Some(blurred) = how.blur(&text.chars().collect::<Vec<_>>()) {
                 text = blurred.into_iter().collect();
                 let by = self.intern(by);
-                self.note_gap("foreign-input", by, span);
+                self.note_gap(Code::ForeignInput, by, span);
             }
         }
         text
@@ -295,6 +306,11 @@ impl<'a> Machine<'a> {
             }
             false => written,
         };
+        if written.is_some()
+            && let Some((file, _)) = self.entry_in(&self.outputs, &search)
+        {
+            crate::analysis::observe::read_back(self, &file);
+        }
         let resolved = match (&written, resolved) {
             (Some(_), None) => Some(self.base.join(&search)),
             (_, found) => found,
@@ -367,6 +383,14 @@ impl<'a> Machine<'a> {
         let about = self.alone.as_ref().map(|(text, _)| text.clone()).filter(|_| file == Some(self.out.main_file));
         let source = about.as_ref().map(|text| text.to_string()).or(source);
         let call = self.file_call.map(|(_, at)| at).filter(|at| self.own_file(at.file));
+        if let Some((sym, _)) = self.file_call.filter(|_| call.is_some())
+            && matches!(kind, LoadKind::Input | LoadKind::Include)
+        {
+            let reader = (self.env.meaning(sym), kind);
+            if !self.readers.contains(&reader) {
+                Rc::make_mut(&mut self.readers).push(reader);
+            }
+        }
         self.out.facts.loads.push(Load {
             name: name.to_string(),
             kind,
@@ -443,7 +467,7 @@ impl<'a> Machine<'a> {
         for (how, by) in self.opened_as() {
             if mouth.read_as(how) {
                 let by = self.intern(by);
-                self.note_gap("foreign-input", by, span);
+                self.note_gap(Code::ForeignInput, by, span);
             }
         }
         if !(self.pending_eof() || about.is_some() || product.is_some()) {
@@ -552,20 +576,20 @@ impl<'a> Machine<'a> {
             self.kernel_lacks = true;
             crate::util::progress::note!("satex: the kernel reads `{file}`, which this TeX installation lacks");
             let message = format!("the kernel reads `{file}`, which was not found: what it defines is missing");
-            self.diagnose(Severity::Unsupported, "kernel-file-missing", at, message);
+            self.diagnose(Code::KernelFileMissing, at, message);
         }
         // Return names the empty file `.tex` (in latex.ltx's tools bundle). Without it the kernel asks forever.
         if file == ".tex" {
             self.missing_prompt = false;
             let message = "a prompt for a missing file never ends: Return reads `.tex`, which was not found either. \
                            The run goes on after the command that asked";
-            self.diagnose(Severity::Unsupported, "missing-file-prompt", at, message.into());
+            self.diagnose(Code::MissingFilePrompt, at, message.into());
             self.end_kernel();
             self.give_up_lists(false, true, true);
             return;
         }
         let file = file.to_string();
-        match file.ends_with(".cls") || file.ends_with(".sty") {
+        match file.is_load_file() {
             true => self.note_missing_file(&file, "was not found", at),
             // only `\@missingfileerror`'s prompt names an extension: graphics says the same of an image
             false if text.contains("Default extension") => {
@@ -594,16 +618,16 @@ impl<'a> Machine<'a> {
     fn note_missing_input(&mut self, file: &str, reason: &str, severity: Severity, span: Span) {
         let sym = self.intern(file);
         let message = format!("input file `{file}` {reason}, so nothing it holds is in this analysis");
-        self.note_gap_with("unresolved-input", sym, span, severity, message);
+        self.note_gap_as(severity, Code::UnresolvedInput, sym, span, message);
     }
 
     /// The gap a class or package file that never loaded leaves behind.
     pub(super) fn note_missing_file(&mut self, file: &str, reason: &str, span: Span) {
         let (code, what) =
-            if file.ends_with(".cls") { ("unresolved-class", "class") } else { ("unresolved-package", "package") };
+            if file.is_class_file() { (Code::UnresolvedClass, "class") } else { (Code::UnresolvedPackage, "package") };
         let sym = self.intern(file);
         let message = format!("{what} file `{file}` {reason}, so nothing it defines is in this analysis");
-        self.note_gap_with(code, sym, span, Severity::Unsupported, message);
+        self.note_gap_as(Severity::Unsupported, code, sym, span, message);
     }
 
     /// What latex.ltx reads through `\input`: the package or class `\@currname` and `\@currext` name,
@@ -856,8 +880,7 @@ impl<'a> Machine<'a> {
             // tex.web § 362 sets `force_eof` only where a file is read, so a terminal `\endinput`
             // waits for the next file. Nothing observable is left over, but the flag goes nowhere.
             None => self.diagnose(
-                Severity::Unsupported,
-                "endinput-without-file",
+                Code::EndinputWithoutFile,
                 span,
                 "\\endinput with no file being read. Nothing is ended".into(),
             ),
@@ -924,12 +947,12 @@ impl<'a> Machine<'a> {
                 said +=
                     &format!(", opened by {} at {}:{}", opened_by(kind), self.out.short_name(opened.file), opened.line);
             }
-            self.diagnose(severity, "open-at-end", site, said + ")");
+            self.diagnose_as(severity, Code::OpenAtEnd, site, said + ")");
         }
         for (opened, site) in self.conds.iter().map(|c| (c.at, c.site.0)).collect::<Vec<_>>() {
             let file = self.out.short_name(opened.file);
             let said = format!("(\\end occurred when a conditional begun at {file}:{} was incomplete)", opened.line);
-            self.diagnose(severity, "open-at-end", site, said);
+            self.diagnose_as(severity, Code::OpenAtEnd, site, said);
         }
     }
 

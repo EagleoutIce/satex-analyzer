@@ -1,6 +1,7 @@
 //! The main loop: lines, calls, progress and errors.
 
 use super::*;
+use crate::analysis::facts::Code;
 
 /// Steps between two progress reports.
 const PROGRESS_EVERY: u64 = 2048;
@@ -194,8 +195,17 @@ impl<'a> Machine<'a> {
             let text = crate::project::overlay::read_to_string(&path).ok()?;
             Some((path, text))
         });
-        let roots = &self.resolver.distribution().roots;
-        self.out.plugins.read_made(roots);
+        self.out.plugins.read_made(self.resolver.distribution());
+    }
+
+    /// `f` with `limits.stack` under it, on whatever thread the caller has. The stack's backstop counts from here
+    /// ([`Machine::nested_out`]).
+    pub(super) fn on_own_stack(&mut self, f: impl FnOnce(&mut Self)) {
+        crate::project::config::on_stack(self.cfg.limits.stack, |base| {
+            let outer = std::mem::replace(&mut self.stack_base, base);
+            f(self);
+            self.stack_base = outer;
+        });
     }
 
     pub fn run(&mut self) {
@@ -214,13 +224,7 @@ impl<'a> Machine<'a> {
                 self.join_hooks.push(sym);
             }
         }
-        // Every run starts here, on whatever thread its caller has. The stack's backstop
-        // counts from here ([`Machine::nested_out`]).
-        crate::project::config::on_stack(self.cfg.limits.stack, |base| {
-            let outer = std::mem::replace(&mut self.stack_base, base);
-            self.drive(Unit::Command, |_| false);
-            self.stack_base = outer;
-        });
+        self.on_own_stack(|m| m.drive(Unit::Command, |_| false));
         // Never silent: every path ended while a file was still being read,
         // with no fatal end and no budget hit.
         let open = self.input.iter().rev().find_map(|f| match f {
@@ -261,8 +265,7 @@ impl<'a> Machine<'a> {
         if let Some(at) = open.filter(|_| !self.halted && !self.out.exhausted) {
             let span = Span { file: at.file, line: at.line, col: at.col };
             self.diagnose(
-                Severity::Unsupported,
-                "analysis-ended-early",
+                Code::AnalysisEndedEarly,
                 span,
                 "analysis ended early here: all paths were dropped before the input ended".into(),
             );
@@ -310,7 +313,7 @@ impl<'a> Machine<'a> {
             "the document names no format (no `\\documentclass`, `\\bye` or `\\end`): it is read with {}'s",
             self.out.plugins.kernel.as_str()
         );
-        self.diagnose(Severity::Assumption, "kernel-assumed", Span::new(id, 0, 0), text);
+        self.diagnose(Code::KernelAssumed, Span::new(id, 0, 0), text);
     }
 
     pub(super) fn report_missing_end(&mut self, source: &str) {
@@ -343,9 +346,7 @@ impl<'a> Machine<'a> {
         // analysis' end. Never silent.
         if let Some(opener) = self.ran_off {
             let name = self.out.short_name(opener.file).to_string();
-            self.diagnose(
-                Severity::Unsupported,
-                "analysis-ended-early",
+            self.diagnose(Code::AnalysisEndedEarly,
                 opener,
                 format!(
                     "analysis ended early: a scan begun at {name}:{} read on to the end of the document, past its {end}",
@@ -355,11 +356,10 @@ impl<'a> Machine<'a> {
             return;
         }
         // Skipped text may have held the closers the end needed: the analysis' end, not the document's.
-        if let Some(skip) = self.out.facts.diagnostics.iter().find(|d| d.code == "stalled-line-skipped") {
+        if let Some(skip) = self.out.facts.diagnostics.iter().find(|d| d.code == Code::StalledLineSkipped) {
             let (span, name) = (skip.span, self.out.short_name(skip.span.file).to_string());
             self.diagnose(
-                Severity::Unsupported,
-                "analysis-ended-early",
+                Code::AnalysisEndedEarly,
                 span,
                 format!(
                     "analysis ended early: text skipped at {name}:{} may have held what reaches the {end}",
@@ -371,7 +371,7 @@ impl<'a> Machine<'a> {
         // Said already (all paths dropped): no second finding. Any other row the run rests on (an approximated
         // scan, unknown text run as a no-op, which may be the end itself) makes the missing end a possible one:
         // the linter's rule says so ([`Diagnostic::rest`]).
-        if self.out.facts.diagnostics.iter().any(|d| d.code == "analysis-ended-early") {
+        if self.out.facts.diagnostics.iter().any(|d| d.code == Code::AnalysisEndedEarly) {
             return;
         }
         // where TeX's input ran out: the main file's last line read, short of its end after `\endinput`
@@ -381,8 +381,7 @@ impl<'a> Machine<'a> {
         let text = source.lines().nth(line as usize - 1).unwrap_or_default();
         let span = Span { file: main, line, col: text.chars().count() as u32 + 1 };
         self.diagnose(
-            Severity::Warning,
-            "missing-end",
+            Code::MissingEnd,
             span,
             format!("the {file} ends without {end}: TeX stops with \"*** (job aborted, no legal \\end found)\""),
         );
@@ -397,16 +396,23 @@ impl<'a> Machine<'a> {
     }
 
     /// The project's inputs the run should have come to and did not: a load it met and left unread, and what an
-    /// input command names in text it never ran (a line no mouth read to its end, or any line once code was left
-    /// out, but for what a decided conditional skipped). Input commands are those the run saw read a file, the
-    /// `lints.early.inputs` (assumption `early-standard-names`), and every name that means the same as one of them.
+    /// input command names at a call the run never made (but for what a decided conditional skipped). Input commands
+    /// are the `lints.early.inputs` (assumption `early-standard-names`) and every name that means what a command
+    /// meant when it read a file.
     pub(super) fn report_unread_inputs(&mut self) {
         use crate::analysis::facts::LoadStatus::{NotFollowed, Skipped, TooDeep, Unreadable};
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let facts = &self.out.facts;
-        let missed_end = facts.diagnostics.iter().any(|d| matches!(d.code, "missing-end" | "analysis-ended-early"));
-        let lost = ["limit-reached", "line-budget-cut", "region-skipped", "stalled-line-skipped", "call-summarized"];
-        let widened = ["recursion-widened", "site-forks-widened", "paths-widened", "nesting-widened"];
+        let missed_end =
+            facts.diagnostics.iter().any(|d| matches!(d.code, Code::MissingEnd | Code::AnalysisEndedEarly));
+        let lost = [
+            Code::LimitReached,
+            Code::LineBudgetCut,
+            Code::RegionSkipped,
+            Code::StalledLineSkipped,
+            Code::CallSummarized,
+        ];
+        let widened = [Code::RecursionWidened, Code::SiteForksWidened, Code::PathsWidened, Code::NestingWidened];
         let input = |l: &&crate::analysis::facts::Load| matches!(l.kind, LoadKind::Input | LoadKind::Include);
         // an input it met and did not read (`load.inputs: false`, a depth limit, no right to read)
         let met: Vec<(Span, String)> = (facts.loads.iter().filter(input))
@@ -433,27 +439,22 @@ impl<'a> Machine<'a> {
             .filter_map(|f| self.out.files.get(usize::from(f)))
             .map(|f| real(Path::new(&f.path)))
             .collect();
-        // The commands whose call the run saw read a file, with what each did; `\includeonly` leaves an `\include` out on purpose.
-        let calls: HashMap<Span, LoadKind> =
-            facts.loads.iter().filter(input).map(|l| (l.call.unwrap_or(l.span), l.kind)).collect();
-        let mut inputs: HashMap<Sym, LoadKind> =
-            facts.expansions.iter().filter_map(|e| Some((e.name, *calls.get(&e.span)?))).collect();
-        // A listed name the run never read is no symbol yet.
-        let listed = |name: &str| self.cfg.lints.early.inputs.iter().any(|n| n == name).then_some(LoadKind::Input);
+        // A call the run made read its file or is among `met`.
+        let ran: HashSet<Span> = facts.loads.iter().filter(input).map(|l| l.call.unwrap_or(l.span)).collect();
+        // Text the run never reached: a command there reads if it means what one meant that did, or is listed.
         let named = self.cfg.lints.early.inputs.iter().filter_map(|n| self.out.interner.lookup(n));
-        named.for_each(|sym| _ = inputs.entry(sym).or_insert(LoadKind::Input));
-        let means: Vec<(Meaning, LoadKind)> =
-            inputs.iter().map(|(&sym, &kind)| (self.env.meaning(sym), kind)).collect();
+        let mut means = self.readers.to_vec();
+        means.extend(named.map(|sym| (self.env.meaning(sym), LoadKind::Input)));
         let only = (self.out.interner.lookup("if@partsw")).is_some_and(|sym| {
             self.env.meaning(sym).prim() != Some(Primitive::If(crate::engine::builtins::Cond::False))
         });
         let reads = |name: &str| {
-            let known = self.out.interner.lookup(name).and_then(|sym| {
-                let meaning = self.env.meaning(sym);
-                let same = || means.iter().find(|m| m.0 == meaning && meaning != Meaning::Undefined).map(|m| m.1);
-                inputs.get(&sym).copied().or_else(same)
-            });
-            let kind = known.or_else(|| listed(name))?;
+            let meaning = self.out.interner.lookup(name).map(|sym| self.env.meaning(sym));
+            let meaning = meaning.filter(|m| *m != Meaning::Undefined);
+            let known = meaning.and_then(|meaning| means.iter().find(|m| m.0 == meaning).map(|m| m.1));
+            // A listed name the run never read is no symbol yet.
+            let listed = || self.cfg.lints.early.inputs.iter().any(|n| n == name).then_some(LoadKind::Input);
+            let kind = known.or_else(listed)?;
             (!only || kind != LoadKind::Include).then_some(())
         };
         let place = |s: Span| (s.line, s.col);
@@ -488,7 +489,12 @@ impl<'a> Machine<'a> {
                         continue;
                     };
                     let span = Span { file, line: n as u32 + 1, col: crate::engine::source::col_of_byte(line, at) };
-                    if !arg.is_empty() && !arg.contains(['#', '\\']) && reads(name).is_some() && !dead(span) {
+                    if !arg.is_empty()
+                        && !arg.contains(['#', '\\'])
+                        && reads(name).is_some()
+                        && !ran.contains(&span)
+                        && !dead(span)
+                    {
                         unread.push((span, arg.to_string()));
                     }
                 }
@@ -514,8 +520,7 @@ impl<'a> Machine<'a> {
         }
         for (span, name, _) in unread {
             self.diagnose(
-                Severity::Unsupported,
-                "file-not-read",
+                Code::FileNotRead,
                 span,
                 format!("{name} exists but the analysis never read it: what it defines and typesets is missing"),
             );
@@ -916,8 +921,7 @@ impl<'a> Machine<'a> {
         let value = hit.shown();
         self.out.limits.push(hit);
         self.diagnose(
-            Severity::Unsupported,
-            "limit-reached",
+            Code::LimitReached,
             at,
             format!("limits.{key} ({value}) was reached. What it cut is not in this analysis"),
         );
@@ -949,17 +953,8 @@ impl<'a> Machine<'a> {
         self.cut_taint.is_some_and(|floor| !self.input.iter().skip(floor).any(file))
     }
 
-    /// A TeX error on a path that approximated nothing, or with a cause that
-    /// is exact regardless (a name certainly undefined). Under
-    /// `analysis.assume_compiles` the path is infeasible and dropped
-    /// ([`Machine::explore`]).
-    ///
-    /// An error reached only after an approximation may not be real. It is a
-    /// possible error, and its path is dropped the same way if another path is
-    /// exact ([`Machine::explore`]). So what it left open (a group, a
-    /// conditional, an argument scan that ran to its file's end) does not
-    /// affect the paths without the error. If no path continues without an
-    /// error, the dropped ones continue with TeX's recovery ([`Machine::settle`]).
+    /// Under `analysis.assume_compiles` an error drops its path, after an approximation only if another path is exact.
+    /// With no path left, they go on with TeX's recovery ([`Machine::settle`]).
     pub(crate) fn certain_error(&mut self, text: &str, exact: bool, span: Span) {
         if let Some(watch) = &mut self.probe {
             let certain =
@@ -1134,18 +1129,11 @@ impl<'a> Machine<'a> {
         self.note_raised(HUNDREDTH, at);
         self.occurrence(OccKind::Message, HUNDREDTH.to_string(), Some("errmessage".to_string()), at);
         let msg = format!("TeX stops at its hundredth error here (tex.web § 82){then}");
-        self.diagnose(Severity::Warning, "too-many-errors", at, msg);
+        self.diagnose(Code::TooManyErrors, at, msg);
     }
 
-    /// tex.web § 82 `error`: counts one more error. The count is per paragraph
-    /// (§ 1096 clears it), and TeX ends the run at the hundredth. So does satex
-    /// on TeX's own path; elsewhere it ends only the current expansion, like a
-    /// stalled loop, and continues from the file: errors caused by its own
-    /// approximations must not end the analysis of a document TeX compiles,
-    /// and a loop of real errors still ends. After a gap the state the errors
-    /// read may be satex's, not TeX's (a run cut by a limit leaves macros half
-    /// built), so they are possible errors and end no run either: the linter
-    /// doubts them the same way ([`crate::linter::shared::doubt`]).
+    /// tex.web § 82: counts an error, TeX ending the run at the hundredth of a paragraph. Off TeX's own path, or after
+    /// a gap, the error may be satex's: it ends only the current expansion.
     pub(crate) fn count_error(&mut self, at: Span) {
         if self.probe.is_some() || self.halted {
             return;
@@ -1181,7 +1169,7 @@ impl<'a> Machine<'a> {
             Scanner::Matching(call) => format!(" of \\{}", self.name(call)),
             _ => String::new(),
         };
-        self.diagnose(Severity::Warning, "extra-right-brace", t.span, format!("Argument{of} has an extra }}"));
+        self.diagnose(Code::ExtraRightBrace, t.span, format!("Argument{of} has an extra }}"));
     }
 
     /// An argument scan meets an unmatched `}` in text a cut left after its `\unknown` ([`Machine::after_cut`]).
@@ -1192,8 +1180,7 @@ impl<'a> Machine<'a> {
         self.unread(Token::new(Tok::Cs(self.par), at));
         self.runaway = Runaway::Cut;
         self.diagnose(
-            Severity::Imprecision,
-            "argument-ends-in-unknown",
+            Code::ArgumentEndsInUnknown,
             at,
             "an argument ran into a `}` of text a cut left, which the code cut may have taken. The call is dropped"
                 .into(),
@@ -1235,9 +1222,7 @@ impl<'a> Machine<'a> {
         }
         let opened = self.conds[from].at;
         let name = self.out.short_name(opened.file).to_string();
-        self.diagnose(
-            Severity::Assumption,
-            "unbalanced-conditional",
+        self.diagnose(Code::UnbalancedConditional,
             at,
             format!(
                 "a call a cut dropped took {lost} `\\fi` of conditionals open around it, the outermost begun at {name}:{}. Each may be closed or still open",
@@ -1260,7 +1245,7 @@ impl<'a> Machine<'a> {
         if !free && self.surely_run() {
             let msg =
                 format!("TeX capacity exceeded, sorry [text input levels={most}]: TeX stops here, and so does satex");
-            self.diagnose(Severity::Warning, "capacity-exceeded", span, msg);
+            self.diagnose(Code::CapacityExceeded, span, msg);
             self.halted = true;
         } else if !free {
             self.halt_capacity("text input levels");
@@ -1279,12 +1264,7 @@ impl<'a> Machine<'a> {
         if !self.halted {
             self.stop_run();
             let at = self.position_span();
-            self.diagnose(
-                Severity::Unsupported,
-                "budget-exhausted",
-                at,
-                format!("analysis stopped: TeX capacity exceeded ({what})"),
-            );
+            self.diagnose(Code::BudgetExhausted, at, format!("analysis stopped: TeX capacity exceeded ({what})"));
         }
     }
 }

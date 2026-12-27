@@ -1,6 +1,7 @@
 //! Registers: reading, allocating, assigning, arithmetic.
 
 use super::*;
+use crate::code::Code;
 
 /// The slot saying whether another name may have an unnumbered register's number: this and the name.
 const SHARED: &str = "\u{2}register shared:";
@@ -641,7 +642,7 @@ impl Machine<'_> {
         };
         if known {
             let text = "Missing { inserted: a text in braces is expected here".into();
-            self.diagnose(Severity::Warning, "missing-left-brace", token.span, text);
+            self.diagnose(Code::MissingLeftBrace, token.span, text);
             self.unread_uncounted(Token::new(Tok::Chr('{', Catcode::Begin), token.span));
         }
         known
@@ -960,7 +961,7 @@ impl Machine<'_> {
                     _ => match (glue_of(&current), self.scan_number()) {
                         // Kept on error (tex.web § 1240).
                         (Some(a), Some(n)) => scale_glue(a, n, op).or_else(|| {
-                            self.diagnose(Severity::Warning, "arithmetic-overflow", span, "Arithmetic overflow".into());
+                            self.diagnose(Code::ArithmeticOverflow, span, "Arithmetic overflow".into());
                             Some(a)
                         }),
                         _ => None,
@@ -1112,7 +1113,7 @@ impl Machine<'_> {
                 Arith::Divide => "divide",
             };
             let text = format!("You can't use `{named}' after \\{after}");
-            self.diagnose(Severity::Warning, "misused-command", token.span, text);
+            self.diagnose(Code::MisusedCommand, token.span, text);
             return None;
         }
         if let Tok::Cs(sym) = token.tok
@@ -1182,10 +1183,10 @@ impl Machine<'_> {
         }
         let name = self.name(named).to_string();
         let (severity, code) = match limit {
-            Limit::Fixed(_) => (Severity::Info, "read-only-parameter"),
-            _ => (Severity::Warning, "invalid-code"),
+            Limit::Fixed(_) => (Severity::Info, Code::ReadOnlyParameter),
+            _ => (Severity::Warning, Code::InvalidCode),
         };
-        self.diagnose(severity, code, span, limit.refusal(&name, value));
+        self.diagnose_as(severity, code, span, limit.refusal(&name, value));
         match taken {
             Taken::Instead(stored) => Some(Value::Int(stored)),
             _ => None,
@@ -1198,7 +1199,7 @@ impl Machine<'_> {
             return n;
         }
         let text = format!("invalid code ({n}) for \\{name}, which takes at most {most}. 0 is used");
-        self.diagnose(Severity::Warning, "invalid-code", span, text);
+        self.diagnose(Code::InvalidCode, span, text);
         0
     }
 

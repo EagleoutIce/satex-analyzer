@@ -1,6 +1,7 @@
 //! Output files, streams, \write and shell escape.
 
 use super::*;
+use crate::analysis::facts::Code;
 use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
@@ -57,7 +58,7 @@ impl<'a> Machine<'a> {
         outputs.insert(ANY_OUTPUT.to_string(), None);
         let message =
             "`lfs.chdir` changes the directory of the run: the document's files read from here on are not known";
-        self.note_gap_with("lua-directory", by, span, Severity::Imprecision, message.into());
+        self.note_gap_with(Code::LuaDirectory, by, span, message.into());
     }
 
     /// Whether TeX may find another file than `path`, or none ([`Machine::change_directory`]).
@@ -289,7 +290,7 @@ impl<'a> Machine<'a> {
             }
             Whatsit::Open(stream, name) => self.open_or_close(stream.filter(|_| !maybe), Some(name)),
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),
-            Whatsit::Fatal(message, span) if !maybe => self.fatal_error("illegal-in-mode", message.clone(), *span),
+            Whatsit::Fatal(message, span) if !maybe => self.fatal_error(Code::IllegalInMode, message.clone(), *span),
             Whatsit::Fatal(..) => {}
             Whatsit::Lua { code, by, span } => code.shipped(self, *by, *span),
             Whatsit::Lost(held) => {

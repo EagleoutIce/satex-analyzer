@@ -4,8 +4,8 @@
 //! both inside the group. The other engines read the same values off the fonts of families 2 and
 //! 3 as they set a formula (tex.web §§ 700-701): [`Machine::math_param`] answers for both.
 
-use crate::analysis::facts::Severity;
 use crate::analysis::machine::Machine;
+use crate::code::Code;
 use crate::engine::builtins::{ModeCmd, Primitive};
 use crate::engine::mode::{Dim, Last, Modes};
 use crate::engine::scan::xn_over_d;
@@ -122,7 +122,7 @@ impl Machine<'_> {
             _ => {
                 self.unread(token);
                 let text = "Missing math style, treated as \\displaystyle";
-                self.diagnose(Severity::Warning, "misused-command", span, text.into());
+                self.diagnose(Code::MisusedCommand, span, text.into());
                 Some(0)
             }
         }
