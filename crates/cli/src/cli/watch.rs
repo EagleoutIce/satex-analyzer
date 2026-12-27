@@ -418,10 +418,10 @@ mod status_tests {
         let files: Vec<PathBuf> =
             ["Cargo.toml", "src/lib.rs", "src/cli/watch.rs", "src/cli/render.rs"].map(|f| dir.join(f)).into();
         let first = status(&files, &dir, 1, 5.3);
-        assert_eq!(
-            first,
-            "watching Cargo.toml, src/lib.rs, src/cli/watch.rs and 1 more, round 1: 5.3 s · Ctrl+C stops"
-        );
+        let [lib, watch] =
+            [&files[1], &files[2]].map(|f| f.strip_prefix(&dir).unwrap().components().collect::<PathBuf>());
+        let (lib, watch) = (lib.display(), watch.display());
+        assert_eq!(first, format!("watching Cargo.toml, {lib}, {watch} and 1 more, round 1: 5.3 s · Ctrl+C stops"));
         assert!(!status(&files, &dir, 2, 0.1).contains("Ctrl+C"));
     }
 }
