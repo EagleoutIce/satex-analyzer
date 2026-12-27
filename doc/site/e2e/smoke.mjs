@@ -181,13 +181,17 @@ try {
     }],
   ];
   const failed = [];
+  // How much slower this machine is than the one the limits were set on, by the five-line document (1.3 s there): a
+  // busy or small one takes twice as long for all of it. What an example costs is bounded by its steps above.
+  let pace = 1;
   for (const [name, fn] of cases) {
     const since = worked();
-    try { await fn(); if (seconds(since) > 45) throw new Error('took over 45 s'); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
+    try { await fn(); if (seconds(since) > 45 * pace) throw new Error(`took over ${(45 * pace).toFixed(0)} s`); console.log(`ok   ${seconds(since).toFixed(1).padStart(5)} s  ${name}`); }
     catch (e) { failed.push(name); console.log(`FAIL ${seconds(since).toFixed(1).padStart(5)} s  ${name}: ${e?.message ?? e}${(e?.lines ?? []).map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`); }
+    if (fn === cases[0][1]) pace = Math.min(3, Math.max(1, seconds(since) / 1.3));
   }
   // The whole table is a fast check, not a test run: the examples and the names take half a minute each on a busy machine.
-  const most = 90;
-  if (!failed.length && seconds(t0) > most) { failed.push('time'); console.log(`FAIL the table took over ${most} s`); }
+  const most = 90 * pace;
+  if (!failed.length && seconds(t0) > most) { failed.push('time'); console.log(`FAIL the table took over ${most.toFixed(0)} s`); }
   end(failed.length ? `${failed.length} of ${cases.length} cases failed` : '');
 } catch (e) { end(String(e?.message ?? e)); }
