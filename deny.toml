@@ -1,4 +1,4 @@
-# The dependency gate (.github/workflows/ci.yml `audit`): `cargo deny check advisories licenses sources`.
+# The dependency gate (.github/workflows/ci.yml `audit`): `cargo deny check advisories licenses sources bans`.
 
 [graph]
 all-features = true
@@ -17,3 +17,11 @@ allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[bans]
+# A second version of a crate is more code to trust: a new one fails, these two are known.
+multiple-versions = "deny"
+skip = [
+    { crate = "bitflags@1", reason = "lsp-types 0.97 (fluent-uri 0.1) still uses it" },
+    { crate = "syn@2", reason = "proc macros not yet on syn 3" },
+]

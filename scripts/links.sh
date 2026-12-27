@@ -15,5 +15,6 @@ esac
 exec lychee --config lychee.toml --no-progress "${how[@]}" \
     --remap "https://github\.com/EagleoutIce/satex-analyzer/blob/main/([^#]*)(#.*)? file://$PWD/\$1" \
     --remap "https://eagleoutice\.github\.io/satex-analyzer/wiki/([a-z][a-z-]*)(#.*)? file://$PWD/doc/wiki/\$1.md" \
-    --remap "https://eagleoutice\.github\.io/satex-analyzer/(texlive|play|search)/(#.*)? file://$PWD/doc/site/\$1.html" \
+    --remap "https://eagleoutice\.github\.io/satex-analyzer/changelog\.html(#.*)? file://$PWD/CHANGELOG.md" \
+    --remap "https://eagleoutice\.github\.io/satex-analyzer/([a-z][a-z-]*)/(#.*)? file://$PWD/doc/site/\$1.html" \
     "$@"

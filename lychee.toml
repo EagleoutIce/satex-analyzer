@@ -25,6 +25,9 @@ timeout = 20
 # (a dead page answers 404), so it never fails the run.
 accept_timeouts = true
 
+# Nor does a host that is overloaded or down for the moment: a publisher's 503 failed a push of ours.
+accept = ["100..=103", "200..=299", "429", "500..=599"]
+
 
 # Anchors like `#L1234` are GitHub's client-side rendering, not part of the
 # HTML lychee fetches, so it cannot verify them; the page returning 200 is

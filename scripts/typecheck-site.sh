@@ -8,7 +8,7 @@ version=5.9.3
 if [ -z "${TSC:-}" ]; then
     TSC=target/tsc/node_modules/.bin/tsc
     if ! "$TSC" --version 2>/dev/null | grep -qx "Version $version"; then
-        npm install --silent --no-save --prefix target/tsc "typescript@$version" >/dev/null
+        npm install --ignore-scripts --silent --no-save --prefix target/tsc "typescript@$version" >/dev/null
     fi
 fi
 for config in tsconfig.json jsconfig.json tsconfig.worker.json; do

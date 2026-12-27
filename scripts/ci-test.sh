@@ -85,7 +85,7 @@ if [[ "${1-}" == quick ]]; then
     shift
     # Known reds run in `reds` only: an open one may hang.
     skips=(); while read -r t; do skips+=(--skip "$t"); done < <({ grep -v '^#' tests/known-red.txt; echo "$skipped"; } | sed '/^$/d')
-    gated quick cargo test --locked --profile "$profile" --no-fail-fast --test it -- "$@" "${skips[@]}"
+    gated quick it "$@" "${skips[@]}"
     exit
 fi
 if [[ "${1-}" == compliance ]]; then

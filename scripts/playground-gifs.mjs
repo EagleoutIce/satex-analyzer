@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cookie } from '../doc/site/e2e/token.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(process.env.GIF_DIR ?? join(root, 'doc/site/gifs'));
@@ -79,6 +80,7 @@ async function page(cdp, url) {
   await s('Page.enable');
   await s('Runtime.enable');
   await s('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 1, mobile: false });
+  await s('Network.setCookie', cookie(url));
   await s('Page.navigate', { url });
   const frames = [];
   cdp.on('Page.screencastFrame', (p, sid) => {
