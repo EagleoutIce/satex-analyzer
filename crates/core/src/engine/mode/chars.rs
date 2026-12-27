@@ -66,7 +66,8 @@ impl Machine<'_> {
     /// `char_warning`), or the `.notdef` glyph (XeTeX). Whether it does. Math (which has its own check) and
     /// the characters of unknown text are not decided here.
     pub(crate) fn char_lacking(&mut self, c: u32) -> bool {
-        if self.mode.within(Modes::ANY_MATH) {
+        // A kanji is set in a font of its own, whose first type has every one without a type.
+        if self.mode.within(Modes::ANY_MATH) || crate::engine::kanji::is_code(c.into()) {
             return false;
         }
         let Some(font) = self.current_font() else { return false };
@@ -95,7 +96,7 @@ impl Machine<'_> {
 
     /// A character with no metrics: its box widens the list, but
     /// it is still a character node for `\lastskip` and sets the space factor (tex.web § 1034).
-    pub(super) fn unmetered_char(&mut self, c: u32) {
+    pub(crate) fn unmetered_char(&mut self, c: u32) {
         self.end_word();
         let Some(mut n) = *self.natural else { return };
         let sf = n.space_factor;
@@ -256,6 +257,7 @@ impl Machine<'_> {
                     chr: Some((font, c)),
                     lig,
                     line: None,
+                    kind: Default::default(),
                 },
             );
             // tex.web § 1039: an empty discretionary follows `\hyphenchar`.

@@ -555,7 +555,7 @@ impl Machine<'_> {
         }
         // a paragraph broken whole at its end keeps its lines for its recorded list
         self.scratch.lines.clear();
-        if let Some((lines, _)) = broken.as_ref().filter(|_| last && n.para.lines == (0, 0)) {
+        if let Some((lines, _)) = broken.as_ref().filter(|_| last && n.para.lines == n.para.since) {
             let line = |b: &crate::engine::linebreak::Broken| {
                 let sum = self.overfull_rule(Some(b.excess)).known().map(|rule| b.natural + rule);
                 (b.height, b.depth, sum, b.disc, b.at)
@@ -1063,6 +1063,13 @@ impl Machine<'_> {
                 (after.tail[0], after.tail[1]) = (Last::unknown(boxed), Last::Penalty(EJECT_PENALTY));
             }
         }
+        // The page keeps its record, so its marks and size are known to the output routine. Not past its goal: TeX
+        // broke it there (§ 1005) at a place not followed, so the record is no page's, and its sums would keep an
+        // edit's run from the last run's states to the document's end.
+        let past = |m: &mut Self| after.along.lo > m.page_goal().hi;
+        if only && to == Modes::VERTICAL && n.forced.is_empty() && !moved && !past(self) {
+            after.para.items = self.line_record(&before, &n).and_then(|id| self.kp_folded(id));
+        }
         // Where the mode was in doubt, the vertical list may be as it was.
         *self.natural = Some(if only { after } else { after.join(n) });
         // § 669: the main list's depth is its last line's.
@@ -1090,12 +1097,17 @@ impl Machine<'_> {
         use crate::engine::linebreak::{Kp, vpack};
         let items = self.kp_list(list);
         let size = |items: &[Kp]| vpack(items, crate::engine::value::MAX_DIMEN);
-        let Some((at, p)) = items.iter().enumerate().find_map(|(i, k)| match *k {
-            Kp::Penalty(p @ ..=EJECT_PENALTY) => Some((i, p)),
-            _ => None,
-        }) else {
+        let breaks = |k: &Kp| matches!(k, Kp::Penalty(..=EJECT_PENALTY));
+        let Some(at) = items.iter().position(breaks) else { return false };
+        let Kp::Penalty(p) = items[at] else { return false };
+        // A display's list is not recorded: a break before it is none of these.
+        let sure = |runs: &Breaks| runs.runs().all(|r| r.may == May::Is && r.way.of == 0);
+        let count = |runs: &Breaks| runs.runs().filter(|r| !r.is_box()).map(Forced::count).sum::<usize>();
+        if before.para.since != (0, 0)
+            && !(sure(&before.forced) && count(&before.forced) == items.iter().filter(|k| breaks(k)).count())
+        {
             return false;
-        };
+        }
         // The adjusts' sizes are in the paragraph's length already.
         let adjusts =
             self.kp_list(before.para.items.expect("a recorded paragraph")).into_iter().fold(0, |sum, k| match k {
@@ -1113,7 +1125,8 @@ impl Machine<'_> {
             (Some(top), Some(h)) => top.reduced_by(Dim::exact(h)).at_least_zero(),
             _ => Dim::exact(0),
         };
-        n.along = before.para.along.reduced_by(Dim::exact(adjusts)).extended_by(top).extended_by(Dim::exact(x));
+        n.along = before.para.along.extended_by(before.para.depth).reduced_by(Dim::exact(adjusts));
+        n.along = n.along.extended_by(top).extended_by(Dim::exact(x));
         n.depth = Dim::exact(d);
         let mut base = Natural { along: n.along.reduced_by(Dim::exact(x)), depth: Dim::exact(0), ..n };
         (base.tail, base.undo) = ([Last::UNKNOWN; TAIL], [None; TAIL]);
@@ -1165,9 +1178,11 @@ impl Machine<'_> {
         let hlist = self.kp_list(before.para.items?);
         let [width, reach] = self.line_shape();
         let w = width.known().filter(|_| reach == width)?;
-        if before.prior || before.para.lines != (0, 0) || n.para.lost {
+        if before.prior || before.para.lines != before.para.since || n.para.lost {
             return None;
         }
+        let since = before.para.since;
+        let added = (n.para.lines.0.checked_sub(since.0)?, n.para.lines.1.checked_sub(since.1)?);
         // § 889: an adjust's list goes behind its line. An insert's or a mark's place is not followed.
         let mut adjusts = Vec::new();
         for (at, k) in hlist.iter().enumerate().filter(|(_, k)| k.moves_out()) {
@@ -1177,8 +1192,8 @@ impl Machine<'_> {
         let mut adjusts = adjusts.into_iter().peekable();
         // the lines the breaker set, else the one line the paragraph's size is
         let lines = match std::mem::take(&mut self.scratch.lines) {
-            lines if !lines.is_empty() && n.para.lines == (lines.len() as u32, lines.len() as u32) => lines,
-            _ if n.para.lines == (1, 1) => {
+            lines if !lines.is_empty() && added == (lines.len() as u32, lines.len() as u32) => lines,
+            _ if added == (1, 1) => {
                 let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
                 vec![(h, d, None, false, hlist.len())]
             }
@@ -1191,7 +1206,10 @@ impl Machine<'_> {
                 let g = self.interline_spec(pd, Dim::exact(h))?;
                 self.kp_push(&mut items, Kp::glue(g));
             }
-            self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0, line });
+            self.kp_push(
+                &mut items,
+                Kp::Box { w, h, d, chr: None, lig: 0, line, kind: crate::engine::linebreak::Kind::H },
+            );
             while let Some((_, list)) = adjusts.next_if(|&(at, _)| at <= end || k + 1 == lines.len()) {
                 self.kp_list(list).into_iter().for_each(|k| self.kp_push(&mut items, k));
             }

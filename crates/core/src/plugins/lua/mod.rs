@@ -710,7 +710,7 @@ fn argument(tokens: &[String], at: usize) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Intuition: code beside a function in its lines, such as the call that registers it, does not run with it.
+    /// Code beside a function in its lines, such as the call that registers it, does not run with it.
     #[test]
     fn the_text_of_a_function_is_its_own() {
         let text = "register('a', function(x)\n  f(function() end)\nend, 'global')\nfunction b.c() g() end";

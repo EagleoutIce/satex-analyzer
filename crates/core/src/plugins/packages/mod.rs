@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(search_result(&lines, "caption.sty"), None);
     }
 
-    /// Intuition: a package that ships a file among its documentation does not provide it, so installing it helps
+    /// A package that ships a file among its documentation does not provide it, so installing it helps
     /// nobody. Pins texlive-cz offered for a misspelled csquotes, whose manual has an example of that name.
     #[test]
     fn a_file_in_the_documentation_is_not_provided() {
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(search_result(&lines(&both), "quote.sty").as_deref(), Some("quote"));
     }
 
-    /// Intuition: a command shown to be typed must reach the program as it was meant. Pins a dump command whose job
+    /// A command shown to be typed must reach the program as it was meant. Pins a dump command whose job
     /// name lost all behind its space (`-jobname=fig 1`).
     #[test]
     fn a_shown_command_reaches_the_program_as_meant() {

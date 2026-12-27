@@ -10,6 +10,7 @@ pub mod linebreak;
 pub mod loader;
 pub mod mode;
 pub mod pdfbox;
+mod ptex;
 pub mod scan;
 pub mod ucommands;
 pub mod umath;

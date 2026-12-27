@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(declared[2].line, 3);
     }
 
-    /// Intuition: editors on Windows save a byte order mark, and it sits before the first word.
+    /// Editors on Windows save a byte order mark, and it sits before the first word.
     /// Bug pinned: `\u{feff}hard amsmath` was no `hard` line, its directive became a package name.
     #[test]
     fn a_byte_order_mark_does_not_hide_the_first_directive() {
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(seen, [("amsmath", Some("hard")), ("xcolor", Some("soft"))]);
     }
 
-    /// Intuition: a typo in `depp.rules` matched nothing and said nothing, so every package read as unused.
+    /// A typo in `depp.rules` matched nothing and said nothing, so every package read as unused.
     #[test]
     fn a_rule_that_is_no_pattern_is_said() {
         let config = DeppConfig { rules: vec!["(unclosed".into()], ..Default::default() };

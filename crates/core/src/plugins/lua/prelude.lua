@@ -36,11 +36,12 @@ local function lacking(ty)
 end
 
 -- `t` with the fields LuaTeX's `library` has and `t` lacks; without a
--- library, every field it lacks is a function satex does not implement.
+-- library, every field it lacks is a function satex does not implement. Of a table no field is listed of, none is known.
 local function partly(t, library)
   local known = fields[library]
   return setmetatable(t or {}, { __index = function(_, k)
-    if not known then return unknown_function end
+    if library == nil then return unknown_function end
+    if not known then return marker end
     return lacking(known[k])
   end })
 end
@@ -70,7 +71,7 @@ local function textload(chunk, ...)
   if f and type(chunk) == "string" then sources[f] = chunk end
   return f, e
 end
-_G.unpack, _G.loadstring = table.unpack, function(s, name) return textload(s, name, "t") end
+_G.unpack = table.unpack
 math.pow = function(x, y) return x ^ y end
 math.log10 = function(x) return math.log(x, 10) end
 local random = math.random
@@ -78,6 +79,7 @@ math.random = function(...) satex.random() return random(...) end
 math.ldexp = function(m, e) return m * 2.0 ^ e end
 -- No precompiled chunks.
 load = function(chunk, name, _, ...) return textload(chunk, name, "t", ...) end
+_G.loadstring = satex.jit and function(...) return load(...) end or load
 -- The terminal is not the document.
 print = function() end
 collectgarbage = function(opt) if opt == "count" then return marker end return 0 end
@@ -170,6 +172,15 @@ t.setcount, t.setdimen, t.settoks = setter("count"), setter("dimen"), setter("to
 t.hashtokens = function() return partly() end
 -- LuaTeX 1.24: lets a format use the obsolete math primitives; satex never refuses them.
 t.permitmathobsolete = function() end
+-- `tex.round` and `tex.scale`: halves go up, -2.5 gives -2.
+t.round = function(x)
+  if type(x) ~= "number" then unknown() end
+  return math.floor(x + 0.5)
+end
+t.scale = function(v, f)
+  if type(v) ~= "number" or type(f) ~= "number" then unknown() end
+  return t.round(v * f)
+end
 t.getmodevalues = function() return listed("tex.getmodevalues") end
 t.runtoks = function(f)
   if type(f) ~= "function" then unknown() end
@@ -186,7 +197,7 @@ tex = setmetatable(t, {
 texio = partly({ write = function() end, write_nl = function() end }, "texio")
 lua = partly({ get_functions_table = function() return satex.functions end,
   newtable = function() return {} end, bytecode = {}, name = {},
-  version = "Lua 5.3" }, "lua")
+  version = satex.jit and "Lua 5.1" or "Lua 5.3" }, "lua")
 lua.setbytecode, lua.getbytecode = function(n, f) lua.bytecode[n] = f end, function(n) return lua.bytecode[n] end
 font = partly({ id = libs.font.id }, "font")
 kpse = partly({ find_file = libs.kpse.find_file }, "kpse")
@@ -202,6 +213,8 @@ unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = part
 status = setmetatable({}, { __index = function(_, k)
   local f = libs.status[k]
   if f then return f() end
+  local nth = ({ banner = 1, luatex_version = 2, luatex_revision = 3 })[k]
+  if nth then return (select(nth, satex.release())) end
   return marker
 end })
 
@@ -282,6 +295,52 @@ io = partly({
   output = function(name) if type(name) == "string" then return written(name, "w") end unknown() end,
 }, "io")
 
+-- LuaTeX's additions to `string` (its lstrlibext.c).
+do
+  local sub, byte, char, len = string.sub, string.byte, string.char, string.len
+  -- `step(s, i)`: what an iterator gives at byte `i`, then where it goes on.
+  local function walking(step)
+    return function(s)
+      local i = 1
+      return function()
+        if i > len(s) then return nil end
+        local a, b, n = step(s, i)
+        i = i + n
+        return a, b
+      end
+    end
+  end
+  string.bytes = walking(function(s, i) return byte(s, i), nil, 1 end)
+  string.characters = walking(function(s, i) return sub(s, i, i), nil, 1 end)
+  string.bytepairs = walking(function(s, i) return byte(s, i), byte(s, i + 1), 2 end)
+  string.characterpairs = walking(function(s, i) return sub(s, i, i), sub(s, i + 1, i + 1), 2 end)
+  string.bytetable = function(s) local t = {} for b in string.bytes(s) do t[#t + 1] = b end return t end
+  -- Text that is no UTF-8 is counted and cut in ways of its own.
+  local codepoint, count, offset = utf8.codepoint, utf8.len, utf8.offset
+  local function whole(s) return count(s) or unknown() end
+  string.utflength = whole
+  string.utfvalue = function(s) return codepoint(s, 1, whole(s) and -1) end
+  string.utfcharacter = function(...) return utf8.char(...) end
+  local function values(s, i) return codepoint(s, i), nil, (offset(s, 2, i) or len(s) + 1) - i end
+  local utfvalues = walking(values)
+  local utfcharacters = walking(function(s, i) local _, _, n = values(s, i) return sub(s, i, i + n - 1), nil, n end)
+  string.utfvalues = function(s) return whole(s) and utfvalues(s) end
+  string.utfcharacters = function(s) return whole(s) and utfcharacters(s) end
+  -- `s` cut at each `sep`, a space as the default; behind a `+` at each run of it.
+  string.explode = function(s, sep)
+    sep = sep or " +"
+    local at, runs, t, from = sub(sep, 1, 1), sub(sep, 2, 2) == "+", {}, 1
+    if s == "" then return { "" } end
+    if at == "" then for c in string.characters(s) do t[#t + 1] = c end return t end
+    for i = 1, len(s) + 1 do
+      if i > len(s) or sub(s, i, i) == at then
+        if not runs or i > from then t[#t + 1] = sub(s, from, i - 1) end
+        from = i + 1
+      end
+    end
+    return t
+  end
+end
 -- LuaTeX's string reading library (big-endian numbers at a position).
 sio = partly({}, "sio")
 for n = 1, 4 do
@@ -303,6 +362,20 @@ node = partly({
   get_properties_table = function() return properties end,
   direct = partly(),
 }, "node")
+-- A node the program made itself, which no list of TeX's holds: what is done to it changes nothing of TeX, and what it
+-- holds is unknown. Every function that gives or takes one of TeX's nodes is unknown.
+local own = { __index = function() return marker end, __newindex = function() end, __name = "luatex.node" }
+local function a_node() return satex.userdata(own) end
+local function on_own(n) if type(n) ~= "userdata" or getmetatable(n) ~= own then unknown() end end
+local node_field = getmetatable(node).__index
+getmetatable(node).__index = function(t, name)
+  local known = node_field(t, name)
+  if known ~= unknown_function then return known end
+  if name == "new" then return a_node end
+  if name == "copy" then return function(n) on_own(n) return a_node() end end
+  if find(name, "^set") or name == "unset_attribute" or name == "free" then return on_own end
+  return known
+end
 
 -- The clock is unknown.
 local env
@@ -321,6 +394,9 @@ env = partly({ date = libs.os.date, gettimeofday = function() return marker end,
 os = env
 lfs.chdir = function(dir) if dir ~= "." then satex.chdir() end return marker end
 for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
+
+arg = setmetatable({}, { __index = function(_, i) return satex.argument(i) end, __pairs = function() unknown() end,
+  __len = function() unknown() end })
 
 -- Every other library LuaTeX has, with what satex lacks of it; LuaHBTeX's
 -- HarfBuzz only when the engine is known to be LuaHBTeX (below).
@@ -389,10 +465,18 @@ function starts.luaotfload()
   end
 end
 
+-- What LuajitTeX's globals are beside LuaTeX's (`luajittex --luaonly`).
+if satex.jit then
+  _VERSION, utf8 = "Lua 5.1", nil
+  for _, name in ipairs { "bit", "jit" } do _G[name] = partly({}) package.loaded[name] = _G[name] end
+  for _, name in ipairs { "gcinfo", "getfenv", "setfenv", "newproxy" } do _G[name] = unknown_function end
+end
+
 -- A global no run satex finished may have set is unknown.
 setmetatable(_G, { __index = function(_, k)
   if harfbuzz[k] then
-    if status.luatex_engine == "luahbtex" then
+    local engine = status.luatex_engine
+    if engine == "luahbtex" or engine == "luajithbtex" then
       local t = partly({}, k)
       rawset(_G, k, t)
       package.loaded[k] = t

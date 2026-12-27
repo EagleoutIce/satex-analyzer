@@ -1087,7 +1087,7 @@ mod tests {
         assert_eq!(bcf_datalist(Some("<bcf:controlfile>\n")), Some("nty/global//global/global/global"));
     }
 
-    /// Intuition: the reader follows BibTeX's grammar, so an entry breaks exactly where BibTeX
+    /// The reader follows BibTeX's grammar, so an entry breaks exactly where BibTeX
     /// says `I was expecting a `,' or a `}'`, keeps the fields before the break, and the next
     /// `@` starts over. Pins the old reader, which stopped without a word at a missing comma
     /// and at `"a" # b`, losing every field after it.
@@ -1114,7 +1114,7 @@ mod tests {
         assert_eq!(e[3].fault.map(|f| &text[f.0..f.0 + 5]), Some("@arti"));
     }
 
-    /// Intuition: BibTeX's `"t" change.case$` lowers all but the first letter, one after `: `, and
+    /// BibTeX's `"t" change.case$` lowers all but the first letter, one after `: `, and
     /// what braces protect; a `{\\` group is a special character, its command name kept.
     #[test]
     fn sentence_case_lowers_what_bibtex_lowers() {
@@ -1122,7 +1122,7 @@ mod tests {
         assert_eq!(sentence_case("Über {\\\"O}l a:B"), "Über {\\\"o}l a:b");
     }
 
-    /// Intuition: a constant means what the last `@string` before it says, also one an earlier
+    /// A constant means what the last `@string` before it says, also one an earlier
     /// constant built, and one no database defines stays as written. The linter's reader keeps
     /// values as written.
     #[test]
@@ -1138,7 +1138,7 @@ mod tests {
         assert_eq!(entries(a)[0].fields[0].1, "jj # { 3}");
     }
 
-    /// Intuition: a child keeps its own fields and gains its parent's under the names the rule
+    /// A child keeps its own fields and gains its parent's under the names the rule
     /// gives; its `crossref` goes, as BibTeX drops it for a parent not in the list.
     #[test]
     fn a_child_inherits_what_it_lacks() {
@@ -1149,7 +1149,7 @@ mod tests {
         assert_eq!(got.fields, want);
     }
 
-    /// Intuition: biber sorts a list longer than `maxsortnames` by its first names alone and puts
+    /// Biber sorts a list longer than `maxsortnames` by its first names alone and puts
     /// it after every list that spells them out, and a `von` part does not decide the letter:
     /// a citation's number is its place in this order.
     #[test]
@@ -1167,7 +1167,7 @@ mod tests {
         assert!(o[1] < o[3] && o[3] < o[2] && o[0] < o[1], "{o:?}");
     }
 
-    /// Intuition: `and others` is no person: biber hands over the names before it and a flag
+    /// `and others` is no person: biber hands over the names before it and a flag
     /// that makes biblatex print its `et al.`, and a `von` part is a name part of its own.
     #[test]
     fn others_and_von_parts_reach_the_bbl_as_biber_writes_them() {
@@ -1181,7 +1181,7 @@ mod tests {
         assert!(virtual_bbl(&[&db[0]], &Style::default()).contains("Jane Doe et~al."));
     }
 
-    /// Intuition: biber names each cited key it found no entry for once, in order, behind the aliases (biber 2.21 on
+    /// Biber names each cited key it found no entry for once, in order, behind the aliases (biber 2.21 on
     /// `\\cite{zz}\\cite{a}\\cite{zz}`). Bug pinned: without it a corrected key left the `.bbl` as it was, and biblatex,
     /// which tells by its checksum whether biber ran, asked for one more run for good.
     #[test]
@@ -1195,7 +1195,7 @@ mod tests {
         );
     }
 
-    /// Intuition: a sorting style orders by names, year, then title without its article; biber's
+    /// A sorting style orders by names, year, then title without its article; biber's
     /// template letters name the keys (`ydnt`: newest first). Unknown letters keep citation order.
     #[test]
     fn entries_go_in_the_styles_order() {
@@ -1214,7 +1214,7 @@ mod tests {
         assert!(o[1] < o[0] && o[0] < o[2], "{o:?}");
     }
 
-    /// Intuition: a fix edits a field in place, so each field knows its bytes: where its name
+    /// A fix edits a field in place, so each field knows its bytes: where its name
     /// starts and its value with the delimiters. A lone key is an entry to BibTeX.
     #[test]
     fn fields_know_their_bytes() {

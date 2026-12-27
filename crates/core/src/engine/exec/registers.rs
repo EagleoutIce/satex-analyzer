@@ -41,7 +41,7 @@ impl Machine<'_> {
         self.env.set_value(written, joined, global);
         // Bound on every path to the empty hull, so a path that never reached the family joins as nothing.
         if self.env.slot(any).is_none() {
-            let empty = Value::interval(Quantity::Int, Num { lo: i64::MAX, hi: i64::MIN, nz: false });
+            let empty = Value::interval(Quantity::Int, Num::EMPTY);
             self.env.constant(
                 any,
                 crate::engine::env::Binding {
@@ -94,6 +94,18 @@ impl Machine<'_> {
         // Nothing to narrow: the read names no one slot.
         self.abs_from = None;
         Value::Unknown
+    }
+
+    /// What the register stored at `sym` holds, one never assigned too.
+    pub(crate) fn register_contents(&mut self, sym: Sym, kind: RegKind) -> Value {
+        match self.env.get(sym) {
+            Some(_) => self.env.value(sym),
+            None => {
+                let value = self.unseen_register(kind, sym);
+                self.clear_abs();
+                value
+            }
+        }
     }
 
     /// What an unassigned register holds: zero (tex.web § 232), or anything
@@ -275,17 +287,13 @@ impl Machine<'_> {
     /// no longer known to be zero (tex.web §§ 232, 1224).
     pub(super) fn weaken_register_range(&mut self, kind: RegKind, index: Option<&Num>, value: Value, global: bool) {
         if let Some(targets) = self.index_targets(kind, index) {
-            for sym in targets {
-                self.env.weaken(sym, &value, zero_of(kind), global);
-            }
-            return;
+            return self.env.weaken_each(targets, &value, zero_of(kind), global);
         }
         let all = self.any_register_sym(kind);
         self.reach_family(all, index, &value, global);
         // Seen registers keep their slots, so a later known-number write is precise again.
-        for sym in self.bound_registers(kind, index) {
-            self.env.weaken(sym, &value, zero_of(kind), global);
-        }
+        let bound = self.bound_registers(kind, index);
+        self.env.weaken_each(bound, &value, zero_of(kind), global);
     }
 
     /// A register's value. Sets [`Machine::abs`] for interval reads, and,
@@ -1053,7 +1061,9 @@ impl Machine<'_> {
             };
         };
         let register = match self.env.meaning(sym) {
-            Meaning::Register(kind, _) => !kind.is_constant() && kind != RegKind::Toks,
+            // A numbered register prints as its kind and number: no quantity of the engine's own.
+            Meaning::Register(kind, _) if !kind.is_constant() && kind != RegKind::Toks => return None,
+            Meaning::Register(..) => false,
             Meaning::Primitive(Primitive::TokensParameter | Primitive::Register(RegKind::Toks)) => false,
             // `\undefined` is an error of its own.
             Meaning::Primitive(p) => p.is_parameter() || matches!(p, Primitive::Register(_)),
@@ -1203,6 +1213,8 @@ impl Machine<'_> {
             CodeTable::Space => (0x7fff, false),
             CodeTable::Math => (MATH_CODE_MAX, false),
             CodeTable::Delimiter => (0xff_ffff, true),
+            CodeTable::PreBreak | CodeTable::PostBreak | CodeTable::Kansuji => (crate::engine::value::MAX_INT, true),
+            CodeTable::Xsp | CodeTable::InhibitXsp => (3, false),
         }
     }
 }

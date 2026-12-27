@@ -1126,9 +1126,8 @@ fn group(tokens: &[crate::engine::tex::Token]) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// Intuition: one brace the reading loses must not put the rest of a file inside a group. Bug pinned: the
-    /// `^^M` in hyperref's `{^^M}` swallowed its `}`, `\autoref` was no definition of hyperref's, and lwarp's copy
-    /// was tried in its place.
+    /// Bug: the `^^M` in hyperref's `{^^M}` swallowed its `}`, `\autoref` was no definition of hyperref's, and lwarp's
+    /// copy was tried in its place.
     #[test]
     fn a_brace_the_reading_loses_leaves_later_definitions_at_the_top() {
         let text = "\\gdef\\lost{^^M}\n\\def\\top{a}\n{\\def\\grouped{b}}\n";
@@ -1197,9 +1196,8 @@ mod tests {
         let _ = std::fs::remove_file(&file);
     }
 
-    /// Intuition: a package that changes a name for a moment, in another command's body, is not where the name comes from.
-    /// Bug pinned: `\\xspace` typed or pasted added hyperref, which lets it to something else for bookmarks and is
-    /// loaded more than xspace.
+    /// Bug: `\\xspace` typed or pasted added hyperref, which lets it to something else for bookmarks and is loaded more
+    /// than xspace.
     #[test]
     fn a_name_comes_from_where_it_is_defined_for_good() {
         let definers = ["def", "let", "DeclareRobustCommand"].into_iter().collect();
@@ -1262,9 +1260,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a library's keys, shapes and arrow tips are no macros. Pins pgflibraryplotmarks' key
-    /// `/pgf/text mark/as node/.style` indexed as the name `node`, so Insert ▸ Draw a figure loaded it beside tikz
-    /// for `\\node` and the picture broke.
+    /// Pins pgflibraryplotmarks' key `/pgf/text mark/as node/.style` indexed as the name `node`, so Insert ▸ Draw a
+    /// figure loaded it beside tikz for `\\node` and the picture broke.
     #[test]
     fn declared_names_keep_their_kind_and_whole_key() {
         let text = "\\pgfkeys{\n  /pgf/text mark/as node/.style={x},%\n  every mark/.append style={y}}\n\\tikzset{kite/.style={}}\n\\pgfdeclareshape{cloud}\\pgfdeclarearrow{name = Kite, x}";
@@ -1474,5 +1471,51 @@ mod tests {
         let text = "\\newenvironment{align*}{}{}\\newenvironment{a\\x}{}{}\\newenvironment {gather}";
         let (defined, ..) = names(super::scan(text, &definers));
         assert_eq!(defined, ["align*", "endalign*", "gather", "endgather"]);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A package file of any shape is scanned for what it defines.
+    #[test]
+    fn no_scanned_file_is_too_broken() {
+        const OWN: [&str; 24] = [
+            "\\",
+            "def",
+            "newcommand",
+            "{",
+            "}",
+            "[",
+            "]",
+            "#",
+            "%",
+            "\\def\\",
+            "\\DeclareMathAlphabet",
+            "\\setmathfont",
+            "\\ProvidesPackage",
+            "\\csname ",
+            "\\endcsname",
+            "@",
+            "_",
+            ":",
+            "\\ExplSyntaxOn",
+            "*",
+            "\\let",
+            "=",
+            ".otf",
+            ",",
+        ];
+        let definers: HashSet<&str> = ["def", "newcommand"].into_iter().collect();
+        for text in crate::util::broken(&OWN, 14, 5000) {
+            defines(&text, &definers);
+            scan(&text, &definers);
+            declared(&text);
+            math_font(&text);
+        }
+        for bytes in crate::util::damaged(b"OTTO\0\x01\0\0\0\0\0\0MATH\0\0\0\0\0\0\0\x1c\0\0\0\x20name\0\0\0\x01") {
+            otf_math_family(&bytes);
+        }
     }
 }

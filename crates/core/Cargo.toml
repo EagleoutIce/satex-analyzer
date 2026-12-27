@@ -23,7 +23,6 @@ mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 archery.workspace = true
 bytesize.workspace = true
 bzip2-rs.workspace = true
-lzma-rs.workspace = true
 md-5.workspace = true
 miniz_oxide.workspace = true
 mlua.workspace = true

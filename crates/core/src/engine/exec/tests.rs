@@ -29,7 +29,12 @@ impl Machine<'_> {
                     _ => state == crate::engine::mode::BoxState::VBox,
                 })
             }
-            Cond::FontChar | Cond::InCsname | Cond::Primitive => self.eval_extra_condition(cond),
+            Cond::FontChar
+            | Cond::InCsname
+            | Cond::Primitive
+            | Cond::Direction(_)
+            | Cond::BoxDirection(_)
+            | Cond::JapaneseFont { .. } => self.eval_extra_condition(cond),
             // tex.web § 501; see [`crate::engine::mode`].
             Cond::VMode | Cond::HMode | Cond::InnerMode | Cond::MathMode => self.mode_test(cond),
             Cond::Condition | Cond::Opaque => None,
@@ -200,8 +205,18 @@ impl Machine<'_> {
                 // member by member: decided when they all agree.
                 let members = |m: &Meaning, sym: Option<Sym>, me: &Self| -> Vec<Meaning> {
                     match (m, sym.and_then(|s| me.env.slot(s)?.may.clone().or_else(|| me.typed_meanings(s)))) {
-                        // Also a name with a meaning that may be undefined.
-                        (_, Some(may)) => may.to_vec(),
+                        // Also a name with a meaning that may be undefined, or the `\relax` a `\csname` left there.
+                        (_, Some(may)) => {
+                            let mut may = may.to_vec();
+                            let relax = Meaning::Primitive(crate::engine::builtins::Primitive::Relax);
+                            if may.contains(&Meaning::Undefined)
+                                && !may.contains(&relax)
+                                && sym.is_some_and(|s| me.may_be_defined(s))
+                            {
+                                may.push(relax);
+                            }
+                            may
+                        }
                         // An undefined name a family write may have made
                         // `\relax` or given a meaning.
                         (Meaning::Undefined, None) if sym.is_some_and(|s| me.may_be_defined(s)) => {
@@ -640,6 +655,11 @@ impl Machine<'_> {
                 let l = self.page_length();
                 // Paths that disagree on what waits: no more than the length.
                 let l = self.page_wait().map_or(Dim::exact(0).join(l), |w| w.unwrap_or(l));
+                // Past its goal TeX may have broken the page at any place before (§ 1005), and what a break leaves
+                // behind it is no more than all of it.
+                let goal = self.page_goal();
+                let goal = if goal.lo > 0 { goal.lo } else { goal.hi };
+                let l = if l.hi > goal { l.join(Dim::exact(0)) } else { l };
                 let first = self.natural.is_some_and(|n| n.first.is_held());
                 let top = if first { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
                 (!l.is_any()).then(|| l.extended_by(Dim::range(0, top)).value())

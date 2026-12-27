@@ -1,7 +1,7 @@
 //! Character codes, case changes and catcodes.
 
 use super::*;
-use crate::engine::tex::{UNKNOWN_ANY, char_of};
+use crate::engine::tex::{ANY_CAT, Cats, UNKNOWN_ANY, char_of};
 
 /// tex.web § 1288: the character `c` of case code `code` shifts to: itself for 0.
 pub(crate) fn shifted_char(c: char, code: i64) -> char {
@@ -34,7 +34,8 @@ impl Machine<'_> {
     pub(super) fn assign_char_code(&mut self, table: CodeTable, span: Span) {
         self.clear_abs();
         let code = self.scan_named(Names::Char, span);
-        let parts = self.take_index();
+        // An interval of pTeX's codes is none of characters.
+        let parts = self.take_index().filter(|_| crate::engine::source::encoding() != crate::text::Encoding::Euc);
         let abs = parts.as_deref().and_then(hull);
         let chars = self.scanned_chars(code, abs);
         self.read_equals();
@@ -265,10 +266,10 @@ impl Machine<'_> {
             return;
         }
         // The categories the value may be, one bit each.
-        let cats: u16 = match (code.exact_ints(), code.num()) {
-            (Some(codes), _) => codes.iter().fold(0, |m, k| m | 1u16 << k),
-            (None, Some((_, n))) => (n.lo..=n.hi).fold(0, |m, k| m | 1u16 << k),
-            _ => u16::MAX,
+        let cats: Cats = match (code.exact_ints(), code.num()) {
+            (Some(codes), _) => codes.iter().fold(0, |m, k| m | 1 << k),
+            (None, Some((_, n))) => (n.lo..=n.hi).fold(0, |m, k| m | 1 << k),
+            _ => ANY_CAT,
         };
         let (Some(ch), Some(catcode)) =
             (chars.as_deref().and_then(|c| (c.len() == 1 && c[0] != UNKNOWN_ANY).then(|| c[0])), catcode)

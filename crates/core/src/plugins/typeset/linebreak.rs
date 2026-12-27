@@ -8,7 +8,7 @@ use super::Facts;
 use crate::analysis::facts::Text;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::CodeTable;
-use crate::engine::linebreak::{Kp, Params, Tables, line_break, set_letters};
+use crate::engine::linebreak::{Kind, Kp, Params, Tables, line_break, set_letters};
 use crate::engine::value::{Glue, Scaled, Stretch};
 use serde_json::{Value as Json, json};
 
@@ -67,7 +67,7 @@ pub fn lines(
     // each word's natural width: its letters with their ligatures and kerns
     let mut widths: Vec<Scaled> = Vec::new();
     if indent != 0 {
-        items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0, line: None });
+        items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0, line: None, kind: Kind::Any });
         origin.push((0, 0));
     }
     let (mut cursor, mut font, mut sf) = (0, olds.first().map(|o| o.1).or_else(fallback)?, 1000);
@@ -97,7 +97,7 @@ pub fn lines(
         // a word the run's paragraph does not spell (a macro's output: a logo, `[2]`): as wide as the page set it
         match width.filter(|_| found.is_none()) {
             Some(w) => {
-                items.push(Kp::Box { w, h: 0, d: 0, chr: None, lig: 0, line: None });
+                items.push(Kp::Box { w, h: 0, d: 0, chr: None, lig: 0, line: None, kind: Kind::Any });
                 origin.push((k, 0));
             }
             None => push_letters(facts, f, word, k, &mut items, &mut origin)?,
@@ -296,7 +296,15 @@ mod tests {
             if i > 0 {
                 out.push(Kp::Glue { w: 4 * PT, st: 6 * PT, sto: 0, sh: 2 * PT, sho: 0 });
             }
-            out.push(Kp::Box { w: w * PT, h: 0, d: 0, chr: Some((1, u32::from(b'a'))), lig: 0, line: None });
+            out.push(Kp::Box {
+                w: w * PT,
+                h: 0,
+                d: 0,
+                chr: Some((1, u32::from(b'a'))),
+                lig: 0,
+                line: None,
+                kind: Kind::Any,
+            });
         }
         out
     }
@@ -333,9 +341,8 @@ mod tests {
         }
     }
 
-    /// Intuition: TeX's breaker over a plain list: three words a line (98pt of 100pt, a little
-    /// stretch), the rest on the last line, filled by `\\parfillskip`. Pins the line ends (each at
-    /// glue, the last at the list's end) and glue set (within `\\tolerance`, the last line by fil).
+    /// Pins the line ends (each at glue, the last at the list's end) and glue set (within `\\tolerance`, the last line
+    /// by fil).
     #[test]
     fn total_fit_breaks_a_list() {
         let list = words(&[30, 30, 30, 30, 30, 20, 30]);
@@ -353,9 +360,7 @@ mod tests {
         assert!(b.lines.len() >= 2);
     }
 
-    /// Intuition: a word wider than the line fits nowhere within `\\pretolerance`, so TeX's second
-    /// pass hyphenates. Here the `\\lccode`s are not known: no answer, so the client falls back to
-    /// its own fit. Pins a breaker that answers lines it could not have followed.
+    /// Pins a breaker that answers lines it could not have followed.
     #[test]
     fn unknown_hyphenation_is_no_answer() {
         let list = words(&[150, 10]);
@@ -363,8 +368,7 @@ mod tests {
         assert!(line_break(list, 0, crate::engine::linebreak::DECENT, true, &p, &mut NoTables).is_none());
     }
 
-    /// Intuition: a curly quote is two grave or two apostrophe characters, a dash two or three
-    /// hyphens, as the font's ligature program makes them again. Pins words as the PDF shows them.
+    /// Pins words as the PDF shows them.
     #[test]
     fn source_letters_of_shown_glyphs() {
         assert_eq!(source('“'), vec!['`', '`']);

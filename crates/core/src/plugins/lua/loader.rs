@@ -182,7 +182,7 @@ fn value(tokens: &[String], at: usize) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Intuition: another release may lack a field or have a new one. What no file sets is absent, what some file may set
+    /// Another release may lack a field or have a new one. What no file sets is absent, what some file may set
     /// is not known, and only a plain assignment in a file that is loaded is sure. Pins the fields of one release, taken
     /// for those of every.
     #[test]

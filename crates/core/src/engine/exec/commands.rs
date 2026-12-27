@@ -648,7 +648,7 @@ impl Machine<'_> {
             }
             _ => span,
         };
-        self.def_command = (place != span && place.file == span.file).then_some((place, span));
+        self.def_command = (place.file == span.file).then_some((place, span));
         place
     }
 

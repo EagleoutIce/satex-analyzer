@@ -526,8 +526,6 @@ mod tests {
         std::fs::read_to_string(String::from_utf8(out.stdout).ok()?.trim()).ok()
     }
 
-    /// Intuition: a `\%` is a percent sign, not a comment, so what follows it on the line (a
-    /// field list in a `.def`) is still read. The one `uncommented` all readers share says so.
     #[test]
     fn an_escaped_percent_starts_no_comment() {
         assert_eq!(uncommented("a\\%b % c\nd"), "a\\%b    \nd");
@@ -545,8 +543,7 @@ mod tests {
         assert!(m.macros.iter().any(|(n, v)| n == "jan" && v == "January"), "{:?}", m.macros);
     }
 
-    /// Intuition: a check in one `if$` branch runs only there: ACM's `article` checks `editor`
-    /// only where the author is empty. Pins C052 ("lacks `editor`") on every ACM article with an author.
+    /// Pins C052 ("lacks `editor`") on every ACM article with an author.
     #[test]
     fn a_check_in_a_branch_is_no_requirement() {
         let text = "ENTRY { author editor title } {} {}\nFUNCTION {article}\n{ output.bibitem\n  author empty.or.unknown\n    { editor empty.or.unknown { \"neither {x}\" warning$ } { format.editors \"editor\" output.check } if$ }\n    { format.authors \"author\" output.check }\n  if$\n  format.title \"title\" output.check\n}\n";
@@ -574,9 +571,7 @@ mod tests {
         assert!(m.type_sets.contains(&("phdthesis".into(), "type".into())), "{:?}", m.type_sets);
     }
 
-    /// Intuition: a `.bst` reads of a type what its function reaches; sorting and label code
-    /// reads every type, and an `either.or.check` pair excludes each other. Pins `booktitle`
-    /// as unread of an `@article` and `key` as read of all.
+    /// Pins `booktitle` as unread of an `@article` and `key` as read of all.
     #[test]
     fn plain_bst_reads_per_type_and_excludes_pairs() {
         let Some(text) = installed("plain.bst") else { return };
@@ -589,9 +584,7 @@ mod tests {
         assert_eq!(of("article"), Vec::<Vec<String>>::new());
     }
 
-    /// Intuition: biber hands a parent's field to a `crossref` child under its own name
-    /// unless a declaration renames or withholds it. Pins a `@proceedings`' `title` arriving
-    /// as `booktitle` only, and the data constraints and untyped fields.
+    /// Pins a `@proceedings`' `title` arriving as `booktitle` only, and the data constraints and untyped fields.
     #[test]
     fn biblatex_declares_inheritance_checks_and_common_fields() {
         let (Some(dm), Some(def)) = (installed("blx-dm.def"), installed("biblatex.def")) else { return };
@@ -606,5 +599,60 @@ mod tests {
         assert!(m.reads("article", "abstract") && m.reads("article", "journal") && !m.reads("article", "booktitle"));
         assert!(m.reads("article", "date") && m.reads("article", "urldate") && !m.reads("article", "eventdate"));
         assert!(m.reads("phdthesis", "institution") && m.reads("phdthesis", "school"));
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A `.bst`, `.bbx`, `.def` or data model a project brings is read however it ends.
+    #[test]
+    fn no_style_file_is_too_broken() {
+        const OWN: [&str; 36] = [
+            "ENTRY",
+            "FUNCTION",
+            "MACRO",
+            "{",
+            "}",
+            "\"",
+            "%",
+            "#",
+            "'",
+            ":=",
+            "bibitem",
+            "output.check",
+            "\\DeclareDatamodelFields",
+            "\\DeclareDatamodelEntrytypes",
+            "\\DeclareDatamodelEntryfields",
+            "\\DeclareDatamodelConstraints",
+            "\\constraint[",
+            "\\constraintfield",
+            "\\DeclareDataInheritance",
+            "\\inherit",
+            "\\type",
+            "\\DeclareStyleSourcemap",
+            "\\DeclareSourcemap",
+            "\\map",
+            "\\step[",
+            "typesource=",
+            "fieldsource=",
+            "fieldtarget=",
+            "[",
+            "]",
+            "=",
+            ",",
+            "\\",
+            "*",
+            "\\field",
+            "datatype=",
+        ];
+        for text in crate::util::broken(&OWN, 16, 6000) {
+            group(&text);
+            bst(&text);
+            datamodel(&text);
+            inheritance(&text);
+            sourcemap(&text);
+        }
     }
 }

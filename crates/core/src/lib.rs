@@ -1,6 +1,8 @@
 //! The analysis core of [SaTeX](https://eagleoutice.github.io/satex-analyzer/): the TeX engine, the abstract
 //! interpreter, its caches and what it knows of projects and installations.
 
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+
 #[macro_use]
 extern crate satex_base;
 use satex_base::push_shared;

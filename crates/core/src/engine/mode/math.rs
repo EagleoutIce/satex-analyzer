@@ -234,6 +234,7 @@ impl Machine<'_> {
         n.para.led = false;
         // § 1200: `\prevgraf` counts the display as three lines.
         n.para.lines = (n.para.lines.0.saturating_add(3), n.para.lines.1.saturating_add(3));
+        n.para.since = n.para.lines;
         // Every box of it ends by the line's end (§§ 1202-1205).
         n.wide = Dim::range(n.wide.lo, n.wide.hi.max(s.extended_by(z).hi));
         n

@@ -647,3 +647,69 @@ mod tests {
         assert_eq!(parse(csl, &[])[0].author, "van Beethoven, Ludwig and Davis, Jr., Sammy and d'Alembert, Jean");
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A pasted reference in any format, cut anywhere, is converted or gives nothing.
+    #[test]
+    fn no_pasted_reference_is_too_broken() {
+        const OWN: [&str; 40] = [
+            "@book{",
+            "}",
+            "{",
+            ",",
+            "=",
+            "TY  - ",
+            "ER  - ",
+            "AU  - ",
+            "PY  - ",
+            "DA  - ",
+            "DO  - ",
+            "\n",
+            "%0 ",
+            "%A ",
+            "%D ",
+            "%T ",
+            "[",
+            "]",
+            ":",
+            "\"",
+            "\"author\"",
+            "\"issued\"",
+            "\"date-parts\"",
+            "<feed",
+            "<entry",
+            "</entry>",
+            "<author>",
+            "<name>",
+            "<id>",
+            "<published>",
+            "result",
+            "hits",
+            "info",
+            "&",
+            ";",
+            "&#x",
+            "<",
+            ">",
+            "/",
+            " and ",
+        ];
+        let corporate = vec!["é".to_string()];
+        for text in crate::util::broken(&OWN, 16, 5000) {
+            parse(&text, &corporate);
+            for head in ["", "TY  - ", "%0 ", "[{", "<feed><entry>", "@a{k,"] {
+                parse(&format!("{head}{text}"), &corporate);
+            }
+            ris(&text);
+            refer(&text);
+            csl(&text);
+            atom(&text, &corporate);
+            dblp(&text, &corporate);
+            doi(&text);
+            super::super::bcf_datalist(Some(&text));
+        }
+    }
+}

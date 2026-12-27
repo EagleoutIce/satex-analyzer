@@ -44,6 +44,8 @@ pub struct Resolver {
     /// The build's output directory, searched first for a relative name.
     output: Option<PathBuf>,
     request: Request,
+    /// `limits.search_entries` ended the search for `local`.
+    pub(crate) cut: bool,
     /// Built on first lookup (lazy: resolving nothing avoids indexing cost).
     #[serde(skip)]
     trees: OnceCell<Trees>,
@@ -67,6 +69,7 @@ impl Resolver {
             local,
             output: None,
             request,
+            cut: false,
             trees: OnceCell::new(),
             cache: HashMap::default(),
             asked: Vec::new(),
@@ -87,6 +90,7 @@ impl Resolver {
             crate::project::paths::output_dir(project, &cfg.paths.output_directory, &project.root).map(|o| o.dir);
         let hidden = (!cfg.load.build_files).then(|| cfg.load.clone());
         let mut resolver = Self::new(search, request).with_output(output).with_hidden(hidden);
+        resolver.cut = kpse.iter().any(|e| e.cut);
         // What the project's batch files make is there to read.
         for (name, made) in
             crate::project::literate::unpacked(&crate::project::literate::project_batches(project, cfg), cfg)
@@ -97,6 +101,11 @@ impl Resolver {
     }
 
     /// Like web2c with `-output-directory`: a relative name is tried in `dir` first.
+    /// The build's output directory, where one is known.
+    pub(crate) fn output(&self) -> Option<&std::path::Path> {
+        self.output.as_deref()
+    }
+
     pub fn with_output(mut self, dir: Option<PathBuf>) -> Self {
         self.output = dir;
         self

@@ -205,6 +205,33 @@ impl Machine<'_> {
         out
     }
 
+    /// [`Self::kp_list`], or `None` where the arena does not hold all of it.
+    pub(crate) fn kp_held(&self, id: u32) -> Option<Vec<Kp>> {
+        (id as usize <= self.kp.nodes.len()).then(|| self.kp_list(id))
+    }
+
+    /// The items of a list of its own as one of the arena.
+    pub(crate) fn kp_listed(&mut self, items: &[Kp], texts: &[Rc<[crate::engine::tex::Token]>]) -> Option<u32> {
+        let mut list = Some(0);
+        for &k in items {
+            let k = self.with_text(k, texts);
+            self.kp_push(&mut list, k);
+        }
+        list
+    }
+
+    /// The page's list `id`, folded ([`fold_page`]).
+    pub(crate) fn kp_folded(&mut self, id: u32) -> Option<u32> {
+        let items = self.kp_list(id);
+        let folded = fold_page(&items);
+        if folded == items {
+            return Some(id);
+        }
+        let mut list = Some(0);
+        folded.into_iter().for_each(|k| self.kp_push(&mut list, k));
+        list
+    }
+
     /// The recorded list of the segment of `n` ending here and where its first line starts
     /// (§ 879), where the list is the one the segment's summary counts.
     fn segment(&self, n: &Natural) -> Option<(Vec<Kp>, usize)> {
@@ -693,7 +720,15 @@ pub(crate) fn set_letters(
     let mut items = Vec::new();
     let mut put = |c: u32, lig: u32, kern: Option<Scaled>| {
         let b = m.char_box(c, z)?;
-        items.push(Kp::Box { w: b.width, h: b.height, d: b.depth, chr: Some((font, c)), lig, line: None });
+        items.push(Kp::Box {
+            w: b.width,
+            h: b.height,
+            d: b.depth,
+            chr: Some((font, c)),
+            lig,
+            line: None,
+            kind: Kind::Any,
+        });
         if let Some(w) = kern {
             items.push(Kp::Kern { w, explicit: false });
         }
@@ -833,6 +868,29 @@ pub(crate) fn vlist_cat((items, texts): VList, b: Option<VList>) -> VList {
         k => k,
     });
     (items.iter().copied().chain(moved).collect(), texts.iter().chain(more_texts.iter()).cloned().collect())
+}
+
+/// The marks of `list` a mark command may read (tex.web § 1012): each class's last and, with `first`, its first.
+pub(crate) fn marks((items, texts): VList, first: bool) -> VList {
+    let mut of: std::collections::BTreeMap<i64, (usize, usize)> = Default::default();
+    for (i, k) in items.iter().enumerate() {
+        if let Kp::Mark(c, _) = *k {
+            of.entry(c).and_modify(|m| m.1 = i).or_insert((i, i));
+        }
+    }
+    let read = of.into_values().flat_map(|(a, b)| [Some(a).filter(|a| first && *a < b), Some(b)]).flatten();
+    let (kept, said): (Vec<Kp>, Vec<_>) = (read.enumerate())
+        .filter_map(|(n, i)| match items[i] {
+            Kp::Mark(c, t) => Some((Kp::Mark(c, n as u32), texts[t as usize].clone())),
+            _ => None,
+        })
+        .unzip();
+    (kept.into(), said.into())
+}
+
+/// Whether part of `items` is folded ([`crate::engine::linebreak::fold_page`]): where it breaks is not known.
+pub(crate) fn folded(items: &[Kp]) -> bool {
+    items.iter().any(|k| matches!(k, Kp::Box { kind: Kind::Lines, .. }))
 }
 
 pub(crate) fn list_value(list: Option<VList>) -> Value {

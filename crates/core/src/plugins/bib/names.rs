@@ -349,3 +349,24 @@ mod tests {
         assert_eq!(style.list(&who[..2], true, &style.format), "Ann Doe, Bo~Smith, et~al.");
     }
 }
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A name field of any shape splits into names, and any name is formatted by any template.
+    #[test]
+    fn no_name_field_is_too_broken() {
+        const OWN: [&str; 22] = [
+            "and", " and ", ",", "{", "}", "\\", "{\\", "\\'", "~", "-", ".", "von", "family=", "given=", "{f.}",
+            "{vv~}", "{ll}", "{jj", "ff", "}{", "=", "  ",
+        ];
+        for text in crate::util::broken(&OWN, 12, 10_000) {
+            von(&text);
+            for name in names(&text) {
+                format_name(&name, &text);
+                format_name(&name, "{vv~}{ll}{, jj}{, f.}");
+            }
+        }
+    }
+}

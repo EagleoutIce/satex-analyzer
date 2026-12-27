@@ -281,6 +281,11 @@ fn text_of_value(value: &Value) -> Option<String> {
     }
 }
 
+/// The character `\kcatcode` calls `n`: a code below 256 is one of Unicode's here, not a byte.
+fn kanji_of(n: i64) -> Option<char> {
+    if n > 0xFF { crate::engine::tex::char_of(n) } else { char::from_u32(n.try_into().ok()?) }
+}
+
 /// What `\font` finds for a name.
 enum FontSource {
     Tfm(Rc<crate::engine::tfm::Metrics>),
@@ -292,9 +297,16 @@ enum FontSource {
 }
 
 impl Machine<'_> {
+    /// The engine that runs as `engine`: a build of LuaTeX goes by its own name.
+    fn build_of(&self, engine: Engine) -> Engine {
+        let plugins = &self.out.plugins;
+        plugins.build_of_engine().filter(|_| plugins.engine == engine).unwrap_or(engine)
+    }
+
     /// What the installation's `engine` says of its release; `None` without one to ask.
     pub(crate) fn asked_release(&mut self, engine: Engine) -> Option<Arc<Release>> {
-        let binary = self.resolver_mut().distribution().program(engine.as_str())?;
+        let program = self.build_of(engine).as_str();
+        let binary = self.resolver_mut().distribution().program(program)?;
         let cache = crate::caches::format::enabled_cache_dir(&self.cfg);
         crate::caches::programs::release(engine, &binary, cache.as_deref())
     }
@@ -304,20 +316,30 @@ impl Machine<'_> {
         if let Some(release) = self.asked_release(engine) {
             return release;
         }
+        let build = self.build_of(engine);
         let distribution = self.resolver_mut().distribution();
         let year = distribution.year.map(|year| format!(" (TeX Live {year})")).unwrap_or_default();
         let (version, revision, banner) = match engine {
             Engine::LuaTeX => {
                 let (major, minor) = (LUATEX_VERSION / 100, LUATEX_VERSION % 100);
-                let banner = format!("This is LuaTeX, Version {major}.{minor}.0{year}");
+                let name = match build {
+                    Engine::LuaHBTeX => "LuaHBTeX",
+                    Engine::LuaJitTeX => "LuajitTeX",
+                    Engine::LuaJitHBTeX => "LuajitHBTeX",
+                    _ => "LuaTeX",
+                };
+                let banner = format!("This is {name}, Version {major}.{minor}.0{year}");
                 (LUATEX_VERSION, "0", Some(banner))
             }
             Engine::XeTeX => (XETEX_VERSION, XETEX_REVISION, None),
+            _ if engine.has_ptex() => {
+                (super::ptex::VERSION, super::ptex::REVISION, Some(super::ptex::RELEASES.to_string()))
+            }
             _ => (PDFTEX_VERSION, PDFTEX_REVISION, None),
         };
         // A machine with no installation at all has nothing to be wrong about.
         if distribution.indexed > 0 {
-            let name = engine.as_str();
+            let name = build.as_str();
             crate::project::config::warn(format!(
                 "satex: no `{name}` of the installation can be asked: assuming version {version}, revision {revision}"
             ));
@@ -470,11 +492,9 @@ impl Machine<'_> {
     /// family may hold it, and an unwritten one is no longer at its default.
     pub(crate) fn weaken_engine(&mut self, family: &str, global: bool) {
         let prefix = format!("{ENGINE}{family}");
-        for sym in self.bound_shaped(&prefix, "") {
-            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
-        }
-        let any = self.unpinned_sym(family);
-        self.env.weaken(any, &Value::Unknown, Value::Unknown, global);
+        let (bound, any) = (self.bound_shaped(&prefix, ""), self.unpinned_sym(family));
+        let others = bound.into_iter().filter(|&sym| sym != any);
+        self.env.weaken_each(others.chain([any]), &Value::Unknown, Value::Unknown, global);
     }
 
     /// `\openout` of `name`, else `\closeout`, acting (tex.web § 1374).
@@ -765,6 +785,7 @@ impl Machine<'_> {
                 | L::ParShapeDimen
                 | L::Xetex(crate::engine::builtins::XeQuery::GlyphBounds) => RegKind::Dimen,
                 L::Skip | L::MuToGlue => RegKind::Skip,
+                L::Ptex(crate::engine::builtins::PtexNumber::PageStretch) => RegKind::Dimen,
                 L::GlueToMu => RegKind::MuSkip,
                 _ => RegKind::Count,
             },
@@ -1003,12 +1024,16 @@ impl Machine<'_> {
                 let c = self.scan_named(Names::Char, self.read_at);
                 let (font, c) = (font?, u32::try_from(c?).ok()?);
                 let size = self.font_size(font)?;
-                // A native font's width is its glyph's advance, `.notdef`'s
-                // for a missing character; its height, depth and italic
-                // correction are not read.
+                // A native font's width is its glyph's advance, `.notdef`'s for a missing character, its height and
+                // depth the outline's, snapped. The italic correction is not read.
                 if let Some(map) = self.native_charmap(font) {
                     return match item {
                         L::FontCharWd => map.advance(c).map(|units| Value::Dimen(map.points(units, size))),
+                        L::FontCharHt | L::FontCharDp
+                            if self.out.plugins.engine.has_xetex() && keeps_outlines(&self.font_name(font)?) =>
+                        {
+                            map.snapped(c, item == L::FontCharHt, size).map(Value::Dimen)
+                        }
                         _ => None,
                     };
                 }
@@ -1032,6 +1057,7 @@ impl Machine<'_> {
             // test or assignment that reads it, as a register's is.
             L::ElapsedTime => Some(Value::int_range(0, crate::engine::value::MAX_INT)),
             L::RandomSeed => None,
+            L::Ptex(number) => self.ptex_number(number),
             // Where a mark lands on the page is layout, which satex does not follow.
             // The one point is the page's middle: arithmetic against the page's size stays on it.
             L::LastXPos | L::LastYPos if self.assumes("assume_positions", |a| a.assume_positions) => {
@@ -1120,6 +1146,17 @@ impl Machine<'_> {
                             }
                         }
                     }));
+                }
+                // xetex.web `XeTeX_glyph_bounds_code`: a bad edge is an error and leaves the glyph unread.
+                Q::GlyphBounds if !map.graphite => {
+                    let edge = self.scan_int()?;
+                    if !(1..=4).contains(&edge) {
+                        return Some(Value::Dimen(0));
+                    }
+                    let glyph = self.scan_int()?;
+                    let size = self.font_size(font)?;
+                    let plain = keeps_outlines(&self.font_name(font)?);
+                    return plain.then(|| map.glyph_edge(edge, glyph, size).map(Value::Dimen)).flatten();
                 }
                 Q::GlyphIndex => {
                     let name = self.read_file_name();
@@ -1250,6 +1287,15 @@ impl Machine<'_> {
                     _ => code,
                 });
                 Some(code.map_or(Value::Unknown, Value::Int))
+            }
+            Special::KcatCode => {
+                let c = self.scan_named(Names::Char, self.read_at)?;
+                let Some(key) = kanji_of(c).and_then(crate::engine::kanji::key) else { return Some(Value::Int(15)) };
+                Some(self.catcodes.cat(key).map_or(Value::Unknown, |cat| Value::Int(cat.kcatcode())))
+            }
+            Special::OmegaCode => {
+                self.scan_named(Names::Char, self.read_at);
+                None
             }
             Special::CharClass => {
                 let c = self.scan_named(Names::Char, self.read_at)?;
@@ -1481,6 +1527,39 @@ impl Machine<'_> {
                         self.weaken_code_table(table, None, &value, global)
                     }
                 }
+            }
+            Special::KcatCode => {
+                let c = self.scan_named(Names::Char, span);
+                self.scan_optional_equals();
+                let code = self.scan_int();
+                let global = self.take_global();
+                let cats = match code {
+                    Some(n) => match crate::engine::tex::Catcode::from_kcatcode(n) {
+                        Some(cat) => 1 << cat as u8,
+                        None => {
+                            let text = format!("invalid code ({n}) for \\kcatcode, which takes 14 to 20");
+                            self.diagnose(crate::analysis::facts::Severity::Warning, "invalid-code", span, text);
+                            return;
+                        }
+                    },
+                    None => crate::engine::tex::ANY_KCAT,
+                };
+                match c {
+                    Some(c) => {
+                        if let Some(key) = kanji_of(c).and_then(crate::engine::kanji::key) {
+                            self.set_catcode_may(key, cats, Some(global));
+                        }
+                    }
+                    None => {
+                        self.set_catcode_may(crate::engine::kanji::MODE, crate::engine::tex::ANY_KCAT, Some(global))
+                    }
+                }
+            }
+            Special::OmegaCode => {
+                self.scan_named(Names::Char, span);
+                self.scan_optional_equals();
+                self.scan_int();
+                self.take_global();
             }
             Special::CharClass => {
                 let c = self.scan_named(Names::Char, span);
@@ -1826,7 +1905,8 @@ impl Machine<'_> {
         let meaning = name.map_or(Meaning::Undefined, |sym| self.env.meaning(sym));
         match meaning {
             // pdftex.web: `\pdfcopyfont` and `\letterspacefont` are `def_font` commands (§ 577).
-            Meaning::Primitive(Primitive::FontDef | Primitive::Command(Syntax::CopyFont { .. })) => self.current_font(),
+            Meaning::Primitive(Primitive::FontDef) => self.font_named_by(name?),
+            Meaning::Primitive(Primitive::Command(Syntax::CopyFont { .. })) => self.current_font(),
             Meaning::Primitive(Primitive::FontIdent(font)) => Some(font),
             Meaning::Primitive(Primitive::Command(Syntax::FamilyFont)) => {
                 let by = name?;
@@ -2804,7 +2884,12 @@ impl Machine<'_> {
             // tex.web § 1217: selecting a font is a local assignment.
             Primitive::FontIdent(font) => {
                 let global = self.take_global();
-                self.set_engine("font", Value::Int(font.into()), global);
+                let slot = match self.japanese_font(font) {
+                    Some(Some(true)) => "tfont",
+                    Some(Some(false)) => "jfont",
+                    _ => "font",
+                };
+                self.set_engine(slot, Value::Int(font.into()), global);
             }
             Primitive::Command(syntax) => self.obey_command(syntax, by, span),
             Primitive::Convert(crate::engine::builtins::Convert::Primitive) => self.primitive_meaning(by, span),
@@ -2913,6 +2998,10 @@ impl Machine<'_> {
             }
             Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
                 self.pdf_nesting(by, span);
+            }
+            Syntax::Direction(direction) => self.turn(direction),
+            Syntax::CjkToken(how) => {
+                self.set_catcode(crate::engine::kanji::MODE, crate::engine::kanji::mode(how), None);
             }
             Syntax::Nothing
             | Syntax::NoEffect
@@ -3729,6 +3818,7 @@ impl Machine<'_> {
                 crate::plugins::Kernel::Plain => Some("luatex".into()),
                 _ => None,
             },
+            C::Ptex(text) => self.ptex_text(text),
             C::LuatexBanner => self.release(Engine::LuaTeX).banner.clone(),
             C::LuatexRevision => Some(self.release(Engine::LuaTeX).revision.clone()),
             C::NoBackend if self.writes_pdf() == Some(false) => Some(String::new()),
@@ -4279,6 +4369,15 @@ impl Machine<'_> {
                 }
                 self.font_metrics(font).map(|m| m.has_char(c))
             }
+            Cond::Direction(direction) => self.direction_is(direction),
+            Cond::BoxDirection(direction) => {
+                let n = self.scan_int()?;
+                self.box_direction_is(n, direction)
+            }
+            Cond::JapaneseFont { tate } => {
+                let font = self.scan_font_ident()?;
+                self.japanese_font(font).map(|kind| kind == Some(tate))
+            }
             Cond::InCsname => Some(IN_CSNAME.with(Cell::get) > 0),
             Cond::Primitive => {
                 let token = self.next_token()?;
@@ -4297,6 +4396,10 @@ impl Machine<'_> {
         // cannot name is some identifier: unknown, never no token at all.
         let unknown = |m: &mut Self| Some(vec![Token::new(Tok::Cs(m.unknown), span)]);
         let font = match p {
+            Primitive::FontDef if self.name(self.env.identity(sym)) != "font" => match self.font_named_by(sym) {
+                Some(font) => font,
+                None => return unknown(self),
+            },
             Primitive::FontDef | Primitive::Command(Syntax::CopyFont { .. }) => match self.current_font() {
                 Some(font) => font,
                 None => return self.current_font_identifiers(span).or_else(|| unknown(self)),
@@ -4422,6 +4525,16 @@ impl Machine<'_> {
         self.scratch.named_faces.insert(key, faces.clone());
         faces
     }
+}
+
+/// Whether the options of a font name (`[file]/OT:script=hani;mapping=tex-text`) leave the glyphs as the file draws
+/// them: `extend`, `slant`, `embolden` and `vertical` do not (XeTeX reference § 1.2), and an option not known may not.
+fn keeps_outlines(name: &str) -> bool {
+    let options = name.trim_matches('"').rsplit_once(':').map_or("", |(_, options)| options);
+    options.split([';', ',']).map(str::trim).filter(|o| !o.is_empty()).all(|o| {
+        let key = o.split('=').next().unwrap_or(o).trim();
+        o.starts_with(['+', '-']) || matches!(key, "script" | "language" | "mapping" | "color" | "shaper")
+    })
 }
 
 /// The values an engine quantity can take where satex does not know which: an unknown

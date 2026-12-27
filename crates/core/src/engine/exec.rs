@@ -76,6 +76,10 @@ impl Names {
         Some(match self {
             // etex.ch `max_reg_num`; LuaTeX manual § 2.4, "the register ranges"
             Names::Marks if lua => (0xffff, "marks code"),
+            Names::Marks | Names::Register if engine.has_ptex() && engine.has_etex() => (0xffff, "register code"),
+            Names::Family if engine.has_ptex() && engine.has_etex() => (0xff, "number"),
+            // Codes of kanji too, which only `\char` and the pTeX family's own tables take.
+            Names::Char if engine.has_ptex() => (0x10_ffff, "character code"),
             Names::Register | Names::Insert if lua => (0xffff, "register code"),
             Names::Register | Names::Marks => (0x7fff, "register code"),
             Names::Insert => (0xff, "register code"),
@@ -123,6 +127,7 @@ fn char_meaning_text(c: char, cat: Catcode) -> String {
         Catcode::Sub => "subscript character",
         Catcode::Space => "blank space",
         Catcode::Letter => "the letter",
+        cat if cat.is_kanji() => "kanji character",
         _ => "the character",
     };
     format!("{phrase} {c}")

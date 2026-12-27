@@ -360,6 +360,22 @@ pub fn times_file(cfg: &crate::project::config::Config, file: &Path) -> Option<P
     Some(enabled_cache_dir(cfg)?.join(format!("times-{:016x}.txt", digest(at.to_string_lossy().as_bytes()))))
 }
 
+/// Why the cache directory holds no kernel or package of this build, or `None` where it holds one.
+pub fn cold(cfg: &crate::project::config::Config) -> Option<&'static str> {
+    cold_in(&enabled_cache_dir(cfg)?)
+}
+
+fn cold_in(dir: &Path) -> Option<&'static str> {
+    let mut others = false;
+    for (name, ..) in cache_entries(dir).filter(|(n, ..)| n.starts_with("format-") || n.starts_with("package-")) {
+        if is_current_cache(&name) {
+            return None;
+        }
+        others |= split_cache_name(&name).is_some();
+    }
+    Some(if others { "first run of this satex build" } else { "nothing cached yet" })
+}
+
 /// Cache file per installation, engine, interpreter and preload. The kernel is keyed as its root writes it ([`Roots::encode`]),
 /// so a copied tree finds the same cache. Outside all roots the path is canonicalized.
 pub(crate) fn cache_file(dir: &Path, source: &Path, engine: &str, preload: u64, roots: &Roots) -> PathBuf {
@@ -405,6 +421,32 @@ fn split_cache_name(name: &str) -> Option<(&str, &str, &str)> {
     let (rest, hash) = name.strip_suffix(".postcard")?.rsplit_once('-')?;
     let (family, key) = rest.rsplit_once('-')?;
     Some((family, key, hash))
+}
+
+/// What the names of the files in the cache folder begin with, before a `-`. A new kind of cache goes here too.
+const KINDS: [&str; 13] = [
+    "format",
+    "package",
+    "answers",
+    "document",
+    "build",
+    "kept",
+    "checkpoints",
+    "index",
+    "probe",
+    "exports",
+    "manuals",
+    "hovers",
+    "content",
+];
+
+/// Whether satex gives a file of the cache folder this name: a cache, its locks, a temporary of either. The user may
+/// have put the cache where other files are, so only these are ever deleted.
+pub fn made(name: &str) -> bool {
+    let (name, temporary) = crate::util::temporary_of(name).map_or((name, false), |name| (name, true));
+    let kind = name.split_once('-').is_some_and(|(kind, _)| KINDS.contains(&kind));
+    // a temporary's name may be cut short
+    kind && (temporary || name.ends_with(".postcard") || name.ends_with(".lock"))
 }
 
 /// The package or class a cache file holds, `None` for a kernel or an index.
@@ -457,7 +499,7 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
     let mut packages = Vec::new();
     let mut locks = Vec::new();
     let mut others = Vec::new();
-    for (name, path, meta) in cache_entries(dir) {
+    for (name, path, meta) in cache_entries(dir).filter(|(name, ..)| made(name)) {
         let stamp = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
         if name.ends_with(".lock") {
             locks.push((stamp, path));
@@ -469,9 +511,7 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
             continue;
         }
         let Some((family, interpreter, _)) = split_cache_name(&name) else {
-            if name.ends_with(".postcard") {
-                others.push((stamp, meta.len(), path));
-            }
+            others.extend(name.ends_with(".postcard").then_some((stamp, meta.len(), path)));
             continue;
         };
         let item = (stamp, meta.len(), path, interpreter.to_string());
@@ -666,7 +706,7 @@ pub fn release_name(source: &Path) -> String {
         use std::io::Read;
         let mut head = Vec::new();
         file.take(1 << 16).read_to_end(&mut head).ok()?;
-        let version = crate::caches::distribution::braced_after(&String::from_utf8_lossy(&head), "\\fmtversion")?;
+        let (version, _) = crate::caches::distribution::kernel_version(&String::from_utf8_lossy(&head))?;
         let year = version.get(..4)?;
         (year.chars().all(|c| c.is_ascii_digit()) && version.get(4..5) == Some("-")).then(|| year.to_string())
     });
@@ -721,7 +761,7 @@ pub fn decodes(file: &Path, bytes: &[u8]) -> bool {
 /// Clear satex caches to re-index on next run.
 pub fn clear(directory: &Path) -> std::io::Result<usize> {
     let mut removed = 0;
-    for (.., path, _) in cache_entries(directory).filter(|(n, ..)| n.ends_with(".postcard")) {
+    for (.., path, _) in cache_entries(directory).filter(|(n, ..)| made(n) && n.ends_with(".postcard")) {
         std::fs::remove_file(&path)?;
         removed += 1;
     }
@@ -1146,11 +1186,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A build lock this process holds is never waited on: the second take returns at once.
-    /// Bug pinned: chemfig's manual probe hung when a second build run took the lock its first still held.
-    /// Intuition: a kernel takes longer than `limits.lock_seconds`, so a run waits as long as the build it
-    /// waits for shows that it goes on, and is served its result. Bug: the wait ended after that time whatever
-    /// the build did, so each of several LuaTeX runs started at once built the kernel (over a minute) again.
+    /// A build lock this process holds is never waited on: the second take returns at once. Bug pinned: chemfig's
+    /// manual probe hung when a second build run took the lock its first still held. Bug: the wait ended after that
+    /// time whatever the build did, so each of several LuaTeX runs started at once built the kernel (over a minute)
+    /// again.
     #[test]
     fn a_build_that_goes_on_is_waited_for_past_the_bound() {
         let dir = scratch("build-lock-alive");
@@ -1254,7 +1293,6 @@ mod tests {
         assert!(!back.wild.is_empty());
     }
 
-    /// Intuition: a run needs only the names its meanings mention, and the names it had first keep their numbers.
     /// Pins that kernel caches do not carry the third of names nothing used, in every run and cache.
     #[test]
     fn a_stored_kernel_keeps_only_the_names_it_uses() {
@@ -1283,8 +1321,8 @@ mod tests {
         assert!(sample().compacted(1).expect("nothing unused").names == first);
     }
 
-    /// Intuition: a kernel is mostly numbers (expl3's integer arrays), so they are kept as runs.
-    /// Pins that a read-back run binds what each name had: negative numbers, a name between runs and a change of kind included, also after renumbering.
+    /// Pins that a read-back run binds what each name had: negative numbers, a name between runs and a change of kind
+    /// included, also after renumbering.
     #[test]
     fn names_that_only_hold_numbers_survive_the_cache() {
         let (mut interner, mut env) = (Interner::default(), Env::default());
@@ -1317,9 +1355,8 @@ mod tests {
         }
     }
 
-    /// Intuition: a run calls a few hundred of the kernel's thousands of macros, so texts are decoded where first read.
-    /// Pins that each macro keeps its parameters, prefixes, text and calls in any read order and after renumbering.
-    /// An unread text cannot reveal corruption, so loading must fail as a whole and the kernel is rebuilt.
+    /// Pins that each macro keeps its parameters, prefixes, text and calls in any read order and after renumbering. An
+    /// unread text cannot reveal corruption, so loading must fail as a whole and the kernel is rebuilt.
     #[test]
     fn texts_read_late_are_the_texts_captured() {
         let (mut interner, mut env) = (Interner::default(), Env::default());
@@ -1386,8 +1423,8 @@ mod tests {
         assert!(postcard::from_bytes::<Format>(&bytes).is_err(), "a broken text is told at once");
     }
 
-    /// Intuition: patterns are one long text of plain characters, not tokens. Pins that the cache returns them intact,
-    /// including characters past ASCII and gap digits, so words break where they did before.
+    /// Pins that the cache returns them intact, including characters past ASCII and gap digits, so words break where
+    /// they did before.
     #[test]
     fn a_languages_patterns_survive_the_cache() {
         use crate::engine::hyph::{hyf, parse_exceptions, parse_patterns};
@@ -1433,9 +1470,8 @@ mod tests {
         assert!(!binding.certain);
     }
 
-    /// Intuition: a join of many meanings, or of a number and no number, leaves a name uncertain without a set of what
-    /// it may be. Bug pinned: the cache kept the set alone, so such a name came back certain, and one that may have no
-    /// meaning came back undefined for sure.
+    /// Bug: the cache kept the set alone, so such a name came back certain, and one that may have no meaning came back
+    /// undefined for sure.
     #[test]
     fn an_uncertain_name_stays_uncertain_in_the_cache() {
         let cases = [
@@ -1519,9 +1555,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a satex in the shell and another in the editor share a cache folder. One build has a kernel for
-    /// each engine it ran, and `cache.keep_versions` counts builds. Bug pinned: it counted kernels, so a build with
-    /// four of them left no room, and the third build's kernel and packages went at every store and were built again.
+    /// Bug: it counted kernels, so a build with four of them left no room, and the third build's kernel and packages
+    /// went at every store and were built again.
     #[test]
     fn a_build_with_many_kernels_leaves_room_for_the_next() {
         let dir = scratch("builds");
@@ -1542,9 +1577,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a cache made on one machine names a file by its tree, and which tree has the plain name depends on
-    /// the others there: a user's `texmf-var` takes `TEXMF-VAR` from the system's. Bug pinned: a kernel built without
-    /// one was not used beside one, nor the other way round, though it read the same files.
+    /// Bug: a kernel built without one was not used beside one, nor the other way round, though it read the same files.
     #[test]
     fn a_stored_path_finds_its_file_under_other_trees() {
         let dir = scratch("tags");
@@ -1571,6 +1604,17 @@ mod tests {
         let name = || cache_file(Path::new("c"), Path::new("latex.ltx"), "pdftex", 0, &Roots::new(&[], None, None));
         assert_eq!(name(), name());
         assert_ne!(name(), as_build("other", name));
+    }
+
+    #[test]
+    fn a_cache_folder_of_another_build_is_cold() {
+        let dir = scratch("cold");
+        assert_eq!(super::cold_in(&dir), Some("nothing cached yet"));
+        std::fs::write(dir.join(format!("package-tikz-{}x-1.postcard", cache_key())), "").unwrap();
+        assert_eq!(super::cold_in(&dir), Some("first run of this satex build"));
+        std::fs::write(dir.join(format!("package-tikz-{}-1.postcard", cache_key())), "").unwrap();
+        assert_eq!(super::cold_in(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1601,8 +1645,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: a session of a day uses thousands of caches, and each mark is an open file. Bug pinned: every cache
-    /// ever used stayed open, so after a thousand no file could be opened and every run failed.
+    /// Bug: every cache ever used stayed open, so after a thousand no file could be opened and every run failed.
     #[test]
     fn a_long_session_holds_a_bounded_number_of_files_open() {
         let dir = std::env::temp_dir().join(format!("satex-marks-{}", std::process::id()));
@@ -1617,9 +1660,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: the bound is on the directory, not on the caches that happen to be free. Bug pinned: the oldest cache was one a
-    /// process runs on, so the cache crossing the bound stayed and nothing newer was tried: a run's store left the directory over
-    /// its bound (CI). The newer caches go, least recently used first, until it holds.
+    /// Bug: the oldest cache was one a process runs on, so the cache crossing the bound stayed and nothing newer was
+    /// tried: a run's store left the directory over its bound (CI). The newer caches go, least recently used first,
+    /// until it holds.
     #[test]
     fn a_cache_in_use_that_crosses_the_bound_does_not_leave_the_directory_over_it() {
         let key = cache_key();
@@ -1644,8 +1687,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: the size bound drops the caches used longest ago. Bug pinned: a cache a running process used was dropped under it,
-    /// so the next build run rebuilt it, run after run.
+    /// Bug: a cache a running process used was dropped under it, so the next build run rebuilt it, run after run.
     #[test]
     fn pruning_leaves_a_cache_a_process_runs_on() {
         let key = cache_key();
@@ -1671,8 +1713,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: `satex cache status` lists this build's kernels from file names alone, sorted. Other builds' kernels, packages and
-    /// stray files are skipped, and a missing directory is no cache. Bug pinned: status loaded or built the kernel to show it.
+    /// Bug: status loaded or built the kernel to show it.
     #[test]
     fn kernel_caches_lists_this_builds_kernels_from_file_names() {
         let (key, other) = (cache_key(), format!("{}x", cache_key()));
@@ -1687,6 +1728,34 @@ mod tests {
         assert_eq!(kernels, [("luatex-2025".to_string(), 20), ("pdftex-2026".to_string(), 30)]);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(kernel_caches(&dir).is_empty(), "no directory, no kernels");
+    }
+
+    /// `SATEX_CACHE=.` puts the caches beside the user's own files. Pins pruning that took every `*.lock`, `*.tmp`
+    /// and `*.postcard` there for its own.
+    #[test]
+    fn only_files_satex_makes_are_deleted() {
+        let dir = scratch("theirs");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+        let theirs = ["Cargo.lock", "yarn.lock", "notes.tmp", ".notes.tmp", "mine.postcard", "keep.txt"];
+        let temporary = temporary_name(&dir.join("package-a-d0-1.postcard"));
+        let ours = ["package-a-d0-1.postcard", "package-b-d0-1.lock", "kept-0123.building.lock", &temporary];
+        for name in theirs.iter().chain(&ours) {
+            let file = std::fs::File::create(dir.join(name)).unwrap();
+            file.set_len(10).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        crate::util::eventually(|| {
+            prune_caches(&dir, keep(1));
+            ours.iter().all(|n| !dir.join(n).exists())
+        });
+        clear(&dir).unwrap();
+        let left = |names: &[&str]| names.iter().filter(|n| dir.join(n).exists()).count();
+        assert_eq!((left(&theirs), left(&ours)), (theirs.len(), 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temporary_name(target: &Path) -> String {
+        crate::util::temporary_for(target).file_name().unwrap().to_string_lossy().into_owned()
     }
 
     #[test]

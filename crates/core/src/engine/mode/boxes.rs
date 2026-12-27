@@ -176,6 +176,24 @@ impl Machine<'_> {
                 _ => Last::Other,
             };
         }
+        self.record_kind(kind);
+    }
+
+    /// The box that came last is recorded with its kind, which a page put back keeps (§ 1026).
+    fn record_kind(&mut self, state: BoxState) {
+        use crate::engine::linebreak::{Kind, Kp};
+        let as_kind = match state {
+            BoxState::HBox => Kind::H,
+            BoxState::VBox => Kind::V,
+            _ => return,
+        };
+        let vertical = self.list_kind() == Some(false) || self.mode == Modes::VERTICAL;
+        let Some(mut n) = self.natural.filter(|_| vertical) else { return };
+        if let Some((Kp::Box { w, h, d, chr: None, lig, line, kind: Kind::Any }, before)) = self.kp_last(n.para.items) {
+            n.para.items = Some(before);
+            self.kp_push(&mut n.para.items, Kp::Box { w, h, d, chr: None, lig, line, kind: as_kind });
+            *self.natural = Some(n);
+        }
     }
 
     /// §§ 987, 1000: the page's first box or rule freezes its goal and largest depth (`page.vsize`,
@@ -549,7 +567,7 @@ impl Machine<'_> {
         if self.fixed_engine_int("page.set") == Some(0) {
             return;
         }
-        for name in crate::engine::builtins::PAGE_SO_FAR.split_whitespace() {
+        for name in crate::engine::builtins::PAGE_SO_FAR {
             let sym = self.engine_sym_fmt(format_args!("page.set.{name}"));
             match self.env.value(sym) {
                 _ if fresh => self.env.set_value(sym, Value::Int(0), true),
@@ -683,21 +701,14 @@ impl Machine<'_> {
             }
             _ => None,
         };
-        let hist = match (self.list_slot("marks.hist"), self.list_slot("marks.page")) {
-            (Some((h, ht)), Some((p, pt))) if h.len() < self.cfg.limits.paragraph_items => {
-                use crate::engine::linebreak::Kp;
-                let marks = p.iter().filter_map(|k| match *k {
-                    Kp::Mark(c, t) => Some(Kp::Mark(c, t + ht.len() as u32)),
-                    _ => None,
-                });
-                Some((h.iter().copied().chain(marks).collect(), ht.iter().chain(pt.iter()).cloned().collect()))
-            }
-            _ => None,
-        };
+        // Only what a mark command may read of them: else a run after an edit meets no state of the last one.
+        use crate::engine::linebreak::{marks, vlist_cat};
+        let hist = (self.list_slot("marks.hist").zip(self.list_slot("marks.page")))
+            .map(|(h, p)| marks(vlist_cat(h, Some(p)), false));
         self.set_list_slot("marks.hist", hist);
         let page = page.filter(|_| penalty <= EJECT_PENALTY).map(|id| self.vlist_of(id));
         let page_list = page.clone();
-        self.set_list_slot("marks.page", page);
+        self.set_list_slot("marks.page", page.map(|p| marks(p, true)));
         // § 1017: `\box255` is as wide as its widest item: all of the page at a forced break.
         let wide = match &mut *self.natural {
             Some(n) if self.mode == Modes::VERTICAL && penalty > EJECT_PENALTY => {
@@ -872,7 +883,7 @@ impl Machine<'_> {
             part.clear();
         };
         // A record that is not all of the page tells nothing of what follows it.
-        if self.page_from_record().is_none_or(|(_, size)| self.page_length() != Dim::exact(size[1]))
+        if !self.page_recorded()
             && let Some(n) = self.natural.as_mut().filter(|_| self.mode == Modes::VERTICAL)
         {
             n.para.items = None;
@@ -883,11 +894,12 @@ impl Machine<'_> {
                 Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_) if !self.page_touched => {}
                 Kp::Penalty(p @ ..=EJECT_PENALTY) => {
                     holds(self, &mut part);
-                    self.page_measured();
+                    let measured = self.page_measured();
+                    let before = self.natural.filter(|_| measured).map_or([Last::UNKNOWN; TAIL], |n| n.tail);
                     self.record_resumed(*k, &texts);
                     let again = self.fixed_engine_int("output.again").unwrap_or(0);
                     self.set_engine("output.again", Value::Int(again + 1), true);
-                    self.fire_up(p, [Last::UNKNOWN; TAIL], span);
+                    self.fire_up(p, before, span);
                     if self.output_active() {
                         return self.set_list_slot("output.back", Some((items[i + 1..].into(), texts)));
                     }
@@ -914,19 +926,74 @@ impl Machine<'_> {
         self.set_list_slot("output.back", Some(Default::default()));
     }
 
+    /// The page passed another `\vsize`: its length, which counts all since the last page shipped, becomes a range
+    /// that holds it and starts at that `\vsize`, as far behind it as the last item reached. So two runs whose text
+    /// differs before a `\vsize` have the same length again behind it. Where TeX broke the page is not known: what a
+    /// document reads there is no more than this ([`Machine::page_dimension`]).
+    fn page_passed(&mut self) {
+        // A package leaves no page of its own, and what it reads keys its cache.
+        if self.package().is_some() || self.reading_format() {
+            return;
+        }
+        let (length, size) = (self.page_length(), self.page_frozen("vsize", "page.vsize").hi);
+        let far = crate::engine::value::MAX_DIMEN;
+        if self.mode != Modes::VERTICAL
+            || self.output_active()
+            || !(1..far).contains(&size)
+            || length.hi <= size
+            || length.hi >= far
+        {
+            return;
+        }
+        let slot = self.engine_sym("page.passed");
+        // The length one item before; one of an earlier page tells nothing.
+        let was = match self.slot_value(slot) {
+            None | Some(Value::Int(_)) => None,
+            Some(v) => Some(Dim::of(&v)),
+        }
+        .filter(|was| was.lo <= length.lo && was.hi <= length.hi);
+        let pages = |length: Scaled| (length.max(1) - 1) / size;
+        let mut now = length;
+        if let Some(was) = was {
+            if pages(length.lo) > pages(was.lo) {
+                now.lo = pages(length.lo) * size + 1;
+            }
+            if pages(length.hi) > pages(was.hi) {
+                now.hi = (pages(length.hi) * size).saturating_add(length.hi - was.hi);
+            }
+        }
+        if now != length {
+            self.set_page_length(now);
+            if let Some(n) = &mut *self.natural {
+                (n.undo, n.para.items) = ([None; TAIL], None);
+            }
+        }
+        self.set_engine("page.passed", now.value(), true);
+    }
+
+    /// The item `k` of a list kept with its marks' `texts`, for a record that keeps them with all others.
+    pub(crate) fn with_text(
+        &mut self,
+        k: crate::engine::linebreak::Kp,
+        texts: &[std::rc::Rc<[Token]>],
+    ) -> crate::engine::linebreak::Kp {
+        use crate::engine::linebreak::Kp;
+        let Kp::Mark(c, t) = k else { return k };
+        self.kp.texts.push(texts[t as usize].clone());
+        Kp::Mark(c, self.kp.texts.len() as u32 - 1)
+    }
+
+    /// Whether the page's record is all of the page.
+    pub(super) fn page_recorded(&mut self) -> bool {
+        self.page_from_record().is_some_and(|(_, size)| self.page_length() == Dim::exact(size[1]))
+    }
+
     /// § 1026: an item an output routine left goes onto the page's record, so the next `\box255` holds it.
     fn record_resumed(&mut self, k: crate::engine::linebreak::Kp, texts: &[std::rc::Rc<[Token]>]) {
-        use crate::engine::linebreak::Kp;
         if self.mode != Modes::VERTICAL {
             return;
         }
-        let k = match k {
-            Kp::Mark(c, t) => {
-                self.kp.texts.push(texts[t as usize].clone());
-                Kp::Mark(c, self.kp.texts.len() as u32 - 1)
-            }
-            k => k,
-        };
+        let k = self.with_text(k, texts);
         let Some(mut items) = self.natural.map(|n| n.para.items) else { return };
         self.kp_push(&mut items, k);
         if let Some(n) = &mut *self.natural {
@@ -942,9 +1009,9 @@ impl Machine<'_> {
         Some((list, size))
     }
 
-    /// The page's length, depth and last items from its record.
-    fn page_measured(&mut self) {
-        let Some((list, [_, x, d])) = self.page_from_record() else { return };
+    /// The page's length, depth and last items from its record: whether it has one.
+    fn page_measured(&mut self) -> bool {
+        let Some((list, [_, x, d])) = self.page_from_record() else { return false };
         *self.main_depth = Dim::exact(d);
         if let Some(n) = &mut *self.natural {
             n.first = First::of(Dim::exact(0));
@@ -955,6 +1022,7 @@ impl Machine<'_> {
             n.unpacked(&base, &list);
             *self.main_tail = n.tail[0];
         }
+        true
     }
 
     /// The page's items with the `\topskip` glue before the first box or rule (§ 1001).
@@ -1000,6 +1068,7 @@ impl Machine<'_> {
         self.page_so_far_moved(false);
         if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
             crate::analysis::observe::page_fill(self);
+            self.page_passed();
             return;
         }
         if !std::mem::take(&mut self.page_grew) || self.output_active() || !self.page_touched {

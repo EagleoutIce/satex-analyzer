@@ -241,7 +241,7 @@ impl Layer {
 /// The write lock of the database directory `dir`, held until the file is dropped.
 fn lock(dir: &Path) -> std::io::Result<std::fs::File> {
     std::fs::create_dir_all(dir)?;
-    let file = std::fs::File::options().create(true).truncate(false).write(true).open(dir.join("lock"))?;
+    let file = crate::util::open_rw(&dir.join("lock"), true)?;
     file.lock()?;
     Ok(file)
 }

@@ -614,8 +614,9 @@ impl Machine<'_> {
         let text = self.text_known(body)?;
         // Each character stands where it was written.
         if text.chars().count() == body.len() && body.iter().all(|t| t.cs().is_none()) {
-            let cat = |c| if c == ' ' { Catcode::Space } else { Catcode::Other };
-            return Some(text.chars().zip(body).map(|(c, t)| Token::new(Tok::Chr(c, cat(c)), t.span)).collect());
+            return Some(
+                text.chars().zip(body).map(|(c, t)| Token::new(Tok::Chr(c, self.text_cat(c)), t.span)).collect(),
+            );
         }
         Some(self.spelled(body, &text, at))
     }
@@ -808,14 +809,22 @@ impl Machine<'_> {
         if job.contains(' ') && quotes { format!("\"{job}\"") } else { job }
     }
 
+    /// The category of a character `\string` and its kin give: `other`, but for the space and kanji, which have the
+    /// `\kcatcode` of here (ptex-manual.pdf § 2.4).
+    fn text_cat(&self, c: char) -> Catcode {
+        match c {
+            ' ' => Catcode::Space,
+            '\0'..='\u{FF}' => Catcode::Other,
+            _ if !crate::engine::source::reads_kanji() || crate::engine::tex::reserved(c) => Catcode::Other,
+            _ => self.catcodes.kcat(c).filter(|cat| cat.is_kanji_token()).unwrap_or(Catcode::Kother),
+        }
+    }
+
     /// Characters produced by the gullet are `other`, except the space.
     pub(crate) fn text_tokens(&self, text: &str, span: Span) -> Vec<Token> {
         // Sized once: `chars` guesses a quarter of the bytes, so collecting grew the list.
         let mut out = Vec::with_capacity(text.len());
-        out.extend(text.chars().map(|c| {
-            let catcode = if c == ' ' { Catcode::Space } else { Catcode::Other };
-            Token::new(Tok::Chr(c, catcode), span)
-        }));
+        out.extend(text.chars().map(|c| Token::new(Tok::Chr(c, self.text_cat(c)), span)));
         out
     }
 
@@ -840,7 +849,10 @@ impl Machine<'_> {
         next: Option<Token>,
     ) -> Option<Token> {
         if let Some(names) = spelled {
-            names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span, next));
+            for name in &names {
+                crate::analysis::observe::csname(self, name, span, next);
+                self.may_be_relax(name);
+            }
             let token = self.one_of_spelled(&names, &crate::analysis::machine::one_of_names_text(&names), at);
             self.unread(token);
             return None;
@@ -910,6 +922,25 @@ impl Machine<'_> {
         Some(Token::new(Tok::Cs(sym), at))
     }
 
+    /// `\csname` may have made `name`, or another it was one of, so where it is undefined it may be `\relax`
+    /// (tex.web § 372). That is noted by its family ([`crate::analysis::machine::Wild`]), with any number at its end, and
+    /// is no assignment: a loop that counts by names adds no name per pass, and a load stays cacheable. A later test of
+    /// such a name reads either.
+    fn may_be_relax(&mut self, name: &str) {
+        let sym = self.intern(name);
+        let undefined = self.env.slot(sym).is_none_or(|b| {
+            b.may.as_deref().map_or(b.meaning == Meaning::Undefined, |may| may.contains(&Meaning::Undefined))
+        });
+        if !undefined || self.may_be_defined(sym) {
+            return;
+        }
+        let (prefix, suffix, digits) = match crate::engine::exec::around_unknown(name) {
+            Some((prefix, suffix)) => (prefix, suffix, false),
+            None => (name.trim_end_matches(|c: char| c.is_ascii_digit()), "", true),
+        };
+        self.wild.add(prefix.to_string(), suffix.to_string(), digits, None, self.env.sets.meanings);
+    }
+
     /// An undefined name a family write may have reached
     /// ([`crate::analysis::machine::Wild`]): `\relax` or one of the family's meanings.
     pub(super) fn wild_binding(&self, sym: Sym) -> Binding {
@@ -975,6 +1006,21 @@ impl Machine<'_> {
     /// Token `name` for a `\csname` that is one of `candidates`: it holds
     /// one of their meanings, an undefined one made `\relax`.
     pub(super) fn one_of_spelled(&mut self, candidates: &[String], name: &str, at: Span) -> Token {
+        let binding = self.spelled_binding(candidates, name);
+        let sym = self.intern(name);
+        // Read again unchanged, it is no assignment.
+        if self
+            .env
+            .slot(sym)
+            .is_none_or(|b| (&b.meaning, &b.may, &b.defs) != (&binding.meaning, &binding.may, &binding.defs))
+        {
+            self.env.set(sym, binding, true);
+        }
+        Token::new(Tok::Cs(sym), at)
+    }
+
+    /// What the one of `candidates` that `name` stands for may mean now.
+    fn spelled_binding(&mut self, candidates: &[String], name: &str) -> Binding {
         let mut meanings: Vec<Meaning> = Vec::new();
         let mut add = |m: &Meaning| {
             if !meanings.contains(m) {
@@ -1007,8 +1053,7 @@ impl Machine<'_> {
                 add(if *m == Meaning::Undefined { &Meaning::Primitive(Primitive::Relax) } else { m });
             }
         }
-        let sym = self.intern(name);
-        let binding = if meanings.len() == 1 {
+        let mut binding = if meanings.len() == 1 {
             Binding::builtin(meanings.pop().expect("one meaning"))
         } else {
             let mut b = Binding::builtin(Meaning::Unknown);
@@ -1018,8 +1063,34 @@ impl Machine<'_> {
             }
             b
         };
-        self.env.set(sym, binding, true);
-        Token::new(Tok::Cs(sym), at)
+        // It uses the definition of each.
+        binding.defs = self.spelled_defs(candidates);
+        binding
+    }
+
+    /// The definitions of all of `names`.
+    fn spelled_defs(&self, names: &[String]) -> crate::engine::env::Defs {
+        let syms = names.iter().filter_map(|name| self.out.interner.lookup(name));
+        let mut defs: crate::engine::env::Defs =
+            syms.filter_map(|sym| self.env.slot(sym)).flat_map(|b| b.defs.iter().copied()).collect();
+        defs.sort_unstable();
+        defs.dedup();
+        defs
+    }
+
+    /// A read token `sym` that is one of several names means what they mean now, not what they did when it was made.
+    /// Where none was defined since, it keeps what the path took of their meanings.
+    pub(crate) fn names_read(&mut self, sym: Sym) {
+        let Some(names) = self.names_of_one(sym) else { return };
+        let name = self.name(sym).to_string();
+        let now = self.spelled_binding(&names, &name);
+        fn may(b: &Binding) -> &[Meaning] {
+            b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning))
+        }
+        let holds = |b: &Binding| b.defs == now.defs && may(b).iter().all(|m| may(&now).contains(m));
+        if !self.env.slot(sym).is_some_and(holds) {
+            self.env.set(sym, now, true);
+        }
     }
 
     /// The name `\csname` and `\ifcsname` build: every character token up to
@@ -1078,12 +1149,7 @@ impl Machine<'_> {
                 let n = acc.name.as_deref_mut().expect("the name scan");
                 // A replayed choice may count other arms: then any name.
                 match n.keep(arm) {
-                    Some(took) => took.iter().for_each(|(sym, kept)| match kept {
-                        Narrowed::Texts(kept) => m.refine_may(*sym, kept),
-                        Narrowed::Number(num) => {
-                            m.refine_value(*sym, Value::from_num(Quantity::Int, *num));
-                        }
-                    }),
+                    Some(took) => m.take_again(&took),
                     None => n.collapse(),
                 }
                 true
@@ -1092,8 +1158,14 @@ impl Machine<'_> {
                 acc.name.as_deref_mut().expect("the name scan").collapse();
             }
         }
+        let ended = acc.name.as_deref().is_some_and(|n| !n.closed && n.stopped.is_none())
+            && (self.cutting() || self.at_text_end());
         let n = &mut **acc.name.get_or_insert_default();
-        if !n.closed {
+        if ended {
+            // The rest of the name is not there: no error of TeX's.
+            n.unknown_part(TextClass::ANY, None);
+            self.approximated = true;
+        } else if !n.closed {
             let why = n.stopped.map_or_else(
                 || "the input ends".to_string(),
                 |sym| format!("\\{} ({}) cannot be expanded", self.name(sym), self.env.meaning(sym).kind()),

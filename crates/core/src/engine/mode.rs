@@ -258,7 +258,11 @@ pub(crate) struct BoxStage {
 }
 
 /// What a box set from another register's keeps of its list ([`Machine::box_kept`]).
-type Kept = ([Last; TAIL], bool, [u8; 2], Breaks, [Shrinks; 2]);
+/// The last part holds its [`LIST_FACTS`].
+type Kept = ([Last; TAIL], bool, [u8; 2], Breaks, [Shrinks; 2], Vec<Value>);
+
+/// What `\unvbox` and `\unhbox` read of a list, the record first.
+const LIST_FACTS: [&str; 5] = ["vl", "nh", "nd", "first", "solid"];
 
 /// tex.web § 463 `default_rule`: 0.4pt.
 const DEFAULT_RULE: Scaled = 2 * crate::engine::value::UNIT / 5;
@@ -476,9 +480,7 @@ impl Machine<'_> {
                     .is_some_and(|n| within.iter().any(|&(lo, hi)| lo <= n && n <= hi))
             })
             .collect();
-        for sym in targets {
-            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
-        }
+        self.env.weaken_each(targets, &Value::Unknown, Value::Unknown, global);
     }
 
     /// The same for `\wd`, `\ht` and `\dp`: `which` names one of them, or
@@ -490,9 +492,8 @@ impl Machine<'_> {
             Some(which) => format!("\u{4}box.{which}."),
             None => "\u{4}box.".to_string(),
         };
-        for sym in self.bound_shaped(&prefix, "") {
-            self.env.weaken(sym, &Value::Unknown, Value::Unknown, global);
-        }
+        let bound = self.bound_shaped(&prefix, "");
+        self.env.weaken_each(bound, &Value::Unknown, Value::Unknown, global);
     }
 
     /// `\box`, `\copy`, `\unhbox` and relatives take the register's box.
@@ -867,7 +868,8 @@ impl Machine<'_> {
     /// What a box set from register `n`'s keeps of its list: its last
     /// item, whether it holds no forced break, how many items, and its forced breaks.
     fn box_kept(&mut self, n: Option<i64>) -> Kept {
-        (self.box_window(n), self.box_calm(n), self.box_held(n), self.box_breaks(n), self.box_shrinks(n))
+        let facts = n.map_or_else(Vec::new, |n| LIST_FACTS.map(|which| self.box_fact_raw(n, which)).into());
+        (self.box_window(n), self.box_calm(n), self.box_held(n), self.box_breaks(n), self.box_shrinks(n), facts)
     }
 
     /// The glue of infinite shrink register `n`'s list holds ([`Natural::shrinks`]): as its list was packed, else as it
@@ -916,7 +918,7 @@ impl Machine<'_> {
         tail
     }
 
-    fn carry_last(&mut self, context: BoxContext, (tail, calm, held, breaks, shrinks): Kept) {
+    fn carry_last(&mut self, context: BoxContext, (tail, calm, held, breaks, shrinks, facts): Kept) {
         let last = tail[0];
         if let BoxContext::Set { register, .. } = context {
             self.set_box_last(register, last);
@@ -927,6 +929,9 @@ impl Machine<'_> {
             self.set_box_held(register, held);
             self.set_box_breaks(register, &breaks);
             self.set_box_shrinks(register, shrinks);
+            for (which, value) in LIST_FACTS.into_iter().zip(facts).filter(|f| f.1 != Value::Unknown) {
+                self.set_box_slot(register, which, value);
+            }
         }
     }
 
@@ -987,6 +992,9 @@ impl Machine<'_> {
         if self.box_state(n) == BoxState::Void {
             return [Dim::exact(0); 3];
         }
+        if self.may_be_turned() {
+            return [Dim::ANY; 3];
+        }
         ["wd", "ht", "dp"].map(|which| {
             let key = self.box_key(which, n);
             Dim::of(&self.box_slot(key))
@@ -1026,6 +1034,7 @@ impl Machine<'_> {
         let n = n?;
         match self.box_state(n) {
             BoxState::Void => Some(Value::Dimen(0)),
+            _ if self.may_be_turned() => None,
             _ => {
                 let key = self.box_key(which, n);
                 match self.box_slot(key) {

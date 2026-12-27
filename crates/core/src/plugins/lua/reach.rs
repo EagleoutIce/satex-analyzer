@@ -1140,7 +1140,7 @@ mod tests {
         reached(&sources, |library, _| matches!(library, "tex" | "token" | "string" | "node"))
     }
 
-    /// Intuition: a method that calls itself on what it was handed (`o:go()` inside `go(o)`) hands on the table it got,
+    /// A method that calls itself on what it was handed (`o:go()` inside `go(o)`) hands on the table it got,
     /// so asking which table that is leads back to the question. Bug pinned: a method's receiver was read past the guard
     /// against such circles, and pgfplots under LuaTeX overflowed the stack.
     #[test]
@@ -1169,7 +1169,7 @@ mod tests {
         assert_eq!(of(&["go()", definer]).defines.into_iter().collect::<Vec<_>>(), ["a"]);
     }
 
-    /// Intuition: a value ends with its expression, not at the next keyword. Pins expl3.lua, where the calls behind
+    /// A value ends with its expression, not at the next keyword. Pins expl3.lua, where the calls behind
     /// `local cprint = tex.cprint` counted as its value: a function that printed with `cprint` had made half of expl3's
     /// names anew.
     #[test]
@@ -1208,7 +1208,7 @@ mod tests {
         }
     }
 
-    /// Intuition: only an assignment names a global, and a local of that name is none, so a stopped run's rest makes
+    /// Only an assignment names a global, and a local of that name is none, so a stopped run's rest makes
     /// unknown what it would set and nothing it only reads. Pins reads (`pcall(require, …)`, `module.name`, parameters)
     /// taken for writes, which made `require` unknown after luaotfload's load stopped.
     #[test]
@@ -1252,7 +1252,7 @@ mod tests {
         }
     }
 
-    /// Intuition: `t.v = 1` writes the table the text gives `t`: the global's, the one a function's local holds on to,
+    /// `t.v = 1` writes the table the text gives `t`: the global's, the one a function's local holds on to,
     /// what a call hands over, a loop walks or a function returns. A new table is no state. Bug pinned: a field a stopped
     /// run may have written kept its old value as sure. Each text writes `v` of the table `t` in Lua.
     #[test]

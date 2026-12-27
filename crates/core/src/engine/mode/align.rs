@@ -10,11 +10,15 @@ impl Machine<'_> {
     pub(super) fn scan_material(&mut self, material: Material, span: Span) {
         match material {
             Material::Char => match self.scan_named(Names::Char, span) {
-                Some(c) => {
+                Some(code) => {
+                    let c = code;
                     let set = crate::engine::tex::char_of(c);
                     let c = set.map_or(c, |set| set as i64);
                     let set = set.map(|c| Token::new(Tok::Chr(c, Catcode::Other), span));
-                    if !set.is_some_and(|t| self.inter_char_code(c as u32, t)) {
+                    if crate::engine::kanji::is_code(code) {
+                        self.note_char(c as u32, span);
+                        self.append_code(c as u32, true);
+                    } else if !set.is_some_and(|t| self.inter_char_code(c as u32, t)) {
                         self.note_char(c as u32, span);
                         self.append_char(c as u32)
                     }
@@ -101,6 +105,16 @@ impl Machine<'_> {
                         }
                         None => self.replay_forced(&forced, false),
                     }
+                } else if self.mode == Modes::VERTICAL
+                    && state == BoxState::VBox
+                    && let Some(list) = list.clone()
+                    && self.page_recorded()
+                {
+                    // Item by item, so the page keeps its record.
+                    let length = self.page_length();
+                    self.moved_onto_page();
+                    self.set_page_length(length);
+                    self.page_resumes(list, span);
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
                 {
@@ -217,6 +231,8 @@ impl Machine<'_> {
                 self.append_item(Item::Glue(Dim::range(glue.width.lo, glue.width.hi), Some(glue)));
             }
             // tex.web § 1060: `fil`, `fill`, `ss` and `fil_neg` glue.
+            // `\hfi`: glue of an order satex has not
+            Material::Fil(crate::engine::builtins::FI) => self.append_item(Item::Unknown),
             Material::Fil(code) => {
                 use crate::engine::value::{Glue, Stretch};
                 let unit = |amount: Scaled, order| Stretch { amount: amount * crate::engine::value::UNIT, order };
@@ -1417,11 +1433,18 @@ impl Machine<'_> {
                         let (kept, line) = match self.natural.map(|n| (n.tail[0], self.kp_last(n.para.items))) {
                             Some((
                                 Last::HBox(_) | Last::VBox,
-                                Some((crate::engine::linebreak::Kp::Box { chr: None, w, h, d, line, .. }, prev)),
-                            )) if taken.is_some() => {
+                                Some((crate::engine::linebreak::Kp::Box { chr: None, w, h, d, line, kind, .. }, prev)),
+                            )) if taken.is_some() && kind != crate::engine::linebreak::Kind::Lines => {
                                 (Some(prev), line.map(|sum| (w, Dim::exact(h), Dim::exact(d), None, Some(sum))))
                             }
                             _ => (None, None),
+                        };
+                        // The recorded box keeps its height and depth. A shift is in its width there, and gone here (§ 1081).
+                        let sized = match self.natural.and_then(|n| self.kp_last(n.para.items)) {
+                            Some((crate::engine::linebreak::Kp::Box { h, d, .. }, _)) if kept.is_some() => {
+                                [Dim::ANY, Dim::exact(h), Dim::exact(d)]
+                            }
+                            _ => [Dim::ANY; 3],
                         };
                         // A horizontal list loses a box of some size; the
                         // vertical list a paragraph is in keeps its width.
@@ -1475,6 +1498,7 @@ impl Machine<'_> {
                             let dims = match (line, row.and_then(|r| r.shape), cell) {
                                 (Some((w, h, d, ..)), ..) => [Dim::exact(w), h, d],
                                 (None, None, Some((shape, col))) => self.row_dims(Some(shape), Some(col)),
+                                (None, None, None) => sized,
                                 (None, shape, _) => self.row_dims(shape, None),
                             };
                             self.box_end(context, kind, dims);
@@ -1536,7 +1560,9 @@ impl Machine<'_> {
                 let parts = match (&list, to, max, top, saving) {
                     // A vbox of one line or nothing splits below, keeping what it knows of the line.
                     (Some((items, _)), Some(h), Some(m), Some(top), Some(_))
-                        if real == Some(BoxState::VBox) && line.is_none() =>
+                        if real == Some(BoxState::VBox)
+                            && line.is_none()
+                            && !crate::engine::linebreak::folded(items) =>
                     {
                         // A page that stands for several of TeX's holds a column's worth on each:
                         // what is split off for it is all there is.
@@ -1553,7 +1579,7 @@ impl Machine<'_> {
                 };
                 if let (Some(([head, rest, disc], h, m)), Some((_, texts))) = (parts, list) {
                     let value = |l: &Vec<_>| Some((Rc::from(l.as_slice()), texts.clone()));
-                    self.set_list_slot("marks.split", value(&head));
+                    self.set_list_slot("marks.split", value(&head).map(|l| crate::engine::linebreak::marks(l, true)));
                     self.set_list_slot("disc.split", value(&disc).filter(|_| saving > Some(0)).or(value(&vec![])));
                     self.box_changed(n, BoxState::Void);
                     // What `\unvbox` of a part gives back (§ 1110): its first box's height and natural size.
@@ -1577,7 +1603,7 @@ impl Machine<'_> {
                     self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
                     self.carry_last(
                         context,
-                        ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default()),
+                        ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default(), Vec::new()),
                     );
                     if let BoxContext::Set { register, .. } = context {
                         let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
@@ -1599,7 +1625,9 @@ impl Machine<'_> {
                 // eject cost, wins: all of it splits off.
                 let max_dimen = crate::engine::value::MAX_DIMEN;
                 if calm && real == Some(BoxState::VBox) && to.zip(max).is_some_and(|(h, m)| h.min(m) >= max_dimen) {
-                    let last = self.box_kept(n);
+                    let mut last = self.box_kept(n);
+                    // § 968: the split drops what stood before the first box.
+                    last.5.clear();
                     self.box_changed(n, BoxState::Void);
                     self.fetched.clear();
                     self.set_badness(None);
@@ -1674,8 +1702,10 @@ impl Machine<'_> {
                 self.shrinks_error(shrinks.perhaps(), "in box being split");
                 self.box_end(context, state, [Dim::ANY, ht, dp]);
                 // § 973: `vert_break` stops at the first forced break.
-                return self
-                    .carry_last(context, ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default()));
+                return self.carry_last(
+                    context,
+                    ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default(), Vec::new()),
+                );
             }
             BoxCmd::HBox => {
                 // A box appended to a vertical list may take `\vadjust`

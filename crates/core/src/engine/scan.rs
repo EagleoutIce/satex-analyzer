@@ -175,6 +175,9 @@ pub(crate) fn glue_of(value: &Value) -> Option<Glue> {
     }
 }
 
+/// pTeX's quarter millimetres, of type sizes (`Q`) and of leading (`H`; ptex-manual.pdf § 3.1).
+const QUARTERS: [(&str, i64, i64); 2] = [("Q", 7227, 10_160), ("H", 7227, 10_160)];
+
 impl Machine<'_> {
     /// `get_x_token` (tex.web § 380): the next token expansion leaves.
     #[inline]
@@ -719,6 +722,14 @@ impl Machine<'_> {
 
     /// tex.web § 442: `` `a `` or `` `\a `` is a character code, read without
     /// expansion and followed by an optional space.
+    /// What a one-character name holds: a kanji past the bytes in a pTeX engine, else no kanji.
+    fn name_cat(&self, c: char) -> Catcode {
+        match crate::engine::source::reads_kanji() && c > '\u{FF}' {
+            true => Catcode::Kother,
+            false => Catcode::Other,
+        }
+    }
+
     fn scan_alphabetic_constant(&mut self) -> Option<i64> {
         let token = self.next_token()?;
         // A brace read as its code leaves `align_state` as it was (array's
@@ -727,11 +738,13 @@ impl Machine<'_> {
         let code = match token.tok {
             // An unknown character has no known code.
             Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c) => None,
-            Tok::Chr(c, _) => Some(c as i64),
+            Tok::Chr(c, cat) => crate::engine::tex::code_of(c, cat),
             Tok::Cs(sym) => {
                 let name = crate::engine::tex::printed_name(self.name(sym));
                 let mut chars = name.chars();
-                chars.next().filter(|_| chars.next().is_none()).map(|c| c as i64)
+                let c = chars.next().filter(|_| chars.next().is_none());
+                // `\漢` holds a kanji, and a name past the bytes nothing else in a pTeX engine.
+                c.and_then(|c| crate::engine::tex::code_of(c, self.name_cat(c)))
             }
             Tok::Param(_) => None,
         };
@@ -1062,6 +1075,11 @@ impl Machine<'_> {
         // that rests on an approximation: a run that compiles never gets here.
         if at.and_then(|t| t.cs()).is_some_and(|sym| matches!(self.env.meaning(sym), Meaning::Undefined)) {
             self.refute_if(self.approximated, &message, span);
+        }
+        // A character of unknown text: joined texts keep no tie to what was read before, so this one may never stand here.
+        let blurred = |t: Token| matches!(t.tok, Tok::Chr(c, _) if crate::engine::tex::is_unknown_char(c));
+        if at.is_some_and(blurred) && self.refute_if(true, &message, span) {
+            return None;
         }
         self.diagnose(crate::analysis::facts::Severity::Warning, "missing-number", span, message);
         self.misread(at);
@@ -1803,6 +1821,13 @@ impl Machine<'_> {
             self.scratch.fil_order = order;
             return (value, order);
         }
+        // LuaTeX's and pTeX's infinity below `fil`: no order of satex's, so its amount is unknown.
+        let engine = self.out.plugins.engine;
+        if inf && (engine.has_luatex() || engine.has_ptex()) && self.scan_keyword("fi") {
+            self.scan_optional_x_space();
+            self.scratch.fil_order = 1;
+            return (None, 1);
+        }
         // tex.web § 455: a unit may be an internal quantity, `em` or `ex`.
         if let Some(t) = self.given_char().filter(|t| !t.is_space()) {
             self.look_again(t, true);
@@ -1863,8 +1888,18 @@ impl Machine<'_> {
         } else {
             None
         };
-        if let Some(k) = font_unit {
-            let units = self.current_font_dimen_range(k);
+        // ptex-manual.pdf § 3.1: the Japanese font's width and height of a kanji
+        let zenkaku = match font_unit {
+            None if !self.out.plugins.engine.has_ptex() => None,
+            None if self.scan_keyword("zw") => Some(6),
+            None if self.scan_keyword("zh") => Some(5),
+            _ => None,
+        };
+        if let Some(k) = font_unit.or(zenkaku) {
+            let units = match zenkaku {
+                Some(_) => self.japanese_unit(k),
+                None => self.current_font_dimen_range(k),
+            };
             let unit = units.filter(|u| u.lo == u.hi).map(|u| u.lo);
             // tex.web § 460: "Dimension too large" gives `\maxdimen`.
             let value = integer.zip(unit).map(|(n, v)| scale_unit(n, v, fraction));
@@ -1926,7 +1961,8 @@ impl Machine<'_> {
         // `pt` and `sp` are read apart (tex.web § 458), `mu` only in math glue
         let mut others = crate::engine::value::UNITS
             .iter()
-            .filter(|(u, _, _)| !matches!(*u, "pt" | "sp" | "mu") && (pixel.is_some() || !matches!(*u, "nd" | "nc")));
+            .filter(|(u, _, _)| !matches!(*u, "pt" | "sp" | "mu") && (pixel.is_some() || !matches!(*u, "nd" | "nc")))
+            .chain(if engine.has_ptex() { &QUARTERS[..] } else { &[] });
         let ratio = if pt { None } else { others.find(|(unit, _, _)| self.scan_keyword(unit)) };
         let value = if let Some(&(_, num, denom)) = ratio {
             let conv = |n: i64, fraction: i64| {

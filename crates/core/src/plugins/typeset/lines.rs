@@ -68,7 +68,7 @@ mod tests {
     const PT: crate::engine::value::Scaled = 1 << 16;
 
     fn letter(c: char) -> Kp {
-        Kp::Box { w: 5 * PT, h: 0, d: 0, chr: Some((1, c as u32)), lig: 0, line: None }
+        Kp::Box { w: 5 * PT, h: 0, d: 0, chr: Some((1, c as u32)), lig: 0, line: None, kind: Default::default() }
     }
 
     fn space() -> Kp {
@@ -79,10 +79,7 @@ mod tests {
         Broken { height: 0, depth: 0, excess: 0, natural: 0, disc: false, at, set: (0.0, 0) }
     }
 
-    /// Intuition: "ab cd ef" with each glue pushed after its space was noted (counts 3 and 6). A line
-    /// ending at glue ends after its space, one at a hyphen point after the letters before it, the
-    /// last at the paragraph's end, past the `\parfillskip` the breaker appended. Pins line ends
-    /// counted from the wrong item or lost on the appended glue.
+    /// Pins line ends counted from the wrong item or lost on the appended glue.
     #[test]
     fn ends_count_characters_from_the_glue_before() {
         let items =
@@ -106,8 +103,7 @@ mod tests {
         assert_eq!(crate::engine::linebreak::line_ends(&items, &[8; 8], &b, 0, 8), None);
     }
 
-    /// Intuition: "waffles" set with the `ffl` ligature (shown at its first letter) and broken
-    /// `waf-fles` inside it: each line shows the ligature's letters it holds. Pins `waffl-` / `es`.
+    /// Pins `waffl-` / `es`.
     #[test]
     fn a_cut_ligature_shows_its_letters() {
         let text = Text {

@@ -101,23 +101,24 @@ pub fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
 }
 
 /// The lock every builder of this user holds while it runs, whatever its cache directory:
-/// in `XDG_RUNTIME_DIR`, else the temporary directory. `SATEX_BACKGROUND_LOCK` names another (a test's).
-pub fn machine_lock() -> PathBuf {
+/// in `XDG_RUNTIME_DIR`, else the user's cache folder, `None` without one: a name in a folder shared with others is
+/// another user's to take. `SATEX_BACKGROUND_LOCK` names another (a test's).
+pub fn machine_lock() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(LOCK_VAR).filter(|p| !p.is_empty()) {
-        return PathBuf::from(path);
+        return Some(PathBuf::from(path));
     }
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|d| d.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    dir.join(format!("satex-background-{user}.run"))
+        .or_else(crate::project::paths::cache_dir)?;
+    crate::util::private_dir(&dir).ok()?;
+    Some(dir.join("satex-background.run"))
 }
 
 /// Waits until no other satex of this user explains a build aside, and holds the place while
 /// the file lives: concurrent documents explain one after another. `None` where the lock cannot be had.
 pub fn aside_turn() -> Option<std::fs::File> {
-    let path = machine_lock().with_extension("aside");
+    let path = machine_lock()?.with_extension("aside");
     let file = crate::util::open_rw(&path, true).ok()?;
     file.lock().ok().map(|()| file)
 }
@@ -129,7 +130,7 @@ pub fn default_dir(cfg: &Config) -> bool {
 
 /// Whether a builder of this user runs, for any cache directory.
 pub fn machine_busy() -> bool {
-    matches!(try_lock(&machine_lock()), Ok(None))
+    machine_lock().is_some_and(|lock| matches!(try_lock(&lock), Ok(None)))
 }
 
 /// Whether a builder holds `dir`'s `background.run`.
@@ -202,7 +203,7 @@ pub fn start(cfg: &Config, dir: &Path, exe: &Path) -> Result<Option<u32>, String
             .env("SATEX_CACHE", dir)
             .env(NO_SETUP, "1")
             .env(STARTED_BY_RUN, "1")
-            .envs(shared.then(|| (LOCK_VAR, machine_lock())))
+            .envs(shared.then(machine_lock).flatten().map(|lock| (LOCK_VAR, lock)))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log.try_clone()?);

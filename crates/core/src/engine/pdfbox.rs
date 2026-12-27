@@ -66,27 +66,53 @@ impl Attrs {
     }
 }
 
-/// The objects of a PDF file by number, each with every distinct body it
-/// was given, and the catalog the trailers name.
+/// The objects of a PDF file and the catalog its trailers name.
 struct Objects<'a> {
-    bodies: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>>,
+    bodies: Bodies<'a>,
     root: u32,
+}
+
+/// The objects by number, each with every distinct body it was given.
+struct Bodies<'a> {
+    of: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>>,
+    /// How many bytes references may still lead to: any number of them may name one large object.
+    left: std::cell::Cell<usize>,
+}
+
+impl<'a> Bodies<'a> {
+    fn add(&mut self, n: u32, body: std::borrow::Cow<'a, [u8]>) {
+        let list = self.of.entry(n).or_default();
+        // Two already say that it has no one body.
+        if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
+            list.push(body);
+        }
+    }
+
+    /// The one body object `n` was given.
+    fn one(&self, n: u32) -> Option<&[u8]> {
+        match self.of.get(&n)?.as_slice() {
+            [body] => Some(body),
+            _ => None,
+        }
+    }
+
+    /// `v`, or what the object it refers to holds: borrowed, since an array may name one large object any number
+    /// of times.
+    fn resolved<'b>(&'b self, v: &'b [u8]) -> Option<&'b [u8]> {
+        let Some(n) = reference(v) else { return Some(v) };
+        let body = self.one(n)?;
+        self.left.set(self.left.get().checked_sub(body.len())?);
+        Some(trim(body))
+    }
 }
 
 impl<'a> Objects<'a> {
     /// `left`: what its streams may still unpack to ([`inflate`]).
     fn read(pdf: &'a [u8], left: &mut usize) -> Option<Self> {
-        let mut bodies: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>> = HashMap::new();
+        let mut bodies = Bodies { of: HashMap::new(), left: MAX_INFLATED.into() };
         let mut roots = Vec::new();
-        let add =
-            |bodies: &mut HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>>, n: u32, body: std::borrow::Cow<'a, [u8]>| {
-                let list = bodies.entry(n).or_default();
-                // Two already say that it has no one body.
-                if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
-                    list.push(body);
-                }
-            };
         let mut at = 0;
+        let (mut object_ends, mut stream_ends) = (Next::new(pdf, b"endobj"), Next::new(pdf, b"endstream"));
         let mut streams = Vec::new();
         while let Some(i) = find(&pdf[at..], b"obj") {
             let k = at + i;
@@ -96,7 +122,7 @@ impl<'a> Objects<'a> {
                 continue;
             }
             let rest = &pdf[k + 3..];
-            let end = find(rest, b"endobj").unwrap_or(rest.len());
+            let end = object_ends.from(k + 3).map_or(rest.len(), |e| e - (k + 3));
             let body = &rest[..end];
             match stream_start(body) {
                 Some(s) => {
@@ -104,8 +130,8 @@ impl<'a> Objects<'a> {
                     // The stream's data, skipped whole: no `obj` in it is one.
                     let len = value(dict, b"/Length").and_then(|v| int(v).filter(|_| reference(v).is_none()));
                     let data_end = match len.and_then(|l| usize::try_from(l).ok()) {
-                        Some(l) if s.1 + l <= rest.len() => s.1 + l,
-                        _ => find(&rest[s.1..], b"endstream").map(|e| s.1 + e)?,
+                        Some(l) if l <= rest.len() - s.1 => s.1 + l,
+                        _ => stream_ends.from(k + 3 + s.1)? - (k + 3),
                     };
                     at = k + 3 + data_end;
                     let kind = value(dict, b"/Type").and_then(name);
@@ -115,19 +141,15 @@ impl<'a> Objects<'a> {
                     if kind == Some(&b"ObjStm"[..]) {
                         streams.push((dict, &rest[s.1..data_end]));
                     }
-                    add(&mut bodies, n, std::borrow::Cow::Borrowed(dict));
+                    bodies.add(n, std::borrow::Cow::Borrowed(dict));
                 }
                 None => {
                     at = k + 3 + end;
-                    add(&mut bodies, n, std::borrow::Cow::Borrowed(body));
+                    bodies.add(n, std::borrow::Cow::Borrowed(body));
                 }
             }
         }
-        let mut t = 0;
-        while let Some(i) = find(&pdf[t..], b"trailer") {
-            t += i + 7;
-            roots.extend(value(skip_space(&pdf[t..]), b"/Root").and_then(reference));
-        }
+        roots.extend(after(pdf, b"trailer").filter_map(|t| value(skip_space(t), b"/Root").and_then(reference)));
         for (dict, data) in streams {
             let data = match unfiltered(&bodies, dict, data, left) {
                 Some(data) => data,
@@ -144,15 +166,18 @@ impl<'a> Objects<'a> {
                 .split_ascii_whitespace()
                 .map(|w| w.parse().ok())
                 .collect::<Option<_>>()?;
-            if head.len() != 2 * usize::try_from(count).ok()? {
+            if !head.len().is_multiple_of(2) || head.len() / 2 != usize::try_from(count).ok()? {
                 return None;
             }
+            // objects share no bytes: more than there are is one of them over and over
+            let mut copies = data.len();
             for (j, pair) in head.chunks(2).enumerate() {
                 let start = first + usize::try_from(pair[1]).ok()?;
                 let end =
                     head.get(2 * j + 3).map_or(Some(data.len()), |o| usize::try_from(*o).ok().map(|o| first + o))?;
                 let body = data.get(start..end)?.to_vec();
-                add(&mut bodies, u32::try_from(pair[0]).ok()?, std::borrow::Cow::Owned(body));
+                copies = copies.checked_sub(body.len())?;
+                bodies.add(u32::try_from(pair[0]).ok()?, std::borrow::Cow::Owned(body));
             }
         }
         roots.sort_unstable();
@@ -163,12 +188,12 @@ impl<'a> Objects<'a> {
 
     /// The one body of object `n`.
     fn get(&self, n: u32) -> Option<&[u8]> {
-        one_body(&self.bodies, n)
+        self.bodies.one(n)
     }
 
     /// `v`, or what the object it refers to holds.
     fn resolve<'b>(&'b self, v: &'b [u8]) -> Option<&'b [u8]> {
-        resolved(&self.bodies, v)
+        self.bodies.resolved(v)
     }
 
     /// The attributes of page `page`: `None` where the tree cannot be read,
@@ -230,35 +255,13 @@ impl<'a> Objects<'a> {
     }
 }
 
-/// The one body object `n` was given.
-fn one_body<'b>(bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>, n: u32) -> Option<&'b [u8]> {
-    match bodies.get(&n)?.as_slice() {
-        [body] => Some(body),
-        _ => None,
-    }
-}
-
-/// `v`, or what the object it refers to holds: borrowed, since an array may name one large object any number
-/// of times.
-fn resolved<'b>(bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>, v: &'b [u8]) -> Option<&'b [u8]> {
-    match reference(v) {
-        Some(n) => one_body(bodies, n).map(trim),
-        None => Some(v),
-    }
-}
-
 /// The data of a stream as its `/Filter` chain gives it (PDF 1.7 § 7.4): `FlateDecode`, a PNG predictor in
 /// its `/DecodeParms` undone (§ 7.4.4.4). `None` for another filter or predictor.
-fn unfiltered<'b>(
-    bodies: &'b HashMap<u32, Vec<std::borrow::Cow<'_, [u8]>>>,
-    dict: &'b [u8],
-    data: &[u8],
-    left: &mut usize,
-) -> Option<Vec<u8>> {
+fn unfiltered<'b>(bodies: &'b Bodies<'_>, dict: &'b [u8], data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     // one value or an array of them, either given indirectly
     let listed = |key: &[u8]| -> Option<Vec<&[u8]>> {
         let Some(v) = value(dict, key) else { return Some(Vec::new()) };
-        let v = resolved(bodies, v)?;
+        let v = bodies.resolved(v)?;
         let Some(mut rest) = v.strip_prefix(b"[") else { return Some(vec![v]) };
         let mut items = Vec::new();
         loop {
@@ -267,7 +270,7 @@ fn unfiltered<'b>(
                 return Some(items);
             }
             let n = item_len(rest)?;
-            items.push(resolved(bodies, &rest[..n])?);
+            items.push(bodies.resolved(&rest[..n])?);
             rest = &rest[n..];
         }
     };
@@ -279,7 +282,7 @@ fn unfiltered<'b>(
         data = inflate_zlib(&data, left)?.into();
         let Some(parm) = parms.get(i).filter(|p| p.starts_with(b"<<")) else { continue };
         let entry = |key: &[u8], default: i64| match value(parm, key) {
-            Some(v) => int(resolved(bodies, v)?).and_then(|n| usize::try_from(n).ok()),
+            Some(v) => int(bodies.resolved(v)?).and_then(|n| usize::try_from(n).ok()),
             None => usize::try_from(default).ok(),
         };
         match entry(b"/Predictor", 1)? {
@@ -352,10 +355,8 @@ fn only_box(pdf: &[u8], which: &str, left: &mut usize) -> Option<(i64, i64)> {
     }
     let (mut pages, mut media, mut crop) = (0, None, None);
     for text in &texts {
-        let mut k = 0;
-        while let Some(i) = find(&text[k..], b"/Type") {
-            k += i + 5;
-            let rest = skip_space(&text[k..]);
+        for rest in after(text, b"/Type") {
+            let rest = skip_space(rest);
             if rest.starts_with(b"/Page") && !rest[5..].first().is_some_and(|c| c.is_ascii_alphanumeric()) {
                 pages += 1;
             }
@@ -578,6 +579,37 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
+/// What follows each `key` in `text`, up to the next one, so that no reader of one goes over the others.
+fn after<'a>(text: &'a [u8], key: &'static [u8]) -> impl Iterator<Item = &'a [u8]> {
+    let mut at = find(text, key);
+    std::iter::from_fn(move || {
+        let start = at? + key.len();
+        at = find(&text[start..], key).map(|i| start + i);
+        Some(&text[start..at.unwrap_or(text.len())])
+    })
+}
+
+/// Where `needle` next stands in `hay` from places that only grow: one walk over `hay` for all of them.
+struct Next<'a> {
+    hay: &'a [u8],
+    needle: &'a [u8],
+    /// The first at or past the last place asked for.
+    found: Option<usize>,
+}
+
+impl<'a> Next<'a> {
+    fn new(hay: &'a [u8], needle: &'a [u8]) -> Self {
+        Next { hay, needle, found: find(hay, needle) }
+    }
+
+    fn from(&mut self, at: usize) -> Option<usize> {
+        if self.found.is_some_and(|found| found < at) {
+            self.found = find(&self.hay[at..], self.needle).map(|i| at + i);
+        }
+        self.found
+    }
+}
+
 /// PDF 1.7 § 7.2.3: white space between tokens, a comment (`%` to the line's end) included.
 fn skip_space(mut s: &[u8]) -> &[u8] {
     loop {
@@ -591,12 +623,10 @@ fn skip_space(mut s: &[u8]) -> &[u8] {
 }
 
 /// The numbers after each `key`, bracketed or one alone.
-fn numbers_after(text: &[u8], key: &[u8]) -> Vec<Vec<f64>> {
+fn numbers_after(text: &[u8], key: &'static [u8]) -> Vec<Vec<f64>> {
     let mut out = Vec::new();
-    let mut k = 0;
-    while let Some(i) = find(&text[k..], key) {
-        k += i + key.len();
-        let rest = skip_space(&text[k..]);
+    for rest in after(text, key) {
+        let rest = skip_space(rest);
         let (body, bracketed) = match rest.strip_prefix(b"[") {
             Some(r) => (&r[..r.iter().position(|&c| c == b']').unwrap_or(r.len())], true),
             None => (&rest[..rest.iter().position(|&c| c == b'/' || c == b'>').unwrap_or(rest.len())], false),
@@ -998,10 +1028,10 @@ mod tests {
         assert_eq!(super::page_box(cropped.as_bytes(), "crop", 1), None);
     }
 
-    /// Intuition: a comment in a PDF is white space wherever it stands (PDF 1.7 § 7.2.3), and cairo writes
-    /// one into every page object (`/Type /Page % 1`). Bug pinned: the comment ended the page's dictionary
-    /// for the reader, so the page had no box and every picture drawn with Inkscape or cairo had an unknown
-    /// size (the licence logo of each acmart paper: a false "Division by 0" and a fork per size test).
+    /// a comment in a PDF is white space wherever it stands (PDF 1.7 § 7.2.3), and cairo writes one into every page
+    /// object (`/Type /Page % 1`). Bug: the comment ended the page's dictionary for the reader, so the page had no box
+    /// and every picture drawn with Inkscape or cairo had an unknown size (the licence logo of each acmart paper: a
+    /// false "Division by 0" and a fork per size test).
     #[test]
     fn a_comment_in_a_page_object_is_white_space() {
         let pdf = "%PDF-1.5\n2 0 obj\n<< /Type /Page % 1\n   /Parent 1 0 R\n   /MediaBox [ 0 0 90 31.5 ]\n>>\nendobj\n\
@@ -1119,5 +1149,18 @@ mod tests {
         let pt = |dpi| super::raster_size(&jpeg(dpi), 72).map(|s| s.0 as f64 / 65536.0);
         assert_eq!(pt(4), Some(1003.75));
         assert_eq!(pt(5), Some(14454.0));
+    }
+
+    /// Every reader goes over a file once, however often its parts begin and never end: a file of 4 MB took minutes.
+    #[test]
+    fn parts_without_an_end_are_read_once() {
+        let page = "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj \
+                    3 0 obj<</Type/Page/MediaBox[0 0 72 36]>>endobj trailer<</Root 1 0 R>>";
+        let size = |more: &str| super::page_box(format!("%PDF-1.5\n{page}\n{more}").as_bytes(), "media", 1);
+        assert!(size("").is_some());
+        assert!(size(&"9 0 obj<</Length 0>>stream\n".repeat(150_000)).is_some());
+        for part in ["trailer<</A(", "/MediaBox [", "/Type%", "trailer%"] {
+            size(&part.repeat(400_000));
+        }
     }
 }

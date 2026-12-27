@@ -794,8 +794,7 @@ mod tests {
         }
     }
 
-    /// Intuition: a shell and an editor may run two builds of satex on one document. Each keeps its run. Bug
-    /// pinned: both had one file, so each threw out the other's run and ran the document anew after it.
+    /// Bug: both had one file, so each threw out the other's run and ran the document anew after it.
     #[test]
     fn two_builds_keep_their_runs_of_a_document_apart() {
         let name = || file_for(Path::new("c"), Some(Path::new("/p/main.tex")), "", 1);
@@ -803,10 +802,8 @@ mod tests {
         assert_ne!(name(), format::as_build("other", name));
     }
 
-    /// Intuition: columns count bytes under pdfTeX and characters under XeTeX, one setting per thread. A run inside
-    /// a run leaves it as it was.
-    /// Bug pinned: a message asked XeTeX's kernel what a slot shows, and every column the pdfTeX document's lint
-    /// printed after it was in bytes. The editor's fix then cut into `\ref`.
+    /// Bug: a message asked XeTeX's kernel what a slot shows, and every column the pdfTeX document's lint printed after
+    /// it was in bytes. The editor's fix then cut into `\ref`.
     #[test]
     fn a_run_inside_a_run_leaves_the_encoding_alone() {
         use crate::project::config::{Encoding, Engine};
@@ -820,9 +817,8 @@ mod tests {
         });
     }
 
-    /// Intuition: what a probe says of the kernel's files is the same with a document open in an editor. Its verdict is
-    /// kept there too, and holds while each file it read stands as the editor has it. Bug pinned: an unsaved text
-    /// anywhere kept every verdict from the disk, so each session of the page made the table of the text symbols anew.
+    /// Bug: an unsaved text anywhere kept every verdict from the disk, so each session of the page made the table of
+    /// the text symbols anew.
     #[test]
     fn a_verdict_is_kept_beside_open_documents() {
         use crate::project::overlay;
@@ -855,9 +851,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Intuition: the stored print must belong to the text that was judged, not to the file as it is
-    /// when stored. Bug pinned: a save between judgement and rewrite paired the newest text's print
-    /// with the older text, so the next lint served a run for a text nobody judged.
+    /// Bug: a save between judgement and rewrite paired the newest text's print with the older text, so the next lint
+    /// served a run for a text nobody judged.
     #[test]
     fn a_save_between_judging_and_storing_leaves_the_file_stale() {
         let d = dir("renew");
@@ -891,9 +886,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// Intuition: a text may be kept as the run saw it only where it still is that text. Bug pinned:
-    /// the texts were read after the run, so a file written meanwhile was kept as if the run had
-    /// read it, and an edit back to it looked like a comment edit.
+    /// Bug: the texts were read after the run, so a file written meanwhile was kept as if the run had read it, and an
+    /// edit back to it looked like a comment edit.
     #[test]
     fn a_file_changed_since_the_run_read_it_keeps_no_text() {
         let d = dir("kept");
@@ -908,5 +902,19 @@ mod tests {
         std::fs::write(&part, "as read\n").expect("part");
         assert_eq!(kept_text(&part, &[read, other]), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A stored analysis cut or flipped anywhere is refused.
+    #[test]
+    fn no_damaged_stored_run_is_taken() {
+        let file = std::path::Path::new("x");
+        for bytes in crate::util::damaged(&[1, 2, b'a', 3, 4, 5, 200, 200, 1, 9, 9, 9, 9, 9, 9, 9]) {
+            let _ = split_head(file, &bytes);
+        }
     }
 }

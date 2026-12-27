@@ -282,6 +282,14 @@ impl Machine<'_> {
             {
                 None
             }
+            // An undecided switch is `\iftrue` or `\iffalse`. Read as neither, a join's arm that holds one was ruled out by
+            // a test of another switch, and with it what the arm knew.
+            (Meaning::Primitive(Primitive::If(p)), Meaning::Primitive(Primitive::If(q)))
+                if [p, q].contains(&&Cond::Opaque)
+                    && [p, q].iter().all(|c| matches!(c, Cond::True | Cond::False | Cond::Opaque)) =>
+            {
+                None
+            }
             // Primitives satex models alike (`\kern` and `\mkern`) are told apart by name only.
             (Meaning::Primitive(p), Meaning::Primitive(q)) if p == q && !one_primitive(self.out.plugins.engine, *p) => {
                 None
@@ -569,7 +577,10 @@ impl Machine<'_> {
             Cond::Primitive => 22,
             Cond::AbsNum => 23,
             Cond::AbsDim => 24,
-            Cond::Condition | Cond::Opaque => return None,
+            // eptex.ch numbers its own otherwise, which no macro is known to read
+            Cond::Direction(_) | Cond::BoxDirection(_) | Cond::JapaneseFont { .. } | Cond::Condition | Cond::Opaque => {
+                return None;
+            }
         };
         Some(if negate { -code } else { code })
     }

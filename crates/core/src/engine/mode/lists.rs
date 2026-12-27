@@ -106,6 +106,9 @@ impl Machine<'_> {
 
     /// Adds an item to the current list (tex.web §§ 651-656 `hpack`, 669-670 `vpack`).
     pub(crate) fn append_item(&mut self, item: Item) {
+        if self.after_kanji() {
+            self.spaced_by_kanji();
+        }
         match item {
             Item::Mark(_) | Item::Node(INS) => self.moves_out(Last::Other),
             Item::Unknown => self.moves_out(Last::UNKNOWN),
@@ -595,13 +598,13 @@ impl Machine<'_> {
                     n.prev_depth = None;
                 }
                 self.append_item(Item::Box(size));
-                // Its marks' texts are the list's own: not followed.
                 let mut items = before.para.items;
                 match list {
-                    Some((list, _)) if !list.iter().any(|k| matches!(k, crate::engine::linebreak::Kp::Mark(..))) => {
-                        list.iter().for_each(|&k| self.kp_push(&mut items, k))
-                    }
-                    _ => items = None,
+                    Some((list, texts)) => list.iter().for_each(|&k| {
+                        let k = self.with_text(k, &texts);
+                        self.kp_push(&mut items, k)
+                    }),
+                    None => items = None,
                 }
                 if let Some(n) = &mut *self.natural {
                     if let Some(first) = first {
@@ -806,6 +809,13 @@ impl Machine<'_> {
     /// A character in the current font (tex.web §§ 1034-1040): it kerns or forms a `=:` ligature
     /// with the previous character of its word, or with the font's left boundary at the word's start.
     /// Other ligatures, missing characters and native fonts are not followed.
+    pub(crate) fn append_code(&mut self, c: u32, kanji: bool) {
+        match char::from_u32(c).filter(|_| kanji) {
+            Some(c) => self.append_kanji(c),
+            None => self.append_char(c),
+        }
+    }
+
     pub(crate) fn append_char(&mut self, c: u32) {
         self.append_chars(c, (1, 1))
     }
@@ -835,6 +845,9 @@ impl Machine<'_> {
         // Only a paragraph's own list, and a command that changes the language ends the word before.
         if self.mode.meets(Modes::HORIZONTAL) && self.natural.peek().as_ref().is_some_and(|n| n.pending.is_none()) {
             self.word_language();
+        }
+        if self.after_kanji() {
+            self.spaced_by_kanji();
         }
         let font = of.or_else(|| self.current_font());
         // tex.web § 1036: `\nullfont` lacks every character. Without a format it is current until one is chosen.

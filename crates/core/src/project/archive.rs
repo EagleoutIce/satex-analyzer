@@ -10,7 +10,7 @@
 //! in the engine (`load.unpack`, [`crate::project::literate`]), so `\usepackage{pkg}` reads what docstrip
 //! writes, and the package's folders stand on the search path ahead of the distribution.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,16 @@ pub struct Package {
     pub batches: Vec<PathBuf>,
     /// Every folder that holds files a run may read, for the search path.
     pub dirs: Vec<PathBuf>,
+}
+
+impl Package {
+    /// The names `\\usepackage` loads its styles by, those its documented sources are named for included.
+    pub fn loadable(&self) -> Vec<String> {
+        let style = |p: &&PathBuf| p.extension().is_some_and(|e| e == "sty" || e == "dtx");
+        let names: BTreeSet<String> =
+            self.roots.iter().filter(style).filter_map(|p| Some(p.file_stem()?.to_str()?.to_string())).collect();
+        names.into_iter().collect()
+    }
 }
 
 /// The package `path` is: a folder, or an archive unpacked. `None` for any other file (a `.dtx`, a `.sty`
@@ -91,12 +101,20 @@ impl Format {
 struct Files<'a> {
     limits: &'a Archive,
     files: BTreeMap<PathBuf, Vec<u8>>,
+    /// The folders `files` lie in, each one made on the disk.
+    folders: BTreeSet<PathBuf>,
     size: u64,
 }
+
+/// The longest name of an entry: no system opens a longer path.
+const LONGEST_NAME: usize = 4096;
 
 impl Files<'_> {
     /// `name` as a path below the archive's folder. `None` for the folder itself.
     fn path(name: &str) -> Result<Option<PathBuf>, String> {
+        if name.len() > LONGEST_NAME {
+            return Err(format!("an entry's name has {} bytes, past the {LONGEST_NAME} of a path", name.len()));
+        }
         let name = name.replace('\\', "/");
         // On Windows a drive in any part starts a path of its own (`pkg/C:x.sty`). Refused everywhere, so an archive is
         // read the same on every system. `fig:x.pdf` is a name.
@@ -123,16 +141,28 @@ impl Files<'_> {
         if self.size + size > max_size {
             return Err(format!("it unpacks to more than archive.max_size ({max_size} bytes)"));
         }
-        if self.files.len() >= self.limits.max_files {
-            return Err(format!("it holds more than archive.max_files ({}) files", self.limits.max_files));
+        self.counted(1)
+    }
+
+    /// Whether `more` files or folders still fit.
+    fn counted(&self, more: usize) -> Result<(), String> {
+        match self.files.len() + self.folders.len() + more > self.limits.max_files {
+            true => Err(format!("it holds more than archive.max_files ({}) files and folders", self.limits.max_files)),
+            false => Ok(()),
         }
-        Ok(())
     }
 
     fn add(&mut self, name: &str, data: Vec<u8>) -> Result<(), String> {
         let Some(path) = Self::path(name)? else { return Ok(()) };
         self.fits(name, data.len() as u64)?;
         self.size += data.len() as u64;
+        for folder in path.ancestors().skip(1).filter(|f| !f.as_os_str().is_empty()) {
+            // those above a known one are known
+            if !self.folders.insert(folder.to_path_buf()) {
+                break;
+            }
+            self.counted(1)?;
+        }
         self.files.insert(path, data);
         Ok(())
     }
@@ -146,6 +176,7 @@ impl Files<'_> {
 const MARKER: &str = ".satex-unpacked";
 
 /// `bytes` unpacked below the cache folder, once per archive: the folder it unpacks to.
+#[allow(clippy::disallowed_methods)] // only into a folder made anew
 fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     let format = Format::sniff(bytes).ok_or("not an archive")?;
     let base = cfg.cache.dir.clone().or_else(crate::caches::format::default_cache_dir);
@@ -162,7 +193,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
         }
         return Ok(single(&dir));
     }
-    let mut found = Files { limits: &cfg.archive, files: BTreeMap::new(), size: 0 };
+    let mut found = Files { limits: &cfg.archive, files: BTreeMap::new(), folders: BTreeSet::new(), size: 0 };
     match format {
         Format::Zip => unzip(bytes, &mut found)?,
         Format::Tar(compression) => untar(&decompress(compression, bytes, &cfg.archive)?, &mut found)?,
@@ -170,8 +201,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     if found.files.is_empty() {
         return Err("it holds no files".into());
     }
-    let part = dir.with_extension(format!("part{}", std::process::id()));
-    _ = std::fs::remove_dir_all(&part);
+    let part = crate::util::fresh_dir(&dir).map_err(|e| format!("{}: {e}", store.display()))?;
     let written = (|| -> std::io::Result<()> {
         for (path, data) in &found.files {
             let at = part.join(path);
@@ -183,7 +213,7 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
             mode.set_readonly(true);
             std::fs::set_permissions(&at, mode)?;
         }
-        std::fs::write(part.join(MARKER), format!("{} {}\n", found.files.len(), found.size))
+        std::fs::write(part.join(MARKER), format!("{} {}\n", found.files.len() + found.folders.len(), found.size))
     })();
     if let Err(e) = written {
         _ = std::fs::remove_dir_all(&part);
@@ -273,27 +303,7 @@ fn decompress(compression: Compression, bytes: &[u8], limits: &Archive) -> Resul
             }
             Ok(out)
         }
-        Compression::Xz => {
-            struct Limited(Vec<u8>, usize);
-            impl std::io::Write for Limited {
-                fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-                    if self.0.len() + data.len() > self.1 {
-                        return Err(std::io::Error::other("too large"));
-                    }
-                    self.0.extend_from_slice(data);
-                    Ok(data.len())
-                }
-                fn flush(&mut self) -> std::io::Result<()> {
-                    Ok(())
-                }
-            }
-            let mut out = Limited(Vec::new(), limit);
-            match lzma_rs::xz_decompress(&mut &bytes[..], &mut out) {
-                Ok(()) => Ok(out.0),
-                Err(e) if e.to_string().contains("too large") => Err(too_large()),
-                Err(e) => Err(format!("xz: {e}")),
-            }
-        }
+        Compression::Xz => crate::project::xz::unpack(bytes, limit).map_err(|e| e.unwrap_or_else(too_large)),
         Compression::Bzip2 => {
             let mut out = Vec::new();
             bzip2_rs::DecoderReader::new(bytes)
@@ -469,4 +479,36 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
     dirs.sort_by_key(|d| d.components().count());
     dirs.dedup();
     Ok(Package { root: root.to_path_buf(), roots, batches, dirs })
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// An archive cut or garbled anywhere is refused or unpacked.
+    #[test]
+    fn no_archive_is_too_broken() {
+        let limits = crate::project::config::Config::default().archive;
+        let mut tar = vec![0u8; 1536];
+        tar[..5].copy_from_slice(b"a.tex");
+        tar[124..135].copy_from_slice(b"00000000002");
+        tar[156] = b'x';
+        tar[512..514].copy_from_slice(b"hi");
+        let zip: Vec<u8> = [
+            &b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x02\0\0\0\x01\0\0\0ahi"[..],
+            b"PK\x01\x02\x14\x03\x14\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x02\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0a",
+            b"PK\x05\x06\0\0\0\0\x01\0\x01\0\x2f\0\0\0\x21\0\0\0\0\0",
+        ]
+        .concat();
+        let fresh = || Files { limits: &limits, files: BTreeMap::new(), folders: BTreeSet::new(), size: 0 };
+        for bytes in crate::util::damaged(&zip) {
+            let _ = unzip(&bytes, &mut fresh());
+        }
+        // the first record and a block of its data: every byte of 1536 overwritten is past the time
+        for bytes in crate::util::damaged(&tar[..600]) {
+            let mut padded = bytes;
+            padded.resize(1536, 0);
+            let _ = untar(&padded, &mut fresh());
+        }
+    }
 }
