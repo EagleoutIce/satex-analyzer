@@ -20,7 +20,7 @@ import tlpdb_site
 FORMAT = 5  # of the kept runs: another number makes every run again
 STAGES = ("load", "lint", "xetex", "luatex")  # the kinds of run, an older tree has the first
 QUICK = 15  # seconds of computing for a first run
-FEW = (120, 10)  # commands explained in the second sweep, and the seconds for them
+FEW = (120, 60)  # commands explained in the second sweep, and the seconds for them
 BLOCK = 300  # packages that go through all releases before the next ones do
 BASE, NAMED, FULL = range(3)  # how far a kept load went: what it defines, the documented commands explained, all of them
 ENGINES = {"load": "pdflatex", "xetex": "xelatex", "luatex": "lualatex"}
@@ -425,14 +425,6 @@ def confirm(runner, tree, path, own, record):
         defs.pop(n, None)
     record["others"] = sorted({*record["others"], *again} - set(defs))
     record |= {"checked": CHECKED, "passing": sorted(gone)}
-
-
-def yours(names, texts):
-    """{name: whether the package tests for it} for those of `names` its own code has, names it takes from the user. One without
-    its backslash there is an option or a key."""
-    code = "\n".join(map(without_comments, texts))
-    asked = {m[1] for m in TESTED_NAME.finditer(code)}
-    return {n: n[1:] in asked for n in names if re.search(r"(?<![A-Za-z@])" + re.escape(n[1:]) + r"(?![A-Za-z@])", code)}
 
 
 def yours(names, texts):
@@ -1683,7 +1675,7 @@ def package_page(package, runs, years, kernels, loads, words=None):
     page["yours"] = sorted(n for of in inside for n, asked in of.items() if asked) or None
     page["documented"] = [n for n in page["documented"] if n not in inside[0]] if inside else []
     page["years"] = {str(y): [not r["errors"], sum(public(n) and (n not in r["redefines"] or package == "latex") for n in r["defs"])] for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and not unsettled(r)}
-    page["unchecked"] = [what for what, had in (("signatures", first.get("depth", FULL) > BASE), ("lint", "lint" in page), ("engines", page["engines"])) if not had] or None
+    page["unchecked"] = [what for what, had in (("signatures", first.get("depth", FULL) > BASE and (not first.get("unexplained") or any("tag" in d for d in first["defs"].values()))), ("lint", "lint" in page), ("engines", page["engines"])) if not had] or None
     page["ran"] = [y for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r]
     page["works"] = {str(y): re.sub(r"\s+", " ", r["errors"][0][0])[:120] if r["errors"] else "ok" for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and not unsettled(r)}
     page["says"] = {str(y): said[:200] for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and r.get("tried") and "doubt" not in r and (said := refusal(r))} or None

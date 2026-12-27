@@ -344,6 +344,10 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.export(runs)["p/a.json"]["unchecked"], ["signatures", "lint", "engines"])
         runs = {("a", 2020, s): load({"\\x": "\\x"}) for s in ("load", "xetex", "luatex")} | {("a", 2020, "lint"): lint(1)}
         self.assertNotIn("unchecked", self.export(runs)["p/a.json"])
+        runs["a", 2020, "load"] |= {"depth": texdb.NAMED, "unexplained": 1, "defs": {"\\x": {"f": 0}}}
+        self.assertEqual(self.export(runs)["p/a.json"]["unchecked"], ["signatures"])
+        runs["a", 2020, "load"]["defs"]["\\y"] = {"f": 0, "tag": "macro"}
+        self.assertNotIn("unchecked", self.export(runs)["p/a.json"])
 
     def test_gone_commands_are_issues(self):
         files = self.export({("a", 2019, "load"): load({"\\gone": "\\gone", "\\x": "\\x"}), ("a", 2020, "load"): load({"\\x": "\\x{1}"})})
