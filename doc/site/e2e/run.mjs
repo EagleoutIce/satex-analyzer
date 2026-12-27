@@ -37,8 +37,8 @@ import { big, asked, offers } from './kinds/big.mjs';
 import { swap } from './kinds/swap.mjs';
 import { memory } from './kinds/memory.mjs';
 import { cold, start } from './kinds/cold.mjs';
-import { offline } from './kinds/offline.mjs';
-import { braces } from './kinds/braces.mjs';
+import { offline, lostFiles } from './kinds/offline.mjs';
+import { braces, tabWaits } from './kinds/braces.mjs';
 import { shown } from './kinds/shown.mjs';
 import { layout } from './kinds/layout.mjs';
 import { motion } from './kinds/motion.mjs';
@@ -69,7 +69,7 @@ const REPORTED = new Set(PINS.flat());
 // the push check holds every reported fault
 for (const pins of PINS) if (!pins.some((n) => TIERS.quick.includes(n))) throw new Error(`tests/reports.yaml: none of ${pins.join(', ')} is in the quick tier`);
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, offers, shown, start, layout, motion, texlive };
+const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, lostFiles, tabWaits, offers, shown, start, layout, motion, texlive };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);

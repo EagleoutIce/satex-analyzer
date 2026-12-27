@@ -77,8 +77,8 @@ async function tab(first) {
   return { send, js, health, key, shot, errors, session, target };
 }
 
-/** Waits until the page is idle; a busy status that stops changing for SILENT ms is a hang. */
-async function settle(t, what, ms = SETTLE) {
+/** Waits until the page is idle and `done` holds; a busy status that stops changing for SILENT ms is a hang. */
+async function settle(t, what, done = () => true, ms = SETTLE) {
   const end = Date.now() + ms;
   let h;
   let traced = 0;
@@ -86,10 +86,10 @@ async function settle(t, what, ms = SETTLE) {
     h = await t.health();
     // TRACE=1: what the page does meanwhile, every 2 s
     if (process.env.TRACE && Date.now() - traced > 2000 && h) { traced = Date.now(); console.log(`   ${what} ${JSON.stringify({ status: h.status, runs: h.runs, step: h.step, running: h.running, pending: h.pending, loading: h.loading })}`); }
-    if (h && !h.busy && !h.boot && !h.running && !h.queued && !h.recovering && !h.due) {
+    if (h && !h.busy && !h.boot && !h.running && !h.queued && !h.recovering && !h.due && done(h)) {
       await sleep(600);
       const again = await t.health();
-      if (again && !again.busy && !again.running && !again.queued && !again.due) return again;
+      if (again && !again.busy && !again.running && !again.queued && !again.due && done(again)) return again;
     }
     // a hang: the line says nothing new and the worker says nothing at all
     if (h?.busy && h.quiet > SILENT && h.heard > SILENT) { check(`${what}: no hang`, false, `'${h.status}' unchanged for ${Math.round(h.quiet / 1000)} s: ${JSON.stringify({ ...h, text: undefined })}`); await t.shot(`hang-${what}`); return null; }
@@ -237,7 +237,8 @@ await run('navigation', async () => {
 await run('compile', async () => {
   await exampleClick(A, 'hello.tex');
   await sleep(100);
-  await A.js(`localStorage.setItem('satex-config', JSON.stringify({ ...JSON.parse(localStorage.getItem('satex-config') ?? '{}'), 'playground.compile_after': 0 }))`);
+  // by the Compile menu: the running page does not read its stored settings again
+  await A.js(`document.querySelector('#pdf-auto-list input[value="0"]').click()`);
   // Compile during the analysis: the page says at once what happens (compiling, or why it cannot)
   const said = async () => A.js(`const s = document.getElementById('pdf-status'), b = document.getElementById('pdf-compile'), p = document.getElementById('play-pdf');
     return { text: s.textContent, running: p.classList.contains('pdf-running'), visible: !p.hidden, busy: b.getAttribute('aria-busy'), main: document.getElementById('play-status').textContent }`);
@@ -291,7 +292,8 @@ await run('network', async () => {
   check('network-fail-package: said', !!h && /todonotes|did not load|offline|connection|fetch/i.test(`${h.status} ${await A.js(`return document.getElementById('play-toast').textContent`)}`), h?.status);
   mode = 'slow';
   await answered(A, 'network-slow', () => exampleClick(A, 'macros.tex'));
-  consistent('network-slow', await settle(A, 'network-slow'), { example: 'macros.tex' });
+  // idle is not enough: a download under way leaves the page idle, and the last file's findings dimmed
+  consistent('network-slow', await settle(A, 'network-slow', (h) => !h.listStale), { example: 'macros.tex' });
   await needs('tcolorbox');
   await settle(A, 'network-slow-package');
   check('network-slow: the package arrives', /tcolorbox/.test(await A.js(`return document.getElementById('play-status').dataset.packages ?? ''`)),

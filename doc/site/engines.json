@@ -1,0 +1,106 @@
+[
+  {
+    "engine": "tex",
+    "kernel": "plain",
+    "programs": [
+      "tex"
+    ]
+  },
+  {
+    "engine": "pdftex",
+    "kernel": "pdftex",
+    "programs": [
+      "pdflatex",
+      "latex",
+      "pdftex",
+      "etex",
+      "amstex",
+      "latex-dev",
+      "pdflatex-dev"
+    ]
+  },
+  {
+    "engine": "luatex",
+    "kernel": "luatex",
+    "programs": [
+      "lualatex",
+      "luatex",
+      "lualatex-dev",
+      "dvilualatex",
+      "dviluatex",
+      "dvilualatex-dev"
+    ]
+  },
+  {
+    "engine": "xetex",
+    "kernel": "xetex",
+    "programs": [
+      "xelatex",
+      "xetex",
+      "xelatex-dev"
+    ]
+  },
+  {
+    "engine": "luahbtex",
+    "kernel": "luatex",
+    "programs": [
+      "luahbtex"
+    ]
+  },
+  {
+    "engine": "luajittex",
+    "kernel": "luatex",
+    "programs": [
+      "luajittex"
+    ]
+  },
+  {
+    "engine": "luajithbtex",
+    "kernel": "luatex",
+    "programs": [
+      "luajithbtex"
+    ]
+  },
+  {
+    "engine": "ptex",
+    "kernel": "eptex",
+    "programs": [
+      "ptex"
+    ]
+  },
+  {
+    "engine": "eptex",
+    "kernel": "eptex",
+    "programs": [
+      "platex",
+      "platex-dev",
+      "eptex"
+    ]
+  },
+  {
+    "engine": "uptex",
+    "kernel": "euptex",
+    "programs": [
+      "uptex"
+    ]
+  },
+  {
+    "engine": "euptex",
+    "kernel": "euptex",
+    "programs": [
+      "uplatex",
+      "uplatex-dev",
+      "euptex"
+    ]
+  },
+  {
+    "engine": "luatex",
+    "kernel": "context",
+    "programs": [
+      "context",
+      "contextjit",
+      "luametatex",
+      "mtxrun"
+    ]
+  }
+]

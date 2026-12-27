@@ -7,7 +7,7 @@ const local = new URL('../../editors/vscode/node_modules/.bin/esbuild', import.m
 const esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
 
 /** The `.ts` source of `name` transpiled by esbuild, as the browser runs it, or the `.js` file's text. */
-const source = (name) => {
+export const source = (name) => {
   const ts = new URL(name.replace(/\.js$/, '.ts'), import.meta.url);
   if (!existsSync(ts)) return readFileSync(new URL(name, import.meta.url), 'utf8');
   return execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts), maxBuffer: 1 << 28 }).toString();

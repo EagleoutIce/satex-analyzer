@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Names index · SaTeX</title>
 <link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
+{{opensearch}}
 <link rel="stylesheet" href="{{root}}{{css}}">
 <script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }</script>
 <meta name="satex-docs" content="{{root}}{{docsearch}}">
@@ -25,9 +26,9 @@
   <p id="ls-total" class="muted ls-total"></p>
   <ol id="ls-list" class="ls-list" aria-live="polite"></ol>
 </main>
+{{footer}}
 <script>
-  // the project's own run where `satex gui` serves this page, then the site's index
-  addEventListener('DOMContentLoaded', () => self.satexSearch.page({ root: document.getElementById('ls'), index: [`{{root}}__satex/library${location.search.includes('file=') ? `?file=${encodeURIComponent(new URLSearchParams(location.search).get('file'))}` : ''}`, '{{root}}{{library}}'] }));
+  addEventListener('DOMContentLoaded', () => self.satexSearch.page({ root: document.getElementById('ls'), index: '{{root}}{{library}}' }));
 </script>
 </body>
 </html>

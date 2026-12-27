@@ -43,7 +43,7 @@ const book = (n, m, edit = () => [1, 'w'], dir = 'a') => {
   return [`${s}!${at}\nPostamble:\nCount:${at}\n`, w];
 };
 
-// Intuition: typing on one page of a book sends that page, and the page still holds every page's records as a worker
+// Typing on one page of a book sends that page, and the page still holds every page's records as a worker
 // that never saw the last build gives them. Pins the seconds each build took to send a whole book again, and a page
 // kept from the last build that had changed: an edit, pages gone or added, a build the pane never showed.
 test('build parts: only the changed pages come, the lists stay whole', async () => {

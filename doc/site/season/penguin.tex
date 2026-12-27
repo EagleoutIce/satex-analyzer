@@ -1,0 +1,9 @@
+% The footer's penguin (penguin.svg). Rebuild:
+%   latex penguin.tex && dvisvgm --no-fonts --exact-bbox --precision=2 -O -o penguin.svg penguin.dvi
+\documentclass[dvisvgm,tikz,border=1pt]{standalone}
+\usepackage{tikzpingus}
+\begin{document}
+\begin{tikzpicture}
+  \pingu[eyes shiny]
+\end{tikzpicture}
+\end{document}

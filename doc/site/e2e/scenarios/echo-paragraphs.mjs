@@ -8,6 +8,13 @@ export default [
   { kind: 'echo', name: 'newpara-editor', case: 'pdf-editor-para' },
   { kind: 'echo', name: 'two-paras', case: 'pdf-two-paras' },
   { kind: 'echo', name: 'pdf-cut', case: 'pdf-cut' },
+  { kind: 'echo', name: 'pdf-split', case: 'pdf-split' },
+  { kind: 'echo', name: 'pdf-dated', case: 'pdf-dated' },
+  { kind: 'echo', name: 'pdf-undo-breaks', case: 'pdf-undo-breaks' },
+  { kind: 'echo', name: 'pdf-older-build', case: 'pdf-older-build' },
+  { kind: 'echo', name: 'pdf-hyphen-tail', case: 'pdf-hyphen-tail' },
+  { kind: 'echo', name: 'pdf-land-mid-word', case: 'pdf-land-mid-word' },
+  { kind: 'echo', name: 'math-close-word-replace', case: 'math-close-word-replace' },
   { kind: 'echo', name: 'arrows-pdf', case: 'pdf-arrows' },
   // the PDF caret and the editor's agree while `\(\sum \)` is typed into a new paragraph, before and after builds land
   { kind: 'echo', name: 'math-caret-pdf', case: 'pdf-math-caret' },

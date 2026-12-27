@@ -29,8 +29,6 @@ declare global {
     /** Math at the Type caret (`inline`, `display`, `align`), and how inline math is written there (`\\(…\\)`, `$…$`). */
     math?(kind: string): void;
     mathInline?: string;
-    /** The LaTeX kernel's release (`2024-11-01`), when known: newer commands (`\\mathcolor`, 2022-06) only where it has them. */
-    kernel?: string;
     /** The open file's name, for where a style is defined. */
     file?: string;
     /** The project's files, named from the root document's folder; `root`: the open file is the root. */
@@ -1000,7 +998,7 @@ declare global {
   }
   /** `current` with lines `from`–`to` (to = from - 1: none) replaced by `body`. */
   const apply = (current: string, from: number, to: number, body: string) => { const C = current.split('\n'); return [...C.slice(0, from - 1), ...body.split('\n'), ...C.slice(to)].join('\n'); };
-  const FLOATS = /^(?:figure|table|wrapfigure|wraptable|sidewaysfigure|sidewaystable)\*?$/, MATH = /^(?:equation|align|gather|multline|flalign|eqnarray|displaymath)\*?$/;
+  const FLOATS = /^(?:figure|table|wrapfigure|wraptable|sidewaysfigure|sidewaystable)\*?$/;
   /** The block around 1-based `line` of `text`: the outermost figure or table, else the outermost display, else the
    * paragraph (to the blank lines around it), named by its environment when it is one. `[from, to, what]`. */
   function block(text: string, line: number): [number, number, string] {
@@ -1014,10 +1012,11 @@ declare global {
         if (b <= line && line <= i + 1) around.push([e, b, i + 1]);
       }
     });
-    for (const kind of [FLOATS, MATH]) {
-      const hit = around.filter(([e]) => kind.test(e)).sort((a, b) => a[1] - b[1])[0];
-      if (hit) return [hit[1], hit[2], kind === FLOATS ? hit[0].replace(/\*$/, '').replace(/^(?:wrap|sideways)/, '') : 'equation'];
-    }
+    const outermost = (is: (env: string) => boolean) => around.filter(([e]) => is(e)).sort((a, b) => a[1] - b[1])[0];
+    const float = outermost((e) => FLOATS.test(e));
+    if (float) return [float[1], float[2], float[0].replace(/\*$/, '').replace(/^(?:wrap|sideways)/, '')];
+    const display = outermost(self.satexEnv.display);
+    if (display) return [display[1], display[2], 'equation'];
     // a paragraph ends at a blank line, the document's frame, a heading or a page break
     const head = (i: number) => /^\s*\\(?:part|chapter|(?:sub)*section|(?:sub)?paragraph|clearpage|newpage|maketitle|tableofcontents)\b/.test(L[i - 1] ?? '');
     const blank = (i: number) => !L[i - 1]?.trim() || /\\(?:begin|end)\s*\{document\}/.test(L[i - 1]!) || head(i);

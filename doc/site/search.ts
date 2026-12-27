@@ -1,6 +1,6 @@
 // Search the names the installation's packages, classes and the kernel define, and what their manuals say: the page
-// search/index.html. The index is `satex query library`'s rows (build.py's library.json, or `satex gui`'s
-// `/__satex/library` for the project's own run). `satexSearch.rank(rows, query)` ranks; `satexSearch.page(o)` wires the page.
+// search/index.html. The index is `satex query library`'s rows: build.py's library.json, or `/__satex/library` where
+// `satex gui` serves the page. `satexSearch.rank(rows, query)` ranks; `satexSearch.page(o)` wires the page.
 export {};
 /** A row of the index: the name (a key's path), its kind, the files defining it (the one to load first) and its manual. */
 interface LibRow { name: string; kind: 'command' | 'environment' | 'key'; files: string[]; text?: string; usage?: string; link?: [string, string] }
@@ -10,8 +10,8 @@ interface Prepared { r: LibRow; low: string; parts: string[]; initials: string; 
  * offsets), the initials likewise, the rows by length, by first letter, by package, and those with a manual's text. */
 interface Index { rows: Prepared[]; big: string; starts: Int32Array; inits: string; istarts: Int32Array; byLen: number[][]; byFirst: Map<string, number[]>; byPkg: Map<string, number[]>; documented: number[] }
 interface Hit { r: LibRow; score: number; why: string }
-interface SearchPage { root: HTMLElement; index: string[]; params?: URLSearchParams }
-declare global { interface Window { satexSearch: { prepare(rows: LibRow[]): Index; rank(ix: Index, query: string, kind?: string, n?: number): Hit[]; page(o: SearchPage): Promise<void> } } }
+interface SearchPage { root: HTMLElement; index: string; params?: URLSearchParams }
+declare global { interface Window { satexSearch: { prepare(rows: LibRow[]): Index; rank(ix: Index, query: string, kind?: string, n?: number): Hit[]; markup(text: string): string; nothing(typed: string): string; page(o: SearchPage): Promise<void> } } }
 
 /** `name`'s parts: `FancyQrLoad` → fancy, qr, load; `tl_set:Nn` → tl, set, nn; `/tikz/line width` → tikz, line, width. */
 const parts = (name: string) => {
@@ -158,22 +158,23 @@ const spelled = (r: LibRow) => r.kind === 'environment' ? `\\begin{${r.name}}` :
 /** The manual: the documentation's link, else the first file's package on texdoc.org; the engine's names have none. */
 const manual = (r: LibRow): [string, string] | null => r.link ?? (r.files[0] && r.files[0] !== 'TeX' ? [`texdoc ${pkg(r.files[0])}`, `https://texdoc.org/pkg/${encodeURIComponent(pkg(r.files[0]) === 'LaTeX' ? 'source2e' : pkg(r.files[0]))}`] : null);
 /** The documentation's Markdown as text with code: `` `x` `` as code, the rest escaped. */
-const md = (s: string) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+const md = (s: string) => esc(s).split(/`([^`]+)`/).map((part, i) => i % 2 ? `<code>${part}</code>` : emphasised(part)).join('');
+/** `*x*` and `**x**` as `<em>` and `<strong>`; the star of `\section*` or `\\*` is no mark. */
+const emphasised = (s: string) => s.replace(/(?<![\\\w*])(\*\*?)(?![\s*])([^*\n]+?)(?<![\s\\])\1(?![\w*])/g,
+  (_, stars: string, text: string) => stars === '*' ? `<em>${text}</em>` : `<strong>${text}</strong>`);
+/** What the line under the search says of a query nothing matches; quotes the user typed are not doubled. */
+const nothing = (typed: string) => `no name matches ${/["“”]/.test(typed) ? typed : `“${typed}”`}`;
 
 async function page({ root, index, params = new URLSearchParams(location.search) }: SearchPage) {
   const input = root.querySelector<HTMLInputElement>('#ls-search')!, list = root.querySelector<HTMLOListElement>('#ls-list')!;
   const total = root.querySelector<HTMLElement>('#ls-total')!, kinds = root.querySelector<HTMLElement>('#ls-kinds')!;
   total.textContent = 'Loading the index…';
   let rows: Index = prepare([]);
-  // the project's own run where `satex gui` serves the page, else the site's index
-  for (const url of index) {
-    try {
-      const got = await fetch(url);
-      if (!got.ok) continue;
-      rows = prepare(await got.json());
-      if (rows.rows.length) break;
-    } catch { /* the next one */ }
-  }
+  try {
+    // `satex gui` answers for the project's file named in the address; a static host ignores the query
+    const file = params.get('file'), got = await fetch(file ? `${index}?file=${encodeURIComponent(file)}` : index);
+    if (got.ok) rows = prepare(await got.json());
+  } catch { /* said below: the index is missing */ }
   let kind = params.get('kind') ?? '';
   const show = () => {
     const t = performance.now(), hits = rank(rows, input.value, kind);
@@ -182,15 +183,15 @@ async function page({ root, index, params = new URLSearchParams(location.search)
       const m = manual(r), others = r.files.slice(1).map(pkg).filter((x, i, a) => a.indexOf(x) === i);
       return `<li class="ls-row"><div class="ls-head"><code class="ls-name">${esc(spelled(r))}</code>`
         + `<span class="ls-pkg" title="${esc(r.files[0] ?? '')}">${esc(r.files[0] === 'TeX' ? 'TeX primitive' : pkg(r.files[0] ?? ''))}</span>`
-        + (why === 'manual' ? '<span class="ls-why muted">in its manual</span>' : why === 'typo' ? '<span class="ls-why muted">close spelling</span>' : '')
-        + `<button type="button" class="pill ls-copy" data-copy="${esc(spelled(r))}" title="Copy">Copy</button>`
-        + (m ? `<a class="ls-manual" href="${esc(m[1])}" target="_blank" rel="noopener">${esc(m[0])} ↗</a>` : '') + '</div>'
+        + (why === 'manual' ? '<span class="ls-why muted">in its manual</span>' : why === 'typo' ? '<span class="ls-why muted" title="a letter or two off what you typed">close spelling</span>' : '')
+        + `<span class="ls-actions"><button type="button" class="pill ls-copy" data-copy="${esc(spelled(r))}" title="Copy">Copy</button>`
+        + (m ? `<a class="ls-manual" href="${esc(m[1])}" target="_blank" rel="noopener">${esc(m[0])} ↗</a>` : '') + '</span></div>'
         + (r.text ? `<p class="ls-text">${md(r.text)}</p>` : '')
         + (r.usage ? `<pre class="ls-usage"><code>${esc(r.usage)}</code></pre>` : '')
         + (others.length ? `<p class="ls-also muted">also defined by ${others.map(esc).join(', ')}</p>` : '') + '</li>';
     }).join('');
     total.textContent = !rows.rows.length ? 'The index is missing. Build the site or open this page from satex gui.'
-      : input.value.trim() && !hits.length ? `no name matches “${input.value.trim()}”. This index holds names only: the docs search (/ or Ctrl+K) reads the manuals.`
+      : input.value.trim() && !hits.length ? `${nothing(input.value.trim())}. This index holds names only: the docs search (/ or Ctrl+K) reads the manuals.`
       : input.value.trim() ? `${hits.length === 60 ? 'the best 60' : hits.length} of ${rows.rows.length.toLocaleString('en')} names · ${ms.toFixed(0)} ms`
       : `${rows.rows.length.toLocaleString('en')} names of the installation's packages, classes and kernel, and the run's keys`;
     const u = new URL(location.href);
@@ -208,13 +209,8 @@ async function page({ root, index, params = new URLSearchParams(location.search)
     show();
   });
   for (const x of kinds.querySelectorAll<HTMLButtonElement>('[data-v]')) x.setAttribute('aria-pressed', String((x.dataset.v ?? '') === kind));
-  list.addEventListener('click', (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-copy]');
-    if (!b) return;
-    navigator.clipboard?.writeText(b.dataset.copy ?? '').then(() => { b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 900); }, () => {});
-  });
   show();
   input.focus();
 }
 
-self.satexSearch = { prepare, rank, page };
+self.satexSearch = { prepare, rank, markup: md, nothing, page };

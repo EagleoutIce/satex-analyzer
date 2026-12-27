@@ -3,7 +3,7 @@
 // failures; `perf` are timing bounds, failures only in the perf tier (machine load moves them).
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep } from './lib.mjs';
+import { sleep, HOLD_ANALYZER } from './lib.mjs';
 
 /** Where screenshots, crash repros and dumps go: the runner sets it per run. */
 export const ctx = { out: 'target/e2e/out' };
@@ -953,7 +953,15 @@ async function forestScenario(p, sc) {
     if (!row) { res.fails.push(`no ${J(l)} in the submenu`); return res; }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
     await sleep(150);
-    if (i === path.length - 1) await p.mouse(row[0], row[1]);
+    if (i < path.length - 1) continue;
+    // `held`: the analyzer answers late: the page says it waits, then writes
+    if (sc.held) await p.eval(HOLD_ANALYZER);
+    await p.mouse(row[0], row[1]);
+    if (!sc.held) continue;
+    if (!await p.until(`/Waiting for the analyzer/.test(document.getElementById('play-toast').textContent)`, 5000)) {
+      res.fails.push('nothing says the write waits');
+    }
+    await p.eval('self.__releaseAnalyzer()');
   }
   if (sc.input != null) {
     if (!await p.until(`document.querySelector('.tikz-input input')`, 2000)) { res.fails.push('no text input'); return res; }
@@ -961,7 +969,11 @@ async function forestScenario(p, sc) {
     await p.eval(`document.querySelector('.tikz-input input').focus()`);
     await p.key('Enter');
   }
-  const text1 = await p.until(`satexHealth().text !== ${J(text0)} && satexHealth().text`, 8000);
+  const changed = `satexHealth().text !== ${J(text0)} && satexHealth().text`;
+  const WAITS = `!!document.querySelector('#play-toast.on')?.textContent.startsWith('Waiting for the analyzer')`;
+  let text1 = await p.until(changed, 8000);
+  // the page still says it waits: the write is late, not lost, and the 8 s above looked too early
+  if (!text1 && await p.eval(WAITS)) { await p.until(`!(${WAITS})`, 60000); text1 = await p.until(changed, 8000); }
   if (!text1) { res.fails.push(`source unchanged (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); return res; }
   if (!sc.want.test(text1)) res.fails.push(`source: ${J(text1.match(/\\begin\{forest\}[^]*?\\end\{forest\}/)?.[0]?.slice(0, 300))}, want ${sc.want}`);
   // the rest of the file as it was

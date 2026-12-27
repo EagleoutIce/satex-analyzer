@@ -4568,6 +4568,14 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     const { text, caret } = plainSnippet(snip.slice(name.length).replace(/\$\{(\d+):[^}]*\}/g, '$$$1'));
     return { from: at, to: head, insert: text.slice(0, caret) + typed + text.slice(caret), caret: at + caret + typed.length };
   };
+  /** The change that writes the braces (`snip`) of environment `name`, taken before they were known: after the last
+   * `\begin{name}` before the caret at `head` in `doc`, the caret in the first. Null where something follows it. */
+  const bracesLate = (snip: string, name: string, doc: string, head: number): { from: number; to: number; insert: string; caret: number } | null => {
+    const opened = `\\begin{${name}}`, start = doc.lastIndexOf(opened, head), end = start + opened.length;
+    if (!snip || start < 0 || !/^[ \t]*(\n|$)/.test(doc.slice(end))) return null;
+    const { text, caret } = plainSnippet(snip);
+    return { from: end, to: end, insert: text, caret: end + caret };
+  };
   /** The arguments a command item shows beside its name (`*[⟨options⟩]{⟨arg⟩}`): the server's signature. */
   const argShape = (i: Completion): string => i.labelDetails?.detail ?? '';
   /** What the server said of each name last (its shape, description and snippet), kept so that a list answered from the
@@ -4630,14 +4638,44 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     return depth <= 0;
   };
   /** TeX's picture for a completion label from previews.json's `sheet` (`arrow:-Kite`, `shape:circle`, `pattern:dots`), an arrow
-   * tip cropped to its end (12pt of the sample, as the TikZ menu draws it), else undefined. */
+   * tip cropped to its end (12pt of the sample, as the TikZ menu draws it), else undefined. `glyph:` keys are [`glyphSheet`]'s. */
   const previewOf = (sheet: Record<string, string>, label: string): string | undefined => {
     const tip = sheet[`arrow:${label}`];
-    if (!tip) return sheet[`shape:${label}`] ?? sheet[`pattern:${label}`];
+    if (!tip) return sheet[`shape:${label}`] ?? sheet[`pattern:${label}`] ?? sheet[`glyph:${label}`];
     const box = tip.match(/viewBox=['"]([^'"]*)['"]/)?.[1]!.trim().split(/\s+/).map(Number);
     if (box?.length !== 4) return tip;
     const cut = Math.min(box[2]!, 12), start = /^[^-]+-$/.test(label);
     return tip.replace(/viewBox=['"][^'"]*['"]/, `viewBox='${start ? box[0] : box[0]! + box[2]! - cut} ${box[1]} ${cut} ${box[3]}'`);
+  };
+  /** Draw's symbols no font sets as a sheet of the same kind (`glyph:name` -> SVG), from the rows of symbols.json
+   * (name second, bitmap seventh) and their bitmaps. */
+  const glyphSheet = (rows: (string | number | null)[][], bitmaps: Bitmap[]): Record<string, string> => {
+    const sheet: Record<string, string> = {};
+    for (const [, name, , , , , at] of rows) {
+      const bitmap = bitmaps[at as number], key = `glyph:${String(name).replace(/^\\/, '')}`;
+      if (!bitmap || key in sheet) continue;
+      const path = pixelRuns(bitmap);
+      if (!path) continue;
+      const { w, h } = bitmap;
+      const size = `width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'`;
+      sheet[key] = `<svg xmlns='http://www.w3.org/2000/svg' ${size}><path fill='#888888' d='${path}'/></svg>`;
+    }
+    return sheet;
+  };
+  /** A bitmap's set pixels as SVG path data, one rectangle per run of a row. */
+  const pixelRuns = ({ w, h, bits }: Bitmap): string => {
+    const set = (x: number, y: number) => (bits[(y * w + x) >> 3]! >> (7 - ((y * w + x) & 7))) & 1;
+    let d = '';
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!set(x, y)) continue;
+        let n = 1;
+        while (x + n < w && set(x + n, y)) n++;
+        d += `M${x} ${y}h${n}v1h-${n}z`;
+        x += n;
+      }
+    }
+    return d;
   };
   /** Whether a TikZ path's next target is being typed after `text` (what precedes the caret, a few thousand characters): after
    * `--`, `-|`, `|-` or a positioning `of `, inside a `tikzpicture` or on a `\\draw`-like line. Its node names open there. */
@@ -4696,9 +4734,8 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   /** LSP's `sortText` order: by code point, as the server sorts (`~` after digits); `localeCompare` puts `~` first. */
   const byCode = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   /** `math`: the caret is in math, so math commands come first among equally close ones, text ones after them. */
-  // a name only a package the document does not load defines (its item loads it: `\\textb` of drm) comes after every
-  // name the document has, however close: what the document loads and uses first (user 2026-11-21)
-  // (one the server ranks with the loaded ones, `prior`: a command authors type most; one only another class has: last)
+  // A command of a package the document does not load comes after every name it has. The server ranks some with the
+  // loaded ones (`prior`); one only another class has comes last.
   const unloaded = (i: Completion) => i.data?.class ? 2 : i.data?.prior ? 0 : i.additionalTextEdits?.length || /^~/.test(i.sortText ?? '') ? 1 : 0;
   /** The server's rank of a command whatever is typed (tier, the document's uses, the seed of common commands): kept
    * with the item, so a list answered from kept items ranks as the server does; `~` (after digits) where none. */
@@ -4763,6 +4800,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, unknown, itemWriting, argumentsLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

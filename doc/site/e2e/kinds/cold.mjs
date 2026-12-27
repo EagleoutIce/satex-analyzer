@@ -59,7 +59,9 @@ export async function cold(p, sc) {
 export async function start(p, sc) {
   const res = { name: sc.name, kind: 'start', fails: [], perf: [], info: {} };
   const rest = `(() => { const h = satexHealth(); return h.shown != null && !h.busy && !h.running && !h.due && !h.pdfBusy; })()`;
-  const marks = () => p.eval(`[...document.querySelectorAll('#lsp-diagnostics li')].map((l) => l.querySelector('.rn').textContent + l.querySelector('.loc').textContent).sort().join()`);
+  // each finding with its place and the buttons it offers
+  const marks = () => p.eval(`[...document.querySelectorAll('#lsp-diagnostics li')].map((l) =>
+    [l.querySelector('.rn'), l.querySelector('.loc'), ...l.querySelectorAll('.acts button')].map((e) => e.textContent).join(' ')).sort().join('; ')`);
   await p.block(['*/__satex/compile*']);
   await p.reload();
   if (!await p.until(`document.querySelectorAll('#lsp-diagnostics li').length > 0`, 60000)) { res.fails.push('no findings'); return res; }
@@ -67,6 +69,7 @@ export async function start(p, sc) {
   if (!await p.until(rest, 180000)) { res.fails.push('the first run did not end'); return res; }
   Object.assign(res.info, { stored });
   if (stored && !await p.eval(`!!document.querySelector('#typeset-body p.ts')`)) res.fails.push('the stored typeset text does not show');
+  if (!/Ignore/.test(first)) res.fails.push(`the first findings offer no way to ignore them (${first})`);
   if (stored && first !== await marks()) res.fails.push(`the stored findings (${first}) are not the run's (${await marks()})`);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
   // the background's first build leaves the format and the references the edit's build reads

@@ -1,7 +1,9 @@
 // Images, dev mode, the typeset view, colors, lengths, undo, tokenizer, console. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test, load } from './harness.mjs';
 import { loadSite } from './site-page.mjs';
 
@@ -660,4 +662,120 @@ test('every script escapes by the one function', async () => {
   const site = new URL('../', import.meta.url);
   const copies = readdirSync(site).filter((f) => /\.(ts|js)$/.test(f) && f !== 'escape.ts' && /'&lt;'/.test(readFileSync(new URL(f, site), 'utf8')));
   assert.deepEqual(copies, []);
+});
+
+/** `script` run by python beside build.py; its output. */
+const python = (script) => execFileSync('python3', ['-c', `import sys; sys.argv = ["build.py"]; from build import *; ${script}`], { cwd: SITE, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } }).toString().trim();
+
+// Pins a published page naming the folder of the one who built it.
+test('build: a home folder stops the site', () => {
+  const found = (text) => python(`print(bool(HOME_FOLDER.search(${JSON.stringify(text)})))`) === 'True';
+  for (const text of ['"/home/ada/work/a.tex"', 'at /Users/ada/a', 'C:\\\\Users\\\\ada\\\\a', 'file:///home/ada/a']) assert.ok(found(text), text);
+  for (const text of ['/home/web_user/project_dir', 'https://www.guitex.org/home/en/forum', 'mkdir("/home")']) assert.ok(!found(text), text);
+  assert.equal(python(`import pathlib, tempfile
+out = pathlib.Path(tempfile.mkdtemp())
+(out / "a.html").write_text("/home/ada/a")
+try: check_published(out)
+except sem.Missing as e: print(e)`), 'a.html names /home/ada/');
+});
+
+// Pins the build machine's folder in the definition chains of the landing page's cards.
+test('build: every path of a record is the playground\'s', () => {
+  const record = '[{"path": "/w/x/p.tex", "chain": [{"path": "/d/tex/latex.ltx"}]}]';
+  assert.equal(python(`import json, pathlib; print(json.dumps(playground_paths(json.loads('${record}'), pathlib.Path("/d"))))`),
+    '[{"path": "p.tex", "chain": [{"path": "/texmf.bundle/tex/latex.ltx"}]}]');
+});
+
+// Pins two names for one page, and a table's last cell running into the next row in a search snippet.
+test('build: page names and search text', () => {
+  assert.equal(python('n = page_names(pages()); print(n["wiki/formal-semantics.html"], "/", n["wiki/lsp.html"], "/", n["guide.html"])'),
+    'The Lean model / In your editor / Docs');
+  assert.equal(python('print(search_sections("a.html", "A", "<table><tr><td>a bug</td></tr><tr><td>a name</td></tr></table>")[0][3])'),
+    'a bug ; a name ;');
+});
+
+/** A tab as the tablist rules read it. */
+const fakeTab = (list, selected) => {
+  const tab = { selected, tabIndex: 0, offsetParent: list, getAttribute: (a) => a === 'aria-selected' ? String(tab.selected) : `panel-${list.tabs.indexOf(tab)}`,
+    setAttribute: (a, v) => { if (a === 'aria-selected') tab.selected = v === 'true'; }, closest: () => tab, focus: () => { list.focused = tab; },
+    click: () => { for (const t of list.tabs) t.selected = t === tab; } };
+  return tab;
+};
+
+// Pins the hero's fourteen dots each in the Tab order, the arrows doing nothing.
+test('tablist: one tab stop, arrows, Home and End', () => {
+  loadSite();
+  globalThis.MutationObserver ??= class { observe() {} };
+  const list = { tabs: [], querySelectorAll: () => list.tabs, addEventListener: (_, f) => { list.key = f; } };
+  list.tabs.push(fakeTab(list, false), fakeTab(list, true), fakeTab(list, false));
+  self.satexTablist(list);
+  assert.deepEqual(list.tabs.map((t) => t.tabIndex), [-1, 0, -1]);
+  const press = (key, from) => list.key({ key, target: list.tabs[from], preventDefault() {} });
+  for (const [key, from, to] of [['ArrowRight', 1, 2], ['ArrowRight', 2, 0], ['ArrowLeft', 0, 2], ['Home', 2, 0], ['End', 0, 2]]) {
+    press(key, from);
+    assert.equal(list.tabs.indexOf(list.focused), to, `${key} on ${from}`);
+    assert.ok(list.tabs[to].selected, key);
+  }
+});
+
+// Pins the database window showing the hits of \toprule under the words \toprulezzqx.
+test('tabs: the chosen panel alone shows, none without a choice', () => {
+  loadSite();
+  const list = { tabs: [] }, panels = [{}, {}];
+  list.tabs.push(fakeTab(list, true), fakeTab(list, false));
+  const was = globalThis.document;
+  globalThis.document = { ...was, getElementById: (id) => panels[id.split('-')[1]] };
+  try {
+    self.satexShowTab(list.tabs, list.tabs[1]);
+    assert.deepEqual([panels.map((p) => p.hidden), list.tabs.map((t) => t.selected)], [[true, false], [false, true]]);
+    self.satexShowTab(list.tabs, undefined);
+    assert.deepEqual([panels.map((p) => p.hidden), list.tabs.map((t) => t.selected)], [[true, true], [false, false]]);
+  } finally { globalThis.document = was; }
+});
+
+// Pins a cut-off block with nothing to show that it scrolls.
+test('sideways: the sides that hold more', () => {
+  loadSite();
+  const sides = (left) => self.satexMoreSides(left, 700, 300);
+  assert.deepEqual([sides(0), sides(200), sides(400), self.satexMoreSides(0, 300, 300)], ['right', 'left right', 'left', '']);
+});
+
+// Pins a changelog entry's commit link wrapped alone on its line.
+test('build: a commit link stays with the word before it', () => {
+  const entry = '<li>later passes\n<a href="u/commit/e4e5b51">e</a></li><li><a href="u/commit/0000000">0</a></li>';
+  assert.equal(python(`print(bind_commit_links(${JSON.stringify(entry)}).replace(chr(160), "~"))`),
+    '<li>later passes~<a href="u/commit/e4e5b51">e</a></li><li><a href="u/commit/0000000">0</a></li>');
+});
+
+// A finding offers the same actions, by the same names, in the list, the hover cards and the lint panel.
+test('a finding offers fix, both ignores and its rule', () => {
+  const d = { code: 'x', fixes: [{ title: 'delete it', safety: 'unsafe' }, { title: 'cite it', safety: 'safe' }],
+    ignores: [{ title: 'Ignore x here', edit: {} }, { title: 'Ignore rule x in this project', command: {} }] };
+  const labels = (editable) => self.satexCards.findingActions(d, editable).map((a) => a.label);
+  assert.deepEqual(labels(true), ['Fix (unsafe)', 'Other fix (safe)', 'Ignore here', 'Ignore in project', 'Explain rule']);
+  assert.deepEqual(labels(false), ['Explain rule']);
+});
+
+// Pins: the second finding of a rule had no 'Ignore in project', the second of a line no 'Ignore here'.
+test('every finding takes the ignores of its rule and line', () => {
+  const at = (line, rule) => ({ code: rule, range: { start: { line } } });
+  const here = { title: 'here', diagnostics: [at(1, 'x')] }, project = { title: 'project', command: {}, diagnostics: [at(1, 'x')] };
+  const titles = (d) => self.satexCards.ignoresOf([project, here], d).map((a) => a.title);
+  assert.deepEqual(titles(at(1, 'x')), ['here', 'project']);
+  assert.deepEqual(titles(at(7, 'x')), ['project']);
+  assert.deepEqual(titles(at(1, 'y')), []);
+});
+
+// Pins the guide's recording showing a private path and satex 0.1.0: such a recording replaces nothing.
+test('record-demo: a home folder or another version leaves the recording', () => {
+  const root = new URL('../../', SITE), gif = () => readFileSync(new URL('doc/demo.gif', root));
+  const bin = mkdtempSync(join(tmpdir(), 'demo-'));
+  writeFileSync(join(bin, 'vhs'), '#!/bin/sh\nmkdir -p doc && printf "%s\\n" "$SCREEN" > doc/demo.txt\n', { mode: 0o755 });
+  const before = gif();
+  for (const [screen, said] of [['/home/ada/satex.yaml', /names a home folder/], ['satex 0.1.0 (x)', /does not show satex/]]) {
+    const run = spawnSync('sh', ['scripts/record-demo.sh', '/bin/true'], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SATEX_DEMO: join(bin, 'demo'), SCREEN: screen } });
+    assert.notEqual(run.status, 0, screen);
+    assert.match(run.stderr.toString(), said);
+  }
+  assert.deepEqual(gif(), before);
 });

@@ -117,21 +117,47 @@ test("Compile in the browser", async () => {
 
 // The playground's program table is satex's: every program a `% !TeX program` may name, resolved by one rule.
 test('the engine of a named program is satex\'s, whatever folder names it', () => {
-  const page = readFileSync(new URL('playground.js', SITE), 'utf8'), config = readFileSync(new URL('../../crates/tex/src/project/config.rs', SITE), 'utf8');
+  const page = readFileSync(new URL('playground.js', SITE), 'utf8'), engines = JSON.parse(readFileSync(new URL('engines.json', SITE), 'utf8'));
   const from = page.indexOf('const ENGINES ='), to = page.indexOf('const engineOf =', from);
-  const engineWhy = new Function(`${page.slice(from, to)} return engineWhy;`)();
-  const table = /const PROGRAMS: [^=]*= \[([\s\S]*?)\n    \];/.exec(config)[1];
-  const programs = [...table.matchAll(/\("([\w-]+)", Engine::(\w+)\)/g)];
-  assert.ok(programs.length > 10, 'the table was read');
-  for (const [, program, engine] of programs) {
-    const [kernel, why] = engineWhy(`% !TeX program = ${program}\n`);
-    assert.equal(why, 'magic comment', program);
-    // an engine of a family runs on the family's kernel, ε-TeX's extensions in it
-    const family = { Tex: 'plain', LuaHBTeX: 'luatex', LuaJitTeX: 'luatex', LuaJitHBTeX: 'luatex', PTeX: 'eptex', UpTeX: 'euptex' };
-    assert.ok(kernel === 'context' || kernel === (family[engine] ?? engine.toLowerCase()), `${program}: ${kernel}`);
-  }
+  const programs = Object.fromEntries(engines.flatMap((e) => e.programs.map((p) => [p, e.kernel])));
+  const engineWhy = new Function('manifest', `${page.slice(from, to)} return engineWhy;`)({ programs });
+  for (const [program, kernel] of Object.entries({ latex: 'pdftex', tex: 'plain', luahbtex: 'luatex', uplatex: 'euptex', ptex: 'eptex', context: 'context' }))
+    assert.deepEqual(engineWhy(`% !TeX program = ${program}\n`), [kernel, 'magic comment', program]);
   assert.deepEqual(engineWhy('% !TeX program = /usr/bin/XeLaTeX.exe\n'), ['xetex', 'magic comment', 'xelatex']);
   assert.deepEqual(engineWhy('% !TeX program = tectonic\n'), ['pdftex', 'default', 'tectonic']);
+});
+
+test('the settings say which environments hold math or verbatim text', () => {
+  const env = self.satexEnv, had = self.satexConfig;
+  assert.deepEqual([env.math('align*'), env.display('math'), env.math('IEEEeqnarray')], [true, false, false]);
+  self.satexConfig = { math_environments: ['IEEEeqnarray'], verbatim: ['code'] };
+  try {
+    assert.deepEqual([env.math('IEEEeqnarray*'), env.math('align'), env.verbatim('code')], [true, false, true]);
+    assert.deepEqual(self.satexPdfEdit.verbatim('\\begin{code}%\\end{code}').map((v) => [v.from, v.to]), [[12, 13]]);
+  } finally { self.satexConfig = had; }
+});
+
+test('each root answers with the settings of its own run', () => {
+  const run = (...math) => ({ config: { math_environments: math, verbatim: [] } });
+  const roots = { a: run('align', 'IEEEeqnarray'), b: run('align') };
+  let root = 'a';
+  self.satexRun = () => roots[root];
+  const seen = () => self.satexPdfEdit.scan('\\begin{IEEEeqnarray}x', 0, 22, self.satexPdfEdit.start()).math;
+  try {
+    for (const [at, math] of [['a', 'IEEEeqnarray'], ['b', ''], ['a', 'IEEEeqnarray']]) {
+      root = at;
+      assert.equal(seen(), math, `root ${at}`);
+    }
+  } finally { delete self.satexRun; }
+});
+
+test('smart wrap leaves a line whose environment shows its breaks', () => {
+  const text = '\\begin{alltt}\none two three four\n\\end{alltt}\n', at = text.indexOf('four');
+  assert.notEqual(self.satexRefactor.wrapLine(text, at, 8), null);
+  self.satexRun = () => ({ verbatim: { envs: [], lines: ['alltt'], commands: [] } });
+  try {
+    assert.equal(self.satexRefactor.wrapLine(text, at, 8), null);
+  } finally { delete self.satexRun; }
 });
 
 // A load is written only when the run does not have the package: what a package loads in turn the run knows, no table.

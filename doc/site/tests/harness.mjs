@@ -1,9 +1,16 @@
 // The shared ground of the site's unit tests (doc/site/tests/*.test.mjs, run by doc/site/views.test.mjs): the site's
 // scripts loaded as the browser loads them, a test registry, and a seeded random source so every run is the same.
+import { readFileSync } from 'node:fs';
 import { load } from '../load.mjs';
 
 globalThis.self = globalThis;
-for (const f of ['./escape.js', './lengths.js', './snapshot.js', './sketch.js', './strokes.js', './views.js', './layers.js', './pdfedit.js', './mathlayout.js', './dialogs.js', './actions.js', './refactor.js', './bib.js', './search.js', './texlive.js']) load(f);
+// what the page build and `satex/names` give the scripts
+const settings = JSON.parse(readFileSync(new URL('../../../satex.schema.json', import.meta.url), 'utf8')).properties;
+self.satexConfig = {
+  math_environments: settings.conventions.properties.completion.properties.math_environments.default,
+  verbatim: settings.lints.properties.early.properties.verbatim.default,
+};
+for (const f of ['./escape.js', './lengths.js', './snapshot.js', './sketch.js', './strokes.js', './views.js', './layers.js', './pdfedit.js', './mathlayout.js', './dialogs.js', './actions.js', './refactor.js', './bib.js', './search.js', './texlive.js', './texlive-model.js', './bench.js']) load(f);
 export { load };
 
 /** The tests registered so far: `[file, name, fn]`; the runner runs them in order. */

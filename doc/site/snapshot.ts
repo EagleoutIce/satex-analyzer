@@ -18,6 +18,11 @@ declare global {
     apply(edits: unknown, kept?: unknown): void;
   }
   interface Window {
+    /** The texts a server answer's positions are of. */
+    satexMade: {
+      stamp<T>(answer: T, texts: Map<string, string>): T; of(part: unknown): Map<string, string> | undefined;
+      fits(edits: unknown, target: string, now: string | undefined): boolean; unmoved(part: unknown, target: string, now: string | undefined): boolean;
+    };
     satexSnapshot: {
       list(node: SnapNode): SnapKey[] | null; get(node: SnapNode, key: string): string | null | undefined;
       set<N extends { args: SnapArg[] }>(node: N, key: string, value?: string | null): N;
@@ -102,5 +107,33 @@ declare global {
     const e = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), ws = query.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return ws.length ? text.split(new RegExp(`(${ws.join('|')})`, 'i')).map((t, i) => i % 2 ? `<mark>${e(t)}</mark>` : e(t)).join('') : e(text);
   };
+  // A server answer's positions are of the texts the server had when asked. Every part of the answer is stamped with
+  // them; the first stamp stays (a kept answer is handed out again).
+  const made = new WeakMap<object, Map<string, string>>();
+  function stamp<T>(answer: T, texts: Map<string, string>): T {
+    if (answer && typeof answer === 'object' && !made.has(answer)) {
+      made.set(answer, texts);
+      for (const part of Object.values(answer)) stamp(part, texts);
+    }
+    return answer;
+  }
+  const of = (part: unknown) => part && typeof part === 'object' ? made.get(part) : undefined;
+  /** Whether `edits` (LSP TextEdits) of `target` still land where they were meant in `now`: the text is unchanged up to
+   * the end of the last line they touch. Edits without a stamp were made of the current text. */
+  function fits(edits: unknown, target: string, now: string | undefined) {
+    const then = of(edits)?.get(target);
+    if (then === undefined || now === undefined) return true;
+    let end = 0;
+    for (const { range: { end: p } } of edits as { range: { end: { line: number; character: number } } }[]) {
+      let at = 0;
+      for (let l = 0; l < p.line && at < then.length; l++) at = then.indexOf('\n', at) + 1 || then.length;
+      end = Math.max(end, Math.min(at + p.character, then.length));
+    }
+    const eol = then.indexOf('\n', end);
+    return eol < 0 ? then === now : now.startsWith(then.slice(0, eol + 1));
+  }
+  /** Whether `target` is still the text `part` of an answer is of. */
+  const unmoved = (part: unknown, target: string, now: string | undefined) => (of(part)?.get(target) ?? now) === now;
+  self.satexMade = { stamp, of, fits, unmoved };
   self.satexSnapshot = { list, get, set, setKeys, text, keys, arg, call, drop, span, same, fill, write };
 })();

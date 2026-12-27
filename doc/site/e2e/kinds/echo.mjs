@@ -3,7 +3,8 @@
 // a page face lacking a glyph (lib.mjs MIXED), the caret where the preview put it when the build lands, each
 // Typeset row once (no duplicates), arrows never change what is shown, keys after a macro's output after its call.
 // Scenario field: `case`, a key of CASES. A case may open more pages (each a fresh context, closed by the case).
-import { sleep, slow, page } from '../lib.mjs';
+import { DOCS, run } from '../fuzz/fuzz.mjs';
+import { sleep, slow, page, HOLD_BUILDS } from '../lib.mjs';
 import { ctx, setText } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -483,8 +484,6 @@ export const CASES = {
     await p.until(`satexPdfCaret()`, 3000);
     await sleep(300);
     await type(p, ' What', 60);
-    log('after-macro echo', J(await echoes(p)), J(await p.eval(`[...document.querySelectorAll('#play-pdf .pdf-echo')].map((e) => [e.tagName, e.className, e.style.cssText.slice(0, 300)])`)));
-    log('metrics', J(await p.eval(`(() => { const cv = document.querySelector('#play-pdf canvas.pdf-echo'), q = cv.__texts.at(-1), g = document.createElement('canvas').getContext('2d'); g.font = q.font; const m = g.measureText(q.t), r = cv.getBoundingClientRect(), s = r.height / cv.height; const ws = satexPdfWords(), img = document.querySelector('#play-pdf .pdf-page img'), ir = img.getBoundingClientRect(), k = ir.width / (img.naturalWidth * 72 / ws.dpi); const W = ws.find((w) => w[5] === 'What'), wd = ws.find((w) => w[5] === 'world!'); return { echoAsc: m.actualBoundingBoxAscent * s, echoBase: r.top + q.y * s, echoW: m.width * s * (r.width / cv.width) / s, pageWhat: [(W[4] - W[2]) * k, (W[3] - W[1]) * k], worldBase: ir.top + wd[4] * k, worldTop: ir.top + wd[2] * k, sx: r.width / cv.width, sy: s }; })()`)));
     { const a = await wordBox(p, 'about'); await p.shot('pdf-after-macro.png', { x: a[0] - 4, y: a[1] - 30, width: 130, height: 26 }, 8); }
     const text = await p.eval('satexHealth().text');
     log('pdf-after-macro', J(text.split('\n')[3]));
@@ -569,6 +568,13 @@ export const CASES = {
  'pdf-two-paras': () => twoParas('pdf-two-paras'),
  // Ctrl+X on a selection of the PDF did nothing (tester, 2026-12-19)
  'pdf-cut': () => cutOnPage('pdf-cut'),
+ 'pdf-split': () => paragraphSplit('pdf-split'),
+  'pdf-dated': () => datedPages('pdf-dated'),
+  'pdf-undo-breaks': () => undoBreaks('pdf-undo-breaks'),
+  'pdf-older-build': () => olderBuildKeeps('pdf-older-build'),
+  'pdf-hyphen-tail': () => hyphenTail('pdf-hyphen-tail'),
+  'pdf-land-mid-word': () => replayed('pdf-land-mid-word', LAND_MID_WORD),
+  'math-close-word-replace': () => mathCloseAndWordReplace('math-close-word-replace'),
  'pdf-math-caret': () => mathCaret('pdf-math-caret', 60),
   'pdf-math-caret-slow': () => mathCaret('pdf-math-caret-slow', 400),
   'pdf-macro-comma': () => macroComma('pdf-macro-comma', ['x', 'y']),
@@ -877,8 +883,8 @@ async function twoParas(name) {
   await sleep(800);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
   await sleep(400);
-  // no build lands from here on: its request is never answered (a blocked one would be a failed build)
-  await p.eval(`(() => { const go = self.fetch; self.fetch = (u, ...o) => /__satex\\/compile/.test(String(u?.url ?? u)) ? new Promise(() => {}) : go(u, ...o); })()`);
+  // no build lands from here on: they are held (a blocked one would be a failed build)
+  await p.eval(HOLD_BUILDS);
   /** A click at the end of page word `w`: the caret after it in the source. */
   const at = async (w) => {
     const b = await wordBox(p, w), want = (await p.eval('satexHealth().text')).indexOf(w, 40) + w.length;
@@ -893,9 +899,263 @@ async function twoParas(name) {
   const ts = (await echoes(p)).map((q) => q.t.trim());
   log('echo', J(ts));
   for (const w of ['second', 'talks', 'Finally', 'closes']) if (ts.some((t) => t.includes(w))) fails.push(`${name}: ${w} is echoed as typed text`);
-  for (const w of ['aa', 'cc']) if (!ts.some((t) => t.includes(w))) fails.push(`${name}: ${w} is not shown`);
+  // (a row typed before may stand as kept pixels, no text draw: what the view shows says)
+  const shown = await p.eval('satexPdfShown().map((w) => w[5])');
+  for (const w of ['aa', 'cc']) if (!shown.includes(w)) fails.push(`${name}: ${w} is not shown: ${J(shown)}`);
   await p.shot(name + '.png', await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-page').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: Math.min(r.height, 400) }; })()`));
   await at('closes');
+  await p.close();
+}
+
+/** A paragraph break typed mid-paragraph: the new paragraph's first line stays when the rows after it go down. */
+async function paragraphSplit(name) {
+  const p = await open(DOCS.lines, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
+  await sleep(400);
+  const b = await wordBox(p, 'goes');
+  await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
+  await p.until('satexPdfCaret()', 3000);
+  for (let i = 0; i < 3; i++) await key(p, 'Backspace', 300);
+  await key(p, 'Enter', 120);
+  // a typed row painted on another typed row hides it
+  const hidden = await p.eval(`(() => {
+    const rows = [...document.querySelectorAll('canvas.pdf-echo:not(.pdf-push)')].map((e) => e.getBoundingClientRect());
+    const over = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > a.height / 2
+      && Math.min(a.right, b.right) - Math.max(a.left, b.left) > 20;
+    return rows.filter((a, i) => rows.slice(i + 1).some((b) => over(a, b))).length + '/' + rows.length;
+  })()`);
+  log('rows', hidden);
+  if (!/^0\/[1-9]/.test(hidden)) fails.push(`${name}: typed rows painted on each other: ${hidden}`);
+  await p.close();
+}
+
+/** `\[` typed in the editor gets `\]`; a double click on a Typeset word, then typing, replaces the word. */
+async function mathCloseAndWordReplace(name) {
+  const p = await open('\\documentclass{article}\n\\begin{document}\nOne two three.\n\n\\end{document}\n', 'play-typeset');
+  const text = () => p.eval('satexHealth().text');
+  await p.eval(`document.getElementById('ts-type').getAttribute('aria-pressed') === 'true' || document.getElementById('ts-type').click()`);
+  await p.until(`[...document.querySelectorAll('#play-typeset .ts-text')].some((e) => e.textContent.includes('three'))`, 30000);
+  const [x, y] = await p.eval(`(() => {
+    const box = [...document.querySelectorAll('#play-typeset .ts-text')].find((e) => e.textContent.includes('three'));
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walk.nextNode()) && !node.data.includes('two'));
+    const range = document.createRange();
+    range.setStart(node, node.data.indexOf('two'));
+    range.setEnd(node, node.data.indexOf('two') + 3);
+    const r = range.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  })()`);
+  await p.mouse(x, y);
+  await p.mouse(x, y, 2);
+  await sleep(800);
+  await type(p, 'six', 60);
+  await sleep(500);
+  if (!(await text()).includes('One six three.')) fails.push(`${name}: the word was not replaced: ${J(await text())}`);
+  await p.eval(`document.querySelector('.cm-content').focus()`);
+  await p.key('Ctrl+End');
+  await p.key('ArrowUp');
+  await p.key('ArrowUp');
+  await type(p, '\\[x', 60);
+  if (!(await text()).includes('\\[x\\]')) fails.push(`${name}: \\[ did not close with \\]: ${J(await text())}`);
+  await p.close();
+}
+
+/** Typing on after a word a build hyphenated: the word's second part is not drawn again after the typed text, so the
+ * caret stays when the next build lands (32 px off). */
+async function hyphenTail(name) {
+  const p = await open(DOCS.lines, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
+  await sleep(400);
+  await p.eval(HOLD_BUILDS);
+  // the caret put twice, the second time after the `the` before `margin`
+  const top = async () => {
+    await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+  };
+  await top();
+  const several = await wordBox(p, 'several');
+  await p.mouse(several[2] - 0.6, (several[1] + several[3]) / 2);
+  await sleep(300);
+  await top();
+  const margin = await wordBox(p, 'margin');
+  await p.mouse(margin[0] - 6, (margin[1] + margin[3]) / 2);
+  await p.until('satexPdfCaret()', 3000);
+  await sleep(300);
+  const landed = () => p.until(`!document.querySelector('#play-pdf.pdf-running, #play-pdf .pdf-echo') && !satexHealth().due`, 40000);
+  const caret = () => p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-caret').getBoundingClientRect(); return [r.left, r.top]; })()`);
+  await type(p, ' internationalisation', 35);
+  await p.eval('self.__releaseBuilds()');
+  await landed();
+  await sleep(1500);
+  await p.eval(HOLD_BUILDS);
+  await type(p, ' well-established of', 40);
+  await sleep(600);
+  const typed = await caret();
+
+  await p.eval('self.__releaseBuilds()');
+  await landed();
+  await sleep(1000);
+  const set = await caret();
+  const moved = Math.hypot(set[0] - typed[0], set[1] - typed[1]), places = [typed, set].map((at) => J(at.map(Math.round)));
+  if (moved > 3) fails.push(`${name}: the caret moved ${places.join(' -> ')} as the build landed`);
+  await p.close();
+}
+
+/** A build asked for before two paragraphs were typed into lands after: the earlier one's typed word stays shown. */
+async function olderBuildKeeps(name) {
+  const p = await open(DOCS.lines, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
+  await sleep(400);
+  const typeAfter = async (word, text) => {
+    // (the page follows the editor's cursor: its top is brought back into view first)
+    await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
+    await sleep(300);
+    const box = await wordBox(p, word);
+    await p.mouse(box[2] - 0.5, (box[1] + box[3]) / 2);
+    await p.until('satexPdfCaret()', 3000);
+    await type(p, text, 40);
+    await sleep(400);
+  };
+  await p.eval(HOLD_BUILDS);
+  // the build of this first word is asked before the others are typed, and lands after them
+  await typeAfter('margin', ' owl');
+  await sleep(2500);
+  await typeAfter('Short.', ' zebra');
+  await typeAfter('survey', ' otter');
+  if (await p.eval('satexPdfWords().some((w) => w[5] === "owl")')) fails.push(`${name}: the build was not held`);
+  await p.eval('self.__was = satexPdfWords(); self.__releaseBuilds(true, 1)');
+  await p.until('satexPdfWords() !== self.__was', 40000);
+  await sleep(600);
+  const shown = await p.eval(`satexPdfShown().map((w) => w[5])`);
+  for (const word of ['zebra', 'otter']) if (!shown.includes(word)) fails.push(`${name}: ${word} is gone: ${J(shown)}`);
+  await p.close();
+}
+
+/** A build lands in the middle of the typing and the typing goes on: the next landing leaves the caret where it was
+ * (the word typed across the first landing was drawn without the space before it). */
+const LAND_MID_WORD = ['hold', 'c:word:0.111', 'c:word:0.252', 'k: ', 'w:internationalisation', 'land', 'p', 'hold',
+  'k: ', 'w:well-established', 'k: ', 'w:of', 'wait'];
+/** A fuzzer's step list (fuzz.mjs) as a case: its invariants hold at every step. */
+async function replayed(name, steps) {
+  const p = await page(ctx.cdp, ctx.url, ctx.out);
+  await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000);
+  const { fails: found } = await run(p, { doc: 'lines', view: 'pdf', steps });
+  for (const f of found) fails.push(`${name}: step ${f.step} ${steps[f.step]} [${f.cls}] ${f.msg}`);
+  await p.close();
+}
+
+/** Paste and undo across line breaks, in the editor and on the page: the text comes back exactly, and what the page
+ * shows is the text's (builds held, so the preview is judged, then released). */
+async function undoBreaks(name) {
+  const p = await open(DOCS.lines, 'play-pdf');
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(800);
+  const text = () => p.eval('satexHealth().text');
+  // the first page's words shown, row by row
+  const shown = () => p.eval(`satexPdfShown().filter((w) => w[0] === 1)
+    .sort((a, b) => Math.round(a[4] / 6) - Math.round(b[4] / 6) || a[1] - b[1]).map((w) => w[5]).join(' ')`);
+  const undo = () => p.key('Ctrl+z');
+  const paste = (sel, body) => p.eval(`(() => { const data = new DataTransfer(); data.setData('text/plain', ${J(body)});
+    document.querySelector(${J(sel)}).dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`);
+  const original = await text(), words = await shown();
+  const say = async (step, ok) => {
+    log(name, J([step, ok, await p.eval('satexPdfCaret()?.at ?? null')]));
+    if (!ok) fails.push(`${name}: ${step}: ${J((await text()).slice(60, 260))} shown ${J((await shown()).slice(0, 160))}`);
+  };
+  // the editor
+  await p.eval(`document.querySelector('.cm-content').focus()`);
+  await p.key('Ctrl+Home');
+  for (let i = 0; i < 2; i++) await p.key('ArrowDown');
+  await p.key('End');
+  await paste('.cm-content', ' one\ntwo\n\nthree');
+  await sleep(500);
+  await say('editor paste', (await text()).includes('helps. one\ntwo\n\nthree'));
+  await undo();
+  await sleep(500);
+  await say('editor undo of a paste', await text() === original);
+  await p.key('Enter');
+  await sleep(400);
+  await undo();
+  await sleep(400);
+  await say('editor undo of Enter', await text() === original);
+  // the page
+  await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
+  await sleep(2500);
+  await p.eval(HOLD_BUILDS);
+  await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
+  await sleep(300);
+  const box = await wordBox(p, 'goes');
+  const click = async () => { await p.mouse(box[2] - 0.5, (box[1] + box[3]) / 2); await p.until('satexPdfCaret()', 3000); await sleep(300); };
+  for (const [step, act] of [['Enter', () => p.key('Enter')], ['paste', () => paste('.pdf-type-in', ' one\ntwo\n\nthree')],
+    ['two Backspaces and Enter', async () => { await p.key('Backspace'); await p.key('Backspace'); await p.key('Enter'); }]]) {
+    await click();
+    await act();
+    await sleep(700);
+    await say(`page ${step}`, await text() !== original);
+    for (let i = 0; i < 4 && await text() !== original; i++) { await undo(); await sleep(500); }
+    await sleep(500);
+    await say(`page undo of ${step}`, await text() === original && await shown() === words);
+  }
+  await p.eval('self.__releaseBuilds()');
+  await p.close();
+}
+
+/** An edit in an included file marks the pages as of an older text, and they stay marked in another file's tab (auto
+ * compile off: no build follows). */
+async function datedPages(name) {
+  const p = await page(ctx.cdp, ctx.url, ctx.out);
+  await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000);
+  const tab = async (file) => {
+    await p.eval(`document.querySelector('#play-tabs [data-name=${J(file)}]').click()`);
+    if (!await p.until(`satexHealth().file === ${J(file)}`, 10000)) fails.push(`${name}: ${file} did not open`);
+    await sleep(500);
+  };
+  await p.eval(`document.querySelector('[data-example="thesis.tex"]').click()`);
+  await p.until(`satexHealth().example === 'thesis.tex' && satexHealth().text?.length > 10`, 20000);
+  const autoCompile = (on) => p.eval(`document.querySelector('#pdf-auto-list input${on ? ':not([value="0"])' : '[value="0"]'}').click()`);
+  await p.click('[aria-controls="play-pdf"]');
+  await autoCompile(false);
+  await p.eval(`document.getElementById('pdf-compile').click()`);
+  if (!await p.until(`satexPdfWords().length > 20`, 120000)) { fails.push(name + ': no build'); return p.close(); }
+  await sleep(2000);
+  const marked = () => p.eval(`[document.getElementById('play-pdf').classList.contains('pdf-dated'), !!document.querySelector('.pdf-dated-note')]`);
+  await tab('chapter.tex');
+  await p.eval(`document.querySelector('.cm-content').focus()`);
+  await p.key('Ctrl+End');
+  await type(p, ' More.', 30);
+  await sleep(1500);
+  const here = await marked();
+  await tab('thesis.tex');
+  // (an edit of this file taken back: it is the built one again, chapter.tex is not)
+  await p.eval(`document.querySelector('.cm-content').focus()`);
+  await p.key('Ctrl+End');
+  await type(p, 'x', 30);
+  await p.key('Backspace');
+  await sleep(1500);
+  const there = await marked();
+  for (const [where, [cls, note]] of [['chapter.tex', here], ['thesis.tex', there]]) {
+    if (!cls || !note) fails.push(`${name}: with ${where} open the pages are not marked: class ${cls}, note ${note}`);
+  }
+  // with auto compile on, the edit is built and the mark goes
+  await autoCompile(true);
+  await tab('chapter.tex');
+  await p.eval(`document.querySelector('.cm-content').focus()`);
+  await p.key('Ctrl+End');
+  await type(p, ' Otter.', 30);
+  if (!await p.until(`satexPdfWords().some((w) => w[5] === 'Otter.') && !document.querySelector('.pdf-dated')`, 60000)) {
+    fails.push(`${name}: auto compile did not build the edit: ${J(await marked())}`);
+  }
   await p.close();
 }
 

@@ -53,11 +53,11 @@ export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.ma
 export const TIERS = {
   quick: [
     // one for each fault a user reported (tests/reports.yaml, run.mjs checks it)
-    'prose-burst', 'tikz-thesis', 'braces-first-run', 'u-edit-latency-thesis', 'math-sum', 'u-bar-family-samples', 'table-col-insert',
-    'pdf-scroll-kept-on-rebuild', 'u-key-bold', 'click-footnote', 'u-no-offers-in-no-argument', 'forest-child', 'ctx-menus', 'after-macro-pdf',
+    'prose-burst', 'tikz-thesis', 'braces-first-run', 'tab-before-list', 'u-edit-latency-thesis', 'math-sum', 'u-bar-family-samples', 'table-col-insert',
+    'pdf-scroll-kept-on-rebuild', 'u-key-bold', 'click-footnote', 'u-no-offers-in-no-argument', 'forest-child', 'forest-child-slow', 'ctx-menus', 'after-macro-pdf',
     'u-ts-wider-column', 'u-editor-echo-after-command', 'u-pdf-ref-where', 'gen-index-term', 'braces-not-loaded', 'u-locate-menu',
     'landing-live-click', 'winter-landing-1280', 'winter-landing-390', 'caption', 'u-pdf-ctrl-left-words', 'u-pdf-finding-fix-hover', 'draw-plus', 'u-pages-after-failure',
-    'examples-offline', 'examples-offline-2', 'cold-first-findings', 'u-tags', 'u-unknown-marked-soon', 'emph', 'table-empty-cell-type', 'edit-type-dbl',
+    'examples-offline', 'examples-offline-2', 'files-lost', 'cold-first-findings', 'u-tags', 'u-unknown-marked-soon', 'emph', 'table-empty-cell-type', 'edit-type-dbl',
     'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-stays', 'ts-show-menu',
     'crash-panic', 'u-tab-enters-a-tab', 'u-pdf-zoom-keeps-place', 'u-lstinline-is-code', 'u-crop-image', 'tab-memory', 'u-root-from-scratch',
     'swap-failed-build', 'u-pdf-abstract-by-maketitle',

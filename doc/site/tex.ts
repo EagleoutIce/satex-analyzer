@@ -88,7 +88,7 @@ const satexTex = (() => {
     if (names.length) say.push(run.asked.length
       ? `The browser's TeX found no ${listed(names)}. It looked in the project, its core tree and the browser's cache, then asked ${escape(asked)}.`
       : `The browser's TeX found no ${listed(names)} in the project, its core tree or the browser's cache. Downloads are off in Settings, under Compile.`);
-    // a host down on a probe for a file nobody needs is no news: Commands names it
+    // a dead host matters only where the document needs a file from it; Commands names every one
     if (dead && (names.length || run.nopdf)) say.push(`No answer from ${escape(dead)}${run.failed.length ? `, which may hold ${listed(run.failed)}` : ''}.`);
     if (/requires either XeTeX or|requires XeTeX|requires LuaTeX|LuaTeX or XeTeX/.test(log) || (engine && engine !== 'pdftex' && (!['context', 'plain'].includes(engine) || run.nopdf))) say.push(`The browser's TeX is pdfTeX only${engine && engine !== 'pdftex' ? `, this project runs on ${escape(engine)}` : ''}.`);
     if (/shell-escape|shell escape|write18 enabled/i.test(log) && /Error/.test(log)) say.push('The browser\'s TeX runs no programs: a document that needs shell escape stops or lacks its output.');
@@ -135,37 +135,81 @@ const satexTex = (() => {
     });
     return out;
   }
-  /** Where each character of a text run starts, and its end, along its baseline. pdf.js gives a run one width, often a
-   * whole line: its words are as wide as the run's face (else Computer Modern's) sets them, its spaces (TeX's glue, no
-   * glyph of the face) share what is left, all alike as one line's glue is. A character's share alone made every
-   * glyph equally wide, and the echo set the line with other widths than the build had. */
-  let probe: CanvasRenderingContext2D | null = null;
-  function stopsOf(str: string, width: number, size: number, face: string): number[] {
-    probe ??= document.createElement('canvas').getContext('2d')!;
-    probe.font = `100px "${face}", "Latin Modern Roman", serif`;
-    const at: number[] = [0], wide = (t: string) => probe!.measureText(t).width * size / 100;
-    const spaces = str.match(/\s/g)?.length ?? 0, words = str.split(/\s/).map(wide), ink = words.reduce((a, b) => a + b, 0);
-    let space = spaces ? (width - ink) / spaces : 0;
-    // (a face that measures nothing like the run: its characters by their own widths, scaled to it)
-    const fits = spaces > 0 && space > 0.1 * size && space < 2 * size;
-    const scale = fits ? 1 : width / (wide(str) || 1);
-    if (!fits) space = wide(' ') * scale;
-    let from = 0, word = 0;
-    for (let i = 0; i < str.length; i++) {
-      if (/\s/.test(str[i]!)) { from = at[i]! + space; word = i + 1; at.push(from); } else at.push(from + wide(str.slice(word, i + 1)) * scale);
-    }
-    return at;
+  /** Every glyph a page draws, in the order drawn: its characters and where it starts and ends on the page (pdf.js
+   * viewport of scale 1 before the flip). Read off the operators, as pdf.js's canvas moves the text: the only place
+   * the glyphs' own widths, TeX's kerns and its glue stand (a text run has one width, often a whole line's). */
+  async function glyphsOf(lib: PdfLib, page: PdfPage): Promise<{ c: string; x: number; y: number; ex: number; ey: number }[]> {
+    const { fnArray, argsArray } = await page.getOperatorList(), O = lib.OPS, out: { c: string; x: number; y: number; ex: number; ey: number }[] = [];
+    const mul = (a: number[], b: number[]) => [a[0]! * b[0]! + a[2]! * b[1]!, a[1]! * b[0]! + a[3]! * b[1]!, a[0]! * b[2]! + a[2]! * b[3]!, a[1]! * b[2]! + a[3]! * b[3]!, a[0]! * b[4]! + a[2]! * b[5]! + a[4]!, a[1]! * b[4]! + a[3]! * b[5]! + a[5]!];
+    const ONE = [1, 0, 0, 1, 0, 0];
+    let g = { m: ONE, tm: ONE, x: 0, y: 0, lx: 0, ly: 0, size: 0, unit: 0.001, cs: 0, ws: 0, h: 1, lead: 0, rise: 0 };
+    const stack: (typeof g)[] = [];
+    const move = (x: number, y: number) => { g.x = g.lx += x; g.y = g.ly += y; };
+    fnArray.forEach((fn, i) => {
+      const a = argsArray[i];
+      if (fn === O.save) stack.push({ ...g });
+      else if (fn === O.restore) g = stack.pop() ?? g;
+      else if (fn === O.transform) g.m = mul(g.m, a);
+      else if (fn === O.paintFormXObjectBegin) { stack.push({ ...g }); if (a?.[0]) g.m = mul(g.m, [...a[0]]); }
+      else if (fn === O.paintFormXObjectEnd) g = stack.pop() ?? g;
+      else if (fn === O.beginText) Object.assign(g, { tm: ONE, x: 0, y: 0, lx: 0, ly: 0 });
+      else if (fn === O.setTextMatrix) Object.assign(g, { tm: [...(a.length === 6 ? a : a[0])], x: 0, y: 0, lx: 0, ly: 0 });
+      else if (fn === O.setFont) { g.size = a[1]; g.unit = (page.commonObjs.has(a[0]) && (page.commonObjs.get(a[0])?.fontMatrix as number[] | undefined)?.[0]) || 0.001; }
+      else if (fn === O.setCharSpacing) g.cs = a[0];
+      else if (fn === O.setWordSpacing) g.ws = a[0];
+      else if (fn === O.setHScale) g.h = a[0] / 100;
+      else if (fn === O.setLeading) g.lead = -a[0];
+      else if (fn === O.setTextRise) g.rise = a[0];
+      else if (fn === O.moveText) move(a[0], a[1]);
+      else if (fn === O.setLeadingMoveText) { g.lead = a[1]; move(a[0], a[1]); }
+      else if (fn === O.nextLine) move(0, g.lead);
+      else if (fn === O.showText) {
+        const at = mul(g.m, g.tm), point = (x: number) => { const px = g.x + x, py = g.y + g.rise; return [at[0]! * px + at[2]! * py + at[4]!, at[1]! * px + at[3]! * py + at[5]!]; };
+        let x = 0;
+        for (const q of a[0]) {
+          if (typeof q === 'number') { x -= (q * g.size) / 1000 * g.h; continue; }
+          if (!q) continue;
+          const wide = q.width * g.size * g.unit, [px, py] = point(x), [ex, ey] = point(x + wide * g.h);
+          const c = String(q.unicode ?? '').normalize('NFKC');
+          if (c.trim()) out.push({ c, x: px!, y: py!, ex: ex!, ey: ey! });
+          x += (wide + g.cs + (q.isSpace ? g.ws : 0)) * g.h;
+        }
+        g.x += x;
+      }
+    });
+    return out;
   }
   /** A page's words as `pdftotext -bbox` gives them: `[page, x0, y0, x1, y1, text]` in bp from the top left. */
-  async function wordsOf(page: PdfPage, number: number) {
+  async function wordsOf(lib: PdfLib, page: PdfPage, number: number) {
     const [x0, , , y1] = page.view as [number, number, number, number], out: (string | number)[][] = [];
+    const glyphs = await glyphsOf(lib, page).catch(() => []);
     for (const item of (await page.getTextContent()).items) {
       if (!item.str?.trim()) continue;
-      const [a, b, c, d, e, f] = item.transform as number[], x = e! - x0, y = y1 - f!, stops = stopsOf(item.str, item.width, Math.hypot(c!, d!), item.fontName);
+      const [a, b, c, d, e, f] = item.transform as number[], x = e! - x0, y = y1 - f!;
       // the box stands along the item's baseline and its up direction, so a turned word's box is where its glyphs are
       const along = Math.hypot(a!, b!) || 1, up = Math.hypot(c!, d!) || 1;
+      // the run's glyphs: those drawn on its baseline (a logo's lowered letter too) within its width, along it
+      const mine: { ch: string; from: number; to: number }[] = [];
+      for (const q of glyphs) {
+        const dx = q.x - e!, dy = q.y - f!, from = (dx * a! + dy * b!) / along, off = (dx * c! + dy * d!) / up;
+        if (from < -0.5 || from > item.width - 0.1 || Math.abs(off) > 0.3 * up) continue;
+        const to = from + Math.hypot(q.ex - q.x, q.ey - q.y), n = q.c.length;
+        for (let k = 0; k < n; k++) mine.push({ ch: q.c[k]!, from: from + ((to - from) * k) / n, to: from + ((to - from) * (k + 1)) / n });
+      }
+      mine.sort((p, q) => p.from - q.from);
+      let next = 0;
       for (const m of item.str.matchAll(/\S+/g)) {
-        const s = [stops[m.index]!, stops[m.index + m[0].length]!], t = [-item.height * 0.2, item.height * 0.8];
+        // (a word whose glyphs are not found: each character its share of the run's width)
+        const each = item.width / item.str.length;
+        let s = [m.index * each, (m.index + m[0].length) * each], k = next, first: number | null = null, end = 0, i = 0;
+        for (; i < m[0].length; i++, k++) {
+          while (k < mine.length && mine[k]!.ch !== m[0][i]) k++;
+          if (k >= mine.length) break;
+          first ??= mine[k]!.from;
+          end = mine[k]!.to;
+        }
+        if (i === m[0].length && first != null) { s = [first, end]; next = k; }
+        const t = [-item.height * 0.2, item.height * 0.8];
         const xs = s.flatMap((p) => t.map((q) => x + (a! * p) / along + (c! * q) / up)), ys = s.flatMap((p) => t.map((q) => y - (b! * p) / along - (d! * q) / up));
         out.push([number, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), m[0]]);
       }
@@ -258,13 +302,13 @@ const satexTex = (() => {
         return (await p.getTextContent()).items.filter((i) => i.str?.trim()).map((i) => ({ x: i.transform[4] - x0, y: y1 - i.transform[5], w: i.width, size: Math.hypot(i.transform[2], i.transform[3]), str: i.str, font: i.fontName, name: name(i.fontName) }));
       },
       /** Page `n`'s words alone, for the echo before every page's are read. */
-      words: async (n: number) => wordsOf(await page(n), n),
+      words: async (n: number) => wordsOf(lib, await page(n), n),
       /** The words and links of every page, as `pdftotext -bbox` and the server's links give them. */
       async text() {
         const wordList: unknown[] = [], linkList: unknown[] = [];
         for (let n = 1; n <= doc.numPages; n++) {
           const p = await page(n);
-          wordList.push(...await wordsOf(p, n));
+          wordList.push(...await wordsOf(lib, p, n));
           linkList.push(...await linksOf(doc, p, n));
         }
         return { wordList, linkList };
@@ -288,18 +332,26 @@ const satexTex = (() => {
   };
   /** What the worker owes, and who hears its steps: the last build asked for. */
   let calls: ReturnType<typeof self.satexCalls> | null = null, hear: (m: string) => void = () => {};
+  /** The worker holds the TeX tree and the engine's memory (hundreds of MiB): it goes after this long without a build. */
+  const IDLE_MS = 60000;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  /** The bytes of the engine's memory, as its last answer said. */
+  let held = 0;
   /** The worker goes with what it holds, what it owes ends with `why`: the next build starts another. */
   function drop(why: Error) {
+    clearTimeout(idle);
     const c = calls;
     worker?.terminate();
     worker = calls = null;
     warm = false;
+    held = 0;
     c?.fail(why);
   }
   const crashed = (why: string) => Object.assign(new Error(why), { crash: true });
   /** The worker, its engine downloading and starting while the page still gathers what to build. */
   function boot(tex: TexSetup, tell: (m: string) => void, from: unknown) {
     hear = tell;
+    clearTimeout(idle);
     if (worker) return;
     tell('starting the TeX worker');
     // silent, it is dropped and the build ends with that: the same files would silence the next one too
@@ -316,6 +368,9 @@ const satexTex = (() => {
     try {
       const run = await calls!.ask((req) => worker!.postMessage({ ...message, req }), 'build');
       warm = true;
+      held = (run as TexRun & { heap: number }).heap;
+      clearTimeout(idle);
+      idle = setTimeout(() => drop(new Error('the TeX worker was idle')), IDLE_MS);
       return run;
     } catch (e) {
       const why = e as Error & { crash?: boolean };
@@ -385,6 +440,6 @@ const satexTex = (() => {
   const ready = () => warm;
   /** chaos tests: the worker dies under the build (an error event, as a crash gives). */
   const kill = () => { const w = worker; w?.terminate(); w?.dispatchEvent(new ErrorEvent('error', { message: 'the TeX worker crashed' })); return !!w; };
-  return { build, shipped, stop, open, firstPage, parseLog, advice, hostName, ready, kill };
+  return { build, shipped, stop, open, firstPage, parseLog, advice, hostName, ready, kill, heap: () => held };
 })();
 self.satexTex = satexTex;

@@ -211,6 +211,21 @@ test('previewOf: TeX pictures from previews.json, a tip cropped to its end', () 
   assert.equal(previewOf(sheet, 'nothing'), undefined);
 });
 
+test('glyphSheet: Draw\'s bitmaps under the same lookup', () => {
+  const { glyphSheet, previewOf } = self.satexViews.complete;
+  const bitmaps = [{ w: 3, h: 1, bits: new Uint8Array([0b10100000]) }, { w: 1, h: 1, bits: new Uint8Array([0]) }];
+  const rows = [
+    [65, '\\A', '', '', 0, 'kernel'],
+    [0, '\\dot', '', '', -1, 'p', 0],
+    [0, '\\dot', '', '', -1, 'q', 1],
+    [0, '\\none', '', '', -1, 'p', 1],
+  ];
+  const sheet = glyphSheet(rows, bitmaps);
+  assert.match(previewOf(sheet, 'dot'), /viewBox='0 0 3 1'.*d='M0 0h1v1h-1zM2 0h1v1h-1z'/);
+  assert.equal(previewOf(sheet, 'A'), undefined);
+  assert.equal(previewOf(sheet, 'none'), undefined);
+});
+
 // Intuition: in a TikZ path the next target's list opens by itself after `--`, `-|`, `|-` and a positioning `of `, as after
 // `(`; outside a picture `--` is a dash and opens nothing. Pins having to press Ctrl+Space for node names (user 2026-11-19).
 test('tikzTarget: a path operator in a picture opens the node names', () => {
@@ -384,4 +399,13 @@ test('rank: a prefix comes before a substring, and only a prefix is `prefixed`',
   assert.deepEqual(rank([{ label: 'TeX' }, { label: 'text' }], 'tex').map((i) => i.label), ['text', 'TeX']);
   assert.deepEqual(rank([{ label: 'textbf' }, { label: 'TeX' }], 'Tex').map((i) => i.label), ['TeX', 'textbf']);
   assert.equal(prefixed({ label: 'MakeTitlecase' }, 'maketitl'), false, 'another case is another name');
+});
+
+// Pins: an environment taken after three letters, before a run said its arguments, stayed without braces.
+test('braces said late go behind the \\begin of their environment, the caret in the first', () => {
+  const { bracesLate } = self.satexViews.complete;
+  const doc = 'x\n\\begin{alignat*}\n\t\n\\end{alignat*}', at = doc.indexOf('\t') + 1, end = doc.indexOf('*}') + 2;
+  assert.deepEqual(bracesLate('{$1}', 'alignat*', doc, at), { from: end, to: end, insert: '{}', caret: end + 1 });
+  assert.equal(bracesLate('', 'alignat*', doc, at), null);
+  assert.equal(bracesLate('{$1}', 'alignat*', '\\begin{alignat*}{2}\n', 20), null);
 });

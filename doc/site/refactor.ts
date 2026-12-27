@@ -203,11 +203,16 @@ declare global {
   }
 
   // ---------------------------------------------------------------- math
-  const MATH = /^(?:equation|align|gather|multline|flalign|displaymath)\*?$/, DELIMS: Record<string, string> = { '\\(': '\\)', '\\[': '\\]', $$: '$$', $: '$' };
+  const DELIMS: Record<string, string> = { '\\(': '\\)', '\\[': '\\]', $$: '$$', $: '$' };
   /** The math around `at` (or first in `[at, end]`): `\(…\)`, `$…$`, `\[…\]`, `$$…$$` or a display environment. */
   function mathAt(text: string, at: number, end = at): RfMath | null {
     const t = blank(text), spans: RfMath[] = [];
-    for (const e of envs(text)) if (MATH.test(e.env!)) spans.push({ ...e, open: text.slice(e.from, e.head), close: text.slice(e.foot, e.to), body: text.slice(e.head, e.foot) });
+    // an environment that takes an argument (`alignat{2}`) is not rewritten
+    for (const e of envs(text)) {
+      if (!self.satexEnv.display(e.env!) || text[e.head!] === '{') continue;
+      const open = text.slice(e.from, e.head), close = text.slice(e.foot, e.to);
+      spans.push({ ...e, open, close, body: text.slice(e.head, e.foot) });
+    }
     let open: [string, number] | null = null;
     for (const m of t.matchAll(/\\begin\s*\{([^}]*)\}|\\end\s*\{([^}]*)\}|\\[[\]()]|\\.|\$\$|\$/g)) {
       const s = m[0];
@@ -339,7 +344,7 @@ declare global {
     const whole = [...code.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].every((m) => m[1] === 'begin' ? open.push(m[2]!) : open.pop() === m[2]);
     if (!whole || open.length || group(`{${code}}`, 0) !== code.length + 2) return 'The selection must hold whole environments and balanced braces';
     if ((code.match(/(?<!\\)\$/g)?.length ?? 0) % 2) return 'The selection must hold whole formulas';
-    const around = envs(text).find((e) => e.from < a && e.to > b && VERB.test(e.env ?? ''));
+    const around = envs(text).find((e) => e.from < a && e.to > b && self.satexEnv.verbatim(e.env ?? ''));
     return around ? `Inside ${around.env} the text is printed as it stands` : null;
   }
   // ---------------------------------------------------------------- moving text
@@ -358,7 +363,8 @@ declare global {
     if (a >= b) return { error: 'Select the text to move' };
     const bad = unbalanced(text, a, b);
     if (bad) return { error: bad };
-    if (envs(text).some((e) => VERB.test(e.env ?? '') && e.head! <= t && t <= e.foot!)) return { error: 'Not into verbatim text' };
+    const inVerbatim = envs(text).some((e) => self.satexEnv.verbatim(e.env ?? '') && e.head! <= t && t <= e.foot!);
+    if (inVerbatim) return { error: 'Not into verbatim text' };
     const la = lineStart(text, a), lb = lineEnd(text, b);
     if (!text.slice(la, a).trim() && !text.slice(b, lb).trim()) {
       // whole lines: they and one blank line beside them go; they land at the nearer edge of the paragraph at `t`
@@ -404,7 +410,10 @@ declare global {
   /** `text` with its comments, verbatim environments and inline verbatim (`\verb|…|`, `\lstinline`) blanked, same length. */
   function verbless(text: string) {
     let t = blank(text.replace(/\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline\{[^}\n]*\})([^\sA-Za-z{])(.*?)\1/g, (m, _d, body: string) => m.slice(0, m.length - body.length - 1) + ' '.repeat(body.length) + m.slice(-1)));
-    for (const e of envs(text)) if (VERB.test(e.env ?? '')) t = t.slice(0, e.head!) + t.slice(e.head!, e.foot!).replace(/[^\n]/g, ' ') + t.slice(e.foot!);
+    for (const e of envs(text)) {
+      if (!self.satexEnv.verbatim(e.env ?? '')) continue;
+      t = t.slice(0, e.head!) + t.slice(e.head!, e.foot!).replace(/[^\n]/g, ' ') + t.slice(e.foot!);
+    }
     return t;
   }
   /** The document from `root` with every `\input` read in place: its headings in reading order and the pieces of
@@ -541,22 +550,23 @@ declare global {
     const p = wrapped[Math.floor(wrapped.length * 0.95)]!;
     return p >= 40 && p <= 160 ? p : 80;
   }
-  const VERB = /^(?:verbatim\*?|Verbatim\*?|lstlisting|minted|comment|filecontents\*?|alltt)$/;
   /** The edit that breaks the line around `at` when it is longer than `max`: one space, at or before `max`, becomes a
    * line break (with the line's indentation when `indent`), the first one past it when none fits. The best space first: after a sentence's end, after an
-   * argument's closing brace, after `,;:`, else the last. Never in math, an option list `[…]`, a `\verb`, a comment,
-   * after `\` (a control space) or in a verbatim environment. Null when the line fits or has no such space. */
+   * argument's closing brace, after `,;:`, else the last. Never in math, an option list `[…]`, verbatim (`\verb`, `\url`, `\lstinline`), a comment,
+   * after `\` (a control space) or where line breaks show. Null when the line fits or has no such space. */
   function wrapLine(text: string, at: number, max: number, indent = true): PaEdit | null {
     const a = lineStart(text, at), b = lineEnd(text, at), line = text.slice(a, b);
-    if (line.length <= max || envs(text).some((e) => VERB.test(e.env!) && e.head! <= a && b <= e.foot!)) return null;
+    const asWritten = (env: string) => self.satexEnv.verbatim(env) || self.satexEnv.lines(env);
+    const keepsLines = () => envs(text).some((e) => asWritten(e.env!) && e.head! <= a && b <= e.foot!);
+    if (line.length <= max || keepsLines()) return null;
     const ind = /^[ \t]*/.exec(line)![0], spaces: [number, number][] = [];
     let math: string | null = null, sq = 0, d = 0;
     for (let i = 0; i < line.length; i++) {
-      const c = line[i]!;
+      const c = line[i]!, verb = self.satexPdfEdit.verbatimAt(text, a + i);
+      // (verbatim sets every character of it: no space to break at, no brace or `%` to count)
+      if (verb && a + i < verb.to) continue;
       if (c === '\\') {
-        const m = /^\\(?:verb\*?(.)|[A-Za-z@]+|.)/.exec(line.slice(i))!;
-        if (m[1]) { const e = line.indexOf(m[1], i + m[0].length); if (e < 0) break; i = e; continue; }
-        const s = m[0];
+        const s = /^\\(?:[A-Za-z@]+|.)/.exec(line.slice(i))?.[0] ?? c;
         if (s === '\\(' || s === '\\[') math = s === '\\(' ? '\\)' : '\\]';
         else if (s === math) math = null;
         i += s.length - 1;
@@ -1226,10 +1236,15 @@ declare global {
         ...has('ulem') ? [{ label: 'Underline', hint: '\\uline', run: wrap('\\uline{') }] : has('soul') ? [{ label: 'Underline', hint: '\\ul', run: wrap('\\ul{') }] : []];
     const around = formatAround(ctx.text, a, b);
     if (around) fmt.push({ label: 'Remove formatting', hint: ctx.text.slice(around[0], around[2]).trim(), run: () => ctx.write([{ from: around[0], to: around[1], now: ctx.text.slice(around[2], around[3]) }]) });
-    // color in math: \mathcolor where the kernel has it (2022-06 on), else a group, which every kernel takes
-    const mc = (ctx.kernel ?? '') >= '2022-06';
+    // color in math: \mathcolor where the run has it (a newer kernel), else a group, which every kernel takes
+    const hasMathColor = def.known && def('mathcolor');
     // the one color menu (PA.colorRows, as TikZ's): the document's colors, xcolor's, More, Mix…, Custom…; none takes none
-    const colorPick = (n: string | null) => { if (n) (math ? wrap(mc ? `\\mathcolor{${n}}{` : `{\\color{${n}}`, '}', 'xcolor') : wrap(`\\textcolor{${n}}{`, '}', 'xcolor'))(); };
+    const colorPick = (n: string | null) => {
+      if (!n) return;
+      const inMath = hasMathColor ? `\\mathcolor{${n}}{` : `{\\color{${n}}`;
+      const pre = math ? inMath : `\\textcolor{${n}}{`;
+      wrap(pre, '}', 'xcolor')();
+    };
     const color = PA.colorRows(ctx, null, colorPick).slice(1);
     // in math the alphabets, each with the selection set in it (its letters; `Ab1` for a command alone), the package
     // it needs loaded with it

@@ -451,7 +451,7 @@ export async function catcomplete(p, sc) {
 
 /** `hoversteady`: the pointer rests on a finding's word of `line` (from 1, `word`) while a run goes on (a comment line
  * added at the end starts it): the card shows from the last run and is asked again when the run ends. It never hides
- * and is written again only when its text changes. It offers Ignore here and Ignore rule. */
+ * and is written again only when its text changes. It offers Ignore here and Ignore in project. */
 export async function hoversteady(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
@@ -486,9 +486,9 @@ export async function hoversteady(p, sc) {
   res.info.steady = await p.eval(`(({ writes, same, hidden, shown }) => ({ writes, same, hidden, shown }))(self.__hs)`);
   const { writes, same, hidden } = res.info.steady;
   if (same || hidden) fail(`the resting card flickered: ${same} rewrites of the same text, ${hidden} hides (of ${writes} writes)`);
-  const buttons = await p.eval(`[...(${card})?.querySelectorAll('button[data-fix]') ?? []].map((b) => b.textContent)`);
+  const buttons = await p.eval(`[...(${card})?.querySelectorAll('button[data-a]') ?? []].map((b) => b.textContent)`);
   res.info.buttons = buttons;
-  if (!buttons.some((b) => /^Ignore here$/.test(b)) || !buttons.some((b) => /^Ignore rule$/.test(b))) fail(`the card offers ${J(buttons)}, want Ignore here and Ignore rule`);
+  if (!buttons.some((b) => /^Ignore here$/.test(b)) || !buttons.some((b) => /^Ignore in project$/.test(b))) fail(`the card offers ${J(buttons)}, want Ignore here and Ignore in project`);
   await p.shot(`${sc.name}-card.png`);
   return res;
 }

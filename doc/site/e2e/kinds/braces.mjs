@@ -5,7 +5,7 @@
 //   rest: the server's list, nothing running · run: the last run's list, while a run goes on · first: a document just
 //   opened, its first run not ended · seed: the same on a later visit, from the names the browser kept
 // A command that no loaded package defines comes from the installation's index: `source` a document without packages.
-import { sleep } from '../lib.mjs';
+import { sleep, HOLD_ANALYZER } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -71,10 +71,14 @@ export async function braces(p, sc) {
       await sleep(SEE_MS);
     }
     await p.key(key);
-    // a list that came late still takes the Tab: the next letter follows what it wrote
-    await p.until(`satexHealth().text.split(${J(c.name)}).length > ${before.split(c.name).length}`, 5000);
+    // a list that came late still takes the Tab: the next letter follows what it wrote. A first run's list is many
+    // seconds away, and a letter typed before it takes the Tab back: waited for as long as tab-before-list does
+    await p.until(`satexHealth().text.split(${J(c.name)}).length > ${before.split(c.name).length}`, 30000);
     await sleep(SEE_MS);
     await p.drv.type(c.args ? 'Q' : ' Q', () => KEY_MS);
+    // braces and a load said late are written behind what was typed meanwhile: in a first run when that ends
+    const late = [c.args ? `${c.name}{Q` : null, c.load].filter(Boolean);
+    if (late.length) await p.until(`${J(late)}.every((w) => satexHealth().text.includes(w))`, opening ? 60000 : 5000);
     await sleep(SEE_MS);
     // the call written on the empty line, not one the document had there before (`\\maketitle`)
     const text = await p.eval(`satexHealth().text`), end = text.lastIndexOf('\\end{document}'), last = text.lastIndexOf(c.name, end), i = text.split(c.name).length > before.split(c.name).length ? last : -1, wrote = i < 0 ? '' : text.slice(i, i + c.name.length + 24);
@@ -90,4 +94,26 @@ export async function braces(p, sc) {
 async function undo(p, before) {
   for (let i = 0; i < 20 && await p.eval(`satexHealth().text`) !== before; i++) await p.drv.key('z', { ctrl: true });
   if (await p.eval(`satexHealth().text`) !== before) throw new Error('undo does not lead back');
+}
+
+// `tabWaits`: Tab before the analyzer has any list (its answers held back `held` ms) still completes when it comes.
+export async function tabWaits(p, sc) {
+  const res = { name: sc.name, kind: 'tabWaits', fails: [], perf: [], info: {} };
+  // the document opened with the analyzer silent: no names are known yet
+  await p.eval(`Object.keys(localStorage).filter((k) => k.startsWith('satex-complete:')).forEach((k) => localStorage.removeItem(k))`);
+  await p.reload();
+  if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
+  await p.eval(HOLD_ANALYZER);
+  await open(p, sc);
+  await emptyLine(p);
+  await p.drv.type('\\usepack', () => KEY_MS);
+  await p.key('Tab');
+  // a name the text writes itself waits for no analyzer
+  if (!await p.until(`satexHealth().text.includes('\\\\usepackage\\n')`, 5000)) res.fails.push('the name the text writes waited for the analyzer');
+  await sleep(sc.held);
+  await p.eval('self.__releaseAnalyzer()');
+  if (!await p.until(`satexHealth().text.includes('\\\\usepackage{}')`, 30000)) {
+    res.fails.push(`Tab did not complete: ${J((await p.eval('satexHealth().text')).slice(-60))}`);
+  }
+  return res;
 }

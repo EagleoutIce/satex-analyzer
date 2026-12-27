@@ -513,15 +513,21 @@ declare global {
   }
   /** Whether typed text is plain: no character TeX reads as markup. */
   const plain = (text: string) => !/[\\{}$&#^_~%\r\n]/.test(text);
-  /** The math environments of LaTeX and amsmath: their body is math, not text. */
-  const MATH = /^(equation|align|gather|multline|flalign|alignat|eqnarray|math|displaymath|dmath|split)\*?$/;
-  /** The environments whose body TeX reads as characters, not markup. */
-  const VERB_ENV = /^(verbatim|Verbatim|BVerbatim|LVerbatim|lstlisting|minted|filecontents|comment)\*?$/;
+  /** The settings of the current root's run; a name in their lists stands for its starred form too. */
+  const settings = () => self.satexRun?.()?.config ?? self.satexConfig;
+  const listed = (list: string[] | undefined, env: string) =>
+    !!list && (list.includes(env) || list.includes(env.replace(/\*$/, '')));
+  const mathEnv = (env: string) => listed(settings().math_environments, env);
+  self.satexEnv = {
+    math: mathEnv,
+    display: (env) => env !== 'math' && mathEnv(env),
+    verbatim: (env) => listed(settings().verbatim, env) || listed(self.satexRun?.()?.verbatim?.envs, env),
+    lines: (env) => listed(self.satexRun?.()?.verbatim?.lines, env),
+  };
   /** The verbatim bodies of `text`, in order: environments (`\begin{lstlisting}[…]`, `\begin{minted}{lang}`) and inline
    * (site.ts `satexVerb`). Comments are skipped. Once per text. */
   let verbs: { of: string; run: SatexRun | undefined; spans: Verb[] } = { of: '', run: undefined, spans: [] };
   function verbatim(text: string): Verb[] {
-    // what the run read verbatim besides the names above: environments and commands the document or a package makes
     const run = self.satexRun?.();
     if (verbs.of === text && verbs.run === run) return verbs.spans;
     const learned = run?.verbatim, own = (learned?.commands ?? []).map((c) => c.replace(/[^A-Za-z@]/g, '')).filter(Boolean);
@@ -534,7 +540,7 @@ declare global {
       if (m[1]) { const { from, to, close } = self.satexVerb.body(m); spans.push({ from: m.index + from, to: m.index + to, block: false, close }); continue; }
       if (m[6]) { spans.push({ from: m.index + m[0].lastIndexOf(m[6], m[0].length - 2) + 1, to: re.lastIndex - 1, block: false, close: m[6] }); continue; }
       const env = m[5];
-      if (!env || !VERB_ENV.test(env) && !learned?.envs.includes(env)) continue;
+      if (!env || !self.satexEnv.verbatim(env)) continue;
       // its options and minted's language
       const args = /^(\s*\[[^\]\n]*\])?(\s*\{[^}\n]*\})?/.exec(text.slice(re.lastIndex))!;
       const from = re.lastIndex + (env.startsWith('minted') ? args[0].length : (args[1]?.length ?? 0));
@@ -696,7 +702,12 @@ declare global {
         let e = i + m[0].length, t = m[0];
         if (m[1] === 'begin' || m[1] === 'end') {
           const env = /^\s*\{([^{}\n]*)\}/.exec(text.slice(e, e + 80));
-          if (env) { e += env[0].length; t = `\\${m[1]}{${env[1]}}`; if (MATH.test(env[1]!) && (m[1] === 'begin' ? !st.math : st.math === env[1])) st.math = m[1] === 'begin' ? env[1]! : ''; }
+          if (env) {
+            e += env[0].length;
+            t = `\\${m[1]}{${env[1]}}`;
+            const opens = m[1] === 'begin';
+            if (mathEnv(env[1]!) && (opens ? !st.math : st.math === env[1])) st.math = opens ? env[1]! : '';
+          }
         } else if ((m[2] === '(' || m[2] === '[') && !st.math) st.math = t;
         else if ((m[2] === ')' || m[2] === ']') && st.math === `\\${m[2] === ')' ? '(' : '['}`) st.math = '';
         put(i, e, t);
@@ -1162,7 +1173,7 @@ declare global {
       const pair = t === '{' && n.t === '}' || t === '[' && n.t === ']'
         || (t === '\\(' && n.t === '\\)') || (t === '\\[' && n.t === '\\]')
         || ((t === '$' || t === '$$') && n.t === t && readTo(text, m.e).math === t)
-        || t.startsWith('\\begin{') && MATH.test(t.slice(7, -1)) && n.t === `\\end${t.slice(6)}`;
+        || t.startsWith('\\begin{') && mathEnv(t.slice(7, -1)) && n.t === `\\end${t.slice(6)}`;
       // (a written character's own braces, `\textless{}`, are no argument)
       if (pair) { if (writtenStart(text, n.e) < 0) put({ from: head(m.s), p: m.e, to: n.e, pair: true }); return; }
       const item = t === '\\item' || t === ']' && /\\item\s*\[[^[\]]*\]$/.test(text.slice(Math.max(0, m.e - 200), m.e));
@@ -2338,7 +2349,8 @@ declare global {
     const run = (e: number, be: number) => { if (e > s) out.push({ s, e, kind: open ? kind(open) : '', b, be }); s = e; };
     for (const m of marks) {
       const env = /^\\(begin|end)\{(.*)\}$/.exec(m.t);
-      if (!open && (/^(\$\$?|\\[([])$/.test(m.t) || env?.[1] === 'begin' && MATH.test(env[2]!))) { run(m.s, m.s); open = env ? env[2]! : m.t; b = m.e; }
+      const opensMath = /^(\$\$?|\\[([])$/.test(m.t) || env?.[1] === 'begin' && mathEnv(env[2]!);
+      if (!open && opensMath) { run(m.s, m.s); open = env ? env[2]! : m.t; b = m.e; }
       else if (open && (m.t === open && m.t[0] === '$' || m.t === { '\\(': '\\)', '\\[': '\\]' }[open] || env?.[1] === 'end' && env[2] === open)) { run(m.e, m.s); open = ''; b = s; }
     }
     run(to, to);
@@ -2478,7 +2490,7 @@ declare global {
   /** Whether `at` stands right after a display formula's closer (`\\]`, `$$`, `\\end{equation*}` and the like). */
   function displayEnd(text: string, at: number): boolean {
     const m = /(\\\]|\$\$|\\end\{([A-Za-z]+)\*?\})[ \t]*$/.exec(text.slice(Math.max(0, at - 40), at));
-    return !!m && (!m[2] || MATH.test(m[2]) && m[2] !== 'math');
+    return !!m && (!m[2] || self.satexEnv.display(m[2]));
   }
   /** The command whose braced argument holds `at` innermost (`\\textbf{wo|rld}`): its name, start, the `{` and the `}`
    * offsets; null in no argument. Options (`\\textcolor[rgb]{…}`) and earlier arguments are not looked through. */

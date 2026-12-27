@@ -9,8 +9,12 @@ interface SiteFloat {
 }
 /** The syntax highlighters built from the vendored CodeMirror (its modules are not typed here). */
 interface SiteTex { language: any; withLetters: (lettersAt: ((line: number, col: number) => string) | null) => any; bib: any; highlighter: any; unbreakable: RegExp }
+/** A finding's action; `fix` is the server's code action, absent for the rule's explanation. */
+interface FindingAction { label: string; title: string; cls: string; fix?: Rec }
 /** The cards the pages and the playground render with. */
 interface SiteCards {
+  findingActions(d: Rec, editable: boolean): FindingAction[];
+  ignoresOf(offered: Rec[], d: Rec): Rec[];
   retried<T>(get: () => Promise<T>, empty: T): () => Promise<T>;
   sketchSvg(pic: Rec, fixed?: number): string;
   keyTitle(k: Rec): string;
@@ -39,14 +43,25 @@ interface SiteCards {
   duration(ms: number): string;
 }
 declare global {
+  type SatexConfig = { math_environments: string[]; verbatim: string[] };
+  type SatexVerbatim = { envs: string[]; lines?: string[]; commands: string[] };
+  type SatexRun = { loaded?: string[]; verbatim?: SatexVerbatim; config?: SatexConfig };
   interface Window {
     siteDark: () => boolean;
     siteChristmas(date?: Date): boolean;
     siteCM: { (): Promise<any>; loaded?: Promise<any> };
     siteTex: { (): Promise<SiteTex>; loaded?: Promise<SiteTex> };
     satexVerb: { rule: RegExp; body(m: RegExpMatchArray): { from: number; to: number; close: string } };
+    /** The settings' environments before a run sends its root's (`satex.yaml` math_environments, lints.early.verbatim). */
+    satexConfig: SatexConfig;
+    /** What environment `env` holds: math, a display (math but not the inline `math`), verbatim text, or lines that
+     * show their breaks. */
+    satexEnv: {
+      math(env: string): boolean; display(env: string): boolean;
+      verbatim(env: string): boolean; lines(env: string): boolean;
+    };
     /** What the current root's last run did (playground.js `namesSent`, `satex/names`): the packages it loaded, and what it read verbatim. */
-    satexRun?: () => { loaded?: string[]; verbatim?: { envs: string[]; commands: string[] } } | undefined;
+    satexRun?: () => SatexRun | undefined;
     satexCards: SiteCards;
     satexTip: { card: SiteFloat; note: SiteFloat };
     satexCalls(gone?: (why: string) => void, silentMs?: number): SatexCalls;
@@ -73,6 +88,57 @@ interface Stream {
   self.siteDark = dark; // playground.js themes its editor by it
   // The season's decorations show from December 1 to January 6, by the visitor's own date.
   self.siteChristmas = (date = new Date()) => date.getMonth() === 11 || (date.getMonth() === 0 && date.getDate() <= 6);
+  // A tablist as ARIA has it: one Tab stop, the selected tab; the arrows, Home and End move in it.
+  self.satexTablist = (list: HTMLElement) => {
+    const tabs = () => [...list.querySelectorAll<HTMLElement>('[role=tab]')];
+    const shown = () => tabs().filter((t) => t.offsetParent);
+    const rove = () => {
+      const all = tabs(), selected = all.find((t) => t.getAttribute('aria-selected') === 'true') ?? all[0];
+      for (const t of all) t.tabIndex = t === selected ? 0 : -1;
+    };
+    list.addEventListener('keydown', (e) => {
+      const row = shown(), i = row.indexOf((e.target as Element).closest('[role=tab]') as HTMLElement), n = row.length;
+      const to = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key!];
+      if (i < 0 || to == null || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      row[to]!.click();
+      // a click may draw the tabs again
+      shown()[to]?.focus();
+    });
+    new MutationObserver(rove).observe(list, { subtree: true, childList: true, attributeFilter: ['aria-selected'] });
+    rove();
+  };
+  for (const list of document.querySelectorAll<HTMLElement>('[role=tablist]')) self.satexTablist(list);
+  // `data-copy` on a button is what it copies; a button with text says whether it did.
+  document.addEventListener('click', (e) => {
+    const b = (e.target as Element).closest?.('[data-copy]') as HTMLElement | null;
+    if (!b) return;
+    const say = (copied: boolean, text: string) => {
+      b.classList.toggle('copied', copied);
+      if (!b.firstElementChild) b.textContent = text;
+    };
+    const back = () => setTimeout(() => say(false, 'Copy'), 900);
+    // without a clipboard (a page not served securely) the call throws: said like a refusal
+    Promise.resolve().then(() => navigator.clipboard.writeText(b.dataset.copy!)).then(
+      () => { say(true, 'Copied'); back(); },
+      () => { say(false, 'Not copied'); back(); },
+    );
+  });
+  for (const pre of document.querySelectorAll<HTMLElement>('body.doc main pre:not(.mermaid)')) {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'pill copy-code', textContent: 'Copy' });
+    button.dataset.copy = pre.textContent!;
+    const box = Object.assign(document.createElement('div'), { className: 'copyable' });
+    pre.before(box);
+    box.append(pre, button);
+  }
+  self.satexMoreSides = (left: number, width: number, view: number) =>
+    [left > 1 && 'left', left + view < width - 1 && 'right'].filter(Boolean).join(' ');
+  // style.css fades the sides of a block that hold more.
+  for (const box of document.querySelectorAll<HTMLElement>('main :is(pre, table, .table-scroll, .table-wrap, .film-box)')) {
+    const mark = () => { box.dataset.more = self.satexMoreSides(box.scrollLeft, box.scrollWidth, box.clientWidth); };
+    box.addEventListener('scroll', mark, { passive: true });
+    new ResizeObserver(mark).observe(box);
+  }
   const button = document.getElementById('theme');
   // /draw has its own theme button
   const label = () => button?.setAttribute('aria-pressed', String(dark()));
@@ -91,26 +157,27 @@ interface Stream {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && top!.classList.contains('open')) { set(false); menu.focus(); } });
   }
 
-  // Tabs: a tablist's buttons show the panel each controls. One Tab stop, the arrows, Home and End move in it.
+  self.satexShowTab = (tabs: HTMLElement[], chosen: HTMLElement | undefined) => {
+    for (const t of tabs) {
+      t.setAttribute('aria-selected', String(t === chosen));
+      document.getElementById(t.getAttribute('aria-controls')!)!.hidden = t !== chosen;
+    }
+  };
   for (const list of document.querySelectorAll<HTMLElement>('.examples > .tabs, .contrast')) {
     const tabs = [...list.querySelectorAll<HTMLElement>('[role=tab]')];
-    const pick = (tab: HTMLElement) => {
-      for (const t of tabs) {
-        t.setAttribute('aria-selected', String(t === tab));
-        t.tabIndex = t === tab ? 0 : -1;
-        document.getElementById(t.getAttribute('aria-controls')!)!.hidden = t !== tab;
-      }
+    list.onclick = (e) => {
+      const tab = (e.target as Element).closest<HTMLElement>('[role=tab]');
+      if (tab) self.satexShowTab(tabs, tab);
     };
-    for (const t of tabs) t.tabIndex = t.getAttribute('aria-selected') === 'true' ? 0 : -1;
-    list.onclick = (e) => { const tab = (e.target as Element).closest<HTMLElement>('[role=tab]'); if (tab) pick(tab); };
-    list.onkeydown = (e) => {
-      const i = tabs.indexOf((e.target as Element).closest('[role=tab]') as HTMLElement), n = tabs.length;
-      const to = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
-      if (i < 0 || to == null || e.ctrlKey || e.altKey || e.metaKey) return;
-      e.preventDefault();
-      tabs[to]!.click();
-      tabs[to]!.focus();
-    };
+  }
+  // The landing page's database window (build.py `database_window`): a picked command fills the search, the search opens the database.
+  for (const form of document.querySelectorAll<HTMLFormElement>('.db-search')) {
+    const input = form.querySelector('input')!;
+    const tabs = [...form.parentElement!.querySelectorAll<HTMLElement>('.contrast [role=tab]')];
+    form.parentElement!.querySelector('.contrast')!.addEventListener('click', (e) => { const tab = (e.target as Element).closest('[role=tab]'); if (tab) input.value = tab.textContent!; });
+    // the hits shown are those of the words typed, or none
+    input.addEventListener('input', () => self.satexShowTab(tabs, tabs.find((t) => t.textContent === input.value.trim())));
+    form.addEventListener('submit', (e) => { e.preventDefault(); location.href = `${form.getAttribute('action')}#q=${encodeURIComponent(input.value.trim())}`; });
   }
   // Inline verbatim, one rule for the editor, `tex` below, pdfedit.ts and build.py (which reads this line): the command
   // with its options, then `|…|`, for listings and minted `{…}` too, on one line
@@ -464,10 +531,16 @@ interface Stream {
     const b = Object.assign(document.createElement('button'), { type: 'button', className: 'pill embed-open', title: 'Copy the snippet that embeds this pad in a page. A pick posts {type: \'satex-draw\', text, package} to that page' });
     b.setAttribute('aria-label', 'Copy the embed snippet');
     b.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>';
+    // a browser that refuses the clipboard: the snippet in a card that stays, selected for copying
+    const offer = () => {
+      tips.card.show(b, `<p>Copy this into your page:</p><textarea class="embed-snippet" readonly rows="4">${esc(snippet)}</textarea>`);
+      tips.card.el.dataset.pin = '1';
+      tips.card.el.querySelector('textarea')?.select();
+    };
     b.onclick = () => {
       const done = () => { tips.note.show(b, `Embed snippet copied: <code>${esc(snippet)}</code>`); tips.note.hide(4000); };
-      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(snippet).then(done, () => prompt('Embed snippet', snippet));
-      else prompt('Embed snippet', snippet);
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(snippet).then(done, offer);
+      else offer();
     };
     tools.append(b);
   };
@@ -1458,7 +1531,25 @@ interface Stream {
     };
   })();
   self.satexClaimWraps = CLAIM_WRAPS;
-  self.satexCards = { retried, sketchSvg, keyTitle, chipList, explain, brief, signature, slots, usage, tex, inline, markdown, ruleCard, placeLink, upstream, csChip, csName, value, esc, notation, withKeys, typesetView, typesetWire, hover: hoverCard, useOf, duration };
+  // the database window's signatures, one colored chip per argument, as the database shows them
+  for (const el of document.querySelectorAll('.db-use')) el.innerHTML = usage(el.textContent!).html;
+  /** What a finding offers, named alike wherever it shows: its fixes, the two ways to ignore it, and its rule.
+   * Only the last has no `fix`; a file that is not `editable` offers only that. */
+  const findingActions = (d: Rec, editable: boolean): FindingAction[] => [
+    ...(editable ? d.fixes ?? [] : []).map((fix: Rec, j: number) =>
+      ({ label: `${j ? 'Other fix' : 'Fix'} (${fix.safety})`, title: fix.title, cls: `apply fix-${fix.safety}`, fix })),
+    // the ignore for the project is a command (it writes satex.yaml), the one for here an edit
+    ...(editable ? d.ignores ?? [] : []).map((fix: Rec) =>
+      ({ label: fix.command ? 'Ignore in project' : 'Ignore here', title: fix.title, cls: 'ghost ignore', fix })),
+    { label: 'Explain rule', title: `What ${d.code} means`, cls: 'ghost why' },
+  ];
+  /** The ignores of `offered` that take in finding `d`: the server offers one a line and rule, and one a rule for the
+   * whole project (a command), though every finding under it has both. */
+  const ignoresOf = (offered: Rec[], d: Rec): Rec[] => offered.filter((action) => {
+    const [first] = action.diagnostics;
+    return (first.data?.rule ?? first.code) === (d.data?.rule ?? d.code) && (!!action.command || first.range.start.line === d.range.start.line);
+  }).sort((a, b) => Number(!!a.command) - Number(!!b.command));
+  self.satexCards = { findingActions, ignoresOf, retried, sketchSvg, keyTitle, chipList, explain, brief, signature, slots, usage, tex, inline, markdown, ruleCard, placeLink, upstream, csChip, csName, value, esc, notation, withKeys, typesetView, typesetWire, hover: hoverCard, useOf, duration };
   // A rule named anywhere on the site, as a link into the rules page or its code or number in a
   // code span, shows its card. The cards' data is the rules the build wrote, fetched once.
   const RULES_URL = new URL('rules.json', document.currentScript?.src ?? location.href);
@@ -1517,7 +1608,7 @@ interface Stream {
     for (const s of document.querySelectorAll('.plugins-fold > summary')) if (n) s.textContent = `Show all ${n} plugins in ${data.length} group${data.length === 1 ? '' : 's'}`;
     // the groups at a glance while the fold is shut: a click opens it at that group
     for (const ul of document.querySelectorAll('[data-plugin-groups]')) {
-      ul.innerHTML = data.map((c: Rec) => `<li><button type="button" data-group="${esc(c.name)}"><svg class="pt-icon" viewBox="0 0 24 24" aria-hidden="true">${TILE_ICONS[c.name] ?? '<circle cx="12" cy="12" r="8"/>'}</svg><b>${esc(c.name)}</b><span class="pt-count">${c.plugins.length}</span><small>${inline(c.about)}</small></button></li>`).join('');
+      ul.innerHTML = data.map((c: Rec) => `<li><button type="button" data-group="${esc(c.name)}" title="${esc(c.about.replace(/`/g, ''))}"><b>${esc(c.name)}</b> <span class="pt-count">${c.plugins.length}</span></button></li>`).join('');
       ul.hidden = !data.length;
       ul.onclick = (e: MouseEvent) => {
         const g = (e.target as Element).closest('[data-group]'), fold = ul.nextElementSibling;
@@ -2545,7 +2636,7 @@ interface Stream {
     }
   }
 
-  // The films of the docs (satex-doc's film.rs). A film stands at its key frame unless it is marked to play (`data-play`), the controls show on hover,
+  // The films of the docs. A film stands at its key frame unless it is marked to play (`data-play`), the controls show on hover,
   // and a click plays it. Here the bar is the only clock: a step is over when its part is full.
   // Each part of the picture has a card: what it is and what it does in the step shown. A press keeps the card and the step.
   const told = (text: string) => esc(text).replace(/\\[A-Za-z@]+/g, '<code>$&</code>');
@@ -2738,12 +2829,13 @@ interface Stream {
         if (score) found.push([s[0].startsWith('changelog') ? score / 4 : score, s]);
       }
       found.sort((a, b) => b[0] - a[0]);
-      const mark = anyOf(words);
+      const mark = anyOf(words), db = document.querySelector<HTMLAnchorElement>('#site-nav a[href*="texlive/"]'), q = input.value.trim();
+      const none = db ? `<a role="option" id="docs-hit-0" href="${esc(`${db.href}#q=${encodeURIComponent(q)}`)}"><b>Nothing in the docs</b><span>Look up “${esc(q)}” in the database</span></a>` : '<p>Nothing found.</p>';
       hits.innerHTML = found.slice(0, MOST).map(([, [at, page, heading, text]], i) => {
         const first = Math.max(0, text.search(mark)), from = Math.max(0, first - AROUND);
         const cut = `${from ? '…' : ''}${text.slice(from, first + 2 * AROUND)}${text.length > first + 2 * AROUND ? '…' : ''}`;
         return `<a role="option" id="docs-hit-${i}" href="${esc(docsRoot + at)}" aria-selected="false"><b>${marked(heading || page, mark)}</b>${heading ? `<small>${esc(page)}</small>` : ''}<span>${marked(cut, mark)}</span></a>`;
-      }).join('') + (found.length > MOST ? `<p>${found.length - MOST} more. Add a word to narrow the search.</p>` : '') || '<p>Nothing found.</p>';
+      }).join('') + (found.length > MOST ? `<p>${found.length - MOST} more. Add a word to narrow the search.</p>` : '') || none;
       choose(hits.querySelector('a'));
     };
     const open = () => { if (box.open) return; box.showModal(); input.select(); search(); load().catch(() => {}); };
@@ -2836,34 +2928,57 @@ interface Stream {
   mark();
 })();
 
-// Christmas on the landing page: snow, and two penguins (season/*.tex draws them) standing in a drift of it, one on
-// the ground of the first screen, one on the footer's line. Their files come in the body's data-xmas and are fetched
-// only in season.
+// The footer's penguin on every page. At Christmas it has a hat, snow falls (on the playground only behind its bar) and
+// penguins stand on boxes of the landing page. The header's data-season names the pictures, season/*.tex draws them.
 (() => {
-  const names = document.body?.dataset?.xmas;
-  if (!names || !self.siteChristmas()) return;
-  const files = names.split(' ');
-  // a low ridge with a mound at the right, where the penguin stands; drawn after it, the snow covers its feet
-  const ridge = 'M0 14C10 10 26 9 46 10S80 7 104 9S150 12 180 10S226 8 254 10S300 11 322 7S356 2 374 5S392 9 400 14';
-  const drift = (at: string, src: string, name: string) => {
-    const box = document.createElement('div'), img = document.createElement('img');
-    box.className = `drift ${name}`; box.setAttribute('aria-hidden', 'true');
-    img.src = src; img.alt = '';
-    box.append(img);
-    box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 400 14" preserveAspectRatio="none"><path d="${ridge}"/></svg>`);
-    document.querySelector(at)?.append(box);
+  const top = document.querySelector<HTMLElement>('.top[data-season]'), files = top?.dataset.season;
+  if (!top || !files) return;
+  const [plain, ...guests] = files.split(' ') as [string, ...string[]];
+  const body = document.body, play = body.classList.contains('play'), xmas = self.siteChristmas(new Date());
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]>) => Object.assign(document.createElement(tag), props);
+  const penguin = el('img', { className: 'pingu', src: plain, alt: '' });
+  if (!play) document.querySelector('body > footer')?.append(penguin);
+
+  if (!xmas) return;
+  const KEY = 'satex-season';
+  const toggle = el('button', { type: 'button', className: 'season-btn', title: 'snow' });
+  toggle.setAttribute('aria-label', 'snow and Christmas decorations');
+  toggle.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v14M2 4.5l12 7M2 11.5l12-7M6 2l2 2 2-2M6 14l2-2 2 2"/></svg>';
+  let drawn = false;
+  const show = (on: boolean) => {
+    toggle.setAttribute('aria-pressed', String(on));
+    body.classList.toggle('festive', on);
+    penguin.src = on ? guests[0]! : plain;
+    if (on && !drawn) { drawn = true; decorate(); }
   };
-  drift('#showcase', files[0]!, 'drift-hero');
-  drift('body > footer', files[1]!, 'drift-foot');
-  const snow = document.createElement('div');
-  snow.className = 'snow'; snow.setAttribute('aria-hidden', 'true');
-  const any = (from: number, to: number) => from + Math.random() * (to - from);
-  for (let i = 0; i < 32; i++) {
-    const flake = document.createElement('i'), fall = any(12, 26);
-    flake.style.cssText = `left:${any(0, 100)}%;width:${any(2, 5)}px;opacity:${any(.25, .8)};--drift:${any(-4, 4)}rem;`
-      + `animation-duration:${fall}s;animation-delay:${-any(0, fall)}s`; // a negative delay: the snow is falling already
-    snow.append(flake);
+  toggle.onclick = () => {
+    const on = !body.classList.contains('festive');
+    try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch {}
+    show(on);
+  };
+  top.querySelector('#theme')?.before(toggle);
+  let off = false;
+  try { off = localStorage.getItem(KEY) === 'off'; } catch {}
+  show(!off);
+
+  function decorate() {
+    // a guest on every third box, the first one on the first
+    document.querySelectorAll('.shots > .shot-big').forEach((box, i) => {
+      if (i % 3 === 0) box.append(el('img', { className: 'guest', src: guests[i / 3 % guests.length]!, alt: '' }));
+    });
+    const snow = el('div', { className: `snow${play ? ' strip' : ''}` });
+    snow.setAttribute('aria-hidden', 'true');
+    const any = (from: number, to: number) => from + Math.random() * (to - from);
+    for (let i = 0, n = play ? 8 : 32; i < n; i++) {
+      const flake = document.createElement('i'), fall = any(12, 26) / (play ? 4 : 1);
+      flake.style.cssText = `left:${any(0, 100)}%;width:${any(2, 5)}px;opacity:${any(.25, .8)};animation-name:snow-${i % 4};`
+        + `animation-duration:${fall}s;animation-delay:${-any(0, fall)}s`; // a negative delay: the snow is falling already
+      snow.append(flake);
+    }
+    body.prepend(snow);
+    let away = false;
+    const pause = () => snow.classList.toggle('paused', away || document.hidden);
+    document.addEventListener('visibilitychange', pause);
+    new IntersectionObserver(([seen]) => { away = !seen!.isIntersecting; pause(); }).observe(snow);
   }
-  document.body.prepend(snow);
-  document.addEventListener('visibilitychange', () => snow.classList.toggle('paused', document.hidden));
 })();

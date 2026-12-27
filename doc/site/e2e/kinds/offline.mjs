@@ -57,3 +57,43 @@ export async function offline(p, sc) {
   res.shot = await p.shot(`${sc.name}.png`);
   return res;
 }
+
+// `lostFiles`: an example picked while its files cannot be downloaded says so, offers to load them again, and lists no
+// other file's findings.
+export async function lostFiles(p, sc) {
+  const res = { name: sc.name, kind: 'lostFiles', fails: [], perf: [], info: {} };
+  const fail = (m) => res.fails.push(m), files = ['*.bin*', '*/bundles/*', '*.gz'];
+  const settledOn = (file, ms) => p.until(`(() => { const h = satexHealth(); return h.file === ${J(file)} && !h.running
+    && !h.busy && !h.listStale && h.list?.[0]?.endsWith(${J('/' + file)}); })()`, ms);
+  const listed = () => p.eval(`({ of: satexHealth().list?.[0] ?? '', stale: satexHealth().listStale,
+    rows: [...document.querySelectorAll('#lsp-diagnostics li')].map((e) => e.textContent.slice(0, 80)),
+    note: document.getElementById('play-lost').textContent, status: document.getElementById('play-status').textContent })`);
+  if (!await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) {
+    fail('the playground did not start');
+    return res;
+  }
+  // the downloads kept of this visit go too
+  await p.eval(`(async () => {
+    for (const k of await caches.keys()) await caches.delete(k);
+    const db = await new Promise((ok) => { indexedDB.open('satex-playground').onsuccess = (e) => ok(e.target.result); });
+    const store = db.transaction('bundles', 'readwrite');
+    store.objectStore('bundles').clear();
+    await new Promise((ok) => { store.oncomplete = ok; });
+  })()`);
+  await p.s('Network.setCacheDisabled', { cacheDisabled: true });
+  await p.until(`!satexHealth().listStale && !satexHealth().running`, 120000);
+  await p.block(files);
+  await p.eval(`document.querySelector('[data-example=${J(sc.example)}]').click()`);
+  await sleep(sc.wait ?? 20000);
+  const lost = res.info.lost = await listed();
+  if (lost.rows.length && !lost.of.endsWith('/' + sc.example)) fail(`another file's findings stay: ${J(lost.of)}`);
+  if (!/did not load/.test(lost.note)) fail(`nothing says the files are missing: ${J(lost)}`);
+  await p.shot(`${sc.name}.png`);
+  await p.unblock(files);
+  if (!await p.eval(`!!document.querySelector('[data-retry-load]')`)) fail('no way offered to load them again');
+  else {
+    await p.click('[data-retry-load]');
+    if (!await settledOn(sc.example, 60000)) fail(`loaded again, no findings of ${sc.example}: ${J(await listed())}`);
+  }
+  return res;
+}

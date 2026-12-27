@@ -4,7 +4,7 @@
 // Steps: `w:word` types a word, `k:Key` one key (`Shift+`/`Ctrl+` held), `c:word:f` clicks the end of the
 // word at fraction f of the view's words, `c:blank:fx:fy` a point of the first page, `v` switches the view, `wait`
 // waits for the build or typeset to land.
-import { sleep } from '../lib.mjs';
+import { sleep, HOLD_BUILDS } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -16,6 +16,41 @@ export const DOCS = {
 };
 // the landing demo (showcase/shots.json): a TikZ picture with a macro's output in a node and a table under the paragraph typed in
 DOCS.demo = "\\documentclass{article}\n\\usepackage[paperwidth=9cm,paperheight=7.4cm,margin=6mm]{geometry}\n\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta}\n\\definecolor{accent}{HTML}{0B3D91}\n\\tikzset{>=Stealth, thick,\n  box/.style={draw=accent, fill=accent!8,\n  rounded corners=3pt, minimum width=10mm}}\n\\newcommand{\\model}{TinyNet}\n\\begin{document}\n\\section{Results}\nWith \\model, the loss falls fast.\n\n\\begin{tikzpicture}[draw=accent]\n  \\node[box] (d) at (0,0) {data};\n  \\node[box] (m) at (2.6,-0.6) {\\model};\n  \\node[box] (l) at (5.2,0) {loss};\n  \\draw[->] (d) -- node[above] {train} (m);\n  \\draw[->] (m) -- (l);\n\\end{tikzpicture}\n\\begin{center}\n\\begin{tabular}{lr}\nRun & Steps\\\\ \\hline\nsmall & 120\\\\\nbase & 95\n\\end{tabular}\n\\end{center}\n\\end{document}\n";
+// line breaks while typing: a full paragraph, items, a narrow column, a table cell, a second page
+DOCS.lines = String.raw`\documentclass{article}
+\begin{document}
+The quick survey of line breaking goes on until this paragraph fills several whole lines of the page, so that a word typed near its end passes the margin and TeX sets the lines anew with hyphenation where it helps.
+\begin{itemize}
+\item A first item long enough to reach the right margin of the text and go on to a second line of its own here.
+\item Short.
+\end{itemize}
+\begin{minipage}{4cm}
+A narrow column holds extraordinarily incomprehensible internationalisation.
+\end{minipage}
+
+\begin{tabular}{p{3cm}l}
+A table cell with words that wrap inside it & end\\
+\end{tabular}
+\newpage
+The second page starts with this paragraph, which is also long enough to take more than one line of the text block.
+\end{document}
+`;
+const LONG = ['characteristically', 'internationalisation', 'responsibilities', 'uncharacteristic', 'well-established', 'a', 'of'];
+/** The step list of `seed` for line breaks: words that pass the margin, Enter, Backspace at a line's start, pauses. */
+export function genBreaks(seed, n = 14) {
+  const r = lcg(seed), pick = (xs) => xs[Math.floor(r() * xs.length)], steps = ['c:word:' + r().toFixed(3)];
+  for (let i = 1; i < n; i++) {
+    const x = r();
+    if (x < 0.45) steps.push('k: ', 'w:' + pick(LONG));
+    else if (x < 0.55) steps.push('k:Enter');
+    else if (x < 0.66) steps.push('k:Home', 'k:Backspace');
+    else if (x < 0.74) steps.push('k:Backspace', 'k:Backspace', 'k:Backspace');
+    else if (x < 0.82) steps.push('c:word:' + r().toFixed(3));
+    else if (x < 0.92) steps.push('p');
+    else steps.push('wait');
+  }
+  return [...steps, 'wait'];
+}
 const EXAMPLE = { thesis: 'thesis.tex' };
 
 /** A seeded LCG: the same seed, the same list. */
@@ -55,9 +90,15 @@ async function key(p, k) {
 // What the view shows now, read in the page: the caret (relative to its page or the Typeset body), the PDF's echo
 // draws and uncovered page words, the Typeset rows with their words' font sizes
 // (`__imgs`: the words an echo moved as page pixels, of the build those pixels are from: a newer one's stand elsewhere)
-const SNAP = `if (!self.__fzDI) { self.__fzDI = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, sx, ...r) { if (r.length === 7 && this.canvas.classList?.contains('pdf-echo')) { const K = satexPdfWords().dpi / 72, [sy, sw, sh] = r; (this.canvas.__imgs ??= []).push(...(src.__build?.wordList ?? satexPdfWords()).filter((w) => w[1] * K >= sx - 2 && w[3] * K <= sx + sw + 2 && (w[2] + w[4]) / 2 * K >= sy && (w[2] + w[4]) / 2 * K <= sy + sh).map((w) => w[5])); } return self.__fzDI.call(this, src, sx, ...r); };
+const SNAP = `if (!self.__fzDI) { self.__fzDI = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, sx, ...r) { if (r.length === 7 && this.canvas.classList?.contains('pdf-echo')) (this.canvas.__srcs ??= []).push([sx, ...r.slice(0, 3)]); return self.__fzDI.call(this, src, sx, ...r); };
   // each draw's horizontal scale (lib.mjs keeps its vertical one): a text stretched to its laid width
   const ft = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (...a) { const r = ft.apply(this, a); const ts = this.canvas.__texts; if (ts?.length) ts.at(-1).sx = this.getTransform().a; return r; }; }
+/** The share of page word 'w' (K image px a bp) whose pixels the echoes 'all' copied. */
+const movedWidth = (all, w, K) => {
+  const y = (w[2] + w[4]) / 2 * K, spans = all.flatMap((e) => e.__srcs ?? []).filter(([, sy, , sh]) => y >= sy && y <= sy + sh);
+  const covered = spans.reduce((sum, [sx, , sw]) => sum + Math.max(0, Math.min(w[3] * K, sx + sw - 1) - Math.max(w[1] * K, sx + 1)), 0);
+  return covered / ((w[3] - w[1]) * K);
+};
 self.__fzSnap = (view) => {
   const h = satexHealth(), root = document.getElementById(view === 'pdf' ? 'play-pdf' : 'play-typeset');
   const c = root.querySelector('.pdf-caret'), cr = c && c.checkVisibility() ? c.getBoundingClientRect() : null;
@@ -96,7 +137,15 @@ self.__fzSnap = (view) => {
     for (const pc of root.querySelectorAll('.pdf-echo.pdf-push')) { const pr = pc.getBoundingClientRect(), pg = pc.closest('.pdf-page');
       for (const o of pg.querySelectorAll(':scope > :not(img, canvas, .pdf-caret, .pdf-echo, .pdf-raster, .pdf-relaid, .pdf-grid, .pdf-keys, .pdf-relay-hid, .pdf-link)')) { const r = o.getBoundingClientRect();
         if (r.width * r.height > 4 && o.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && Math.min(r.bottom, pr.bottom) - Math.max(r.top, pr.top) > 2 && Math.min(r.right, pr.right) - Math.max(r.left, pr.left) > 2) out.stale.push(o.className.slice(0, 40)); } }
-    const ws = satexPdfWords(); out.words = [];
+    // the words of the build each page's image shows: a newer build's words arrive before its images are drawn
+    const latest = satexPdfWords(), ws = [...root.querySelectorAll('.pdf-page')].flatMap((pg) => {
+      const img = pg.querySelector('img'), words = img?.__build?.wordList ?? latest;
+      return words.filter((w) => w[0] === +pg.dataset.page);
+    });
+    ws.dpi = latest.dpi;
+    out.words = [];
+    const shownBuild = root.querySelector('.pdf-page img')?.__build;
+    out.built = (shownBuild?.of ?? shownBuild?.texts)?.[h.file] ?? null;
     // an origin tint over no ink: no page word and no echo under it (a tint matched to another row of a lagging page)
     out.tintsOff = [];
     for (const o of root.querySelectorAll('.pdf-orig:not(.pdf-relay-hid)')) { const r = o.getBoundingClientRect(), pg = o.closest('.pdf-page'), img = pg?.querySelector('img');
@@ -118,7 +167,7 @@ self.__fzSnap = (view) => {
       // a page word under a text echo that the echo neither moved (its pixels) nor drew as text: gone from the row
       if (covered) { const cv = cans.find((e) => { const r = e.getBoundingClientRect(); return e.__texts?.length && e.closest('.pdf-page')?.dataset.page == w[0] && Math.min(b[2], r.right) - Math.max(b[0], r.left) > (b[2] - b[0]) / 2 && (b[1] + b[3]) / 2 >= r.top && (b[1] + b[3]) / 2 <= r.bottom; });
         // moved or drawn by any echo of the view (a word wraps to another row's echo)
-        const all = [...root.querySelectorAll('.pdf-echo')], moved = all.some((e) => (e.__imgs ?? []).includes(w[5]) || e.tagName !== 'CANVAS' && [...e.querySelectorAll('i')].some((i) => i.textContent === w[5])), drawn = all.some((e) => lines(e).some((l) => l.includes(w[5])) || (e.__texts ?? []).some((q) => q.t.includes(w[5]) || w[5].includes(q.t) && q.t.length > 1));
+        const all = [...root.querySelectorAll('.pdf-echo')], moved = movedWidth(all, w, ws.dpi / 72) > 0.9 || all.some((e) => e.tagName !== 'CANVAS' && [...e.querySelectorAll('i')].some((i) => i.textContent === w[5])), drawn = all.some((e) => lines(e).some((l) => l.includes(w[5])) || (e.__texts ?? []).some((q) => q.t.includes(w[5]) || w[5].includes(q.t) && q.t.length > 1));
         // a push (pdf-push) moves the page below the typed rows down as one band
         const pushed = !!cv?.closest('.pdf-page')?.querySelector('.pdf-push') && (b[1] + b[3]) / 2 > cv.getBoundingClientRect().top;
         if (cv && !moved && !drawn && !pushed) (out.gone ??= []).push(w[5]); }
@@ -145,6 +194,8 @@ self.__fzEnd = (view, tok, mid, h) => {
   return best;
 };`;
 
+/** A text with its words hyphenated at a line's end joined again. */
+const joined = (s) => s.replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
 const norm = (s) => s.replace(/[\s\u00ad\-]+/g, '');
 const tokens = (s) => s.split(/[\s,.;:!?()[\]{}"'`~]+/).filter(Boolean);
 const count = (hay, needle) => hay.split(needle).length - 1;
@@ -224,8 +275,17 @@ export async function run(p, { doc, view, steps }) {
     // a switch ends the caret (the other view's is placed by a click): keys until the next click type nowhere
     // `p`: a person's pause (a build may land while the text runs ahead of it)
     else if (kind === 'p') await sleep(1500);
+    // `hold` keeps the builds asked from here on, `land` lets them run: a replay fixes the order of keys and landing
+    else if (kind === 'hold') await p.eval(HOLD_BUILDS);
+    // (`land`: read right as the build's words arrive, its page images maybe not yet swapped)
+    else if (kind === 'land') {
+      await p.eval('self.__was = satexPdfWords(); self.__releaseBuilds()');
+      await p.until('satexPdfWords() !== self.__was', 40000);
+    }
     else if (kind === 'v') { view = view === 'pdf' ? 'ts' : 'pdf'; await toView(p, view); placed = false; }
     else if (kind === 'wait') {
+      // (held builds run now: the landing compared with what was shown is this one)
+      await p.eval('self.__releaseBuilds?.()');
       // each frame while the build lands: an echo shown, then the old page fading on top with no echo (the typed text gone for frames)
       await p.eval(`(() => { const F = self.__fzF = { n: 0, on: true }; let had = false; const tick = () => { const echo = !!document.querySelector('#play-pdf .pdf-echo:not(.pdf-push)'), fade = !!document.querySelector('#play-pdf .pdf-page img.pdf-fade'); if (had && fade && !echo) F.n++; had = echo || had && fade; if (F.on) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
       // not landed in time (a kernel cache built in the browser on a loaded machine): the checks after it would read a
@@ -235,7 +295,7 @@ export async function run(p, { doc, view, steps }) {
       if (flick) fail(i, 'land-flicker', `${flick} frames showed the old page fading over the typed text with no echo as the build landed`);
       await sleep(400);
     }
-    await sleep(kind === 'wait' ? 0 : 180);
+    await sleep(kind === 'wait' || kind === 'land' ? 0 : 180);
     s = await p.eval(`__fzSnap(${J(view)})`);
     log.push(`${i} ${st}${clicked ? ' on ' + J(clicked) : ''} -> at ${s.at} ${s.file}`);
     // (7) no page errors
@@ -258,7 +318,10 @@ export async function run(p, { doc, view, steps }) {
       }
       if (s.tintsOff.length) fail(i, 'tint-astray', `origin tints over no ink: ${J(s.tintsOff.slice(0, 3))}`);
       if (s.stale.length) fail(i, 'stale-overlay', `overlays left over the band the echo pushed down: ${J(s.stale.slice(0, 4))}`);
-      const gone = (s.gone ?? []).filter((t) => src.includes(t));
+      // (a word deleted or joined to the next since the shown build is rightly gone: fewer of it in the text now)
+      const times = (hay, word) => tokens(hay).filter((t) => t === word).length;
+      const kept = (word) => times(src, word) > 0 && times(src, word) >= times(s.built ?? src, word);
+      const gone = (s.gone ?? []).filter((t) => tokens(t).every(kept));
       if (gone.length) fail(i, 'echo-lost', `page words under the echo neither moved nor drawn: ${J(gone)}`);
       // (4) one size a row's letters, no word in a face lacking its glyphs
       const rows = Map.groupBy(s.draws.filter((d) => /\p{L}{2}/u.test(d.t)), (d) => Math.round(d.y / 3));
@@ -287,7 +350,7 @@ export async function run(p, { doc, view, steps }) {
       const q = await p.eval(`(() => { const h = satexHealth(), sent = self.__e2e.lsp.filter((m) => m.text != null && m.uri?.endsWith('/' + h.file)).at(-1); return { same: !sent || sent.text === h.text, sent: h.sent, shown: h.shown, due: h.due || h.running || h.busy }; })()`);
       if (!q.due && (!q.same || q.sent !== q.shown)) fail(i, 'stale-findings', `after quiet: server text ${q.same ? 'is' : 'is not'} the editor's, findings of version ${q.shown}, sent ${q.sent}`);
     }
-    if (kind === 'wait') for (const t of typed) { const n = count(src, t); if (n && count(text, t) < n && !inMarkup(src, t)) fail(i, 'lost-word', `${J(t)} ${n}x in the source, ${count(text, t)}x shown after landing`); }
+    if (kind === 'wait') for (const t of typed) { const n = count(src, t); if (n && count(joined(text), t) < n && !inMarkup(src, t)) fail(i, 'lost-word', `${J(t)} ${n}x in the source, ${count(text, t)}x shown after landing`); }
     for (const t of toks) seenText.add(t);
   }
   return { fails, log, view, last: s, warn: p.consoleLog.slice(-5) };

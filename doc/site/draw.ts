@@ -9,8 +9,6 @@ type Canvas = HTMLCanvasElement;
 /** The outline features of a drawing or glyph: outline points, their distance map, log aspect, dots, centre-line cells, their distances,
  * their spread, the outline hash and the holes (count, centre x, y, solidity). */
 type Feat = [Uint16Array, Uint8Array, number, number, Uint16Array, Uint8Array, Float32Array, number, number[]];
-/** A bitmap symbol: size and packed bits. */
-interface Bitmap { w: number; h: number; bits: Uint8Array }
 /** A symbol of the table (build.py `symbols`): its character, name, class, package and bitmap when no font sets it. */
 interface Sym {
   ch: string; code: number; name: string; cls: string; about?: string; pkg: string; i: number; cat?: string; bm: number; bitmap?: Bitmap; font: number; text: string;
@@ -41,8 +39,66 @@ interface DrawOptions {
   /** What the document calls its symbols: `own`, its macros that only stand for one, by that symbol's command; `used`, the commands in its text. */
   names?: () => { own: Map<string, string>; used: Set<string> };
 }
-declare global { interface Window { satexDraw: (o: DrawOptions) => Rec } }
-self.satexDraw = (
+declare global {
+  interface Bitmap { w: number; h: number; bits: Uint8Array }
+  interface Window {
+    satexDraw: {
+      (o: DrawOptions): Rec;
+      bitmaps(url: string): Promise<Bitmap[]>;
+      searchWords(term: string): string[];
+      nameRank(s: { name: string; text: string }, words: string[]): number | null;
+    };
+  }
+}
+/** The bitmaps of glyphs.bin.gz: per symbol its width, height and 1 bit per pixel. */
+const readBitmaps = async (url: string): Promise<Bitmap[]> => {
+  const unzipped = (await fetch(url)).body!.pipeThrough(new DecompressionStream('gzip'));
+  const bytes = new Uint8Array(await new Response(unzipped).arrayBuffer()), bitmaps: Bitmap[] = [];
+  const end = (at: number) => at + 2 + Math.ceil(bytes[at]! * bytes[at + 1]! / 8);
+  for (let at = 0; at < bytes.length; at = end(at)) {
+    bitmaps.push({ w: bytes[at]!, h: bytes[at + 1]!, bits: bytes.subarray(at + 2, end(at)) });
+  }
+  return bitmaps;
+};
+/** Whether `a` and `b` are at most one edit apart. */
+const near = (a: string, b: string) => {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, edits = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (++edits > 1) return false;
+    if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else {
+      i++;
+      j++;
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1;
+};
+/** The words of a search term, lower case: split at `-` and `_`, punctuation around a word's letters dropped (`up!!`);
+ * punctuation alone is searched as written (`<=`, `\{`). */
+const searchWords = (term: string) => term.replace(/^\\/, '').split(/[\-_]+/)
+  .map((w) => w.replace(/^[^\p{L}\p{N}@]+|[^\p{L}\p{N}]+$/gu, '') || w).filter(Boolean);
+/** How well the search words name a symbol, lower better, or null: the name itself first, then a word the name or
+ * description starts with, then one inside a word, then one a letter off (a typo). */
+const nameRank = (s: { name: string; text: string }, words: string[]): number | null => {
+  if (words.length === 1 && s.name.replace(/^\\/, '').toLowerCase() === words[0]) return -2;
+  let rank = 0;
+  for (const w of words) {
+    if (s.text.startsWith(w)) continue;
+    if (s.text.includes(` ${w}`)) rank += 1;
+    else if (s.text.includes(w)) rank += 2;
+    else if (w.length >= 4 && s.text.split(' ').some((t) => near(t, w))) rank += 3;
+    else return null;
+  }
+  return rank;
+};
+self.satexDraw = Object.assign((
   {
     root,
     base,
@@ -75,6 +131,8 @@ self.satexDraw = (
     stroke: 1.5,
     // an outline or a centre line, whichever fits better: a loop drawn as one stroke or filled alike (bench: sum of ranks 394 -> 321)
     either: 1,
+    // cells a point of one outline may lie from the other before it counts on its own (bench: draw-everyday top 1 up)
+    slack: 1,
     grid: 8,
     bins: 4,
     orient: 30,
@@ -508,16 +566,21 @@ self.satexDraw = (
     function roughly(a: Feat, b: Feat) {
       return shape(a[6], b[6]) + DRAW.aspect * Math.abs(a[2] - b[2]) + loops(a[8], b[8]) / DRAW.orient;
     }
+    /** How far `points` lie from the shape whose distance field is `field`: their mean, and the farthest one. */
+    function gaps(points: ArrayLike<number> & Iterable<number>, field: ArrayLike<number>) {
+      let sum = 0, far = 0;
+      for (const p of points) {
+        sum += field[p]!;
+        far = Math.max(far, field[p]!);
+      }
+      return [sum / points.length, far] as const;
+    }
     /** How far apart two shapes' features are: 0 for the same outline. */
     function apart([pa, da, aa, ka, sa, ea, ha, , oa]: Feat, [pb, db, ab, kb, sb, eb, hb, , ob]: Feat) {
-      let ab_ = 0, ba = 0, sab = 0, sba = 0;
-      for (const p of pa) ab_ += db[p]!;
-      for (const p of pb) ba += da[p]!;
-      for (const p of sa) sab += eb[p]!;
-      for (const p of sb) sba += ea[p]!;
-      const edge = DRAW.outline * (ab_ / pa.length + ba / pb.length) / 3,
-        bone = DRAW.stroke * (sab / sa.length + sba / sb.length) / 3;
-      return (DRAW.either ? Math.min(edge, bone) : edge + bone) + DRAW.aspect * Math.abs(aa - ab) +
+      const [there, thereFar] = gaps(pa, db), [back, backFar] = gaps(pb, da);
+      const edge = DRAW.outline * (there + back) / 3, bone = DRAW.stroke * (gaps(sa, eb)[0] + gaps(sb, ea)[0]) / 3;
+      // the farthest point is a part one shape lacks (an arrow's head on a bar), which a mean hardly shows
+      return (DRAW.either ? Math.min(edge, bone) : edge + bone) + Math.max(0, thereFar - DRAW.slack, backFar - DRAW.slack) / 3 + DRAW.aspect * Math.abs(aa - ab) +
         DRAW.dots * Math.min(3, Math.abs(ka - kb)) + DRAW.orient * shape(ha, hb) + loops(oa, ob);
     }
     /** How far apart two shapes' holes are: their numbers (relatively: 0 or 1 hole differ more than 3 or 4) and where they sit when both have some. */
@@ -725,17 +788,8 @@ self.satexDraw = (
   async function symbolsLoad(): Promise<SymTable> {
     drawTable ??= fetch(`${base}${symbols}`).then((r) => r.json()).then(
       async ({ fonts, rows, glyphs, weight, categories = [], kinds = {} }: { fonts: string[]; rows: [number, string, string, string, number, string, number | null][]; glyphs: string; weight: Record<string, number>; categories?: string[]; kinds?: Record<string, number> }) => {
-        // symbols no font sets are bitmaps (w, h, then 1 bit per pixel), one after the other in a gzipped file: the last "font"
-        const bitmaps: Bitmap[] = [],
-          bytes = new Uint8Array(
-            await new Response(
-              (await fetch(`${base}${glyphs}`)).body!.pipeThrough(new DecompressionStream('gzip')),
-            ).arrayBuffer(),
-          );
-        const end = (at: number) => at + 2 + Math.ceil(bytes[at]! * bytes[at + 1]! / 8);
-        for (let at = 0; at < bytes.length; at = end(at)) {
-          bitmaps.push({ w: bytes[at]!, h: bytes[at + 1]!, bits: bytes.subarray(at + 2, end(at)) });
-        }
+        // symbols no font sets are the last "font"
+        const bitmaps = await self.satexDraw.bitmaps(`${base}${glyphs}`);
         const kept = rows.filter((r) => r[6] == null || !blank(bitmaps[r[6]]!));
         return {
           weight,
@@ -859,26 +913,6 @@ self.satexDraw = (
     select.value = drawFilter.kind;
   }
   const drawMode = (s: Sym) => (s.cls === 'icon' || s.cls === 'text' || s.cls === 'other' ? 'text' : 'math');
-  /** Whether `a` and `b` are at most one edit apart. */
-  const near = (a: string, b: string) => {
-    if (Math.abs(a.length - b.length) > 1) return false;
-    let i = 0, j = 0, edits = 0;
-    while (i < a.length && j < b.length) {
-      if (a[i] === b[j]) {
-        i++;
-        j++;
-        continue;
-      }
-      if (++edits > 1) return false;
-      if (a.length > b.length) i++;
-      else if (b.length > a.length) j++;
-      else {
-        i++;
-        j++;
-      }
-    }
-    return edits + (a.length - i) + (b.length - j) <= 1;
-  };
   /** The `@` filters of the search, as the settings dialog's: name -> [what it lets through, test of a symbol by its value]. */
   const SEARCH_FILTERS: Record<string, [string, (s: Sym, v: string) => boolean]> = {
     math: ['math mode', (s) => drawMode(s) === 'math'],
@@ -897,7 +931,7 @@ self.satexDraw = (
       const [, name = '', value = ''] = w.match(/^@([a-z]+)(?::(.*))?$/) ?? [];
       const f = SEARCH_FILTERS[name];
       if (f && (value || !['pkg', 'cat'].includes(name))) tests.push((s) => f[1](s, value));
-      else words.push(...w.replace(/^\\/, '').split(/[\-_]+/).filter(Boolean));
+      else words.push(...searchWords(w));
     }
     return { words, tests };
   }
@@ -912,23 +946,6 @@ self.satexDraw = (
     const hints = searchHints($<HTMLInputElement>('draw-search').value);
     $('draw-hints').hidden = !hints.length;
     $('draw-hints').innerHTML = hints.map(([f, about]) => `<button type="button" class="lib-kind" data-filter="${esc(f)}" title="${esc(about)}">${esc(f)}</button>`).join('');
-  };
-  /** How well the search words name a symbol, lower better, or null: the name itself first, then a word
-   * the name or description starts, then one inside a word, then one a letter off (a typo). */
-  const named = (s: Sym, words: string[]): number | null => {
-    const bare = s.name.replace(/^\\/, '').toLowerCase();
-    if (words.length === 1 && bare === words[0]) return -2;
-    let rank = 0;
-    for (const w of words) {
-      const at = s.text.indexOf(w);
-      if (at >= 0) {
-        rank += at === 0 ? 0 : s.text[at - 1] === ' ' ? 1 : 2;
-        continue;
-      }
-      if (w.length < 4 || !s.text.split(' ').some((t) => near(t, w))) return null;
-      rank += 3;
-    }
-    return rank;
   };
   /** Whether every word of the search names the package: inside its name, or (from four letters) spread over it. */
   const packageNamed = (pkg: string, words: string[]) => {
@@ -1019,7 +1036,7 @@ self.satexDraw = (
       // within a rank the more relied-on package first; browsing puts plain characters and pictures last
       const known = table.weight?.[s.pkg] ?? 0,
         plain = (s.code > 32 && s.code < 128 ? 1 : 0) + (s.bitmap ? 0.6 : 0);
-      const hit = words.length ? named(s, words) ?? (packageNamed(s.pkg, words) ? 3 : null) : null;
+      const hit = words.length ? nameRank(s, words) ?? (packageNamed(s.pkg, words) ? 3 : null) : null;
       const r = words.length ? (hit == null ? null : hit - known / 2) : f ? 0 : 1 - known + plain;
       if (r == null) return false;
       ranked.set(s, r);
@@ -1151,6 +1168,7 @@ self.satexDraw = (
     `https://ctan.org/pkg/${
       p === 'kernel' ? 'latex-base' : p.replace(/^tikzlibrary.*/, 'pgf').replace(/\.(cls|sty|code\.tex)$/, '')
     }`;
+  const useLine = (pkg: string) => `\\usepackage{${pkg.replace(/\.cls$/, '')}}`;
   const pkgLink = (p: string) => `<a href="${esc(ctan(p))}" target="_blank" rel="noopener">${esc(p)}</a>`;
   /** A name's stem: no alphabet, `var`, side or size prefix, case, doubling or plural (`\upuparrows`, `\Uparrow`: uparrow). */
   const kin = (name: string, fold = true) =>
@@ -1335,7 +1353,7 @@ self.satexDraw = (
       const aliases = others.filter((xs) => xs[0].ch === s.ch);
       const alike = others.filter((xs) => xs[0].ch !== s.ch);
       const pkg = from(main);
-      const use = `\\usepackage{${pkg.replace(/\.cls$/, '')}}`;
+      const use = useLine(pkg);
       const pxTitle = 'a picture from the symbol list: no font sets it';
       const px = s.bitmap ? `<span class="draw-px" title="${pxTitle}">px</span>` : '';
       const where = missing(main) ? `not loaded: ${use}` : mine.map(from).join(', ');
@@ -1349,7 +1367,7 @@ self.satexDraw = (
       const acts = actions(like(main) + put(main) + withUse);
       const { strip = '', info = '' } = alike.length ? alikeStrip(alike, s) : {};
       const below = under(fonts(mine), strip) + (aliases.length ? aliasList(aliases) : '') + info;
-      return `<li class="draw-row">${glyph(s, table)}${what}${acts}${below}</li>`;
+      return `<li class="draw-row" tabindex="-1">${glyph(s, table)}${what}${acts}${below}</li>`;
     };
     return { row };
   }
@@ -1553,6 +1571,30 @@ self.satexDraw = (
     $('draw-search').addEventListener('input', () => {
       searchShow();
       drawMatch();
+    });
+    // the results by key: ↓ from the search into the list, ↑ and ↓ over its rows, Enter takes a row (the first one
+    // from the search)
+    const take = (row: Element | null) => row?.querySelector<HTMLElement>(':scope > .draw-acts .draw-put')?.click();
+    const firstRow = () => $('draw-list').querySelector<HTMLElement>(':scope > .draw-row');
+    $('draw-search').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        firstRow()?.focus();
+      }
+      if (e.key === 'Enter') take(firstRow());
+    });
+    $('draw-list').addEventListener('keydown', (e) => {
+      const row = e.target as HTMLElement;
+      if (!row.matches('.draw-row')) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
+        (next?.matches('.draw-row') ? next as HTMLElement : e.key === 'ArrowUp' ? $('draw-search') : row).focus();
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        take(row);
+      }
     });
     $('draw-hints').addEventListener('click', (e) => {
       const f = (e.target as HTMLElement).closest('[data-filter]')?.dataset.filter, input = $('draw-search');
@@ -1862,7 +1904,11 @@ self.satexDraw = (
     const inkTake = () => {
       const latex = inkTex();
       if (!latex) return;
-      for (const p of parts) if (p.other?.use) uses.add(p.other.use); else if (p.list[p.pick]?.s.pkg === 'amssymb') uses.add('\\usepackage{amssymb}');
+      for (const p of parts) {
+        const pkg = p.list[p.pick]?.s.pkg;
+        if (p.other?.use) uses.add(p.other.use);
+        else if (pkg && pkg !== 'kernel') uses.add(useLine(pkg));
+      }
       const f = F.put(now(), latex);
       known.clear();
       [parts, chosen, tree] = [[], -1, null];
@@ -1947,4 +1993,4 @@ self.satexDraw = (
     filter: drawFilter,
     tune,
   };
-};
+}, { bitmaps: readBitmaps, searchWords, nameRank });

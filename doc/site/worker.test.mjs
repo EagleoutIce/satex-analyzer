@@ -2,7 +2,7 @@
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { scratchDir } from './profile.mjs';
@@ -112,18 +112,6 @@ console.log('worker.test.mjs: ok');
   await settle();
   assert.equal(asked, 1, 'a damaged kept bundle is fetched again');
   assert.deepEqual(kept.get(entry.bundle), new Uint8Array(gz));
-
-  // downloaded ahead: kept in the store, not in the analyzer's tree (a small device's memory), and unpacked without a download once asked for
-  kept.clear(); asked = 0;
-  const small = SatexEngine(createSatex, () => {}, store), before = boots.length;
-  await small.ahead('/', [entry]);
-  await small.ahead('/', [entry]);
-  assert.equal(asked, 1, 'fetched once');
-  assert.equal(small.read('/texmf.bundle/x.sty').data, null, 'nothing is unpacked');
-  assert.equal(boots.length, before, 'and no analyzer starts');
-  await small.bundles('/', [entry]);
-  assert.equal(asked, 1, 'a load takes it from the store');
-  assert.deepEqual(small.read('/texmf.bundle/x.sty').data, body);
 
   // a bundle's files of the engine's cache lie in place: no run imports them, the store keeps the bundle alone. One this
   // browser's engine wrote meanwhile (the state after the visitor's edit) stays
@@ -243,4 +231,13 @@ console.log('worker.js: LocalEngine ok');
   live.kill();
   process.on('exit', () => rmSync(root, { recursive: true, force: true }));
   console.log('profile.mjs: ok');
+}
+
+// The page once asked for `ahead`, which the worker no longer knew: no answer came, and all that was asked later waited.
+{
+  const names = (file, re) => new Set([...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(re)].map((m) => m[1]));
+  const known = names('worker.ts', /data\.type === '(\w+)'/g), asked = names('playground.js', /\b(?:ask|post|send|postMessage)\(\{ type: '(\w+)'/g);
+  assert.ok(asked.size > 8, [...asked].join());
+  assert.deepEqual([...asked].filter((type) => !known.has(type)), []);
+  console.log('worker.js: knows what the page asks');
 }

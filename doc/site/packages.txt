@@ -4,7 +4,7 @@
 # satex.yaml's cache.index.common joins them. A name is a package; `name.cls`
 # is a class. The first download stays the samples' files.
 
-# with the first download: fetched while the editor loads, the most used LaTeX packages among them
+# the most used: cache entries are made for each, though no example loads it
 tikz listings minted scrartcl.cls scrreprt.cls scrbook.cls scrlayer-scrpage
 amsmath amssymb amsthm graphicx hyperref geometry xcolor babel fontenc inputenc
 booktabs float caption subcaption natbib multirow siunitx fancyhdr

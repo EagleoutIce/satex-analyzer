@@ -8,6 +8,33 @@ import { driver, PROBE } from './page.mjs';
 import { cookie } from './token.mjs';
 import { scratchDir, slow } from '../profile.mjs';
 
+/** Page script: builds asked from now on (of the server or the browser's TeX) wait until `__releaseBuilds()`
+ * (`(true, n)`: the first n, the rest wait on). */
+export const HOLD_BUILDS = `(() => {
+  const post = Worker.prototype.postMessage, held = [];
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message?.request || message?.req && message.tex) held.push(() => post.call(this, message, ...rest));
+    else post.call(this, message, ...rest);
+  };
+  self.__releaseBuilds = (keep, count = Infinity) => {
+    if (!keep) Worker.prototype.postMessage = post;
+    for (const send of held.splice(0, count)) send();
+    return held.length;
+  };
+})()`;
+/** Page script: the analyzer hears nothing until `__releaseAnalyzer()`. */
+export const HOLD_ANALYZER = `(() => {
+  const post = Worker.prototype.postMessage, held = [];
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message?.type === 'lsp' || message?.type === 'mail') held.push(() => post.call(this, message, ...rest));
+    else post.call(this, message, ...rest);
+  };
+  self.__releaseAnalyzer = () => {
+    Worker.prototype.postMessage = post;
+    for (const send of held.splice(0)) send();
+  };
+})()`;
+
 export { slow };
 
 export const VIEW = { width: 1400, height: 900 };
@@ -202,6 +229,9 @@ export async function browser(outDir) {
 
 /** `E2E_SITE_SRC=<dir>`: the page's own scripts and style (`/draw.js`, `/play/playground.js`, `style.css`) from the
  * `doc/site` at `dir`, as `--dev` serves them (TypeScript through esbuild): a work copy's site against a running server. */
+/** The line `--dev` puts before pdfedit.js (build.py): the schema's defaults, which it reads before any run. */
+const environmentDefaults = (dir) => execFileSync('python3',
+  ['-B', '-c', 'import sys, build; sys.stdout.buffer.write(build.environment_defaults())'], { cwd: dir });
 /** The body `--dev` would serve for a script or style URL from the `doc/site` at `dir` (TypeScript through esbuild), else null. */
 export const siteBody = (dir) => {
   const local = join(dir, '../../editors/vscode/node_modules/.bin/esbuild'), esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
@@ -210,7 +240,10 @@ export const siteBody = (dir) => {
     if (!m) return null;
     // a hashed name (`style-d35bf134f7a2.css`) is its source's, as `--dev` serves it
     const stem = m[1].replace(/-[0-9a-f]{12}$/, ''), ts = join(dir, `${stem}.ts`), own = join(dir, `${stem}.${m[2]}`);
-    if (m[2] === 'js' && existsSync(ts)) return execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
+    if (m[2] === 'js' && existsSync(ts)) {
+      const code = execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
+      return stem === 'pdfedit' ? Buffer.concat([environmentDefaults(dir), code]) : code;
+    }
     return existsSync(own) ? readFileSync(own) : null;
   };
 };
@@ -285,11 +318,24 @@ export async function page(cdp, url, outDir) {
   await s('Page.navigate', { url });
   const api = {
     s, errors, consoleLog, workerLog, t0, crashed,
+    /** What each realm of the page holds, in bytes, garbage collected first: the page, then every worker alive. JS heap
+     * and array buffers; wasm memories are not in the browser's heap usage. */
+    heaps: async () => (await Promise.all([sessionId, ...kids].map((k) => cdp.send('HeapProfiler.collectGarbage', {}, k)
+      .then(() => cdp.send('Runtime.getHeapUsage', {}, k)).catch(() => null)))).filter(Boolean)
+      .map((h) => ({ js: h.usedSize, buffers: h.backingStorageSize })),
     /** The step vocabulary (page.mjs) on this page: targets, conditions and actions as data. */
     drv: driver(s, { scale: slow }),
     /** Blocks `urls` too, for the page and every worker, those running and those to come. */
     block: async (urls) => {
       blocked.push(...urls);
+      await api.reblock();
+    },
+    /** Reaches `urls` again. */
+    unblock: async (urls) => {
+      blocked.splice(0, blocked.length, ...blocked.filter((u) => !urls.includes(u)));
+      await api.reblock();
+    },
+    reblock: async () => {
       await s('Network.setBlockedURLs', { urls: blocked });
       for (const k of kids) await cdp.send('Network.setBlockedURLs', { urls: blocked }, k).catch(() => {});
     },
@@ -320,9 +366,11 @@ export async function page(cdp, url, outDir) {
     key: async (k) => {
       // `Ctrl+Backspace`: the named key with Ctrl held
       const ctrl = /^Ctrl\+/.test(k) ? 2 : 0; k = k.replace(/^Ctrl\+/, '');
-      const named = { Backspace: [8, 'Backspace'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], Tab: [9, 'Tab'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'] }[k];
+      let named = { Backspace: [8, 'Backspace'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], Tab: [9, 'Tab'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'] }[k];
       // sent as a letter the browser refuses it, with a message that names no key
       if (!named && [...k].length > 1) throw new Error(`no key code for ${k}: add it here`);
+      // a letter with Ctrl is a shortcut: sent with its text it would be typed
+      if (ctrl) named ??= [k.toUpperCase().charCodeAt(0), `Key${k.toUpperCase()}`];
       if (named) {
         await s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: named[1], windowsVirtualKeyCode: named[0], modifiers: ctrl });
         await s('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: named[1], windowsVirtualKeyCode: named[0], modifiers: ctrl });

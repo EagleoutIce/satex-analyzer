@@ -60,3 +60,15 @@ test('search page: a query without hit says nothing was found', async () => {
   assert.match(nodes['#ls-total'].textContent, /no name matches “zzqqxx”/);
   assert.equal(nodes['#ls-list'].innerHTML, '');
 });
+
+// Pins `*nombre*` shown with its stars.
+test('search: emphasis renders, the stars of TeX stay', () => {
+  assert.equal(S.markup('un *nombre* et **un `*x*`**'), 'un <em>nombre</em> et **un <code>*x*</code>**');
+  assert.equal(S.markup('**bold**, \\section* and \\chapter*, 2 * 3 * 4'), '<strong>bold</strong>, \\section* and \\chapter*, 2 * 3 * 4');
+});
+
+// Pins `no name matches “"lint”`.
+test('search: a quoted query is not quoted again', () => {
+  assert.equal(S.nothing('lint'), 'no name matches “lint”');
+  assert.equal(S.nothing('"lint'), 'no name matches "lint');
+});

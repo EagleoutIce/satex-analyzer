@@ -7,7 +7,7 @@
    "demo": "typing",
    "file": "results.tex",
    "title": "Try it here",
-   "caption": "Edit this document. Hover a length or the [ht] to see what they mean. The typeset text on the right follows as you type.",
+   "caption": "Edit it, or hover a length or [ht].",
    "demo-status": "A recording. Trying it loads 10 MB, once.",
    "status": "Computed when this page was built. SaTeX starts in your browser when the window comes into view (about 10 MB, loaded once).",
    "text": "\\documentclass{article}\n\\begin{document}\n\\section{Results}\nRuns took 10-12 s when warm.\n\\vspace{12pt}\n\\begin{figure}[ht]\n  \\centering\n  \\rule{0.6\\linewidth}{2cm}\n  \\caption{The warm cache.}\n\\end{figure}\n\\end{document}\n"
@@ -18,7 +18,7 @@
    "on": "hello.tex",
    "text": "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\begin{figure}[ht]\n  \\centering\n  \\includegraphics[width=0.6\\linewidth]{example-image}\n  \\caption{An example image.}\n  \\label{fig:example}\n\\end{figure}\n\\end{document}\n",
    "title": "Images",
-   "caption": "Crop, rotate and tint a figure with the mouse. The \\includegraphics options change with it.",
+   "caption": "Crop, rotate or tint, and the \\includegraphics options follow.",
    "steps": [
     {"upload": {"sel": "#play-files", "file": "fixtures/dusk.png"}},
     {"do": {"tab": "hello.tex"}},
@@ -46,7 +46,7 @@
    "file": "spacing.tex",
    "title": "Type in the PDF",
    "big": true,
-   "caption": "Click a word on the page and type. The text goes to its place in the source, $x_42 becomes $x_{42}$, and the page follows each key. Typing into a macro's output edits its definition, so every use changes. A TikZ node moves with the mouse along guides and lands right of its neighbour, a double click edits its text, a right click opens its menu. A table cell takes typing too, and a column chip switches its alignment. A right click inserts a table, a figure or a list where it was clicked, its widget open.",
+   "caption": "Click a word on the page and type: the source changes. $x_42 becomes $x_{42}$.",
    "open": ["panel", "play-pdf"],
    "text": "\\documentclass{article}\n\\usepackage[paperwidth=9cm,paperheight=7.4cm,margin=6mm,includefoot]{geometry}\n\\usepackage{tikz}\n\\definecolor{accent}{HTML}{0B3D91}\n\\tikzset{thick, box/.style={draw=accent, fill=accent!8,\n  rounded corners=3pt, minimum width=10mm}}\n\\newcommand{\\model}{TinyNet}\n\\begin{document}\n\\section{Results}\nWith \\model, the loss falls fast.\n\n\\begin{tikzpicture}[draw=accent]\n  \\node[box] (d) at (0,0) {data};\n  \\node[box] (m) at (2.6,-0.6) {\\model};\n  \\node[box] (l) at (5.2,0) {loss};\n  \\draw[->] (d) -- node[above] {train} (m);\n  \\draw[->] (m) -- (l);\n\\end{tikzpicture}\n\\begin{center}\n\\begin{tabular}{lr}\nRun & Steps\\\\ \\hline\nsmall & 120\\\\\nbase & 95\n\\end{tabular}\n\\end{center}\n\\end{document}\n",
    "viewport": [960, 680],
@@ -129,7 +129,7 @@
    "name": "tikz",
    "file": "spacing.tex",
    "title": "TikZ drawings",
-   "caption": "Drag nodes on a grid, give them properties and styles, or paste a Mermaid flowchart. The TikZ code changes with it.",
+   "caption": "Drag a node and the TikZ code changes. Mermaid flowcharts paste in.",
    "steps": [
     {"open": {"widget": "tikz", "at": "\\node[draw] (run)", "k": 2}, "until": {"open": "#play-view"}},
     {"wait": 1000},
@@ -149,7 +149,7 @@
    "name": "table",
    "file": "paper.tex",
    "title": "Tables",
-   "caption": "Edit a table like a spreadsheet. Booktabs rules are one click away, and the package is loaded when needed.",
+   "caption": "A booktabs rule loads booktabs if it is missing.",
    "steps": [
     {"open": true, "until": {"sel": "dialog.sd-dialog[open] .sd-tex"}},
     {"do": {"press": {"sel": "dialog.sd-dialog[open] button", "exact": "booktabs"}}, "until": {"sel": "dialog.sd-dialog[open] .sd-tex", "match": "toprule"}},
@@ -174,7 +174,7 @@
    "file": "spacing.tex",
    "title": "Compile and view the PDF",
    "big": true,
-   "caption": "Compile with your own TeX. The PDF opens next to the source with findings and boxes drawn on the page, and a click on the page jumps to its line.",
+   "caption": "Built with your own TeX. A click on the page jumps to the source line.",
    "open": ["panel", "play-pdf"],
    "text": "\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\n\\section{Results}\nThe loss falls with each run.\nThe office files need\nthree passes, see pages 10-12.\n\\begin{equation}\n  \\sum_{k=1}^{n} k^2 \\leq n^3\n\\end{equation}\n\\end{document}\n",
    "viewport": [960, 600],
@@ -200,7 +200,7 @@
    "file": "expand.tex",
    "title": "Debugger",
    "big": true,
-   "caption": "See each expansion step of a macro and every name it reads.",
+   "alt": "See each expansion step of a macro and every name it reads.",
    "open": ["trace", "\\greet{ab}"],
    "viewport": [1200, 900],
    "steps": [
@@ -223,7 +223,7 @@
    "file": "paper.tex",
    "title": "Refactorings",
    "wide": true,
-   "caption": "Right-click a table to switch it to booktabs or to align its numbers with siunitx.",
+   "caption": "To booktabs, or numbers aligned with siunitx.",
    "steps": [
     {"do": {"scroll": {"src": "begin{table}", "top": 140}}},
     {"do": {"caret": {"src": "begin{tabular}", "k": 2}}, "wait": 4000},
@@ -250,7 +250,7 @@
    "file": "hello.tex",
    "title": "Scratch and merge back",
    "wide": true,
-   "caption": "Slice a few lines into a scratch document, edit them there, and merge the change back as one undo step.",
+   "caption": "Merging back is one undo step.",
    "viewport": [1000, 760],
    "text": "\\documentclass{article}\n\\usepackage{booktabs}\n\\begin{document}\n\\section{Results}\nRuns took less time when warm.\n\n\\begin{tabular}{ll}\n\\toprule\nrun & time \\\\\n\\midrule\na & b \\\\\n\\bottomrule\n\\end{tabular}\n\\end{document}\n",
    "steps": [
@@ -279,7 +279,7 @@
    "name": "page",
    "file": "spacing.tex",
    "title": "Page layout",
-   "caption": "Margins, paper and header to scale, as the run computed them. Works with geometry and typearea.",
+   "caption": "Works with geometry and typearea.",
    "open": ["page", "\\documentclass", 1],
    "crop": "#play-view",
    "viewport": [1000, 860],
@@ -291,7 +291,7 @@
    "name": "handref",
    "file": "proofs.tex",
    "title": "Quick fixes",
-   "caption": "Wrote “Section 1” by hand? The fix writes \\Cref to the label, loads cleveref if needed, and the number stays right.",
+   "caption": "Writes \\Cref to the label and loads cleveref if needed.",
    "steps": [
     {"until": {"diag": "hand-written-reference|typed by hand"}, "ms": 60000},
     {"do": {"highlight": {"match": "Section 1", "color": "color-mix(in srgb, #b42318 22%, transparent)"}}, "wait": 300},
@@ -315,7 +315,7 @@
    "file": "hello.tex",
    "title": "Fix an error",
    "wide": true,
-   "caption": "A \\textbf whose brace never closes stops pdflatex at the end of the file. The fix in the hover card closes it, and the PDF builds.",
+   "alt": "A \\textbf whose brace never closes stops pdflatex at the end of the file. The fix in the hover card closes it, and the PDF builds.",
    "open": ["panel", "play-pdf"],
    "viewport": [1100, 760],
    "text": "\\documentclass{article}\n\\begin{document}\n\\section{Results}\n\\textbf{Note: the warm cache halves the time.\n\nRuns took 10--12 s when cold and 3 s when warm.\n\\end{document}\n",
@@ -346,7 +346,7 @@
    "title": "Where an error starts",
    "wide": true,
    "tags": ["pdflatex", "SaTeX"],
-   "caption": "pdflatex only says the file ended. SaTeX shows line 5, where the brace of \\textbf is never closed.",
+   "caption": "pdflatex only says the file ended. The brace of \\textbf on line 5 is never closed.",
    "open": ["panel", "play-findings"],
    "viewport": [1100, 800],
    "steps": [
@@ -368,7 +368,7 @@
    "file": "thesis.tex",
    "title": "Lint rules",
    "wide": true,
-   "caption": "Rules find what compiles but goes wrong: repeated blocks, wrong dashes, hand-written references. Each finding names its rule and how to fix it.",
+   "alt": "Rules find what compiles but goes wrong: repeated blocks, wrong dashes, hand-written references. Each finding names its rule and how to fix it.",
    "open": ["panel", "play-findings"],
    "viewport": [1200, 600],
    "steps": [
@@ -387,7 +387,7 @@
    "name": "color",
    "file": "colors.tex",
    "title": "Colors",
-   "caption": "See every color your document defines, in every model xcolor knows.",
+   "caption": "In every model xcolor knows.",
    "steps": [
     {"open": true},
     {"wait": 800}
@@ -400,7 +400,7 @@
    "name": "typeset",
    "file": "spacing.tex",
    "title": "Typeset view",
-   "caption": "Read what each paragraph sets, math included, without compiling.",
+   "alt": "Read what each paragraph sets, math included, without compiling.",
    "steps": [
     {"do": {"press": {"sel": "[data-panel=play-typeset]"}}},
     {"until": {"sel": "#typeset-body", "match": "Results"}},
@@ -416,7 +416,7 @@
    "name": "findings",
    "file": "spacing.tex",
    "title": "Findings",
-   "caption": "Every finding names its rule, tells you why it matters and cites its sources.",
+   "alt": "Every finding names its rule, tells you why it matters and cites its sources.",
    "steps": [
     {"do": {"press": {"sel": "[data-panel=play-findings]"}}},
     {"until": {"sel": "#lsp-diagnostics li:not(.cat-group)"}},
@@ -431,7 +431,7 @@
    "name": "explain",
    "file": "colors.tex",
    "title": "Explanations",
-   "caption": "Where a command is defined, its arguments, and its expansion.",
+   "alt": "Where a command is defined, its arguments, and its expansion.",
    "steps": [
     {"do": {"press": {"sel": "[data-panel=play-explain]"}}},
     {"do": {"caret": {"src": "\\textcolor{brand}", "k": 3}}, "until": [{"sel": "#explain-body", "match": "textcolor"}, {"none": {"sel": "#explain-body", "match": "knows no"}}]},
@@ -447,7 +447,7 @@
    "on": "hello.tex",
    "text": "\\documentclass{article}\n\\usepackage[margin=2.5cm]{geometry}\n\\setlength{\\parindent}{1.5em}\n\\begin{document}\n\\begin{itemize}\n  \\item A gap follows.\n\\end{itemize}\n\\vspace{12pt}\n\\hspace*{1in}Indented by an inch.\n\\end{document}\n",
    "title": "Lengths",
-   "caption": "Hover a length to see it in every unit and as a share of the text width.",
+   "alt": "Hover a length to see it in every unit and as a share of the text width.",
    "steps": [
     {"until": "quiet"},
     {"hover": {"src": "\\vspace{12pt}", "k": 9}},
@@ -465,7 +465,7 @@
    "name": "float",
    "file": "paper.tex",
    "title": "Float placement",
-   "caption": "Toggle each placement letter and see what LaTeX does with it.",
+   "alt": "Toggle each placement letter and see what LaTeX does with it.",
    "steps": [
     {"open": true},
     {"until": {"sel": "dialog.sd-dialog[open] .sd-tex", "match": "figure\\}\\["}},
@@ -480,7 +480,7 @@
    "budget": 300000,
    "file": "thesis.tex",
    "title": "Glossary, index, bibliography",
-   "caption": "Browse the entries your document defines, with their fields and every use.",
+   "alt": "Browse the entries your document defines, with their fields and every use.",
    "steps": [
     {"open": true},
     {"wait": 800},
@@ -495,7 +495,7 @@
    "name": "forest",
    "file": "proofs.tex",
    "title": "Trees",
-   "caption": "Drag the branches of a forest tree into a new order. The bracket notation follows.",
+   "alt": "Drag the branches of a forest tree into a new order. The bracket notation follows.",
    "open": ["forest", "\\begin{forest}", 3],
    "steps": [
     {"open": true},
@@ -508,7 +508,7 @@
    "name": "theorem",
    "file": "proofs.tex",
    "title": "Theorems",
-   "caption": "See every theorem kind, its counter and each use. Rename a kind and SaTeX rewrites every environment.",
+   "caption": "Renaming a kind rewrites every environment.",
    "open": ["manager", "theorem"],
    "steps": [
     {"open": true},
@@ -521,7 +521,7 @@
    "name": "library",
    "file": "colors.tex",
    "title": "Library",
-   "caption": "Search every macro your packages define, with its arguments and what it sets.",
+   "alt": "Search every macro your packages define, with its arguments and what it sets.",
    "open": ["library", "color"],
    "steps": [
     {"open": true, "until": [{"open": "#play-library"}, {"sel": "#play-library .cs-ref"}], "ms": 90000},
@@ -534,7 +534,7 @@
    "name": "settings",
    "file": "colors.tex",
    "title": "Settings",
-   "caption": "Switch rules and plugins on or off. Each setting explains itself and shows its YAML.",
+   "alt": "Switch rules and plugins on or off. Each setting explains itself and shows its YAML.",
    "open": ["settings"],
    "steps": [
     {"open": true, "until": {"open": "#play-config"}},

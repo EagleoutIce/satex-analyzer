@@ -164,7 +164,7 @@ test('the arguments said late are written by one function, in the editor and on 
   assert.match(body('function pdfMenuApply(item, from, now = false)'), /argumentsLater\(item, pagesPlace\)/);
   assert.match(body('function pdfMenuDraw()'), /askAhead\(/);
   const { argumentsLate, itemWriting } = self.satexViews.complete;
-  const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'pendingRun', 'setTimeout', 'loadLater', `const running = 0; ${body('function argumentsLater(i, place')}}; return argumentsLater;`);
+  const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'listDue', 'setTimeout', 'loadLater', `${body('function argumentsLater(i, place')}}; return argumentsLater;`);
   const run = async (said, typed, moved = false) => {
     let text = '\\subsection', at = text.length, asked = 0;
     const place = {
@@ -172,7 +172,7 @@ test('the arguments said late are written by one function, in the editor and on 
       turn: (f) => f(),
       write: (l) => { text = text.slice(0, l.from) + l.insert + text.slice(l.to); at = l.caret; },
     };
-    // the first answers come while a run goes on
+    // the first answers come while one is still due
     const later = make(() => moved && asked ? 'other' : 'file', async () => { if (!asked) { text += typed; at = text.length; } return said[Math.min(asked++, said.length - 1)]; }, argumentsLate, itemWriting, () => asked < said.length, (f) => f(), () => {});
     later({ label: 'subsection' }, place);
     for (let k = 0; k < 20; k++) await null;
@@ -249,17 +249,18 @@ test('a name taken from the kept names brings its load', async () => {
 // the list stays open. Pins `\maketitl` Tab giving `\MakeTitlecase` (2026-12-24).
 test('a Tab at once takes no item that does not start with what was typed', async () => {
   const { rank, prefixed, nameBefore, scattered } = self.satexViews.complete;
-  const press = async (kept, listed, delay = 0) => {
-    const s = { taken: null, status: null, at: 0, indented: 0, tries: 0 };
+  // `due`: how often the list is asked before an answer can bring one
+  const press = async (kept, listed, delay = 0, due = 0) => {
+    const s = { taken: null, status: null, at: 0, indented: 0, tries: 0, due };
     const ac = {
-      completionStatus: () => s.status, startCompletion: () => { s.status = 'active'; }, closeCompletion: () => { s.status = null; }, currentCompletions: () => listed,
+      completionStatus: () => s.status, startCompletion: () => { if (s.due > 0) s.due--; else s.status = listed.length || !due ? 'active' : null; }, closeCompletion: () => { s.status = null; }, currentCompletions: () => listed,
       selectedCompletionIndex: () => s.at, setSelectedCompletion: (k) => k, acceptCompletion: () => s.tries++ >= delay && !!(s.taken = listed[s.at].label) && (s.status = null, true),
     };
     const text = '\\maketitl', doc = { lineAt: () => ({ text, from: 0, number: 1 }), toString: () => text };
-    const v = { state: { doc, selection: { main: { head: text.length, empty: true } }, sliceDoc: () => '' }, dispatch: (t) => { if (t.effects != null) s.at = t.effects; } };
+    const v = { hasFocus: true, state: { doc, selection: { main: { head: text.length, empty: true } }, sliceDoc: () => '' }, contentDOM: { addEventListener() {} }, dispatch: (t) => { if (t.effects != null) s.at = t.effects; } };
     let ticks = 0;
     const run = new Function('ac', 'rank', 'prefixed', 'nameBefore', 'scattered', 'kept', 's', 'setTimeout', `const lettersAt = () => '', letterTables = new Map(), state = {}, knownNames = () => kept, typeableItems = (x) => x, keptFor = () => kept,
-      takeShown = () => false, inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false, running = 0, FIRST_LIST_MS = 0;
+      takeShown = () => false, listDue = () => s.due > 0, asked = new Map(), SAY_WAITING_MS = 1, COMPLETE_WAITING = '', clearTimeout = () => {}, inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, toast = Object.assign(() => {}, { off() {} });
       ${body('const tabCompletes = (v, indent) =>')}}; return tabCompletes;`)(ac, rank, prefixed, nameBefore, scattered, kept, s, (f) => ++ticks < 50 ? (queueMicrotask(f), 1) : 0);
     run(v, () => { s.indented++; });
     for (let k = 0; k < 60; k++) await null;
@@ -270,6 +271,10 @@ test('a Tab at once takes no item that does not start with what was typed', asyn
   const none = await press(items('MakeTitlecase'), items('MakeTitlecase'));
   assert.deepEqual([none.taken, none.status, none.indented], [null, 'active', 0], 'the list stays open');
   assert.equal((await press(items('MakeTitlecase'), items('MakeTitlecase', 'maketitle'), 2)).taken, 'maketitle', 'also where the list refuses at first');
+  const late = await press([], items('maketitle'), 0, 20);
+  assert.deepEqual([late.taken, late.indented], ['maketitle', 0], 'however late the list comes');
+  const never = await press([], [], 0, 20);
+  assert.deepEqual([never.due, never.indented], [0, 1], 'the tab only once no answer is due');
 });
 
 // CodeMirror shows a list on while its source is asked again, and takes nothing from it: every name offered has to be
@@ -282,10 +287,13 @@ test('a name shown is taken while its list is asked again, whatever named it', (
     selectedCompletion: () => s.ready ? s.items[0] : null, selectedCompletionIndex: () => s.ready ? 0 : null,
     currentCompletions: () => s.ready ? s.items : [], completionStatus: () => s.status, closeCompletion: () => { s.closed++; },
   };
-  const { holdShown, takeShown } = new Function('ac', `let ready = null, askedFrom = 1;
+  const { nameBefore } = self.satexViews.complete;
+  const { holdShown, takeShown } = new Function('ac', 'nameBefore', `let ready = null, askedFrom = 1;
+    const state = {}, letterTables = new Map(), lettersAt = () => '', askAhead = () => {};
     ${body('const holdShown = (u) =>')}};
+    ${body('const nameStart = (edited, head) =>')}};
     ${body('const takeShown = (v, k = ready?.at) =>')}};
-    return { holdShown, takeShown };`)(ac);
+    return { holdShown, takeShown };`)(ac, nameBefore);
   const v = {
     get state() { return { doc: s.doc, selection: { main: { head: s.head, empty: true } }, sliceDoc: (a, b) => s.doc.text.slice(a, b) }; },
     dom: { querySelector: () => s.shown ? {} : null },
@@ -324,9 +332,27 @@ test('a name shown is taken while its list is asked again, whatever named it', (
   update();
   s.status = 'pending';
   assert.ok(!takeShown(v), 'a list closed since');
+  // the start is of another list (the one answered last): a command still replaces its whole name, a key is refused.
+  // Pins `\noinden` Tab writing `\noindnoindent`
+  const stale = (item, text) => {
+    offer(item, text);
+    s.doc.lineAt = () => ({ text, from: 0, number: 1 });
+    return takeShown(v) && s.out;
+  };
+  assert.deepEqual(stale({ label: 'noindent', apply: wrote, item: {} }, '\\noinden'), { from: 1, to: 8, insert: 'noindent' });
+  const late = new Function('ac', `let ready = { items: [{ label: 'noindent' }], at: 0, from: 6 };
+    ${body('const takeShown = (v, k = ready?.at) =>')}}; return takeShown;`)(ac);
+  offer({ label: 'noindent' }, '\\noinden');
+  assert.ok(!late(v), 'from 6, `en` is no start of `noindent`');
   // one completion source, and every way of taking goes through it
   assert.equal(src.split('ac.autocompletion({ override: [(c)').length, 2);
   assert.match(src, /symbolEnter\(v\) \|\| takeShown\(v\)/);
   assert.match(body('const tabCompletes = (v, indent) =>'), /if \(takeShown\(v\)\) return true/);
   assert.match(body('const clickShown = (e, v) =>'), /takeShown\(v,/);
+});
+
+// A Tab on a fresh page waited for the first run, half a minute and more, though the text writes the name itself.
+test('before anything said the names, a Tab completes those the texts write', () => {
+  const names = new Function('state', `${body('function writtenNames(text)')}}; return writtenNames;`)({ file: 'a.tex', texts: { 'a.tex': 'old \\gone', 'b.tex': '\\section{B} \\section{C} % \\hidden\n' } });
+  assert.deepEqual(names('\\usepackage{x} a\\\\nl \\% \\item \n').map((i) => i.label), ['section', 'usepackage', 'item']);
 });

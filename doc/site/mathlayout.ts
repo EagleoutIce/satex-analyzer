@@ -10,8 +10,9 @@ type Glyph = [string, number, number, number, string, number?];
  * 4 medium: plus 2mu minus 4mu, 5 thick: plus 5mu; 0 in a script); with `pen` the line may break there at that penalty,
  * after a binary operator or relation (tex.web §767), the space then dropped. */
 type MBox = { g: Glyph[]; r: [number, number, number, number][]; w: number; h: number; d: number; br?: { at: number; next: number; mu: number; pen?: number }[] };
-/** Measures `t` in `face` at 1 em: its width, or `[width, height, depth]` of its ink. */
-type Metric = (t: string, face: string) => number | [number, number, number];
+/** Measures `t` in `face` at 1 em: its width, or `[width, height, depth, italic]` of its ink (`italic`, the glyph's
+ * italic correction, where the run's font tells it). */
+type Metric = (t: string, face: string) => number | [number, number, number, number?];
 /** The font parameters TeX's math reads, in em: cmsy10's σ5..σ22, cmex10's ξ8..ξ13 (`\fontdimen`), and what the
  * preview adds: a math italic letter's italic correction, a script's space, how much wider the script fonts set
  * (cmr7 and cmmi7 over cmr10 and cmmi10 scaled down: `1` is 0.57 em against 0.5), and the width of cmex10's ∑ in text
@@ -267,7 +268,7 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     into.h = Math.max(into.h, b.h + dy); into.d = Math.max(into.d, b.d - dy);
   };
   /** A glyph's width, height and depth at 1 em: measured, its height and depth guessed where only a width is. */
-  const box = (t: string, f: string): [number, number, number] => {
+  const box = (t: string, f: string): [number, number, number, number?] => {
     const m = metric(t, f);
     if (Array.isArray(m)) return m;
     const d = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∑∏∐⋃⋂⨁⨂]/.test(t) ? 0.25 : /[gjpqy,;βγζημξρφχψς]/.test(t) || f === 'it' && /f/.test(t) ? 0.194 : 0;
@@ -340,7 +341,7 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
         // a relation or operator sign as wide as Computer Modern sets it at least (a fallback's `=` is narrower)
         const g = glyph(n.c, n.f, s), sign = /^[=+−<>×±∓≤≥≡∼≈]$/.test(n.c) ? P.sign * s : 0;
         if (sign > g.w) { const out = empty(); put(out, g, (sign - g.w) / 2, 0); out.w = sign; return { b: out, char: true, ic: 0 }; }
-        return { b: g, char: true, ic: n.f === 'it' ? P.italic * s : 0 };
+        return { b: g, char: true, ic: n.f === 'it' ? (box(n.c, n.f)[3] ?? P.italic) * s : 0 };
       }
       case 'text': return { b: glyph(n.c, n.f, s), char: false, ic: 0 };
       case 'list': return { b: mlist(n.l, st), char: false, ic: 0 };

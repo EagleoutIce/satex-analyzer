@@ -48531,31 +48531,6 @@
     },
     "load": 1.1
    }
-  ],
-  "regressions": [
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): r with warmer caches: findings b5a42ebaa934 -> None, end True -> False, steps 330845927 -> None",
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): r did not reach the end",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29286967 -> 29287495",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29287495 -> 29287309",
-   "benches/docs/acmart_paper.tex (pdftex): r measured against its priming run: steps 29287495 -> 29287493",
-   "benches/docs/acmart_paper.tex (xetex): r with warmer caches: findings cb0f3d58e654 -> 121bbf19a830, steps 118525466 -> 118527875",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: findings None -> bfd4a5d436cc, end False -> True, steps None -> 439739397",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739397 -> 439739393",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739393 -> 439739397",
-   "benches/docs/acmart_paper.tex (luatex): r measured against its priming run: findings bfd4a5d436cc -> None, end True -> False, steps 439739393 -> None",
-   "benches/docs/acmart_paper.tex (luatex): r did not reach the end",
-   "benches/docs/beamer_overlays.tex (luatex): r with warmer caches: findings 1803c4afe867 -> 16b671f7f389, pages 0 -> 3, steps 195968349 -> 141097530",
-   "benches/docs/beamer_overlays.tex (luatex): r measured against its priming run: findings 16b671f7f389 -> None, end True -> False, steps 141097530 -> None",
-   "benches/docs/beamer_overlays.tex (luatex): r did not reach the end",
-   "benches/docs/circuitikz_doc.tex (pdftex): r with warmer caches: steps 33588280 -> 33588286",
-   "benches/docs/circuitikz_doc.tex (luatex): r with warmer caches: steps 32917045 -> 32917044",
-   "benches/docs/circuitikz_doc.tex (luatex): r measured against its priming run: steps 32917044 -> 32917036",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78938365 -> 78936893",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78936893 -> 78939026",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78939026 -> 78944351",
-   "benches/docs/tagpdf_doc.tex (pdftex): r measured against its priming run: steps 78939026 -> 78940519",
-   "benches/docs/tagpdf_doc.tex (luatex): r did not reach the end",
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): reached the end in 0.2.5, not now"
   ]
  },
  {
@@ -59736,31 +59711,6 @@
     },
     "load": 1.1
    }
-  ],
-  "regressions": [
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): r with warmer caches: findings b5a42ebaa934 -> None, end True -> False, steps 330845927 -> None",
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): r did not reach the end",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29286361 -> 29286601",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29286601 -> 29286970",
-   "benches/docs/acmart_paper.tex (pdftex): r measured against its priming run: steps 29286601 -> 29286587",
-   "benches/docs/acmart_paper.tex (xetex): r with warmer caches: findings cb0f3d58e654 -> 121bbf19a830, steps 118525466 -> 118527875",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: findings None -> bfd4a5d436cc, end False -> True, steps None -> 439739503",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739503 -> 439739405",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739405 -> 439739393",
-   "benches/docs/acmart_paper.tex (luatex): r measured against its priming run: findings bfd4a5d436cc -> None, end True -> False, steps 439739405 -> None",
-   "benches/docs/acmart_paper.tex (luatex): r did not reach the end",
-   "benches/docs/beamer_overlays.tex (luatex): r with warmer caches: findings 1803c4afe867 -> 16b671f7f389, pages 0 -> 3, steps 195968349 -> 141097530",
-   "benches/docs/beamer_overlays.tex (luatex): r measured against its priming run: findings 16b671f7f389 -> None, end True -> False, steps 141097530 -> None",
-   "benches/docs/beamer_overlays.tex (luatex): r did not reach the end",
-   "benches/docs/circuitikz_doc.tex (xetex): r with warmer caches: steps 33161913 -> 33162001",
-   "benches/docs/circuitikz_doc.tex (luatex): r with warmer caches: steps 32917103 -> 32917102",
-   "benches/docs/circuitikz_doc.tex (luatex): r with warmer caches: steps 32917102 -> 32917101",
-   "benches/docs/circuitikz_doc.tex (luatex): r measured against its priming run: steps 32917102 -> 32917100",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78939884 -> 78936973",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78936973 -> 78941436",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78941436 -> 78940602",
-   "benches/docs/tagpdf_doc.tex (pdftex): r measured against its priming run: steps 78941436 -> 78942876",
-   "benches/docs/tagpdf_doc.tex (luatex): r did not reach the end"
   ]
  },
  {
@@ -70941,29 +70891,6 @@
     },
     "load": 1.2
    }
-  ],
-  "regressions": [
-   "tests/fixtures/documents/tikz_shapes_ma/mwe.tex (luatex): r did not reach the end",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29286690 -> 29285664",
-   "benches/docs/acmart_paper.tex (pdftex): r with warmer caches: steps 29285664 -> 29285653",
-   "benches/docs/acmart_paper.tex (pdftex): r measured against its priming run: steps 29285664 -> 29287329",
-   "benches/docs/acmart_paper.tex (xetex): r with warmer caches: steps 118554036 -> 118554267",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: findings None -> 0d389798b4b4, end False -> True, steps None -> 439739397",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739397 -> 439739508",
-   "benches/docs/acmart_paper.tex (luatex): r with warmer caches: steps 439739508 -> 439739506",
-   "benches/docs/acmart_paper.tex (luatex): r measured against its priming run: findings 0d389798b4b4 -> None, end True -> False, steps 439739508 -> None",
-   "benches/docs/acmart_paper.tex (luatex): r did not reach the end",
-   "benches/docs/beamer_overlays.tex (luatex): r with warmer caches: findings 1803c4afe867 -> 587a8c7c5072, pages 0 -> 3, steps 195968349 -> 141097530",
-   "benches/docs/beamer_overlays.tex (luatex): r measured against its priming run: findings 587a8c7c5072 -> None, end True -> False, steps 141097530 -> None",
-   "benches/docs/beamer_overlays.tex (luatex): r did not reach the end",
-   "benches/docs/circuitikz_doc.tex (luatex): r with warmer caches: steps 32917277 -> 32917276",
-   "benches/docs/circuitikz_doc.tex (luatex): r with warmer caches: steps 32917276 -> 32917279",
-   "benches/docs/circuitikz_doc.tex (luatex): r measured against its priming run: steps 32917276 -> 32917278",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78791438 -> 78791436",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78791436 -> 78789169",
-   "benches/docs/tagpdf_doc.tex (pdftex): r with warmer caches: steps 78789169 -> 78793561",
-   "benches/docs/tagpdf_doc.tex (pdftex): r measured against its priming run: steps 78789169 -> 78792836",
-   "benches/docs/tagpdf_doc.tex (luatex): r did not reach the end"
   ]
  }
 ]

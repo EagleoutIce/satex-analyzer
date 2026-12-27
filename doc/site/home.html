@@ -3,33 +3,24 @@
     <img class="ink word" src="{{mark}}" alt="">
     <span class="tag"><img class="ink l1" src="{{line1}}" alt=""><img class="ink l2" src="{{line2}}" alt=""></span>
   </a>
-  <p class="claim"><span class="claim-lead">SaTeX interprets TeX abstractly, on every path at once. Without compiling, it tells you</span><span class="claim-rot" aria-live="polite"><span data-knows class="on" data-effect="complete">which <code>\macros</code> exist at each line, on every path</span><span data-knows data-effect="origin">where each command is defined, and who changed it<template><li><code>\ref</code><span>defined by the kernel, latex.ltx</span></li><li><code>\ref</code><span>changed by hyperref.sty</span></li><li><code>\usepackage{hyperref}</code><span>loaded in line 4</span></li></template></span><span data-knows>which dash a range like 10<u data-fix="–">-</u>12 needs</span><span data-knows>the names <code>\csname</code> builds, and their meanings<template><li><code>\csname r@sec:intro\endcsname</code><span>the label</span></li><li><code>\r@sec:intro</code> → <code>{1}{2}</code><span>section 1, page 2</span></li><li><code>\ref{sec:intro}</code> → <code>1</code><span>after one more run</span></li></template></span><span data-knows data-effect="stepper">each expansion step of <code>\twice{ab}</code></span><span data-knows data-effect="branch">where branches you never compiled break</span><span data-knows data-effect="catcodes">the category code of each character in <code>\a@b{$x^2$&amp;#1}</code></span><span data-knows data-effect="options">what package options change<template><li><code>\usepackage[colorlinks]{hyperref}</code><span>read by hyperref</span></li><li><b><code>\ifHy@colorlinks</code> → <code>\iftrue</code></b><span>links in color</span></li><li><b><code>\@pdfborder</code> → <code>0 0 0</code></b><span>no boxes</span></li></template></span><span data-knows data-effect="ligatures">the final text of every paragraph, ligatures included</span><span data-knows data-effect="runs">what lands in the <code>.aux</code>, and how many runs you need<template><li><code>run 1</code><span>writes <code>\newlabel{sec:intro}</code></span></li><li><code>run 2</code><span><code>\ref{sec:intro}</code> → 1</span></li><li><b><code>2 runs</code></b><span>run 3 changes nothing</span></li></template></span><span data-knows data-effect="draw">the macro behind a symbol you <a href="draw/index.html">sketch</a></span><span data-knows data-effect="diff">why it compiled yesterday and not today 🙃</span><span data-knows>that it is open source under the <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/LICENSE">MIT license</a></span><span data-knows data-effect="peek">that the author of <a href="https://github.com/EagleoutIce/tikzpingus">TikZpingus</a> approves 🐧</span></span></p>
+  <p class="claim"><span class="claim-lead">SaTeX runs your TeX code without typesetting it, so it can tell you</span><span class="claim-rot" aria-live="polite"><span data-knows class="on" data-effect="complete">which <code>\macros</code> exist at each line, on every path</span><span data-knows data-effect="origin">where each command is defined, and who changed it<template><li><code>\ref</code><span>defined by the kernel, latex.ltx</span></li><li><code>\ref</code><span>changed by hyperref.sty</span></li><li><code>\usepackage{hyperref}</code><span>loaded in line 4</span></li></template></span><span data-knows>which dash a range like 10<u data-fix="–">-</u>12 needs</span><span data-knows>the names <code>\csname</code> builds, and their meanings<template><li><code>\csname r@sec:intro\endcsname</code><span>the label</span></li><li><code>\r@sec:intro</code> → <code>{1}{2}</code><span>section 1, page 2</span></li><li><code>\ref{sec:intro}</code> → <code>1</code><span>after one more run</span></li></template></span><span data-knows data-effect="stepper">each expansion step of <code>\twice{ab}</code></span><span data-knows data-effect="branch">where branches you never compiled break</span><span data-knows data-effect="catcodes">the category code of each character in <code>\a@b{$x^2$&amp;#1}</code></span><span data-knows data-effect="options">what package options change<template><li><code>\usepackage[colorlinks]{hyperref}</code><span>read by hyperref</span></li><li><b><code>\ifHy@colorlinks</code> → <code>\iftrue</code></b><span>links in color</span></li><li><b><code>\@pdfborder</code> → <code>0 0 0</code></b><span>no boxes</span></li></template></span><span data-knows data-effect="ligatures">the final text of every paragraph, ligatures included</span><span data-knows data-effect="runs">what lands in the <code>.aux</code>, and how many runs you need<template><li><code>run 1</code><span>writes <code>\newlabel{sec:intro}</code></span></li><li><code>run 2</code><span><code>\ref{sec:intro}</code> → 1</span></li><li><b><code>2 runs</code></b><span>run 3 changes nothing</span></li></template></span><span data-knows data-effect="draw">the macro behind a symbol you <a href="draw/index.html">sketch</a></span><span data-knows data-effect="diff">why it compiled yesterday and not today</span><span data-knows>that it is open source under the <a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/LICENSE">MIT license</a></span><span data-knows data-effect="peek">that the author of <a href="https://github.com/EagleoutIce/tikzpingus">TikZpingus</a> approves</span></span></p>
   <p class="claim-dots" role="tablist" aria-label="what SaTeX tells you"></p>
-  <p class="actions"><a class="button" href="play/index.html">Try it in the browser</a> <a class="button ghost" href="#install">Install</a> <a class="button ghost" href="#compare">Comparison</a> <a class="button ghost" href="guide.html">Guide</a> {{texlivelink}}</p>
+  <p class="actions"><a class="button" href="play/index.html">Try it in the browser</a> <a class="button ghost" href="#install">Install</a> <a class="button ghost" href="#compare">Comparison</a> <a class="button ghost" href="guide.html">Docs</a> {{texlivelink}}</p>
 </section>
 
 <section class="band showcase" id="showcase">
-  <p class="sub">SaTeX gives you small editors for the parts of LaTeX that are tedious to type. Click a table, a figure, a color or a length and edit it in place. SaTeX writes the change back as plain LaTeX.</p>
   <div class="shots">{{showcase}}</div>
 </section>
 
 <section class="band alt" id="examples">
   <h2>Examples</h2>
-  <p class="sub">These small documents show what SaTeX tells you about your own. Hover a command to see what it does, or an underline to see what is wrong. Next to each file is what it typesets, all from SaTeX’s analysis. The last tab is yours to type in.</p>
+  <p class="sub">Hover a command or an underline.</p>
   <div class="examples">{{examples}}</div>
-  <p class="muted small">Analyzed at build time with SaTeX <span title="{{versiontitle}}">{{version}}</span>.</p>
 </section>
 
-<section class="band" id="plugins">
-  <h2>Editor plugins</h2>
-  <p class="sub">SaTeX helps while you write, with pickers, previews and editors that appear where they fit. Each of these features is a plugin. It reacts to what the run computed, such as a color, a length, a table or a figure, never to a command’s name. Switch any of them off in <code>satex.yaml</code> or in the playground’s settings.</p>
-  <ul class="pt-groups" data-plugin-groups hidden></ul>
-  <details class="plugins-fold" data-fold="plugins"><summary>Show every plugin</summary><div class="plugin-tiles" data-plugin-tiles hidden></div></details>
-</section>
-
-<section class="band alt" id="run">
-  <h2>Why interpret the code</h2>
-  <p class="sub">SaTeX runs your document instead of only reading it, so it knows what your macros really do. What a macro does depends on what is in effect when it runs: the definitions, the catcodes, the arguments it reads, the names built before it. Reading the text means guessing all that. SaTeX runs the kernel, the class and the packages, and keeps every path it cannot decide.</p>
+<section class="band" id="run">
+  <h2>Text versus run</h2>
+  <p>It runs the kernel, your class and your packages. When it cannot decide a conditional, it follows both arms.</p>
   <div class="contrast" role="tablist" aria-label="examples of what a run knows">
     <button type="button" role="tab" aria-selected="true" id="case-tab-0" aria-controls="case-0">A name built by <code>\csname</code></button>
     <button type="button" role="tab" aria-selected="false" id="case-tab-1" aria-controls="case-1">An expl3 variant</button>
@@ -37,22 +28,19 @@
   </div>
   <div class="cases">
     <figure class="case" role="tabpanel" id="case-0" aria-labelledby="case-tab-0">
-      <p>Some documents build a command name out of text, and SaTeX still finds the command.</p>
       <pre><code>\expandafter\newcommand\csname note@\romannumeral 2\endcsname{…}
 \csname note@ii\endcsname</code></pre>
-      <div class="views"><div class="view by-text"><b>From the text</b>A name nobody wrote: unknown, so no definition, no usage, no error.</div>
+      <div class="views"><div class="view by-text"><b>From the text</b>The name is written nowhere: no definition, no usage.</div>
         <div class="view by-run"><b>From the run</b><code>\note@ii</code> is defined at line 1 and used at line 2, with its body and arguments.</div></div>
     </figure>
     <figure class="case" role="tabpanel" id="case-1" aria-labelledby="case-tab-1" hidden>
-      <p>The LaTeX3 programming layer (expl3) makes new versions of a command from an old one, and SaTeX sees them.</p>
       <pre><code>\cs_new:Npn \my_show:n #1 { … }
 \cs_generate_variant:Nn \my_show:n { V }
 \my_show:V \l_tmpa_tl</code></pre>
-      <div class="views"><div class="view by-text"><b>From the text</b><code>\my_show:V</code> appears nowhere as a definition, which is a known blind spot of surface analysis.</div>
+      <div class="views"><div class="view by-text"><b>From the text</b><code>\my_show:V</code> is never written as a definition.</div>
         <div class="view by-run"><b>From the run</b>The variant is defined by expl3 itself, expands <code>\l_tmpa_tl</code> and calls <code>\my_show:n</code>.</div></div>
     </figure>
     <figure class="case" role="tabpanel" id="case-2" aria-labelledby="case-tab-2" hidden>
-      <p>A document can change what a character means, and SaTeX follows that too.</p>
       <pre><code>\catcode`\|=\ifdraft 14 \else 12 \fi
 a | b \gdef\Maybe{}</code></pre>
       <div class="views"><div class="view by-text"><b>From the text</b><code>|</code> is a character. <code>\Maybe</code> is defined.</div>
@@ -61,9 +49,34 @@ a | b \gdef\Maybe{}</code></pre>
   </div>
 </section>
 
-<section class="band" id="formats">
+<section class="band alt" id="plugins">
+  <h2>Editor plugins</h2>
+  <p class="sub">Switch any plugin off in <code>satex.yaml</code> or in the playground’s settings.</p>
+  <ul class="pt-groups" data-plugin-groups hidden></ul>
+  <details class="plugins-fold" data-fold="plugins"><summary>Show every plugin</summary><div class="plugin-tiles" data-plugin-tiles hidden></div></details>
+</section>
+
+<section class="band" id="install">
+  <h2>Install</h2>
+  <ul class="editors">
+    <li><b>VS Code</b><p>Install <code>eagleoutice.satex</code> from the Marketplace.</p><a href="wiki/vscode.html">Setup →</a></li>
+    <li><b>JetBrains IDEs</b><p>Through LSP4IJ. The plugin installs from disk for now.</p><a href="wiki/intellij.html">Setup →</a></li>
+    <li><b>Neovim</b><p><code>vim.lsp.config</code> or <code>lspconfig</code>, a few lines.</p><a href="wiki/lsp.html#neovim-lspconfig">Setup →</a></li>
+    <li><b>Any LSP client</b><p>Start <code>satex lsp</code> on standard input and output.</p><a href="wiki/lsp.html#vs-code-generic-client">Setup →</a></li>
+    <li><b>TeXstudio</b><p><code>satex lint --format texlog</code> after each build.</p><a href="wiki/lsp.html#texstudio">Setup →</a></li>
+    <li><b>Command line</b><p><code>satex lint -f main.tex</code> in a terminal or in CI.</p><a href="wiki/cli.html">Commands →</a></li>
+    <li><b>Browser</b><p>The playground runs SaTeX in the page.</p><a href="play/index.html">Open →</a></li>
+    <li><b><code>satex gui</code></b><p>The playground on your project, with your TeX. Edits are saved.</p><a href="wiki/cli.html#the-playground-on-your-machine">Setup →</a></li>
+  </ul>
+  <p>Binaries for Linux, macOS and Windows are on the <a href="{{repository}}/releases">releases page</a>. With Rust, <code>cargo install satex-analyzer</code> builds it. The first run reads the LaTeX kernel and caches it for later runs.</p>
+  <h3 id="texlive">TeX Live</h3>
+  <p>SaTeX reads the TeX Live on your computer and can <a href="wiki/tlver.html">check a document against other releases</a>. CI tests TeX Live 2025, 2022 and 2019 on Linux, and part of the suite on macOS and Windows. With several installed, <code>texlive.root</code> and <code>texlive.year</code> in <code>satex.yaml</code> choose the one SaTeX reads.</p>
+  <details class="more"><summary>Shell completion, building from source, the language server</summary>{{install}}</details>
+</section>
+
+<section class="band alt" id="formats">
   <h2>TeX formats</h2>
-  <p class="sub">SaTeX is not only for LaTeX: this table says which kinds of TeX documents it can check. SaTeX sees from the document which format it is for, or takes it from a <code>% !TeX program</code> line. The tests compare it with the real engines, format by format.</p>
+  <p>SaTeX detects the format, or reads it from a <code>% !TeX program</code> line.</p>
   <div class="table-wrap"><table class="compare formats">
     <thead><tr><th scope="col">Format</th><th scope="col">Programs</th><th scope="col">State</th></tr></thead>
     <tbody>
@@ -79,7 +92,6 @@ a | b \gdef\Maybe{}</code></pre>
 
 <section class="band" id="compare">
   <h2>Comparison</h2>
-  <p class="sub">This table helps you see whether you need SaTeX or another LaTeX tool. Each of these tools is good at its job. The others read the text. SaTeX runs the code.</p>
   <div class="table-wrap"><table class="compare">
     <thead><tr><th scope="col"></th><th scope="col">SaTeX</th><th scope="col"><a href="https://github.com/witiko/expltools">explcheck</a></th><th scope="col"><a href="https://github.com/latex-lsp/texlab">TeXLab</a></th><th scope="col"><a href="https://github.com/astoff/digestif">digestif</a></th><th scope="col"><a href="https://www.nongnu.org/chktex/">ChkTeX</a></th></tr></thead>
     <tbody>
@@ -98,33 +110,14 @@ a | b \gdef\Maybe{}</code></pre>
     </tbody>
   </table></div>
   <ol class="refs">
-    <li id="ref-dynamic">V. Novotný: “[the analyzer] cannot detect function definitions or calls that arise only through dynamic expansion and are not obvious from the surface text of the program”, <a href="https://witiko.github.io/Expl3-Linter-11.5/">Static analysis of expl3 programs (11½)</a>. The series is a careful account of what a text-based approach can do: <a href="https://witiko.github.io/Expl3-Linter-3/">related work</a>, <a href="https://witiko.github.io/Expl3-Linter-2.5/">TeX language servers</a>.</li>
+    <li id="ref-dynamic">V. Novotný: “[the analyzer] cannot detect function definitions or calls that arise only through dynamic expansion and are not obvious from the surface text of the program”, <a href="https://witiko.github.io/Expl3-Linter-11.5/">Static analysis of expl3 programs (11½)</a>. Same series: <a href="https://witiko.github.io/Expl3-Linter-3/">related work</a>, <a href="https://witiko.github.io/Expl3-Linter-2.5/">TeX language servers</a>.</li>
   </ol>
   <h3 id="compile">Compiling</h3>
-  <p class="sub">SaTeX can also build your PDF, so you need no second tool for that. <code>satex compile</code> builds the PDF with the TeX engine. It reruns until the files rest, as latexmk does, and skips the build when nothing it read changed.</p>
+  <p><code>satex compile</code> builds the PDF and reruns until the files rest. It skips the build when nothing it read changed.</p>
   {{compilestats}}
 </section>
 
 <section class="band alt" id="about">
   <h2>About</h2>
   {{intro}}
-</section>
-
-<section class="band" id="install">
-  <h2>Install</h2>
-  <p class="sub">Use SaTeX in the editor you already have, in a terminal or in the browser. One language server serves every editor that speaks LSP. TeXstudio reads the findings from its log.</p>
-  <ul class="editors">
-    <li><b>VS Code</b><span class="ed-gets">full LSP</span><p>Install <code>eagleoutice.satex</code> from the Marketplace.</p><a href="wiki/vscode.html">Setup →</a></li>
-    <li><b>JetBrains IDEs</b><span class="ed-gets">full LSP</span><p>Through LSP4IJ. The plugin installs from disk for now.</p><a href="wiki/intellij.html">Setup →</a></li>
-    <li><b>Neovim</b><span class="ed-gets">full LSP</span><p><code>vim.lsp.config</code> or <code>lspconfig</code>, a few lines.</p><a href="wiki/lsp.html#neovim-lspconfig">Setup →</a></li>
-    <li><b>Any LSP client</b><span class="ed-gets">full LSP</span><p>Start <code>satex lsp</code> on standard input and output.</p><a href="wiki/lsp.html#vs-code-generic-client">Setup →</a></li>
-    <li><b>TeXstudio</b><span class="ed-gets">findings in the log</span><p><code>satex lint --format texlog</code> after each build.</p><a href="wiki/lsp.html#texstudio">Setup →</a></li>
-    <li><b>Command line</b><span class="ed-gets">lint, explain, trace</span><p><code>satex lint -f main.tex</code> in a terminal or in CI.</p><a href="wiki/cli.html">Commands →</a></li>
-    <li><b>Browser</b><span class="ed-gets">everything, no install</span><p>The playground runs SaTeX in the page.</p><a href="play/index.html">Open →</a></li>
-    <li><b><code>satex gui</code></b><span class="ed-gets">everything, on your files</span><p>The playground on your project, with your TeX. Edits are saved.</p><a href="wiki/cli.html#the-playground-on-your-machine">Setup →</a></li>
-  </ul>
-  <p>Binaries for Linux, macOS and Windows are on the <a href="{{repository}}/releases">releases page</a>. With Rust, <code>cargo install satex-analyzer</code> builds it. The first run reads the LaTeX kernel and caches it. Later runs reuse the cache and start much faster.</p>
-  <h3 id="texlive">TeX Live</h3>
-  <p>SaTeX works with the TeX Live you already have, and it can <a href="wiki/tlver.html">check your document against older and newer releases</a>. SaTeX reads the TeX installation on your computer. CI runs the whole test suite on Linux with TeX Live 2025, 2022 and 2019, and part of it on macOS and Windows with the newest TeX Live. With more than one installed, <code>texlive.root</code> and <code>texlive.year</code> in <code>satex.yaml</code> choose the one SaTeX reads.</p>
-  <details class="more"><summary>Shell completion, building from source, the language server</summary>{{install}}</details>
 </section>

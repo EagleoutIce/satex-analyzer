@@ -3,7 +3,7 @@
 // Chromium is found ($CHROME, or Playwright's download), the page itself in a
 // headless browser over the DevTools protocol.
 //   python3 -m http.server -d site-out 8000 & node doc/site/test.mjs http://localhost:8000/
-//   node doc/site/test.mjs file:///path/to/site-out/
+//   node doc/site/test.mjs file:///path/to/site-out/   (built with --from-disk)
 // QUICK=1 checks a sample of the packages offered on demand, for the edit loop.
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { QUIET } from './quiet.mjs';
 import { chromium, scratchDir, slow } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
+const demo = 'hello.tex'; // the small document with a macro of its own, which the language server checks are about
 const local = base.startsWith('file:'); // a site opened from disk: nothing is fetched, the bytes are handed over
 const bytes = async (url) => local ? readFileSync(fileURLToPath(base + url)) : new Uint8Array(await (await fetch(base + url)).arrayBuffer());
 /** A bundle's bytes for a site on disk, else none: the engine fetches it. */
@@ -56,17 +57,30 @@ const offered = manifest.packages ?? [];
 const needed = (kernel, files, have) => named(manifest, kernel, files.map((f) => samples[f]),
   // and what the build saw an example's run read on its way (`seeds`), as the page does
   kernel.id === 'pdftex' ? files.flatMap((f) => manifest.seeds?.[f] ?? []) : []).filter((e) => !have.has(e.id));
-  for (const f of files) for (const m of (samples[f] ?? '').matchAll(NAMED)) for (const n of m[1].split(',').map((x) => x.trim())) { pick(`${kernel.id}/${n}`); pick(`${kernel.id}/${n}.cls`); }
-  // and what the build saw an example's run read on its way (`seeds`), as the page does
-  if (kernel.id === 'pdftex') files.forEach((f) => (manifest.seeds?.[f] ?? []).forEach(pick));
-  return [...picked].filter((e) => !have.has(e.id));
-};
 const fetchedHere = new Set();
 const fetchFor = async (eng, kernel, files) => {
   const entries = needed(kernel, files, fetchedHere);
   entries.forEach((e) => fetchedHere.add(e.id));
   await eng.bundles(base, entries, local ? await Promise.all(entries.map((e) => bytes(e.bundle))) : undefined);
   return entries;
+};
+// An example's first run as the page does it: a fresh engine, the example's bundles and stored run, then the
+// language server. Its own engine, what it says in `say`, the server's messages in `heard`.
+const firstRun = async (name, opened) => {
+  const eng = (await load(null, manifest.worker))(await load(manifest.js), () => {});
+  await eng.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
+  const files = [name, ...(manifest.projects[name] ?? [])], dir = `/work/ex/${name.replace(/\.[^.]+$/, '')}`;
+  const entries = [...needed(manifest.kernels[0], files, new Set()), ...[manifest.visits?.[name]].filter(Boolean)];
+  await eng.bundles(base, entries, local ? await Promise.all(entries.map((e) => bytes(e.bundle))) : undefined);
+  eng.project(dir, Object.fromEntries(files.map((n) => [n, new TextEncoder().encode(samples[n])])));
+  eng.reset([...manifest.kernels[0].args, '-f', name], dir);
+  const say = (method, params, id) => eng.lsp({ jsonrpc: '2.0', method, params, ...(id ? { id } : {}) }), heard = [];
+  await say('initialize', { processId: null, rootUri: `file://${dir}`, capabilities: {} }, 1);
+  await say('initialized', {});
+  for (const n of opened) heard.push(...await say('textDocument/didOpen', { textDocument: { uri: `file://${dir}/${n}`, languageId: 'latex', version: 1, text: samples[n] } }));
+  heard.push(...await say('satex/analyze', {}));
+  const caches = (await say('satex/caches', { textDocument: { uri: `file://${dir}/${name}` } }, 2)).find((m) => m.id === 2)?.result ?? [];
+  return { dir, heard, caches };
 };
 // a sample's magic comment names its engine, as the page's `engineOf` reads it: plain TeX runs on its own kernel
 const kernelOf = (text) => /^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*tex\b/m.test(text) ? manifest.kernels.find((k) => k.id === 'plain') : manifest.kernels[0];
@@ -75,14 +89,11 @@ for (const name of manifest.samples) {
   const kernel = kernelOf(samples[name]);
   if (!kernelsLoaded.has(kernel.id)) { kernelsLoaded.add(kernel.id); await engine.bundle(base, kernel, await packedBytes(kernel)); }
   await fetchFor(engine, kernel, [name, ...(manifest.projects?.[name] ?? [])]);
-  const run = await engine.run([...kernel.args, '-v', 'lint', '-f', name], { [`/work/${name}`]: new TextEncoder().encode(samples[name]) });
+  const run = await engine.run([...kernel.args, 'lint', '-f', name], { [`/work/${name}`]: new TextEncoder().encode(samples[name]) });
   const out = run.lines.filter((l) => l[0] === 'out').map((l) => l[1]);
   const summary = out.find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
-  // what the bundles hold must come from them; the project's own packages are analysed here
-  const bundled = (l) => !/cache package /.test(l) || offered.some((p) => p.name === /cache package (\S+):/.exec(l)?.[1]);
-  const rebuilt = run.lines.filter((l) => /building kernel cache|: rebuilt \(/.test(l[1]) && bundled(l[1])).map((l) => l[1].trim());
-  check(`${name} lints`, run.status === 0 && summary && !rebuilt.length,
-    `exit ${run.status}, ${run.ms} ms, ${summary ?? 'no summary'}${rebuilt.length ? `; not served from the bundle's caches: ${rebuilt.join('; ')}` : ''}`);
+  // status 1: findings that are errors, which some samples are there to show
+  check(`${name} lints`, run.status <= 1 && summary, `exit ${run.status}, ${run.ms} ms, ${summary ?? 'no summary'}`);
   check(`${name} carries no command line`, !/^% satex /.test(samples[name]));
 }
 
@@ -92,8 +103,12 @@ for (const name of manifest.samples) {
   const t = performance.now();
   await again.init(base, manifest, given);
   const kept = again.caches();
-  check('a second visit reuses the kept caches', kept.length === engine.caches().length && kept.some((e) => /format-/.test(e.path)),
-    `${Math.round(performance.now() - t)} ms, ${kept.length} entries`);
+  // what a bundle ships comes with the bundle, not from the store: the store holds what the runs built
+  const bundles = [...manifest.kernels.flatMap((k) => [k, k.caches]), ...manifest.packages ?? [], ...Object.values(manifest.visits ?? {})];
+  const shipped = new Set(bundles.flatMap((e) => e?.files ?? []).map(([path]) => path));
+  const built = engine.caches().filter((e) => !shipped.has(e.path)), paths = new Set(kept.map((e) => e.path));
+  check('a second visit reuses the kept caches', built.length > 0 && built.every((e) => paths.has(e.path)),
+    `${Math.round(performance.now() - t)} ms, ${kept.length} entries, ${built.length} built by the runs`);
   await again.uncache(kept.map((e) => e.path));
   check('dropped caches are gone', !again.caches().length && !(await store.load(manifest.wasm)).length);
 }
@@ -107,6 +122,8 @@ for (const entry of manifest.kernels.slice(1)) {
   const alone = SatexEngine(createSatex, () => {});
   await alone.init(base, manifest, given);
   await alone.bundle(base, entry, packed);
+  // the kernel's format and package caches, which the page fetches before a first run
+  await alone.bundles(base, entry.caches ? [entry.caches] : []);
   const run = await alone.run([...entry.args, '--set', 'limits.seconds=60', 'lint', '-f', manifest.sample]);
   const said = run.lines.map((l) => l[1]);
   const summary = said.find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
@@ -136,6 +153,8 @@ for (const entry of sampled) {
   try { run = await packageRun(entry.name, kernel); } catch (e) { console.log(`FAIL ${entry.id} aborted the engine: ${e.message}`); throw e; }
   if (!(typeof run.status === 'number' && run.status <= 1 && !unresolved(run, entry.name))) stillMissing.push(entry.id);
 }
+const left = offered.filter((p) => !sampled.includes(p)).map((p) => p.id);
+console.log(`packages on demand: ${sampled.length} tried, ${left.length} left${left.length ? `: ${left.join(' ')}` : ''}`);
 check(`${sampled.length} of ${offered.length} packages on demand resolve`, offered.length >= 20 && !stillMissing.length, `${Math.round(performance.now() - t)} ms; missing ${stillMissing.join(' ')}`);
 
 // An example opened as the page opens it: only the bundles its files name, and the ones those need.
@@ -162,34 +181,26 @@ check(`${sampled.length} of ${offered.length} packages on demand resolve`, offer
 
 // The start document's stored findings, shown before the engine is up, are those its first run publishes.
 {
-  const eng = (await load(null, manifest.worker))(await load(manifest.js), () => {});
-  await eng.init(base, manifest, local ? { wasm: await bytes(manifest.wasm), bundle: await bytes(manifest.kernels[0].bundle) } : {});
-  const files = [manifest.sample, ...(manifest.projects[manifest.sample] ?? [])], dir = `/work/ex/${manifest.sample.replace(/\.[^.]+$/, '')}`;
-  fetchedHere.clear();
-  await fetchFor(eng, manifest.kernels[0], files);
-  eng.project(dir, Object.fromEntries(files.map((n) => [n, new TextEncoder().encode(samples[n])])));
-  eng.reset([...manifest.kernels[0].args, '-f', manifest.sample], dir);
-  const say = (method, params, id) => eng.lsp({ jsonrpc: '2.0', method, params, ...(id ? { id } : {}) }), heard = [];
-  await say('initialize', { processId: null, rootUri: `file://${dir}`, capabilities: {} }, 1);
-  await say('initialized', {});
-  for (const n of Object.keys(manifest.findings)) heard.push(...await say('textDocument/didOpen', { textDocument: { uri: `file://${dir}/${n}`, languageId: 'latex', version: 1, text: samples[n] } }));
-  heard.push(...await say('satex/analyze', {}));
+  const { dir, heard } = await firstRun(manifest.sample, Object.keys(manifest.findings));
   for (const [n, stored] of Object.entries(manifest.findings)) {
     const own = heard.findLast((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === `file://${dir}/${n}`)?.params.diagnostics;
     const said = (ds) => (ds ?? []).map((d) => JSON.stringify([d.range, d.severity, d.code, d.message])).sort();
-    const [a, b] = [said(stored), said(own)];
+    const [a, b] = [said(stored.diagnostics), said(own)];
     check(`${n}'s stored findings are its first run's`, own && a.join() === b.join(), `${a.length}; only stored: ${a.filter((x) => !b.includes(x))}; only found: ${b.filter((x) => !a.includes(x))}`);
   }
-  check('the start document has stored findings', Object.values(manifest.findings).flat().length > 0);
+  check('the start document has stored findings', Object.values(manifest.findings).some((found) => found.diagnostics.length));
   check('the start document has stored typeset rows', manifest.rows?.length > 0);
-  // the build's caches made without the calls' arguments served no run of the page: every package was read again
-  const caches = (await say('satex/caches', { textDocument: { uri: `file://${dir}/${manifest.sample}` } }, 2)).find((m) => m.id === 2)?.result ?? [];
-  const stale = caches.filter((l) => l.includes('root differs: arguments'));
-  check('the shipped caches serve the first run', caches.length > 0 && !stale.length, stale.slice(0, 3).join('; '));
+}
+
+// What the site ships serves each example's first run: no package is read again.
+for (const name of Object.keys(manifest.visits ?? {})) {
+  const t = performance.now(), { caches } = await firstRun(name, [name]);
+  const rebuilt = caches.filter((l) => /: rebuilt \(/.test(l));
+  check(`${name}'s first run is served by the bundle's caches`, !rebuilt.length, `${Math.round(performance.now() - t)} ms${rebuilt.length ? `; ${rebuilt.join('; ')}` : ''}`);
 }
 
 // The language server: a finding for hello.tex, a completion, a hover.
-const demo = 'hello.tex', uri = `file:///work/${demo}`;
+const uri = `file:///work/${demo}`;
 let source = samples[demo];
 const lsp = (method, params, id) => engine.lsp({ jsonrpc: '2.0', method, params, ...(id ? { id } : {}) });
 // An edit, then the analysis the page asks for once typing pauses: its messages.
@@ -222,7 +233,9 @@ const pub = (await edit(3, unsaved))
   .find((m) => m.method === 'textDocument/publishDiagnostics' && m.params.uri === uri);
 const lspFound = (pub?.params.diagnostics ?? []).map((d) => `${d.data?.rule ?? d.code}/${['', 'error', 'warning', 'info', 'info'][d.severity]}`);
 const lintRun = await engine.run(['lint', '--format', 'json', '-f', demo], { [`/work/${demo}`]: new TextEncoder().encode(unsaved) });
-const lintFound = JSON.parse(lintRun.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n') || '[]').map((r) => `${r.code}/${r.severity}`);
+// (the document's own: earlier runs leave a latexmkrc beside it, whose findings the server publishes on that file)
+const lintFound = JSON.parse(lintRun.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n') || '[]')
+  .filter((r) => r.file === demo).map((r) => `${r.code}/${r.severity}`);
 check('unused-definition shown as by lint', lspFound.includes('unused-definition/info') && lspFound.sort().join() === lintFound.sort().join(), `lsp [${lspFound}] lint [${lintFound}]`);
 
 // A primitive's syntax, only while the name means the primitive.
@@ -257,7 +270,7 @@ check('TeXbook links carry their chapter', books.length > 3 && books.every((t) =
 // the docs search finds sections of every documentation page, and each hit's address stands on its page
 const sections = JSON.parse(await text((await text('guide.html')).match(/<meta name="satex-docs" content="([^"]+)"/)[1]));
 const docPages = [...new Set(sections.map(([at]) => at.split('#')[0]))], docHtml = new Map(await Promise.all(docPages.map(async (p) => [p, await text(p)])));
-const lostHits = sections.filter(([at]) => at.includes('#') && !docHtml.get(at.split('#')[0]).includes(`id="${at.split('#')[1]}"`)).map(([at]) => at);
+const lostHits = sections.filter(([at]) => at.split('#')[1] && !docHtml.get(at.split('#')[0]).includes(`id="${at.split('#')[1]}"`)).map(([at]) => at);
 const navPages = [...(await text('guide.html')).matchAll(/<aside class="side">.*?<\/aside>/gs)].flatMap((m) => [...m[0].matchAll(/href="([^":#]+\.html)/g)].map((h) => h[1]));
 check('docs search covers every page of the side navigation', navPages.length > 10 && navPages.every((p) => docPages.includes(p)), navPages.filter((p) => !docPages.includes(p)).join(', '));
 check('docs search hits lead to a place on their page', sections.length > 300 && !lostHits.length, lostHits.slice(0, 5).join(', '));
@@ -400,6 +413,8 @@ async function browser() {
     await shot('landing-finding-hover');
     check('landing finding hover moves nothing', steady === await js(layout));
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    // the card is tall: still up, it lies over the next command
+    await until(`return !document.querySelector('.tip-card:not([hidden])')`, 5000);
     // the macros example: a click on a command pins its full card, signature chips explained; beside it, what it typesets
     await js(`[...document.querySelectorAll('.examples [role=tab]')].find((t) => /macros/.test(t.textContent)).click()`);
     at = await center('.example:not([hidden]) [data-cs="\\\\twice"]');
@@ -435,7 +450,10 @@ async function browser() {
     // the step pictures: a step shows at once, a stage tells why it is at work, and one that is not leads to where it is
     await send('Page.navigate', { url: base + 'wiki/how-satex-works.html' });
     check('step pictures are there', await until(`return document.querySelectorAll('.film-box .fm-f.on').length > 3`, 30000));
-    await js(`document.querySelector('.film-box').scrollIntoView(); document.querySelectorAll('.film-box .film-bar button')[2].click()`);
+    // the first step of the document where expansion is at work
+    await js(`const film = document.querySelector('.film-box'); film.scrollIntoView();
+      const step = [...film.querySelectorAll('.fm-f')].findIndex((f) => !f.classList.contains('fm-in') && f.querySelector('[data-stage="3"]'));
+      film.querySelectorAll('.film-bar button')[step].click()`);
     const pressed = await js(`const film = document.querySelector('.film-box'), at = () => film.querySelector('.film-keys > span').textContent;
       film.querySelector('.fm-f.on [data-stage="3"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
       const why = document.querySelector('.tip-note').textContent, before = at();
@@ -1150,9 +1168,14 @@ async function browser() {
       kernels.map((k) => k[0]).join(' | '));
     check('LuaTeX is offered as experimental', kernels.some(([t, off, why]) => /^LuaTeX/.test(t) && !off && /^Experimental/.test(why)), JSON.stringify(kernels.find(([t]) => /^LuaTeX/.test(t))));
     check('editor highlighted', await js(`return document.querySelectorAll('.cm-content .tok-cmd').length > 3`));
+    // the checks below are of the demo document (`\greet`, a few findings), not of what the page opens with
+    await js(`document.querySelector('#play-examples [data-example="${demo}"]').click()`);
+    check('the demo example opens', await until(`const h = satexHealth(); return h.file === '${demo}' && h.shown !== null && !h.busy && !h.running`, 120000));
 
     // every finding, unfolded, shows one severity: its own
-    const sevs = await js(`const out = []; for (const li of document.querySelectorAll('#lsp-diagnostics li[data-i]')) { li.querySelector('.why').click(); }
+    // each unfold draws the list anew, so every row is looked up again
+    const sevs = await js(`const out = [], rows = () => document.querySelectorAll('#lsp-diagnostics li[data-i]');
+      for (let i = 0; i < rows().length; i++) rows()[i].querySelector('.why').click();
       await new Promise((r) => setTimeout(r, 100));
       for (const li of document.querySelectorAll('#lsp-diagnostics li[data-i]')) out.push([li.querySelectorAll('.shape, .sev').length, !!li.querySelector('.explain'), li.querySelector('.rn').textContent, li.querySelector('.shape').title]);
       return out;`);
@@ -1172,18 +1195,19 @@ async function browser() {
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     await sleep(400);
     check('no layout shift on hover', !/^0,0,0,0/.test(still) && still === hovered && shown === '1', `${still} -> ${hovered}`);
-    check('actions only on hover', await js(`const a = document.querySelector('#lsp-diagnostics .acts'); return a && getComputedStyle(a).opacity === '0'`));
+    check('actions shown under their finding, unasked', await js(`const a = document.querySelector('#lsp-diagnostics .acts'), li = a.closest('li'), box = (e) => e.getBoundingClientRect();
+      return getComputedStyle(a).opacity === '1' && box(a).height > 0 && box(a).top >= box(li.querySelector('.msg')).bottom - 1 && box(a).bottom <= box(li).bottom`));
 
     // the command line: own commands first in `explain \…`, internals last
-    await js(`const a = document.getElementById('play-args'); a.focus(); a.value = 'explain \\\\'; a.dispatchEvent(new Event('input'));`);
+    await js(`const a = document.getElementById('play-args'); a.focus(); a.value = 'query explain \\\\'; a.dispatchEvent(new Event('input'));`);
     await until(`return !document.getElementById('play-complete').hidden`, 20000);
     const ranked = await js(`return [...document.querySelectorAll('#play-complete li code')].map((c) => c.textContent)`);
     const internal = (l) => /[@_:]/.test(l);
     check('completion ranks own commands first', ranked[0] === '\\greet' && ranked.findIndex(internal) < 0 || ranked.findIndex(internal) > ranked.findIndex((l) => !internal(l)),
       ranked.slice(0, 6).join(' '));
-    check('explain listed once', (await js(`const a = document.getElementById('play-args'); a.value = 'ex'; a.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 50));
+    check('explain listed once', (await js(`const a = document.getElementById('play-args'); a.value = 'query ex'; a.dispatchEvent(new Event('input')); await new Promise((r) => setTimeout(r, 50));
       return [...document.querySelectorAll('#play-complete li code')].filter((c) => c.textContent === 'explain').length`)) === 1);
-    await js(`const a = document.getElementById('play-args'); a.value = 'explain \\\\greet'; a.dispatchEvent(new Event('input'));`);
+    await js(`const a = document.getElementById('play-args'); a.value = 'query explain \\\\greet'; a.dispatchEvent(new Event('input'));`);
     await js(`delete document.getElementById('play-status').dataset.done`);
     await key('Escape');
     await js(`document.getElementById('play-args').focus()`);
@@ -1192,17 +1216,17 @@ async function browser() {
     check('Enter runs explain into the Explain panel', await until(`return document.getElementById('play-out').hidden && /greet/.test(document.querySelector('#explain-body .xcard')?.textContent ?? '')`, 20000),
       await js(`return document.getElementById('play-status').textContent + ' | ' + document.getElementById('play-args').value`));
     await key('ArrowUp');
-    check('history', (await js(`return document.getElementById('play-args').value`)) === 'explain \\greet');
+    check('history', (await js(`return document.getElementById('play-args').value`)) === 'query explain \\greet');
     const xcard = await js(`const c = document.querySelector('#explain-body .xcard'); return [[...c.querySelectorAll('dt')].map((d) => d.textContent), c.textContent, [...c.querySelectorAll('.sig .arg')].map((a) => a.title)]`);
     check('explain card: signature first, no arity, no raw JSON', xcard[0].filter((d) => d !== 'docs')[0] === 'signature' && !xcard[0].includes('arity') && !xcard[0].includes('takes') && !/[{\\[]"|"max"/.test(xcard[1]), JSON.stringify(xcard[0]));
     check('signature chips explain themselves', xcard[2].length === 1 && /^m: mandatory/.test(xcard[2][0]), JSON.stringify(xcard[2]));
     // --at completes
     const atItems = async (line) => { await js(`const a = document.getElementById('play-args'); a.focus(); a.value = ${JSON.stringify(line)}; a.selectionStart = a.selectionEnd = a.value.length; a.dispatchEvent(new Event('input'));`); await sleep(150);
       return js(`return [...document.querySelectorAll('#play-complete li')].map((li) => [li.querySelector('code').textContent, li.querySelector('.muted')?.textContent ?? ''])`); };
-    const explainAt = await atItems('explain --at ');
-    check('explain --at completes', ['preamble', 'document'].every((x) => explainAt.some(([l]) => l === x)) && explainAt.some(([l]) => /^hello\.tex:\d+$/.test(l)) && explainAt.every(([, d]) => d), JSON.stringify(explainAt));
-    const scopeAt = await atItems('scope --at ');
-    check('scope --at completes', scopeAt.some(([l]) => /^\d+:\d+$/.test(l)) && scopeAt.some(([l]) => l === `${manifest.sample}:`) && scopeAt.every(([, d]) => d), JSON.stringify(scopeAt.slice(0, 4)));
+    const explainAt = await atItems('query explain --at ');
+    check('query explain --at completes', ['preamble', 'document'].every((x) => explainAt.some(([l]) => l === x)) && explainAt.some(([l]) => /^hello\.tex:\d+$/.test(l)) && explainAt.every(([, d]) => d), JSON.stringify(explainAt));
+    const scopeAt = await atItems('query scope --at ');
+    check('query scope --at completes', scopeAt.some(([l]) => /^\d+:\d+$/.test(l)) && scopeAt.some(([l]) => l === `${demo}:`) && scopeAt.every(([, d]) => d), JSON.stringify(scopeAt.slice(0, 4)));
     await key('Escape');
     await js(`delete document.getElementById('play-status').dataset.done; document.getElementById('play-args').value = 'query definitions'`);
     await js(`document.getElementById('play-args').focus()`);
@@ -1251,8 +1275,8 @@ async function browser() {
       await js(`document.querySelector('#explain-body a.place[data-path$="latex.ltx"]').click()`);
       check('clicking latex.ltx:N opens it at line N', await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === 'latex.ltx' && document.querySelector('.cm-activeLineGutter')?.textContent === '${ltx[0]}'`, 20000),
         await js(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent + ' ' + document.querySelector('.cm-activeLineGutter')?.textContent`));
-      await js(`document.querySelector('#play-tabs [data-name="${manifest.sample}"]').click()`);
-      await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === '${manifest.sample}'`, 5000);
+      await js(`document.querySelector('#play-tabs [data-name="${demo}"]').click()`);
+      await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === '${demo}'`, 5000);
     }
 
     // context menu and F2 rename at `\greet`
@@ -1344,6 +1368,8 @@ async function browser() {
       && !!document.querySelector('#play-files-tree .root[data-name="thesis.tex"]') && !document.querySelector('#play-tabs .ro')`, 20000),
       await js(`return [...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name).join()`));
     check('an input file is analyzed with its root', await until(`return !!document.querySelector('#play-files-tree [data-name="chapter.tex"] .tcount')`, 60000));
+    // the server started over for this project: asked before it has the file, nothing answers
+    await until(`const h = satexHealth(); return h.file === 'thesis.tex' && h.shown !== null && !h.busy && !h.running`, 120000);
     // switching files replaces the whole text: no decoration range (linked names, marks) may stretch over the new one
     await mouse(...await spot('\\begin{', 8));
     const stale = await until(`return document.querySelectorAll('.cm-linked').length === 2`, 20000);
@@ -1368,14 +1394,16 @@ async function browser() {
     check('new file', await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === 'notes.tex' && !!document.querySelector('#play-files-tree [data-name="notes.tex"]')`, 5000));
     await js(`const del = () => document.querySelector('#play-files-tree [data-name="notes.tex"] [data-act=delete]'); del().click(); del().click()`);
     check('delete', await until(`return !document.querySelector('#play-files-tree [data-name="notes.tex"]') && !document.querySelector('#play-tabs [data-name="notes.tex"]')`, 5000));
-    await js(`document.querySelector('#play-examples [data-example="${manifest.sample}"]').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('#play-replace[open] button[value=replace]')?.click()`);
-    await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === '${manifest.sample}'`, 10000);
+    await js(`document.querySelector('#play-examples [data-example="${demo}"]').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('#play-replace[open] button[value=replace]')?.click()`);
+    await until(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent === '${demo}'`, 10000);
 
     // uploads: one file joins the project; a folder becomes the project
     const dir = mkdtempSync(join(scratch, 'up-'));
     writeFileSync(join(dir, 'extra.tex'), '\\newcommand\\extra{x}\n');
     await upload('play-files', [join(dir, 'extra.tex')]);
-    check('single file upload', await until(`return [...document.querySelectorAll('#play-tabs [role=tab]')].some((t) => t.textContent === 'extra.tex')`, 30000),
+    // it joins the tree, and the editor stays on what the person had open
+    check('single file upload', await until(`return !!document.querySelector('#play-files-tree .file[data-name="extra.tex"]')
+      && document.querySelector('#play-tabs [aria-selected=true]').textContent.startsWith('${demo}')`, 30000),
       await js(`return document.getElementById('play-toast').textContent`));
     const folder = join(dir, 'thesis');
     mkdirSync(join(folder, 'chapters'), { recursive: true });
@@ -1387,6 +1415,10 @@ async function browser() {
     await js(`document.querySelector('#play-files-tree .folder.folded[data-folder="chapters"]')?.click()`);
     const tree = `[...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name).join() + ' | ' + [...document.querySelectorAll('#play-tabs [role=tab]')].map((t) => t.dataset.name).join()`;
     check('folder upload', await until(`return ${tree} === 'chapters/one.tex,main.tex | main.tex' && !!document.querySelector('#play-files-tree .root[data-name="main.tex"]')`, 30000), await js(`return ${tree}`));
+
+    // the editor shows the upload's root, not the text of the file that was open before
+    check('a folder upload opens its root', await until(`return document.querySelector('.cm-content').textContent.includes('\\input{chapters/one}')`, 10000),
+      await js(`return document.querySelector('.cm-content').textContent.slice(0, 80)`));
 
     // a package beyond the first download: fetched when the findings say it is missing
     const micro = join(dir, 'micro');

@@ -7,6 +7,6 @@
   <InputEncoding>UTF-8</InputEncoding>
   <OutputEncoding>UTF-8</OutputEncoding>
   <Image type="image/svg+xml">{{site}}/{{icon}}</Image>
-  <Url type="text/html" method="get" template="{{site}}/texlive/index.html?q={searchTerms}"/>
+  <Url type="text/html" method="get" template="{{site}}/db/?q={searchTerms}"/>
   <Url type="application/opensearchdescription+xml" rel="self" template="{{site}}/opensearch.xml"/>
 </OpenSearchDescription>

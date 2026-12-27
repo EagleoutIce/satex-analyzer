@@ -278,6 +278,7 @@ declare global {
     tab('constants', `@string (${s.constants.length})`);
     tab('import', 'Import & sync');
     tabs.append(status);
+    self.satexTablist(tabs);
     const show = (name: string) => {
       for (const b of tabs.querySelectorAll('[role=tab]')) b.setAttribute('aria-selected', String((b as HTMLElement).dataset.tab === name));
       for (const [n, p] of Object.entries(panes)) p.hidden = n !== name;

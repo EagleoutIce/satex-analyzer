@@ -371,7 +371,7 @@ self.onmessage = async ({ data: { req, tex, files, main, from, want = [], engine
     const instance = await (booting ??= start(tex));
     const { last, ...answer } = await build(instance, files, main, want, engine);
     // what the next build of an edit does without: the engine's start, the format, the passes that wrote the references
-    post({ ...answer, ahead: Math.round(last - asked), req }, answer.outputs.map((o) => o.bytes.buffer));
+    post({ ...answer, ahead: Math.round(last - asked), heap: instance.m.HEAPU8.length, req }, answer.outputs.map((o) => o.bytes.buffer));
   } catch (e) {
     post({ type: 'error', req, message: String((e as Error)?.message ?? e) });
   }

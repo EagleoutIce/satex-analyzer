@@ -111,7 +111,7 @@ Put it into the area's file in `scenarios/`, with a `steps` line that says what 
 
 ## CI
 
-The Pages workflow runs `quick` on every push to main, in three shards (`--shard K/3`) on the site it just built, and deploys only when they are green. A failed shard uploads its results and screenshots.
+The Pages workflow runs `quick` on every push to main, in four shards (`--shard K/4`) on the site it just built, and deploys only when they are green. A failed shard uploads its results and screenshots.
 
 ## Release
 

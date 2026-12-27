@@ -13,14 +13,14 @@ const AUX = ['\\newlabel{sec:a}{{1}{1}}\n\\newlabel{eq:a}{{1}{1}}\n\\newlabel{se
 const facts = (name) => E.refFacts(FX[name].rows, () => FX[name].tex, AUX);
 const words = (raw, f, labelled = () => false) => E.prose(raw, (c, a) => E.refSet(f, c, a, labelled)).map((q) => `${q.gap ? '_' : ''}${q.t}${q.dim ? '?' : ''}`).join(' ');
 
-// Intuition: a call the run already set shows the run's text. Pins the echo drawing `sec:a` for `\ref{sec:a}`.
+// A call the run already set shows the run's text. Pins the echo drawing `sec:a` for `\ref{sec:a}`.
 test('refs: a call the run set shows its text', () => {
   const f = facts('refs');
   assert.equal(E.refSet(f, 'ref', 'sec:b', () => false).t, '2');
   assert.equal(E.refSet(f, 'eqref', 'eq:a', () => false).t, '(1)');
   assert.equal(words('see \\ref{sec:b} now', f), 'see _2 _now');
 });
-// Intuition: a key the run never referenced, labelled before, shows its number at once, in the command's own shape the
+// A key the run never referenced, labelled before, shows its number at once, in the command's own shape the
 // run's other calls show (`\eqref` wraps it in parentheses), and `\pageref` its page.
 test('refs: a new key takes the shape the command set elsewhere', () => {
   const f = facts('refs');
@@ -37,7 +37,7 @@ test('refs: a label and an open key set nothing', () => {
   assert.equal(words('x\\label{sec:a} y', f), 'x _y');
   assert.equal(words('x \\ref{sec', f), 'x _');
 });
-// Intuition: a key labelled in the text but not run yet is pending; an undefined one shows the run's own mark (`??`).
+// A key labelled in the text but not run yet is pending; an undefined one shows the run's own mark (`??`).
 test('refs: pending and undefined keys', () => {
   const f = facts('cite');
   assert.equal(E.refSet(f, 'ref', 'nope', () => false).t, '??');

@@ -51,8 +51,13 @@ for (;;) {
 const rows = await ask('satex/typeset', { textDocument: { uri: uri(example) } });
 await tell('satex/keep');
 
+// what the page shows of them: each finding with its actions, as `satex/settled` sends them
 const findings = {};
-for (const m of notes) if (m.method === 'textDocument/publishDiagnostics') findings[m.params.uri.replace(`file://${dir}/`, '')] = m.params.diagnostics;
+for (const { method, params } of notes) if (method === 'textDocument/publishDiagnostics') findings[params.uri.replace(`file://${dir}/`, '')] = { diagnostics: params.diagnostics };
+const start = { line: 0, character: 0 };
+for (const [n, found] of Object.entries(findings)) {
+  found.actions = found.diagnostics.length ? await ask('textDocument/codeAction', { textDocument: { uri: uri(n) }, range: { start, end: start }, context: { diagnostics: found.diagnostics } }) ?? [] : [];
+}
 const made = engine.caches().filter((c) => !shipped.has(c.path));
 // The run's own, with the verdicts of the small runs its findings and rows asked for (`kept-`): a package's caches come
 // with its bundle, in the form every document reads.

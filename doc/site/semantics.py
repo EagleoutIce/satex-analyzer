@@ -474,7 +474,7 @@ def rule_decls(ctx, rule, name):
         yield r, full
 
 
-def primitives(tsv_text, ctx, refs, builtins):
+def primitives(tsv_text, ctx, refs):
     """semantics/primitives.tsv as a filterable table: rules linked to their Lean anchors, sources to tex.web, the Rust line of the name."""
     rows = []
     for line in tsv_text.split("\n"):
@@ -486,11 +486,10 @@ def primitives(tsv_text, ctx, refs, builtins):
            '<table class="prim wrap"><thead><tr><th>Primitive</th><th>Semantics</th><th>Rule</th><th>Rust</th><th>Source</th></tr></thead><tbody>']
     for name, rule, source, kind in rows:
         rules = [ctx.link(full, r) for r, full in rule_decls(ctx, rule, name)]
-        line = builtins.get(name.removeprefix("\\"))
         rs = ""
-        if line:
-            url, _ = refs.rust("crates/tex/src/engine/builtins.rs", str(line))
-            rs = f'<a class="rs" href="{url}">builtins.rs:{line}</a>'
+        site = rust_site(name.removeprefix("\\"), refs)
+        if site:
+            rs = f'<a class="rs" href="{site[1]}">{site[0]}</a>'
         src = refs.link_sections(esc(source), ctx.semantics_page)
         out.append(f'<tr id="{prim_id(name)}" data-kind="{kind}"><td><code>{esc(cs_of(name))}</code></td>'
                    f'<td><span class="sem sem-{kind}">{RULE_KIND.get(kind, kind)}</span></td><td>{" ".join(rules)}</td><td>{rs}</td><td>{src}</td></tr>')
@@ -505,15 +504,6 @@ def cs_of(name):
 
 def prim_id(name):
     return "p-" + re.sub(r"[^A-Za-z0-9]", lambda m: f"_{ord(m.group()):02x}", name.removeprefix("\\") or name)
-
-
-def builtin_lines(root):
-    """Name -> first line of crates/tex/src/engine/builtins.rs that spells it as a string."""
-    out = {}
-    for i, line in enumerate((root / "crates/tex/src/engine/builtins.rs").read_text().split("\n"), 1):
-        for s in re.findall(r'"([A-Za-z@]+|[^A-Za-z"\\])"', line):
-            out.setdefault(s, i)
-    return out
 
 
 def directive_cards(root):
@@ -630,17 +620,18 @@ def unmark(body, known):
     return re.sub(r'<code class="cs" data-cs="([^"]*)">(.*?)</code>', code, body, flags=re.S)
 
 
-def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins, defs=None, fallback=None):
+def cards(names, rows, ctx, refs, scope, engines, templates, previews, defs=None):
     r"""name -> card: kind (primitive / kernel macro / package macro), engines, the semantics row with links to its
     Lean rule and Rust site, signature, documentation, a preview picture. `scope` is `satex query scope --all`'s records by name,
     `engines` the primitives of each engine (label -> names), `rows` primitives.tsv's, `defs` example_defs'.
     An environment's card is from its start macro, an example's own from its definition. A name nothing defines gets none (`unmark`).
 
-    A primitive's card says what it does (describe.tsv) and shows each reference once, as a short link:
+    A primitive's card says what it does (its engine's entry) and shows each reference once, as a short link:
 
     >>> class R: used = set()
+    >>> DESCRIBE["par"] = "Ends a paragraph."
     >>> row = ["\\par", "-", "tex.web §§ 1094–1096 https://x/tex.web#L1; SaTeX `end_graf` https://x/mode.rs", "over"]
-    >>> c = cards(["\\par"], [row], None, R(), {}, {}, [], {}, {})["\\par"]
+    >>> c = cards(["\\par"], [row], None, R(), {}, {}, [], {})["\\par"]
     >>> c["doc"], c["sem"]["refs"]
     ('Ends a paragraph.', [['tex.web §1094', 'https://x/tex.web#L1'], ['mode.rs', 'https://x/mode.rs']])
     >>> "src" in c["sem"]
@@ -649,7 +640,7 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
     An environment whose start macro copies another name does not take that name's text:
 
     >>> rec = {"does": "Raises the preamble error.", "via": "\\@notprerr", "file": "latex.ltx", "line": 3}
-    >>> cards(["\\begin{document}"], [], None, R(), {"\\document": rec}, {}, [], {}, {})["\\begin{document}"]["doc"]
+    >>> cards(["\\begin{document}"], [], None, R(), {"\\document": rec}, {}, [], {})["\\begin{document}"]["doc"]
     'No documentation found. Defined at `latex.ltx:3`.'
     """
     defs = defs or {}
@@ -690,13 +681,6 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                 have = [e for e, ns in engines.items() if name in ns]
                 if have:
                     card["e"] = "all engines" if name in every else ", ".join(have)
-            site = kernel_site(name) if pkg == "kernel" and rec and not rec.get("file") else None
-            if site:
-                rec = {**rec, "file": "latex.ltx", "line": site[1]}
-                if tag != "macro" and site[0] not in ("macro", "alias"):
-                    card["k"] = f"kernel {site[0]}"
-                if site[0] not in ("macro", "alias") and not rec.get("does"):
-                    rec["does"] = f"A {site[0]} of the kernel" + (f", set to `{site[2]}`" if site[2] else "") + (f" (latex.ltx: “{site[3]}”)." if site[3] else ".")
             if rec:
                 # the usage line with its arguments named by the manual or the run, never numbered
                 if rec.get("usage") and rec["usage"] != name:
@@ -713,16 +697,18 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
                 links.append([r, f"lean/{ctx.home[full].lower()}.html#{quote(full)}"])
                 refs.used.add((f"lean/{ctx.home[full].lower()}.html", full))
             sem["rules"] = links
-            line = builtins.get(row[0].removeprefix("\\"))
-            if line:
-                url, full = refs.rust("crates/tex/src/engine/builtins.rs", str(line))
-                sem["rust"] = [f"builtins.rs:{line}", url]
+            site = rust_site(row[0].removeprefix("\\"), refs)
+            if site:
+                sem["rust"] = site
             if source:
                 sem["refs"] = source_refs(source)
             card["sem"] = sem
             refs.used.add(("wiki/formal-semantics.html", prim_id(row[0])))
-            if not card.get("doc"):
-                card["doc"] = DESCRIBE.get(name.lstrip("\\")) or primitive_doc(rule, source, card.get("e"))
+        if card.get("k") == "primitive" and not card.get("doc"):
+            text = DESCRIBE.get(name.removeprefix("\\"))
+            if not text:
+                raise Missing(f"the primitive {name} has no description: add it to its entry and run satex-doc")
+            card["doc"] = text
         if not card and name in defs:
             card.update(defs[name])
             if card["k"] == "prefix":
@@ -732,30 +718,9 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, builtins,
             hit = next(((rx, r, d) for rx, r, d in templates if rx.fullmatch(name)), None)
             if hit:
                 card.update(k=hit[1].get("tag", "macro"), at="a declaration of the same shape", doc=f"Made by `{hit[2]}`: satex's run of that declaration on a probe defines it.")
-        if not card and fallback:
-            card = fallback(name) or {}
         if card:
             out[name] = card
     return out
-
-
-_KERNEL = {}
-
-
-def kernel_site(name):
-    """(kind, line, value, comment) of `name`'s definition in `latex.ltx`: the value its line sets, the comment it ends with.
-    The format dump keeps no definition sites, so the source says where and what a kernel name is."""
-    if not _KERNEL:
-        path = Path(subprocess.run(["kpsewhich", "latex.ltx"], capture_output=True, text=True).stdout.strip())
-        text = path.read_text(errors="replace")
-        for n, k, at in definitions(text):
-            end = text.find("\n", at)
-            line = text[text.rfind("\n", 0, at) + 1:end]
-            note = re.search(r"(?<!\\)%\s*(.*\S)", line)
-            value = re.search(re.escape(n) + r"\s*=?\s*([^\s%\\]+)", line[at - text.rfind("\n", 0, at) - 1:])
-            _KERNEL.setdefault(n, (k, text.count("\n", 0, at) + 1, value.group(1) if value else None, note.group(1) if note else None))
-        _KERNEL.setdefault(None, None)
-    return _KERNEL.get(name)
 
 
 def said(rec, card):
@@ -764,7 +729,7 @@ def said(rec, card):
 
     >>> rec = {"tag": "alias", "package": "tikz-timing", "provider": "tikz", "file": "tikz-timing.sty", "line": 1448,
     ...        "does": "Draws.", "does_from": "the pgfmanual manual"}
-    >>> c = cards(["\\draw"], [], None, None, {"\\draw": rec}, {}, [], {}, {})["\\draw"]
+    >>> c = cards(["\\draw"], [], None, None, {"\\draw": rec}, {}, [], {})["\\draw"]
     >>> c["k"], c["pkg"], c["re"], c["doc"]
     ('package alias', 'tikz', 'tikz-timing', 'Draws. (from the pgfmanual manual)')
     >>> said({"tried": ["the tikz-timing manual"]}, {"at": "tikz-timing.sty:1448"})
@@ -778,14 +743,29 @@ def said(rec, card):
     return f'No documentation found{tried}.' + (f' Defined at `{card["at"]}`.' if card.get("at") else "")
 
 
-# What a primitive is, by the semantics rule primitives.tsv gives it.
-RULE_SAYS = {"intPar": "An integer parameter", "dimPar": "A dimension parameter", "gluePar": "A glue parameter",
-             "specialTable": "A per-character table", "convertOther": "Expands to text computed from its operands",
-             "ifTrue": "A conditional", "constant": "A constant", "unknowable": "A quantity known only while the engine runs",
-             "lua": "Runs Lua code", "operands": "A typesetting or output command", "illegal": "An internal quantity"}
-
-
+# Every primitive with its description and declaring line, filled by `load_primitives`.
+PRIMITIVES = {}
+# What each primitive and documented kernel command does.
 DESCRIBE = dict(l.split("\t", 1) for l in (Path(__file__).resolve().parents[2] / "crates/reports/src/data/describe.tsv").read_text().splitlines() if "\t" in l)
+
+
+def load_primitives(satex, path):
+    """Reads the primitives of the `satex-doc` built beside `satex`, which writes them to `path`."""
+    program = satex.with_name("satex-doc")
+    if not program.is_file():
+        raise SystemExit(f"{program} is missing: build it with satex (-p satex-analyzer -p satex-docs)")
+    subprocess.run([program, "--primitives", path], check=True)
+    PRIMITIVES.update(json.loads(path.read_text()))
+    DESCRIBE.update((name, entry["about"]) for name, entry in PRIMITIVES.items())
+
+
+def rust_site(name, refs):
+    """[label, url] of the line that declares the primitive `name`, None for any other name."""
+    entry = PRIMITIVES.get(name)
+    if not entry:
+        return None
+    url, _ = refs.rust(entry["file"], str(entry["line"]))
+    return [f'{Path(entry["file"]).name}:{entry["line"]}', url]
 
 
 def source_refs(source):
@@ -807,15 +787,6 @@ def source_refs(source):
             label = re.sub(r"§§?\s*(\d+)\S*", r"§\1", text).replace("`", "")
         out.append([label, url])
     return out
-
-
-def primitive_doc(rule, source, engines):
-    """A primitive's line from its semantics row: what its rule makes it and where it is documented."""
-    said = next((RULE_SAYS[r.split(".")[-1]] for r in rule.split(",") if r.split(".")[-1] in RULE_SAYS), None)
-    whose = f" of {engines}" if engines and engines != "all engines" else ""
-    refs = [l for l, _ in source_refs(source)] if source else []
-    where = f", documented in {', '.join(refs)}" if refs else ""
-    return f"{said or 'A primitive'}{whose}{where}."
 
 
 DEFINERS = [(r"(?:\\(?:gdef|edef|xdef|def)|\\(?:re)?newcommand\*?|\\(?:Provide|Declare)(?:Robust)?Command\*?|\\(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand)\s*\{?\s*(\\[A-Za-z@]+)", "macro"),

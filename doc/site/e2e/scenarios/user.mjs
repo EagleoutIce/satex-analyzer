@@ -217,7 +217,7 @@ export default [
       : 'click before "once", Ctrl+Left twice (over the key to see, then bold), type X: \\textbf{Xbold}' })),
   // a finding marked on the page offers its fix: on hover in its card, on right-click in the menu; one click applies it, the
   // finding goes (user 2026-11-22, Screenshot_20261122_173544: the menu had only Work on / Insert / Show in source)
-  ...[['hover', [{ hover: { sel: '.pdf-finding[data-f]' } }, { until: { sel: '.tip-card [data-fix]', visible: true }, ms: 5000 }, { shot: 'card' }, { click: { sel: '.tip-card [data-fix]' } }]],
+  ...[['hover', [{ hover: { sel: '.pdf-finding[data-f]' } }, { until: { sel: '.tip-card button.apply', visible: true }, ms: 5000 }, { shot: 'card' }, { click: { sel: '.tip-card button.apply' } }]],
     ['menu', [{ click: { sel: '.pdf-finding[data-f]' }, right: true }, { until: { sel: '.pa-menu [role=menuitem]', starts: 'Fix:' }, ms: 5000 }, { shot: 'menu' }, { click: { sel: '.pa-menu [role=menuitem]', starts: 'Fix:' } }]]].map(([how, steps]) => ({
     kind: 'user', name: `u-pdf-finding-fix-${how}`, pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome people find... it weird.\n\\end{document}\n', word: { word: 'weird.' },
     do: [{ js: `(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=findings]'); if (i && !i.checked) i.click(); return !!i; })()` }, { settle: true },
@@ -267,7 +267,7 @@ export default [
     do: [{ js: `(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=findings]'); if (i && !i.checked) i.click(); return !!i; })()` }, { settle: true }, { wait: 1500 },
       { hover: { word: 'toooll' } }, { wait: 900 }, { shot: 'card' },
       { js: `JSON.stringify({ m: [...document.querySelectorAll('.pdf-finding')].map((e) => Math.round(e.getBoundingClientRect().width)), pills: [...document.querySelectorAll('.hover-tools button')].map((b) => b.textContent) })` }],
-    expect: [{ js: /"m":\[\d{1,2}\].*"pills":\["Ignore here","Ignore rule"\]/ }],
+    expect: [{ js: /"m":\[\d{1,2}\].*"pills":\["Ignore here","Ignore in project","Explain rule"\]/ }],
     steps: 'a line with \\textcolor{brown}{\\textbf{toooll}}, the findings layer on; the low-contrast mark is one box as wide as "toooll" (was: the whole line), its card has the short pills Ignore here / Ignore rule' },
   // the echo in a font switch the build has no word of yet (user 2026-11-25): Ctrl+B then letters echo bold at once,
   // as the build sets them (was: regular until the build, then bold)

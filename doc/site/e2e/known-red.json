@@ -111,13 +111,5 @@
     "since": "2026-11-23",
     "match": ".",
     "why": "pre-existing: step 2 w:xqtotoa [echo-lost] page words under the echo neither moved nor drawn: ['paragraph','with','more','text.']"
-  },
-  "math-sum": {
-    "kind": "ux",
-    "owner": "playground echo layout (PDF typing preview)",
-    "since": "2026-12-27",
-    "accepted": "2026-12-27",
-    "match": "^(landed: \\\"ok\\\" moved by|caret jumped)",
-    "why": "the source is right; the preview breaks a line at the edge of TeX's tolerance elsewhere than TeX does: a word moves 6 px and the caret with it when the build lands"
   }
 }

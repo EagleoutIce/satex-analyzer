@@ -171,6 +171,11 @@ test('plugins: one Refactor group per target', () => {
 /** `text` with the smart wrap of the line around `at` at `max` applied, unchanged when none. */
 const wrapped = (text, max, at = text.length) => { const e = R.wrapLine(text, at, max); return e ? edit(text, [e]) : text; };
 
+test('smart wrap never breaks inside inline verbatim', () => {
+  assert.equal(wrapped('one two \\lstinline|three four| five', 24), 'one two\n\\lstinline|three four| five');
+  assert.equal(wrapped('\\mintinline{py}|a = b| then more', 20), '\\mintinline{py}|a = b|\nthen more');
+});
+
 // Intuition: a line typed past the length breaks at a sentence's end before any other space, else after an argument's
 // closing brace, else after a comma, else at the last space that fits. Pins a break at the last space when a sentence
 // ended earlier on the line, and an `A. Turing` initial read as a sentence end.

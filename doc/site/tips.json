@@ -50,7 +50,7 @@
   ["Editor plugins add editors by value: a color gets a picker, a length a converter.", "doc/wiki/lsp.md", "such as a color picker or a length converter"],
   ["A TikZ picture has its own editor: add nodes, drag them, connect them.", "doc/wiki/type-plugins.md", "Add a rectangle or circle node"],
   ["Drop files, a folder or a .zip on this page to work on your own project.", "doc/site/play.html", "Drop files, a folder or a .zip"],
-  ["The console below the editor takes `lint`, `explain`, `query`, `rename` and `fix`.", "doc/site/play.html", "lint, explain \\cmd, query …, rename NAME, fix [rule]"],
+  ["The console below the editor takes `lint`, `query`, `rename` and `fix`.", "doc/site/play.html", "lint, query explain \\cmd, rename NAME, fix [rule]"],
   ["Ctrl+S compiles. The Compile menu can also build whenever your edits rest.", "doc/site/play.html", "Compile again after edits rest for"],
   ["Follow keeps the PDF on the editor's cursor. Click a page to find its source.", "doc/site/play.html", "Click the page to find its source"],
   ["The Written tab shows the files a run writes, on every path, without a real compile.", "doc/site/playground.js", "keeps what it writes in memory, on every path"],

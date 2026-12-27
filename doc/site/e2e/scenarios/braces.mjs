@@ -28,6 +28,8 @@ const how = 'each command typed but its last letter, Tab at once or Enter on the
 export default [
   { kind: 'braces', name: 'braces-at-rest', from: 'rest', commands: LOADED, steps: `thesis.tex, nothing running; ${how}` },
   { kind: 'braces', name: 'braces-in-a-run', from: 'run', commands: LOADED, steps: `thesis.tex, a run going on; ${how}` },
+  { kind: 'tabWaits', name: 'tab-before-list', held: 7000,
+    steps: '\\usepack and Tab while the analyzer answers nothing for 7 s: the name at once, its braces once it does' },
   { kind: 'braces', name: 'braces-first-run', from: 'first', commands: LOADED, steps: `thesis.tex just opened, no run ended yet; ${how}` },
   { kind: 'braces', name: 'braces-next-visit', from: 'seed', commands: LOADED, steps: `thesis.tex opened again, no run ended yet; ${how}` },
   { kind: 'braces', name: 'braces-not-loaded', from: 'rest', commands: INDEXED, source: '\\documentclass{article}\n\\begin{document}\nA line.\n\n\\end{document}\n',

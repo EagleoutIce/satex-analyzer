@@ -53,7 +53,7 @@ export async function texlive(p, sc) {
   const size = (width, height) => p.s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
   if (sc.size) await size(...sc.size);
   if (sc.theme) await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: sc.theme }] });
-  const url = new URL('/texlive/', ctx.url).href;
+  const url = new URL('/db/', ctx.url).href;
   if ((await fetch(url)).status === 404) { res.info.skip = 'site built without TeX Live package lists'; return res; }
   // a sum of the layout shifts nobody's click or key asked for
   await p.s('Page.addScriptToEvaluateOnNewDocument', { source: `self.__shift = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) self.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch {}` });
@@ -66,11 +66,13 @@ export async function texlive(p, sc) {
     return n;
   };
   const overview = `location.hash.length < 2 && document.querySelector('.tl-plot svg')`, first = `document.querySelector('.tl-results th a')?.textContent`;
-  const chips = `[...document.querySelectorAll('.tl-chip')].map((c) => c.firstChild.textContent).join('|')`;
+  const unfold = `document.querySelectorAll('.tl-fold[aria-expanded="false"]').forEach((b) => b.click())`;
+  /** The filters that are on, in the order of the legend. */
+  const chips = `(${unfold}, [...document.querySelectorAll('.tl-chip[aria-pressed="true"]')].map((c) => c.firstChild.textContent).join('|'))`;
   const type = async (text) => { await p.eval(`document.getElementById('tl-search').focus()`); await p.s('Input.insertText', { text }); };
-  /** The filter that says `label`, taken from the row below the box. */
+  /** Takes the filter that says `label`, offered for the words typed. */
   const take = async (label) => {
-    const there = `[...document.querySelectorAll('.tl-offer')].find((b) => b.textContent === ${J(label)})`;
+    const there = `[...document.querySelectorAll('.tl-offer')].find((b) => b.firstChild.textContent === ${J(label)})`;
     if (!await p.until(`!!${there}`, 10000)) { fail(`the box does not offer ${label}`); return false; }
     await p.eval(`${there}.scrollIntoView({ inline: 'nearest', block: 'nearest' }), ${there}.click()`);
     return true;
@@ -164,16 +166,39 @@ export async function texlive(p, sc) {
   if (!await p.eval(`${count} > 0`)) { fail('no package has the topic and the licence: the lists lack the catalogue'); return res; }
   await check('chips');
   await p.shot(`${sc.name}-chips.png`);
+  // the last filter becomes text again, marked, still in force; once more and it is gone
+  await p.key('Backspace');
+  if (!await until('the filter as text', `document.getElementById('tl-search').value === 'license:lppl1.3c' && ${chips} === ${J(table)} && ${count} < ${one}`)) return res;
   await p.key('Backspace');
   if (!await until('one chip after Backspace', `${chips} === ${J(table)} && ${count} === ${one}`)) return res;
+  // a filter of the legend is taken and dropped where it stands, and keeps the focus
+  const toggle = `document.querySelector('.tl-chip[data-filter="kind:class"]')`;
+  for (const on of ['true', 'false']) {
+    await p.eval(`${toggle}.focus(), ${toggle}.click()`);
+    if (!await until(`the class filter: ${on}`, `${toggle} === document.activeElement && ${toggle}.ariaPressed === '${on}'`)) return res;
+  }
+  await p.eval(`history.go(-2)`);
+  if (!await until('the search before the toggles', `${chips} === ${J(table)} && ${count} === ${one}`)) return res;
   await p.eval('history.back()');
   if (!await until('two chips after Back', `${chips} === ${J(`${table}|license lppl1.3c`)}`)) return res;
   await p.reload();
   if (!await until('the chips after a reload', `${chips} === ${J(`${table}|license lppl1.3c`)} && ${count} > 0`)) return res;
 
+  // written out they are the same; a slip is named and mended, half a filter leaves the answer as it was
+  await p.eval(`location.hash = 'q=booktabs'`);
+  if (!await until('booktabs', `${first} === 'booktabs'`)) return res;
+  await p.eval(`document.getElementById('tl-search').focus()`);
+  await p.key('End');
+  await type(' kind:');
+  if (!await until('the values of a field', `[...document.querySelectorAll('.tl-offer')].some((b) => b.firstChild.textContent === 'Classes') && ${first} === 'booktabs'`)) return res;
+  await type('packge ');
+  if (!await until('the slip named', `document.querySelector('#tl-wrong button')?.textContent === 'kind:package'`)) return res;
+  await p.eval(`document.querySelector('#tl-wrong button').click()`);
+  if (!await until('the filter from the text', `${chips} === 'Packages' && document.getElementById('tl-search').value.trim() === 'booktabs' && ${first} === 'booktabs' && document.getElementById('tl-wrong').hidden`)) return res;
+
   // a search as a link, chips included
   await p.s('Page.navigate', { url: `${url}?q=table&license=lppl1.3c&topic=table` });
-  if (!await until('the search of a link', `${chips} === ${J(`license lppl1.3c|${table}`)} && document.getElementById('tl-search').value === 'table' && ${count} > 0`)) return res;
+  if (!await until('the search of a link', `${chips} === ${J(`${table}|license lppl1.3c`)} && document.getElementById('tl-search').value === 'table' && ${count} > 0`)) return res;
 
   // words of the text, one misspelt: the hits show them marked
   await p.s('Page.navigate', { url: `${url}?q=draw+tres` });
@@ -181,17 +206,17 @@ export async function texlive(p, sc) {
 
   // the browser's own search leads here
   const add = await p.eval(`fetch(document.querySelector('link[rel=search]').href).then((r) => r.ok ? r.text() : '').then((t) => { const x = new DOMParser().parseFromString(t, 'text/xml'); return x.querySelector('parsererror') ? '' : x.querySelector('Url[type="text/html"]')?.getAttribute('template') ?? ''; })`);
-  if (!/^https?:\/\/.*\/texlive\/index\.html\?q=\{searchTerms\}$/.test(add)) fail(`opensearch.xml has no search address: ${add}`);
+  if (!/^https?:\/\/.*\/db\/\?q=\{searchTerms\}$/.test(add)) fail(`opensearch.xml has no search address: ${add}`);
   else { await p.s('Page.navigate', { url: `${url}${add.slice(add.indexOf('?')).replace('{searchTerms}', 'booktabs')}` }); if (!await until('the hits of the browser\'s search', `${first} === 'booktabs'`)) return res; }
 
   // a plot's numbers, for who cannot see it and as a file
   await p.eval(`location.hash = ''`);
   if (!await until('overview for the tools', overview)) return res;
-  if (await p.eval(`document.querySelectorAll('.tl-fig, .tl-card').length`) > 8) fail('more plots than the eight that matter');
+  if (await p.eval(`document.querySelectorAll('.tl-fig, .tl-card').length`) > 12) fail('more panels than the twelve asked for');
   if (await p.eval(`[...document.querySelectorAll('.tl-fig:not(.tl-out)')].some((f) => !f.querySelector('.tl-heard tbody tr') || f.querySelectorAll('.tl-tools button[aria-label]').length !== 2)`)) fail('a plot without its numbers');
 
-  // the filters below the box: all there, or an arrow to the rest
-  if (!await p.eval(`(() => { const b = document.getElementById('tl-filters'); return b.scrollWidth <= b.clientWidth + 8 || b.classList.contains('tl-more-right'); })()`)) fail('filters are cut off');
+  // the filters below the box: all there
+  if (!await p.eval(`(() => { const b = document.getElementById('tl-top'); return b.scrollWidth <= b.clientWidth + 8; })()`)) fail('filters are cut off');
   // the map: what a package touches lights up, an arrow walks on, Enter opens
   if (await p.eval(`!!document.querySelector('.tl-spot')`)) {
     await p.eval(`document.querySelector('.tl-spot').focus()`);

@@ -65,6 +65,8 @@ export default [
   // forest nodes in the PDF: a right click on a node's word, its menu as a TikZ node's (shape, frame, tree edits)
   { kind: 'forest', name: 'forest-child', source: FM, example: 'hello.tex', word: is('Engine'), choose: 'Add child', want: /\[Engine, fm mandatory, fm alternative \[Electric\] \[Gas\]\s*\[new\]\]/,
     steps: 'feature-model.tex, PDF; right click the node Engine, Add child: a [new] child after Gas, nothing else changed' },
+  { kind: 'forest', name: 'forest-child-slow', held: true, source: FM, example: 'hello.tex', word: is('Engine'), choose: 'Add child', want: /\[Engine, fm mandatory, fm alternative \[Electric\] \[Gas\]\s*\[new\]\]/,
+    steps: 'feature-model.tex, PDF; right click the node Engine, Add child: a [new] child after Gas, nothing else changed' },
   { kind: 'forest', name: 'forest-sibling', source: FM, example: 'hello.tex', word: is('Radio'), choose: 'Add sibling', want: /\[Radio\]\s*\[new\]\s*\[Navigation\]/,
     steps: 'feature-model.tex, PDF; right click the node Radio, Add sibling: a [new] node between Radio and Navigation' },
   { kind: 'forest', name: 'forest-plus-child', source: FM, example: 'hello.tex', word: is('Engine'), plus: 'child', want: /\[Engine, fm mandatory, fm alternative \[Electric\] \[Gas\]\s*\[new\]\]/,

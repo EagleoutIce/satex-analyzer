@@ -138,7 +138,6 @@
       for (const t of tabs) {
         const on = t.dataset.panel === id;
         t.setAttribute('aria-selected', String(on));
-        t.tabIndex = on ? 0 : -1;
         $(t.dataset.panel).hidden = !on && !(beside && t.dataset.panel === 'play-pdf');
       }
       persist('satex-side-tab', id);
@@ -149,13 +148,6 @@
     const current = () => tabs.find((t) => t.getAttribute('aria-selected') === 'true')?.dataset.panel ?? first;
     const pair = (on) => { side.classList.toggle('beside', on); split.setAttribute('aria-pressed', String(on)); persist('satex-side-split', on ? '1' : '0'); show(current()); };
     for (const t of tabs) t.onclick = () => show(t.dataset.panel);
-    side.querySelector('.side-tabs').addEventListener('keydown', (e) => {
-      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key], shown = tabs.filter((t) => t.offsetParent);
-      if (!step || !e.target.matches('[role=tab]')) return;
-      const next = shown[(shown.indexOf(/** @type {HTMLElement} */ (e.target)) + step + shown.length) % shown.length];
-      show(next.dataset.panel);
-      next.focus();
-    });
     // F6 moves between the editor and the panels (Tab in the editor indents, so the panels were out of reach by keys)
     addEventListener('keydown', (e) => {
       if (e.key !== 'F6' || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -320,8 +312,6 @@
   worker.onmessage = (e) => onWorkerMessage(e);
   worker.onerror = (e) => onWorkerError(e);
   const escape = self.satexEsc;
-  // a pill's label: an ignore action by its kind (the rule is named beside it), a fix by its title
-  const pillLabel = (a) => (a.data?.ignore ? (/^Ignore rule/.test(a.title) ? 'Ignore rule' : 'Ignore here') : a.title);
   const SEVERITY = ['', 'error', 'warning', 'info', 'hint'];
   const sev = (d) => SEVERITY[d.severity] || 'info';
   const secs = self.satexCards.duration;
@@ -507,14 +497,24 @@
    * code, links, emphasis. A `file:line` in code is a place that opens (site.js). */
   const cards = self.satexCards, tips = self.satexTip;
   const inline = (t) => cards.inline(t).replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<i>$2</i>');
-  /** The fixes the open hover card offers, by the index its buttons carry. */
-  const hoverFixes = [];
-  /** A finding as a card; `fixes`: with a button per fix, applied in place. */
-  const findingCard = (d, fixes = false) => {
-    // the fixes, then always the two ways to ignore it: here, or the rule in the project
-    const all = [...d.fixes ?? [], ...d.ignores ?? []];
-    const buttons = fixes && all.length ? `<div class="hover-tools">${all.map((f) => `<button type="button" class="small${f.safety === 'safe' ? '' : ' ghost'}" data-fix="${hoverFixes.push(f) - 1}" title="${escape(f.title)}">${escape(pillLabel(f))}</button>`).join('')}</div>` : '';
-    return `<div class="tip-lint f-${sev(d)}"><p><span class="sev sev-${sev(d)}">${sev(d)}</span> <code>${escape(d.code)}</code> ${inline(d.message)}</p>${buttons}</div>`;
+  /** By a card's `data-made`, the texts its hover answered. */
+  const cardTexts = new Map();
+  let cardSeq = 0;
+  /** The actions on the open hover card, by the index its buttons carry, each with its finding. */
+  const hoverActions = [];
+  /** A button of `findingActions`; `data-a` is its index, `open` whether the rule it explains shows. */
+  const actionButton = (a, index, open) => {
+    const expanded = a.fix ? '' : ` aria-expanded="${open}"`;
+    return `<button type="button" class="small ${a.cls}" data-a="${index}" title="${escape(a.title)}"${expanded}>${a.label}</button>`;
+  };
+  /** A finding as a card with its actions; `editable`: its file takes the fixes. */
+  const findingCard = (d, editable) => {
+    const open = unfolded.has(key(d));
+    const buttons = cards.findingActions(d, editable)
+      .map((action) => actionButton(action, hoverActions.push({ action, d }) - 1, open)).join('');
+    const severity = `<span class="sev sev-${sev(d)}">${sev(d)}</span>`;
+    return `<div class="tip-lint f-${sev(d)}"><p>${severity} <code>${escape(d.code)}</code> ${inline(d.message)}</p>` +
+      `<div class="hover-tools">${buttons}</div>${open ? explanation(d) : ''}</div>`;
   };
   /** A command in text, or alone in a code span, explains itself on hover (`tips.card`), as the editor's hover does. */
   const commandRefs = (html) => html.replace(/(<code>(\\[A-Za-z@_]+(?::[A-Za-z]*)?\*?)<\/code>)|(<code[^>]*>[\s\S]*?<\/code>|<a [^>]*>[\s\S]*?<\/a>|<[^>]+>)|(\\[A-Za-z@_]+(?::[A-Za-z]*)?\*?)/g,
@@ -548,6 +548,8 @@
   let hang = HANG_MS;
   // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes
   const hangLimit = () => self.satexHangMs ?? (act.phase === 'Starting' ? START_MS + 5000 : hang);
+  /** The bytes of the analyzer's memory, as its last answer said. */
+  let analyzerHeap = 0;
   let lastHeard = performance.now(), recovering = false, maxGap = 0, recoveries = 0, recent = [];
   /** Every stop of the language server (its worker died or hung, its wasm aborted), newest last: Report copies them. */
   const crashes = [];
@@ -651,9 +653,6 @@
   const MIRROR = new Set(['init', 'bundle', 'bundles']);
   const mirrored = [], runnerFiles = { dir: '', files: {} };
   let runner = null, mirrorable = true;
-  /** The command worker holds a second copy of the kernel, bundles and caches (hundreds of MiB): it goes once no
-   * command came for this long, or a load would grow it. The next command starts one on what is loaded then. */
-  const RUNNER_IDLE_MS = 20000;
   /** What is asked while a new worker replaces a stuck one waits for it: the old one would never answer. */
   const held = [];
   function post(msg, transfer = []) {
@@ -670,14 +669,13 @@
       Object.assign(runnerFiles.files, msg.files ?? {});
       for (const n of msg.removed ?? []) delete runnerFiles.files[n];
     }
-    if (MIRROR.has(msg.type) && runner && !runner.busy) runner.stop();
     if (MIRROR.has(msg.type) || msg.type === 'project') runner?.send(msg).catch(() => {});
     if (textsSent) Atomics.add(textsSent, 1, 1);
     worker.postMessage(msg, transfer);
   }
   function startRunner() {
     // a console worker that crashed or went silent fails its command, and the next command starts a new one
-    const stop = (why = 'stopped') => { clearTimeout(self_.due); w.terminate(); if (runner === self_) runner = null; its.fail(new Error(why)); };
+    const stop = (why = 'stopped') => { w.terminate(); if (runner === self_) runner = null; its.fail(new Error(why)); };
     const w = newWorker(), its = self.satexCalls((why) => stop(`the console worker ${why}`));
     let chain = Promise.resolve();
     w.onmessage = ({ data }) => { its.heard(); its.take(data); };
@@ -690,16 +688,16 @@
     };
     for (const msg of mirrored) send(msg).catch(() => {});
     send({ type: 'project', dir: runnerFiles.dir, files: runnerFiles.files, replace: true }).catch(() => {});
-    const self_ = { send, stop, busy: 0, due: 0 };
+    const self_ = { send, stop, busy: 0 };
     return self_;
   }
-  /** A console command: in the second worker where it can be, else in line with the first one's work. */
+  /** A console command: in the second worker where it can be, else in line with the first one's work. That worker holds
+   * a second copy of the kernel and bundles (hundreds of MiB): it goes with its last answer. */
   function runCommand(msg) {
     if (!mirrorable) return ask(msg);
     const r = runner ??= startRunner();
-    clearTimeout(r.due);
     r.busy++;
-    return r.send(msg).finally(() => { if (!--r.busy) r.due = setTimeout(() => r.stop(), RUNNER_IDLE_MS); });
+    return r.send(msg).finally(() => { if (!--r.busy) r.stop(); });
   }
 
   // ---------------------------------------------------------------- language server
@@ -737,9 +735,22 @@
   let typedSincePush = false;
   /** Findings of a text older than the server's: the editor no longer has it. */
   const outdated = (p) => p.version != null && (sentVersions.get(p.uri) ?? -Infinity) > p.version;
+  /** Per uri, the text the server was last told. */
+  const lastTexts = new Map();
+  const serverTexts = () => new Map(Object.entries(state.texts).map(([n, t]) => [uri(n), opened.has(uri(n)) ? lastTexts.get(uri(n)) ?? t : t]));
+  /** The text of `target` as it is now. */
+  const textNow = (target) => target === uri() ? editor.text() : state.texts[Object.keys(state.texts).find((n) => uri(n) === target)];
+  const STALE = 'The text changed meanwhile: not applied. Try again';
+  /** `ask`, the answers that hold places of the text stamped with the texts they are of (snapshot.ts `satexMade`). */
+  function lsp(method, params, notify = false, soon = false, keep) {
+    const reply = ask_(method, params, notify, soon, keep);
+    if (notify || !/^(textDocument\/(codeAction|rename|hover)|satex\/(view|dialogApply)|completionItem\/resolve)$/.test(method)) return reply;
+    const texts = serverTexts(); // after `ask_`, which sends the open text first
+    return reply.then((r) => self.satexMade.stamp(r, texts));
+  }
   /** `keep`: a question a newer text overtakes is asked again behind that text's run, else it answers null.
    * `soon`: a question of something the user did (a click, a menu): never behind a run, see the mailbox. */
-  function lsp(method, params, notify = false, soon = false, keep = method === 'workspace/executeCommand' && !soon) {
+  function ask_(method, params, notify = false, soon = false, keep = method === 'workspace/executeCommand' && !soon) {
     // nor before the first start: restart() opens the files as they are then
     if (!boot?.started && method !== 'initialize') return notify ? null : Promise.resolve(null);
     // while a new worker starts, nothing is asked of the old one: restart() then tells the new one everything
@@ -775,7 +786,7 @@
     if (method === 'textDocument/didOpen' || method === 'textDocument/didChange') {
       sentVersions.set(params.textDocument.uri, params.textDocument.version);
       const text = params.textDocument.text ?? params.contentChanges?.[0]?.text;
-      if (text != null) { sentTexts.set(`${params.textDocument.uri}@${params.textDocument.version}`, text); if (sentTexts.size > 16) sentTexts.delete(sentTexts.keys().next().value); }
+      if (text != null) { lastTexts.set(params.textDocument.uri, text); sentTexts.set(`${params.textDocument.uri}@${params.textDocument.version}`, text); if (sentTexts.size > 16) sentTexts.delete(sentTexts.keys().next().value); }
       if (textsSent) Atomics.add(textsSent, 0, 1);
     }
     // a request at a place of the open text: that text goes first, the worker answers in order (positions never outrun it)
@@ -831,15 +842,17 @@
       text = text.slice(0, off(e.range.start)) + e.newText + text.slice(off(e.range.end));
     return text;
   }
-  /** A WorkspaceEdit: the open file through the editor, the others in the project's texts. */
+  /** A WorkspaceEdit: the open file through the editor, the others in the project's texts. The number of edits; -1 and
+   * nothing written when a file is no longer the one they were made for. */
   function applyEdit(edit) {
+    const changes = { ...edit?.changes };
+    for (const d of edit?.documentChanges ?? []) if (d.edits) changes[d.textDocument.uri] = d.edits;
+    if (Object.entries(changes).some(([target, edits]) => !self.satexMade.fits(edits, target, textNow(target)))) return -1;
     // a file the edit creates (a manager's new .bib) joins the project, empty
     for (const d of edit?.documentChanges ?? []) {
       const name = d.kind === 'create' && decodeURIComponent(d.uri.split('/').pop());
       if (name && !state.files.includes(name) && d.uri === uri(name)) { state.texts[name] = ''; state.files.push(name); }
     }
-    const changes = { ...edit?.changes };
-    for (const d of edit?.documentChanges ?? []) if (d.edits) changes[d.textDocument.uri] = d.edits;
     let n = 0;
     for (const [target, edits] of Object.entries(changes)) {
       n += edits.length;
@@ -1135,7 +1148,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, unknown, itemWriting, argumentsLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, tikzTarget, settled } = self.satexViews.complete;
+  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget, settled } = self.satexViews.complete;
   const MATH_LOOKBACK = 20000; // chars read before a place to find its paragraph's math
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
@@ -1175,8 +1188,8 @@
   const rootRuns = new Map();
   /** What the current root's last run did, for the edit printers (actions.ts, pdfedit.ts). */
   self.satexRun = () => rootRuns.get(path(state.root ?? state.file));
-  function namesSent({ file, records, unread, loaded, verbatim }) {
-    if (file != null && !unread) rootRuns.set(file, { loaded, verbatim });
+  function namesSent({ file, records, unread, loaded, verbatim, config }) {
+    if (file != null && !unread) rootRuns.set(file, { loaded, verbatim, config });
     insertions.clear();
     const items = nameItems(records);
     if (file == null) { installed = items; return; }
@@ -1211,7 +1224,7 @@
   /** The arguments of `i`, written by its name alone as they were not known: once the server says them. What a run under
    * way does not say yet, its end does. One rule for the editor and the pages: `place` says the text and the caret now
    * (`seen`, null where there is none), waits for the keys under way (`turn`) and writes (`write`). */
-  function argumentsLater(i, place, tries = 40) {
+  function argumentsLater(i, place) {
     const then = { ...place.seen() }, file = uri();
     // the load goes in above the name: its place moves
     loadLater(i, place, (by) => { then.at += by; then.length += by; });
@@ -1220,11 +1233,23 @@
     const ask = () => insertionOf(i).then((text) => place.turn(() => {
       const now = place.seen();
       if (!now || uri() !== file || now.text.slice(then.at - i.label.length, then.at) !== i.label) return;
-      if (text == null) { if ((running || pendingRun()) && tries-- > 0) setTimeout(ask, 250); return; }
+      if (text == null) { if (listDue()) setTimeout(ask, 250); return; }
       const late = argumentsLate(text, i.label, then.at, then.length, now.text, now.at);
       if (late) place.write(late, itemWriting(i, text));
     }));
     ask();
+  }
+  /** The braces of environment `i`, taken before the run said them (`data.known` false): once the server says them,
+   * written through `place` as `argumentsLater` does. */
+  function bracesLater(i, place, tries = 40) {
+    const file = uri();
+    lsp('completionItem/resolve', { label: i.label, kind: i.kind, data: { fill: true, uri: file, package: i.data.package } }).catch(() => null).then((r) => place.turn(() => {
+      const now = place.seen(), text = r?.data?.insert;
+      if (!now || uri() !== file) return;
+      if (text == null) { if (tries > 0) setTimeout(() => bracesLater(i, place, tries - 1), 250); return; }
+      const late = bracesLate(text, i.label, now.text, now.at);
+      if (late) place.write(late, { label: '', insertText: text, insertTextFormat: 2 });
+    }));
   }
   /** The package of `i`, a name of `satex/names` with `load`, loaded in the text: the server says where the load goes, `moved`
    * how much longer the text got above. A question dropped for a newer text is asked again. */
@@ -1233,7 +1258,8 @@
     const file = uri();
     lsp('completionItem/resolve', { label: i.label, data: { fill: true, uri: file, package: i.data.package, load: true } }).catch(() => null).then((r) => place.turn(() => {
       if (uri() !== file) return;
-      if (r == null) { if (tries > 0) setTimeout(() => loadLater(i, place, moved, tries - 1), 250); return; }
+      // no answer, or the preamble moved under it: asked again
+      if (r == null || !self.satexMade.fits(r.additionalTextEdits, file, editor.text())) { if (tries > 0) setTimeout(() => loadLater(i, place, moved, tries - 1), 250); return; }
       const was = editor.text().length;
       pdfLoads(r);
       moved(editor.text().length - was);
@@ -1308,6 +1334,18 @@
     const names = [...firsts, ...used], items = names.map((label, i) => ({ label, kind: 22, sortText: `!${String(i).padStart(3, '0')}`, data: { prior: `!${String(i).padStart(3, '0')}` }, detail: i >= firsts.length ? 'environment' : i ? 'open environment' : 'closes the innermost environment' }));
     return [...items, ...(keptFor('end', file) ?? []).filter((i) => !names.includes(i.label))];
   }
+  /** The command names the project's texts write, the most written first: what a Tab completes before anything has said
+   * the names. `text` is the open file's, without the name being typed. */
+  function writtenNames(text) {
+    const count = new Map();
+    for (const t of Object.values({ ...state.texts, [state.file]: text })) {
+      // (`\\\\` and `\\%` taken whole, so that neither starts a name or a comment)
+      const code = t.replace(/(^|[^\\])%.*$/gm, '$1');
+      for (const [, name] of code.matchAll(/\\(?:([A-Za-z@]+)|[^])/g)) if (name) count.set(name, (count.get(name) ?? 0) + 1);
+    }
+    const most = [...count].sort((a, b) => b[1] - a[1]);
+    return most.map(([label], i) => ({ label, kind: 3, sortText: `!${String(i).padStart(5, '0')}` }));
+  }
   /** Whether a list shown during a run came from the kept items: once the worker is free, the open list takes the server's. */
   let keptShown = false;
   function refreshKept() {
@@ -1322,8 +1360,10 @@
   const REFINE_MS = 120;
   /** How long a `\\` waits for the server before a root's first run ended. */
   const FIRST_MS = 600;
-  /** How long a Tab waits for a list while a run goes on. */
-  const FIRST_LIST_MS = 20000;
+  const COMPLETE_WAITING = 'Waiting for the analyzer to complete…';
+  /** Whether an answer that may bring a list is still due: the analyzer starts or runs, or a list is asked for. */
+  const listDue = () => !halted && (!boot?.started || recovering || pendingRun() || retryCompletion
+    || [...pending.values()].some((p) => p.label === 'initialize' || p.label === METHOD['textDocument/completion']));
   /** `answer` where it comes in FIRST_MS, else null: nothing a person waits on waits longer. */
   const inTime = (answer) => Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]);
   /** The server's list of one place of one text (`asked`'s key), once answered: what an open list is refreshed with. */
@@ -1447,13 +1487,22 @@
       }
       else if (ac.completionStatus(u.state) === null) ready = null;
     };
+    /** Where the command name ending at `head` starts, after its `\\`; null where none does. */
+    const nameStart = (edited, head) => {
+      const line = edited.doc.lineAt(head), col = head - line.from;
+      const name = nameBefore(line.text.slice(0, col), lettersAt(letterTables.get(state.file), line.number, col + 1));
+      return name == null ? null : head - name.length;
+    };
     /** Takes item `k` of a list shown but not ready (`holdShown`), whatever source named it: false where CodeMirror takes
      * its own, none is shown, or the text typed meanwhile no longer starts it. */
     const takeShown = (v, k = ready?.at) => {
       const c = ready?.items[k];
       if (!c || ac.selectedCompletion(v.state) || !v.dom.querySelector('.cm-tooltip-autocomplete')) return false;
-      const { head, empty } = v.state.selection.main, { from } = ready;
-      if (!empty || head < from || (v.state.doc !== ready.doc || head !== ready.head) && !c.label.startsWith(v.state.sliceDoc(from, head))) return false;
+      const { head, empty } = v.state.selection.main, moved = v.state.doc !== ready.doc || head !== ready.head;
+      // `ready.from` is the start of the list the source answered last, not always of the one shown: a command (`c.item`)
+      // replaces the name at the caret, another item only text its label starts with
+      const from = c.item ? nameStart(v.state, head) : ready.from;
+      if (!empty || from == null || head < from || (moved || !c.item) && !c.label.startsWith(v.state.sliceDoc(from, head))) return false;
       const a = c.apply ?? c.label;
       ac.closeCompletion(v);
       if (typeof a === 'function') a(v, c, from, head); else v.dispatch({ changes: { from, to: head, insert: a }, selection: { anchor: from + a.length }, userEvent: 'input.complete' });
@@ -1481,7 +1530,9 @@
       // list's first item that starts so (`prefixed`) replaces it at once, the worker never waited for (a run may hold it)
       // a command's name ends where the letters there end (`\\sum_` in the body: none typed)
       const L = lettersAt(letterTables.get(state.file), line.number, head - line.from + 1), name = nameBefore(before, L), cmd = name ? [null, name] : null, word = cmd?.[1] ?? /[\w@*:./-]*$/.exec(before)[0];
-      const kept = cmd ? !knownNames() ? [] : typeableItems(keptFor('\\') ?? [], L).filter((i) => !scattered(i, word)) : null;
+      const written = () => writtenNames(v.state.sliceDoc(0, head - word.length) + v.state.sliceDoc(head));
+      const names = cmd ? knownNames() ? keptFor('\\') ?? [] : written() : null;
+      const kept = names && typeableItems(names, L).filter((i) => !scattered(i, word));
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), fits = place && word ? rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - MATH_LOOKBACK), head), Math.min(head, MATH_LOOKBACK) - word.length - 1)) : [], item = fits.find((i) => prefixed(i, word));
       if (item) {
         const from = head - word.length, a = cmd ? commandApply(item) : itemApply(item);
@@ -1493,25 +1544,37 @@
       }
       if (!cmd && !open && !fits.length) return false;
       if (!ac.completionStatus(v.state)) ac.startCompletion(v);
-      // a key typed meanwhile cancels: the list would take a name the person typed on
-      // no list came: the tab typed
-      const t0 = performance.now(), doc = v.state.doc;
-      let listed = false, chosen = 0;
-      // while a run goes on, the server's first list is seconds away (its preamble not read): the key stays taken
-      const tick = () => {
-        const s = ac.completionStatus(v.state), again = (ms) => performance.now() - t0 < (running ? Math.max(ms, FIRST_LIST_MS) : ms) && setTimeout(tick, 30);
-        if (v.state.doc !== doc || v.state.selection.main.head !== head) return;
+      // a key, another caret or text, or leaving the editor is the person taking over: nothing more happens then
+      const doc = v.state.doc;
+      let listed = false, chosen = 0, left = false, settled = false;
+      v.contentDOM.addEventListener('keydown', () => { left = true; }, { once: true });
+      // no time limit: the answers decide. The tab is typed only once none is due and a last question brought no list
+      const step = () => {
+        const s = ac.completionStatus(v.state);
+        if (left || !v.hasFocus || v.state.doc !== doc || v.state.selection.main.head !== head) return null;
+        if (s === 'pending') return 30;
         if (s === 'active') {
           // one that starts so, else none: the list stays for the person to choose from, who then takes over
           const k = ac.currentCompletions(v.state).findIndex((i) => prefixed(i, word)), at = ac.selectedCompletionIndex(v.state);
-          if (listed && at !== chosen) return;
+          if (listed && at !== chosen) return null;
           listed = true;
-          if (k < 0) return again(4000);
+          if (k < 0) return listDue() ? 30 : null;
           if (k !== at) v.dispatch({ effects: ac.setSelectedCompletion(chosen = k) });
-          if (!ac.acceptCompletion(v)) again(4000);
-        } else if (s === 'pending') setTimeout(tick, 30);
+          return ac.acceptCompletion(v) ? null : 30;
+        }
+        if (listDue()) { settled = false; ac.startCompletion(v); return 300; }
         // (a list closed since was closed by the person)
-        else if (!listed && !(retryCompletion ? again(4000) : performance.now() - t0 < 300 && setTimeout(tick, 30)) && !retryCompletion) indent();
+        if (listed) return null;
+        if (!settled) { settled = true; asked.clear(); ac.startCompletion(v); return 30; }
+        indent();
+        return null;
+      };
+      const said = setTimeout(toast, SAY_WAITING_MS, COMPLETE_WAITING, null);
+      const tick = () => {
+        const ms = step();
+        if (ms != null) return setTimeout(tick, ms);
+        clearTimeout(said);
+        toast.off(COMPLETE_WAITING);
       };
       tick();
       return true;
@@ -1611,13 +1674,12 @@
         // what typing on shows is what a second answer for it keeps in place
         shownNow = { key: `${uri()}|${from}|${now}`, labels: left.map((i) => i.label) };
         if (own) typedOn();
-        return standIn && !left.length ? null : { ...r, to: Math.max(to, c.pos), options: left };
+        return standIn && !left.length ? null : { ...r, from, to: Math.max(to, c.pos), options: left };
       };
       const option = (i) => ({
         // what the item is (a package's description, a citation's title, what a label points at), else its detail
         label: i.label, detail: (!i.labelDetails?.detail && i.labelDetails?.description) || (i.documentation && i.detail !== colorOf(i) ? i.detail : undefined), usage: colorOf(i) || i.documentation ? null : i.labelDetails?.detail ? `${i.labelDetails.detail}${i.labelDetails.description ? ` (${i.labelDetails.description})` : ''}` : i.detail,
-        // TeX's own picture of a tip or shape the run has not drawn (a library not loaded yet), from previews.json
-        hex: colorOf(i), preview: i.data?.preview ?? sheetPreview(i.label), color: colorOf(i), type: KIND[i.kind] ?? 'text',
+        hex: colorOf(i), preview: pictureOf(i, before === '\\'), color: colorOf(i), type: KIND[i.kind] ?? 'text',
         // a command's one-line description and, for a math one, its symbol
         doc: before === '\\' ? docOf(i) : '', symbol: before === '\\' ? symbolOf(i) : '',
         // the side panel: a command's card, the one hover and Explain show; else the server's documentation
@@ -1636,6 +1698,26 @@
     /** previews.json's pictures once read (`paPreviews`): the list shows them where the server sent none. */
     let sheet = null;
     const sheetPreview = (label) => { if (sheet === null) { sheet = false; paPreviews().then((got) => { sheet = got ?? false; }); } return sheet ? previewOf(sheet, label) : undefined; };
+    /** Draw's symbols as a second sheet, read when a command list first asks. */
+    let glyphs = null;
+    const readGlyphs = async () => {
+      const table = await (await fetch(`${base}${manifest.symbols}`)).json();
+      return glyphSheet(table.rows, await self.satexDraw.bitmaps(`${base}${table.glyphs}`));
+    };
+    const glyphPreview = (label) => {
+      if (glyphs === null && manifest.symbols) {
+        glyphs = false;
+        readGlyphs().then((got) => { glyphs = got; }).catch(() => { glyphs = null; });
+      }
+      return glyphs ? previewOf(glyphs, label) : undefined;
+    };
+    /** An item's picture: the server's, else TeX's from previews.json for a tip or shape the run has not drawn (a
+     * library not loaded yet), else Draw's for a command no character stands for. */
+    const pictureOf = (i, command) => {
+      if (i.data?.preview) return i.data.preview;
+      if (!command) return sheetPreview(i.label);
+      return symbolOf(i) ? undefined : glyphPreview(i.label);
+    };
     /** A completion item's side panel: the shared macro card (not for a `key`), else its resolved documentation. */
     async function itemInfo(i, key) {
       const name = `\\${i.label}`, rs = key ? [] : await explainRecords(name).catch(() => []);
@@ -1650,7 +1732,16 @@
     /** A server snippet as CodeMirror's: `$0` the field reached last (`#{}`, a number there sorts first), a `\\{` kept as it is. */
     const fields = (s) => s.replace(/\\([{}])/g, '\\\\$1').replace(/\$\{(\d+)(:[^}]*)?\}|\$(\d+)/g, (_, n, text, d) => (n ?? d) === '0' ? '#{}' : `#{${n ?? d}${text ?? ''}}`);
     /** What taking `i` writes: its snippet (fields as CodeMirror's `#{n:text}`) or text. */
-    const itemApply = (i) => again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet(fields(i.insertText ?? i.textEdit?.newText ?? i.label)) : i.textEdit?.newText ?? i.insertText ?? i.label));
+    const itemApply = (i) => bracing(i, again(i, closing1(i, i.additionalTextEdits?.length ? withLoads(i) : i.insertTextFormat === 2 ? ac.snippet(fields(i.insertText ?? i.textEdit?.newText ?? i.label)) : i.textEdit?.newText ?? i.insertText ?? i.label)));
+    /** An environment taken before its braces were known gets them once they are. */
+    function bracing(i, apply) {
+      if (i.data?.known !== false || i.kind !== 9) return apply;
+      return (v, c, from, to) => {
+        if (typeof apply === 'function') apply(v, c, from, to);
+        else v.dispatch({ changes: { from, to, insert: apply }, selection: { anchor: from + apply.length }, userEvent: 'input.complete' });
+        bracesLater(i, editorPlace(v));
+      };
+    }
     /** A command's item taken: the text then at its `\\` decides whether math goes around it (`mathWrap`), whenever the list was made. */
     const commandApply = (item) => (v, c, from, to) => {
       const i = saidNow(item);
@@ -1750,7 +1841,10 @@
       // the name among every package's names and their manuals: one quiet line
       const lib = word?.[3] ? `<a class="hover-lib muted" href="../search/?q=${encodeURIComponent(word[2])}${manifest.local ? `&file=${encodeURIComponent(state.root ?? '')}` : ''}" target="_blank" rel="noopener">Search the library for \\${escape(word[2])} ↗</a>` : '';
       const body = (macro || (value ? card(value) : '')) + (macro || value ? lib : '');
-      return { from, to, html: (hoverFixes.length = 0, found).map(([d]) => findingCard(d, true) + explanation(d)).join('') + (body || opens ? `<div class="hover">${opens}${body}${buttons}</div>` : '') };
+      // the card's value links are of the text the hover answered
+      const texts = self.satexMade.of(result), made = texts ? ` data-made="${++cardSeq}"` : '';
+      if (texts) { cardTexts.set(cardSeq, texts); cardTexts.delete(cardSeq - 8); }
+      return { from, to, html: (hoverActions.length = 0, found).map(([d]) => findingCard(d, true)).join('') + (body || opens ? `<div class="hover"${made}>${opens}${body}${buttons}</div>` : '') };
     }
     // Another file or project replaces the whole text: every range-based decoration field starts empty, in this one place
     // (a mapped range would otherwise stretch over the new text).
@@ -1931,6 +2025,23 @@
         selection: { anchor: from + 1 }, userEvent: 'input.type' });
       return true;
     });
+    // `\[` and `\(` close with `\]` and `\)`; after `\\`, a line break, a `[` is that of its option
+    const closeMath = view.EditorView.inputHandler.of((v, from, to, text) => {
+      if (from !== to || state.file in state.ro) return false;
+      const before = v.state.sliceDoc(v.state.doc.lineAt(from).from, from);
+      if (!/(?<!\\)(\\\\)*\\$/.test(before)) return false;
+      // before other text the formula's end may stand further on
+      const closer = /^[\s)\]}]?$/.test(v.state.sliceDoc(from, from + 1)) && { '[': '\\]', '(': '\\)' }[text];
+      if (closer) {
+        const changes = { from, insert: text + closer };
+        v.dispatch({ changes, selection: { anchor: from + 1 }, userEvent: 'input.type' });
+        return true;
+      }
+      // the closer typed where it already stands is stepped over
+      if ((text !== ']' && text !== ')') || v.state.sliceDoc(from, from + 2) !== `\\${text}`) return false;
+      v.dispatch({ changes: { from: from - 1, to: from }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
+      return true;
+    });
     // The main file's heat (`heatShow`): a strip in the gutter, darker where a line read more tokens.
     const heatSet = st.StateEffect.define();
     const heatField = st.StateField.define({ create: () => null, update: (h, tr) => tr.effects.reduce((v, e) => e.is(heatSet) ? e.value : v, tr.docChanged || resetting(tr) ? null : h) });
@@ -2060,7 +2171,8 @@
         if (c.doc) span.append(Object.assign(document.createElement('span'), { className: 'cm-doc', textContent: c.doc }));
         return span;
       } }, { position: 20, render: (c) => Object.assign(document.createElement('span'), { className: 'cm-math-symbol', innerHTML: c.symbol ?? '' }) }] }),
-        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), st.Prec.high(wrapSelection), lineStart, tabKeys(view, '\t', tabCompletes),
+        linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), st.Prec.high(closeMath),
+        st.Prec.high(wrapSelection), lineStart, tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
         EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); unhoverReplaced(u.changes); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
@@ -2136,7 +2248,7 @@
           const found = findingsAt(n, null);
           if (!found.length || doc() !== version || !mark.matches(':hover')) return;
           const r = mark.getBoundingClientRect();
-          tips.card.show(r, (hoverFixes.length = 0, found).map(([d]) => findingCard(d, true) + explanation(d)).join(''));
+          tips.card.show(r, (hoverActions.length = 0, found).map(([d]) => findingCard(d, true)).join(''));
           const k = tips.card.el.getBoundingClientRect();
           hovered = { from: -1, to: -1, hull: { left: Math.min(r.left, k.left), top: Math.min(r.top, k.top), right: Math.max(r.right, k.right), bottom: Math.max(r.bottom, k.bottom) } };
         }, 250);
@@ -2299,7 +2411,7 @@
           from, to: Math.min(Math.max(to, from + 1), doc().length), severity: sev(d),
           message: d.message, source: d.code, ...(d.data?.provisional ? { markClass: 'cm-provisional' } : {}),
           renderMessage: () => Object.assign(document.createElement('span'), { innerHTML: inline(d.message) }),
-          actions: [...d.fixes.map((f, j) => ({ name: `${j ? 'Other fix' : 'Fix'} (${f.safety})`, apply: () => fix(f) })), { name: 'Explain rule', apply: () => unfold(i, false) }],
+          actions: cards.findingActions(d, true).map((a) => ({ name: a.label, apply: () => (a.fix ? fix(a.fix) : unfold(i, false)) })),
         };
       }))),
       complete: () => ac.startCompletion(ev),
@@ -2664,7 +2776,10 @@
     const s = outlineSec(e.target);
     if (!s || !e.target.closest('li.o-sec > .o-row > summary, li.o-sec > .o-flat')) return;
     e.preventDefault();
-    const text = editor.text(), ctx = { text, all: docTexts(), x: e.clientX, y: e.clientY, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, ...projectCtx() };
+    const text = editor.text(), ctx = {
+      text, all: docTexts(), x: e.clientX, y: e.clientY, facts: null, write: (edits) => paWrite(text, edits), toast,
+      pick: tikzPick, colAlign: () => {}, ...projectCtx(),
+    };
     const go = { title: 'Navigate', inline: true, items: [{ label: 'Show in source', hint: `${s.file.split('/').pop()}:${s.line}`, run: () => openPlace(s.file, { line: s.line - 1, character: 0 }) }] };
     PA.open(e.clientX, e.clientY, s.title.trim(), [...PA.groups({ kind: 'heading', file: s.file, line: s.line }, ctx, configSet), go]);
   });
@@ -3035,11 +3150,31 @@
     if (!end) return;
     tsDragged = true;
     setTimeout(() => { tsDragged = false; });
+    await tsSelect(press.spot, end);
+  }, true);
+  /** The text from spot `start` to spot `end` of the Typeset view selected: a key then replaces it. */
+  async function tsSelect(start, end) {
     getSelection()?.removeAllRanges();
-    await caretPut(...press.spot.put);
+    await caretPut(...start.put);
     const from = pdfCaret?.view === 'ts' ? { ...pdfCaret } : null, to = from && caretSpot(end, true);
     if (to) caretShiftTo(from, to);
-  }, true);
+  }
+  /** The word under a double click in the Typeset view, selected in the source. */
+  function tsWordSelect({ target, clientX, clientY }) {
+    // from the point, not the browser's selection: the caret the first click put has dropped that
+    const hit = document.caretRangeFromPoint(clientX, clientY), node = hit?.startContainer;
+    if (node?.nodeType !== Node.TEXT_NODE) return;
+    const offset = hit.startOffset;
+    const word = tsWords(node.textContent).find((w) => w.index <= offset && offset <= w.index + w[0].length);
+    if (!word) return;
+    const range = document.createRange();
+    range.setStart(node, word.index);
+    range.setEnd(node, word.index + word[0].length);
+    const box = range.getBoundingClientRect(), y = box.top + box.height / 2;
+    const at = (x) => tsSpotAt({ type: 'click', target, clientX: x, clientY: y });
+    const start = at(box.left + 0.5), end = at(box.right - 0.5);
+    if (start.put && end.put) tsSelect(start, end);
+  }
   typesetBody.addEventListener('click', (e) => {
     if (tsDragged) { tsDragged = false; e.stopImmediatePropagation(); return; }
     const mark = e.target.closest('.ts-finding');
@@ -3090,7 +3225,10 @@
     // a picture node's text: Type mode on, the caret in it
     if (e.target.closest?.('.ts-sketch text')) { e.preventDefault(); if (!tsTyping) $('ts-type').click(); tsCaretAt(e); return; }
     const site = !e.target.closest('.ts-finding, .ts-hf-cell, .ts-page') && tsSiteAt(e.target);
-    if (!site) return;
+    if (!site) {
+      if (tsTyping && e.target.closest('p.ts[data-line] .ts-text')) tsWordSelect(e);
+      return;
+    }
     e.preventDefault();
     getSelection()?.removeAllRanges();
     if (pdfCaret?.view === 'ts') pdfCaretOff();
@@ -3466,6 +3604,27 @@
     return true;
   }
 
+  /** The findings `ds`, each with its `fixes` and its `ignores` (`data.ignore`: here, or the rule in the project; no Fix
+   * all ever takes them) of the server's `actions`. One that `actions` says nothing of keeps what it had in `before`. */
+  function withActions(ds, actions, before = []) {
+    const of = new Map(before.map((d) => [key(d), { fixes: d.fixes ?? [], ignores: d.ignores ?? [] }])), said = new Set();
+    const offered = (actions ?? []).filter((a) => a.data?.ignore);
+    for (const a of actions ?? []) {
+      if (a.data?.scope) continue;
+      for (const d of a.diagnostics ?? []) {
+        const k = key(d);
+        if (!said.has(k)) { said.add(k); of.set(k, { fixes: [], ignores: [] }); }
+        if (a.data?.ignore) continue;
+        const safety = a.data?.applicability ?? d.data?.applicability ?? (a.isPreferred ? 'safe' : 'unsafe');
+        of.get(k).fixes.push({ ...a, safety });
+      }
+    }
+    return ds.map((d) => {
+      const had = of.get(key(d)) ?? { fixes: [], ignores: [] }, ignores = cards.ignoresOf(offered, d);
+      return { ...d, fixes: had.fixes, ignores: ignores.length ? ignores : had.ignores };
+    });
+  }
+
   /** How long after a key a finding at the caret waits (the word is still being typed). */
   const typingRest = () => play.check_delay;
   async function show(target, ds, of = null) {
@@ -3477,15 +3636,7 @@
     if (outdated({ uri: target, version: of })) return;
     diagnosticVersions[target] = of;
     ranOn('findings', target, of);
-    const by = new Map();
     fixAlls[target] = (actions ?? []).filter((a) => a.data?.scope);
-    // "ignore here" and "ignore rule" (`data.ignore`) stand apart from the fixes: no Fix all ever takes them
-    const ignores = new Map();
-    for (const a of (actions ?? []).filter((x) => !x.data?.scope)) for (const d of a.diagnostics ?? []) {
-      if (a.data?.ignore) { ignores.set(key(d), [...(ignores.get(key(d)) ?? []), a]); continue; }
-      const safety = a.data?.applicability ?? d.data?.applicability ?? (a.isPreferred ? 'safe' : 'unsafe');
-      by.set(key(d), [...(by.get(key(d)) ?? []), { ...a, safety }]);
-    }
     // A finding on the word under the cursor while it is typed (`\dra` on the way to `\draw`)
     // waits until typing pauses: it is about text that is not finished. Then it shows, with no new run needed.
     const since = performance.now() - typedAt, typing = target === uri() && since < typingRest() && editor?.position?.();
@@ -3493,22 +3644,24 @@
     if (ds.some(unfinished)) setTimeout(() => { if (diagnosticVersions[target] === of) show(target, ds, of); }, typingRest() - since);
     // a file the build writes (.aux, .toc …) is no source of the reader's: its lines are never marked
     const generated = writtenFiles.some((f) => target.endsWith(`/${f.name}`));
-    diagnostics[target] = generated ? [] : ds.filter((d) => !unfinished(d)).map((d) => ({ ...d, fixes: by.get(key(d)) ?? [], ignores: ignores.get(key(d)) ?? [] }));
+    diagnostics[target] = generated ? [] : withActions(ds.filter((d) => !unfinished(d)), actions);
     // another file's findings count in the list too: they may come after the open file's were drawn
     if (target === uri() || !act.phase || act.phase === 'Waiting') render();
     drawTree();
   }
   /** The build run whose findings show before the build's last one (`lsp.provisional`): {run, runs}, null once the last run's came. */
   var provisionalRun = null; // var: render may run before this line
-  /** A build run's findings while the next run goes: shown at once, dimmed where a later run may change them, no fixes
-   * (asking for them would wait for the run). The build's last run replaces them through `publish`. */
+  /** A build run's findings while the next run goes: shown at once, dimmed where a later run may change them, with the
+   * actions sent along (asking for them would wait for the run). The build's last run replaces them through `publish`. */
   function showProvisional(p) {
     if (outdated(p) || writtenFiles.some((f) => p.uri.endsWith(`/${f.name}`))) return;
     for (const d of p.diagnostics) [d.number, d.code] = [d.code, d.data?.rule ?? d.code];
     // a run that lacked a package is never shown (`publish`); the files it probed absent are known only after the run
     if (!p.stored && lackedBy(p.diagnostics.filter((d) => d.code === 'unresolved-file').map((d) => d.message), [], ranWith).length) return;
     if (p.uri === uri()) loadingFor = '';
-    diagnostics[p.uri] = p.diagnostics.map((d) => ({ ...d, fixes: [] }));
+    const texts = serverTexts(), text = sentTexts.get(`${p.uri}@${p.version}`);
+    self.satexMade.stamp(p.actions, text == null ? texts : texts.set(p.uri, text));
+    diagnostics[p.uri] = withActions(p.diagnostics, p.actions, diagnostics[p.uri]);
     diagnosticVersions[p.uri] = p.version;
     ranOn('findings', p.uri, p.version);
     provisionalRun = { run: p.run, runs: p.runs, partial: !!p.partial, stored: !!p.stored };
@@ -3546,13 +3699,12 @@
     markStale();
     if (pdfOverlayOn?.findings) { pdfOverlay(); pdfFindingAgain(); }
     typesetFindings();
-    // a finding's other ways to repair it come after its fix, each a button of its own
-    const fixButton = (f, j) => `<button class="small apply fix-${f.safety}" data-j="${j}" title="${escape(f.title)}">${j ? 'Other fix' : 'Fix'} (${f.safety})</button>`;
+    const actionsOf = (d) => cards.findingActions(d, editableFile() || !!d.file).map((a, j) => actionButton(a, j, unfolded.has(key(d)))).join('');
     const dimmed = (d) => d.data?.provisional ? ' data-provisional="" title="provisional: a later build run may change it"' : '';
     const item = (d, i) => `<li class="f-${sev(d)}${unfolded.has(key(d)) ? ' open' : ''}"${dimmed(d)} data-i="${i}" tabindex="0">` +
       `<span class="msg">${d.number ? `<code class="rno" title="rule number">${escape(d.number)}</code> ` : ''}<b class="rn">${escape(d.code ?? '')}</b>: ${commandRefs(inline(d.message))}</span>` +
       `<span class="where"><b class="loc">${d.file ? `<span class="loc-file">${escape(d.file)}:</span>` : ''}${d.range.start.line + 1}:${d.range.start.character + 1}</b><span class="shape" title="${sev(d)}" aria-label="${sev(d)}"></span></span>` +
-      `<span class="acts">${d.fixes.map(fixButton).join('')}${editableFile() || d.file ? (d.ignores ?? []).map((g, j) => `<button class="small ghost ignore" data-g="${j}" title="${escape(g.title)}">${escape(pillLabel(g))}</button>`).join('') : ''}${!d.file && editableFile() ? fixAllButton('rule', d.code, `Fix all ${d.code}`) : ''}<button class="small ghost why">${unfolded.has(key(d)) ? 'Hide rule' : 'Explain rule'}</button></span>` +
+      `<span class="acts">${actionsOf(d)}${!d.file && editableFile() ? fixAllButton('rule', d.code, `Fix all ${d.code}`) : ''}</span>` +
       (unfolded.has(key(d)) ? explanation(d) : '') + '</li>';
     /** Findings of one object (`group`, "table@12:1") fold together under a header; a lone one stays flat. */
     const fold = (id, cls, head, rows, inner) => `<li class="${cls}"><details${folded.has(id) ? '' : ' open'} data-fold="${escape(id)}"><summary class="cat-head" aria-label="${escape(head)}">${inner}</summary>` +
@@ -3653,14 +3805,13 @@
     const li = e.target.closest('li[data-i]');
     if (!li) return;
     const d = listed[li.dataset.i];
-    const apply = e.target.closest('.apply');
-    if (apply) return fix(d.fixes[apply.dataset.j]);
-    const ignore = e.target.closest('.ignore');
-    if (ignore) return fix(d.ignores[ignore.dataset.g]);
+    const button = e.target.closest('[data-a]');
+    const action = button && cards.findingActions(d, editableFile() || !!d.file)[button.dataset.a];
+    if (action?.fix) return fix(action.fix);
     if (e.target.closest('.explain a')) return;
     // another file's finding opens that file at its place
-    if (d.target && !e.target.closest('.why')) return openPlace(Object.keys(state.texts).find((n) => d.target.endsWith(`/${n}`)) ?? d.file, d.range.start);
-    if (!e.target.closest('.why')) editor.focus(d.range, true);
+    if (d.target && !action) return openPlace(Object.keys(state.texts).find((n) => d.target.endsWith(`/${n}`)) ?? d.file, d.range.start);
+    if (!action) editor.focus(d.range, true);
     unfold(+li.dataset.i);
   };
   function fix(action) {
@@ -3678,12 +3829,14 @@
     // editor, so one Ctrl+Z there undoes it
     const before = uri(), other = Object.keys(changes).length === 1 && !(before in changes) && Object.keys(state.texts).find((n) => uri(n) in changes && !(n in state.ro));
     if (other) choose(other);
-    if (!applyEdit(action.edit)) return toast(files.length ? `Not applied: it edits ${files.join(', ')}` : 'Not applied: the fix has no edit');
+    const n = applyEdit(action.edit);
+    if (n <= 0) return void toast(n < 0 ? STALE : files.length ? `Not applied: it edits ${files.join(', ')}` : 'Not applied: the fix has no edit');
     // a fix that edits other files only: said where, and that file shown at the edit
     const elsewhere = Object.keys(changes).filter((u) => u !== before);
     toast(`Applied: ${action.title}${elsewhere.length ? ` (in ${elsewhere.map((u) => u.split('/').pop()).join(', ')})` : ''}`);
     const away = !(before in changes) && elsewhere[0], name = away && Object.keys(state.texts).find((n) => uri(n) === away);
     if (name) openPlace(name, changes[away][0].range.start);
+    return true;
   }
   /** What the type plugins offer at `p` (crates/editor/src/lsp/plugins): the widgets (their views, `satex/view`, and
    * the actions that open a dialog) and the rewrites, as [label, hint, index, widget] rows; `runTool(index)` opens or applies one. */
@@ -3742,9 +3895,9 @@
       // a manager comes back after its edit's run, with its search and open record
       apply: (edits, kept) => {
         closeView(true);
-        fix({ title: t.view.title, edit: Array.isArray(edits) ? { changes: { [t.target]: edits } } : edits });
+        const done = fix({ title: t.view.title, edit: Array.isArray(edits) ? { changes: { [t.target]: edits } } : edits });
         // the root's preamble loads of the snapshots last printed (an `\input` file has no preamble)
-        rootLoads({ roots: printedRoots });
+        if (done) rootLoads({ roots: printedRoots });
         printedRoots = [];
         if (t.manager) nextRun(() => manage(t.manager, kept, t.target));
       },
@@ -3758,7 +3911,9 @@
         if (t.manager) nextRun(() => manage(t.manager, null, t.target));
       },
       // the server prints a view's edited snapshots (crates/editor/src/lsp/snapshot.rs)
-      print: (nodes) => lsp('satex/dialogApply', { textDocument: { uri: t.target }, kind: 'snapshot', nodes }).then((r) => { printedRoots = r?.roots ?? []; return r; }),
+      // the nodes' ranges are of the text the view was read from
+      print: (nodes) => !self.satexMade.unmoved(t.view, t.target, textNow(t.target)) ? Promise.resolve({ notes: ['The text changed meanwhile: not written. Open the widget again'] })
+        : lsp('satex/dialogApply', { textDocument: { uri: t.target }, kind: 'snapshot', nodes }).then((r) => { printedRoots = r?.roots ?? []; return r; }),
       close: () => closeView(),
       // a use's source line (the uses list of every manager)
       snippet: (file, line) => state.texts[Object.keys(state.texts).find((n) => path(n) === file || n === file || file.endsWith('/' + n)) ?? '']?.split('\n')[line - 1] ?? '',
@@ -3809,7 +3964,9 @@
     const [target, range, newText] = JSON.parse(decodeURIComponent(a.dataset.args));
     // a card writes into the file it is shown in, whatever its text holds
     if (target !== uri()) return;
-    fix({ title: `Convert to ${newText}`, edit: { changes: { [target]: [{ range, newText }] } } });
+    const edits = [{ range, newText }], texts = cardTexts.get(+a.closest('[data-made]')?.dataset.made);
+    if (texts) self.satexMade.stamp(edits, texts);
+    fix({ title: `Convert to ${newText}`, edit: { changes: { [target]: edits } } });
     // the card shows the new length: every value again, the written unit left out
     editor?.rehover?.();
   });
@@ -3827,8 +3984,20 @@
     if (plain) chip.title = plain;
   });
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-tool]'); if (b) { e.preventDefault(); runTool(+b.dataset.tool); } });
-  // a fix offered on a finding's hover card: applied, the card goes
-  document.addEventListener('click', (e) => { const b = e.target.closest('.tip [data-fix]'); const f = b && hoverFixes[+b.dataset.fix]; if (f) { e.preventDefault(); tips.card.hide(); fix(f); } });
+  // a finding's action on a hover card: a fix closes the card, the rule shows inside it
+  document.addEventListener('click', (e) => {
+    const button = e.target.closest('.tip [data-a]'), on = button && hoverActions[+button.dataset.a];
+    if (!on) return;
+    e.preventDefault();
+    if (on.action.fix) { tips.card.hide(); fix(on.action.fix); return; }
+    const open = !unfolded.delete(key(on.d));
+    if (open) unfolded.add(key(on.d));
+    const box = button.closest('.tip-lint');
+    button.setAttribute('aria-expanded', String(open));
+    box.querySelector('.explain')?.remove();
+    if (open) box.insertAdjacentHTML('beforeend', explanation(on.d));
+    render();
+  });
   $('view-close').onclick = () => closeView();
   $('cfg-reset-view').onclick = () => resetView();
   // dev mode: traces carry the abstract state of each step (`trace_state`); off, the runs pay nothing for it
@@ -3857,7 +4026,7 @@
     if (!edits.length) return toast(`No ${what}es${code ? ` for ${code}` : ''} in this file`);
     // the edits of other files go with them (a fix that loads a package edits the preamble)
     const elsewhere = Object.keys(action.edit.changes).filter((u) => u !== uri() && action.edit.changes[u].length);
-    if (elsewhere.length) applyEdit(action.edit); else editor.apply(edits);
+    if (applyEdit(action.edit) < 0) return toast(STALE);
     toast(`Applied ${plural(Math.min(edits.length, action.data.count), what)}${elsewhere.length ? ` (also in ${elsewhere.map((u) => u.split('/').pop()).join(', ')})` : ''}${edits.length < action.data.count ? `; ${action.data.count - edits.length} overlapping wait for the next check` : ''}`);
   }
   /** Whether Fix all also applies the unsafe fixes: off unless asked, as the command line's --unsafe-fixes. */
@@ -4003,14 +4172,14 @@
   async function renameTo(newName, position = editor.position()) {
     try {
       const n = applyEdit(await lsp('textDocument/rename', { textDocument: { uri: uri() }, position, newName }));
-      toast(n ? `Renamed ${n} place${n > 1 ? 's' : ''}` : 'Nothing to rename');
+      toast(n < 0 ? STALE : n ? `Renamed ${n} place${n > 1 ? 's' : ''}` : 'Nothing to rename');
     } catch (err) { toast(err.message); }
   }
   /** F2: a box at the cursor, filled with the current name; Enter renames, Escape cancels. */
   async function renameBox() {
     if (state.file in state.ro) return;
     sync();
-    const position = editor.position();
+    const position = editor.position(), was = editor.text();
     const where = await inTime(lsp('textDocument/prepareRename', { textDocument: { uri: uri() }, position }).catch(() => null));
     if (!where && running > 0) return toast('Still analyzing: rename once the check is done');
     if (!where) return toast('Put the cursor on a command or label to rename it');
@@ -4023,7 +4192,7 @@
     // Enter and Escape give the keys back to the editor; a click elsewhere keeps its own focus
     const close = (back = false) => { box.onblur = null; box.remove(); if (back) editor.refocus?.(); };
     box.onkeydown = (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); close(true); renameTo(box.value, position); }
+      if (e.key === 'Enter') { e.preventDefault(); close(true); if (editor.text() === was) renameTo(box.value, position); else toast(STALE); }
       else if (e.key === 'Escape') { e.preventDefault(); close(true); }
     };
     box.onblur = () => close();
@@ -4116,7 +4285,11 @@
    * a selection, Refactor). */
   function paRows(x, y) {
     const text = editor.text(), [a, b] = editor.cursor().slice().sort((p, q) => p - q);
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, fonts: fontOffers, ...projectCtx(), caret: (o) => { editor.select([o, o]); editor.refocus?.(); } };
+    const ctx = {
+      text, all: docTexts(), x, y, facts: null, write: (edits) => paWrite(text, edits), toast, pick: tikzPick,
+      colAlign: () => {}, insert: insertAt, fonts: fontOffers, ...projectCtx(),
+      caret: (o) => { editor.select([o, o]); editor.refocus?.(); },
+    };
     // a toolbar row (the selection's format bar) as it is: showMenu draws it with the pages' menu's own (PA.bar)
     // the plugin's row kept as the 4th entry: showMenu draws it with the pages' menu's face (swatch, picture, check)
     const row = (it) => it.bar ? it : [it.label, it.hint ?? '', it.items ? it.items.map(row) : it.run ?? (() => {}), it];
@@ -4136,7 +4309,8 @@
       w && editable ? lsp('textDocument/prepareRename', { textDocument: { uri: uri() }, position: p }).then((r) => !!r, () => false) : false,
       editable ? typedTools(p).catch(() => []) : [],
     ]);
-    const now = await Promise.race([asked, new Promise((ok) => setTimeout(() => ok(null), 150))]);
+    // (a run holds the worker: the menu opens at once, its rows come in place)
+    const now = running > 0 ? null : await Promise.race([asked, new Promise((ok) => setTimeout(() => ok(null), 150))]);
     const [a, b] = editor.cursor().slice().sort((m, n) => m - n), where = `${state.file.split('/').pop()}:${p.line + 1}`;
     const head = a < b ? `Selection at ${where}` : w?.[3] ? `\\${w[2]} at ${where}` : `Line ${p.line + 1} of ${state.file.split('/').pop()}`;
     const shown = showMenu([head, ...menuItems(x, y, w, p, now, !now)], x, y);
@@ -4469,14 +4643,17 @@
     libFor = key;
     // the first ask can take a while on a big document: the list says it is coming
     if (!libNames.length) libraryShow();
-    const records = await namesInForce(libInternal.checked);
+    // the names first (a lean query takes a third of the time), then what they do and what the manuals add
+    libTake(await namesInForce(libInternal.checked, true));
+    libTake(await namesInForce(libInternal.checked), await minedDocs());
+  }
+  /** Lists the names in force `records` and, of the `manuals`' entries, those nothing defines. */
+  function libTake(records, manuals = []) {
     // an environment once, by its name: \X stays as the environment, its \endX goes
     const names = new Set(records.map((r) => r.name));
     const paired = (n) => names.has(`\\end${n.slice(1)}`) && n !== '\\end';
     libNames = records.filter((r) => !(r.name.startsWith('\\end') && r.name !== '\\end' && names.has(`\\${r.name.slice(4)}`)))
       .map((r) => (paired(r.name) && r.tag !== 'primitive' ? { ...r, tag: 'environment' } : r));
-    // what the loaded packages' manuals document and nothing in force defines (their mined entries)
-    const manuals = await minedDocs();
     libNames.push(...manuals.filter((d) => !names.has(d.name)));
     libUses = new Map();
     for (const [file, text] of Object.entries(state.texts)) if (state.files.includes(file) && !data(file))
@@ -4519,7 +4696,7 @@
     const counts = { '': libNames.length };
     for (const r of libNames) counts[kind(r)] = (counts[kind(r)] ?? 0) + 1;
     $('lib-kinds').innerHTML = [['', 'All'], ['command', 'Commands'], ['environment', 'Environments'], ['primitive', 'Primitives']]
-      .map(([k, label]) => `<button type="button" class="lib-kind" aria-pressed="${k === libKind}" data-kind="${k}">${label} <b title="${num(counts[k] ?? 0)}">${short(counts[k] ?? 0)}</b></button>`).join('');
+      .map(([k, label]) => `<button type="button" class="lib-kind" aria-pressed="${k === libKind}" data-kind="${k}">${label}${libNames.length ? ` <b title="${num(counts[k] ?? 0)}">${short(counts[k] ?? 0)}</b>` : ''}</button>`).join('');
     libList.innerHTML = hits.slice(0, LIB_SHOWN).map((r, i) => {
       const env = kind(r) === 'environment', use = r.effective ?? r.name, args = use.startsWith(r.name) ? use.slice(r.name.length) : '';
       const name = env ? r.name.slice(1) : r.name, shown = env ? `\\begin{${name}}${args}` : use;
@@ -4530,7 +4707,7 @@
       `<button type="button" class="lib-try-it" data-try="${escape(tried)}" title="try it" aria-label="try it">▸</button>` +
       `<span class="lib-pkg"${r.tag === 'documented' ? ' title="from the package\'s manual: nothing in this run defines it"' : ''}>${escape(libSource(r))}</span></li>`; }).join('') +
       (hits.length > LIB_SHOWN ? `<li class="muted">${num(hits.length - LIB_SHOWN)} more: narrow the search</li>` : '') ||
-      `<li class="muted">${!libNames.length ? (libLoading > 0 ? 'Reading the names in force from the last check…' : 'Names in force, after each check.') : from && !libNames.some((r) => libSource(r) === from)
+      `<li class="muted">${!libNames.length ? (libLoading > 0 ? 'Asking the analyzer for the names, a few seconds…' : 'Names in force, after each check.') : from && !libNames.some((r) => libSource(r) === from)
         ? `${escape(from)} is not loaded in this document: <code>\\usepackage{${escape(from)}}</code> loads it.` : 'Nothing found.'}</li>`;
   }
   // the package filter: a search over the sources of the names in force with their counts, then the packages the playground knows
@@ -5943,9 +6120,11 @@
   const flags = () => [...(DEBUG ? ['-vv'] : []), ...manifest.kernels[state.kernel].args, ...(state.dir !== '/work' && !manifest.local ? ['--config', '/work/satex.yaml'] : []), ...configFlags()];
   // (of the run whose output is shown, not of what the line holds by now)
   let ranLine = '';
-  const command = () => words(ranLine).filter((x) => x !== 'satex' && !x.startsWith('-'))[0];
+  const command = () => queried(words(ranLine).filter((x) => x !== 'satex' && !x.startsWith('-')));
+  /** What a line's words ask: a query by its name, `explain` for `query explain`, else the subcommand. */
+  const queried = (w) => w[0] === 'query' && manifest.queries.includes(w[1]) ? w[1] : w[0];
   /** Plain `lint` repeats what the language server shows: it runs only when asked to. */
-  const plainLint = () => words(ranLine).filter((x) => x !== 'satex').join(' ') === 'lint';
+  const plainLint = (line = ranLine) => words(line).filter((x) => x !== 'satex').join(' ') === 'lint';
   /** Records a run printed as JSON: one table per record shape (the keys a record has),
    * a single record as a card, each place a chip that opens it. The text output stays
    * behind a collapsed "raw" toggle. */
@@ -6244,10 +6423,10 @@
     back = past.length;
     const a = words(line).filter((x) => x !== 'satex');
     if (Object.hasOwn(LOCAL, a[0])) return LOCAL[a[0]].run(a.slice(1));
-    if (a[0] === 'explain' && a.length === 1) {
+    if (queried(a) === 'explain' && a.at(-1) === 'explain') {
       const w = editor.word();
-      if (!w?.[3]) return toast('Put the cursor on a command, or name one: explain \\cmd');
-      args.value = `explain \\${w[2]}`;
+      if (!w?.[3]) return toast('Put the cursor on a command, or name one: query explain \\cmd');
+      args.value = `query explain \\${w[2]}`;
     }
     start();
   }
@@ -6266,6 +6445,7 @@
     const toks = words(before), cur = !before || /\s$/.test(before) ? '' : toks.pop();
     let node = top;
     for (const t of toks) node = node.subcommands.find((c) => c.name === t) ?? node;
+    const name = node.name === 'query' ? toks.find((t) => manifest.queries.includes(t)) ?? node.name : node.name;
     const flag = toks.at(-1)?.startsWith('-') && node.args.find((f) => `--${f.long}` === toks.at(-1) || `-${f.short}` === toks.at(-1));
     let items = [];
     if (flag?.takes_value && flag.long === 'set') {
@@ -6274,10 +6454,10 @@
         : Array.isArray(tree.config_keys[k]) && /lint|rule/.test(k) ? tree.rules.map((r) => [`${k}=[${r}]`, manifest.rules[r]?.message]) : [];
     } else if (flag?.takes_value && flag.long === 'file') items = state.files.map((n) => [n, 'file']);
     else if (flag?.takes_value && flag.long === 'explain') items = tree.rules.map((r) => [r, manifest.rules[r]?.message]);
-    else if (flag?.takes_value && flag.long === 'at') items = atChoices(node.name);
+    else if (flag?.takes_value && flag.long === 'at') items = atChoices(name);
     else if (flag?.takes_value) items = (flag.possible_values ?? []).map((v) => [v, flag.help]);
     else if (cur.startsWith('-')) items = node.args.filter((f) => f.long).map((f) => [`--${f.long}`, f.help]);
-    else if (node.name === 'explain') {
+    else if (name === 'explain') {
       // the commands in scope at the end of the open file, from the language server
       // (asked at its last `\\`: past it, in plain text, the server has no command to offer)
       const text = editor.text(), last = askablePlaces(text).get('\\');
@@ -6288,7 +6468,7 @@
     } else if (node.name === 'fix') items = [...new Set((diagnostics[uri()] ?? []).filter((d) => d.fixes.some((f) => f.safety === 'safe')).map((d) => d.code))].map((c) => [c, manifest.rules[c]?.message]);
     else if (node.name === 'rename') items = [];
     else if (node.name === 'manage') items = MANAGED.some(([m]) => toks.includes(m)) ? [] : MANAGED;
-    else if (node.name === 'query' && !toks.some((t) => manifest.queries.includes(t))) items = manifest.queries.map((q) => [q, manifest.queryAbout?.[q] ?? 'query']);
+    else if (name === 'query') items = manifest.queries.map((q) => [q, manifest.queryAbout?.[q] ?? 'query']);
     else items = node.subcommands.map((c) => [c.name, c.about]);
     const seen = new Set();
     choices = items.filter(([l]) => l.startsWith(cur) && l !== cur && !seen.has(l) && seen.add(l)).slice(0, 50).map(([l, d]) => [l, d, cur]);
@@ -6392,12 +6572,8 @@
   // plain or ConTeXt kernel. No guess from packages: fontspec on pdfTeX fails here as it does there.
   // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
-  /** `Engine::PROGRAMS` (crates/tex/src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
-  const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex amstex latex-dev pdflatex-dev'],
-    ['luatex', 'lualatex luatex lualatex-dev dvilualatex dvilualatex-dev dviluatex luahbtex luajittex luajithbtex'], ['xetex', 'xelatex xetex xelatex-dev'],
-    // known, though no bundle of the playground holds their formats
-    ['eptex', 'platex platex-dev eptex ptex'], ['euptex', 'uplatex uplatex-dev euptex uptex'],
-    ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
+  /** Each program's kernel, from satex's own list (doc/site/engines.json). */
+  const ENGINES = manifest.programs;
   /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default', the program named]`. */
   function engineWhy(text = '') {
     // the program as satex names it (`program_name`): no folder, no `.exe`
@@ -6449,6 +6625,10 @@
     await followRoot();
     if (stale()) return false;
     const names = named(projectTexts());
+    // another project's findings go now, not once its downloads end (which they may never)
+    for (const u of Object.keys(diagnostics)) if (!u.startsWith(`file://${state.dir}/`)) delete diagnostics[u];
+    lostFiles('');
+    render();
     // with the bundles a run of this root lacked last visit: else its first run finds them absent and runs again
     await fetchPackages([...new Set([...wanted_(names), ...lackedBefore()])].filter((id) => PACKAGES.has(id) && !fetchedPackages.has(id)));
     // what the project needs and a background load still fetches
@@ -6459,7 +6639,6 @@
     if (stale()) return false;
     store();
     opened.clear();
-    for (const u of Object.keys(diagnostics)) if (!u.startsWith(`file://${state.dir}/`)) delete diagnostics[u];
     asked.clear();
     commandItems.clear();
     // the next server sends its own
@@ -6678,7 +6857,7 @@
    * them: only of exactly the texts, root, kernel and settings they were made with (the build's own satex made them). */
   function shippedView(ex) {
     if (ex !== manifest.sample || state.root !== ex || state.kernel || configFlags().length || state.files.join('\n') !== shippedList(ex).join('\n') || state.files.some((n) => state.texts[n] !== manifest.texts[n])) return;
-    for (const [n, ds] of Object.entries(manifest.findings ?? {})) showProvisional({ uri: `file://${path(n)}`, version: null, diagnostics: structuredClone(ds), stored: true });
+    for (const [n, found] of Object.entries(manifest.findings ?? {})) showProvisional({ uri: `file://${path(n)}`, version: null, ...structuredClone(found), stored: true });
     if (manifest.rows) typesetShow(uri(), null, structuredClone(manifest.rows));
   }
   /** An example in place of the project: its files (as last edited), its root, its command. */
@@ -6710,7 +6889,8 @@
     // the last console command's result belongs to the example left
     act.rest = READY;
     if (!['ready', 'error'].includes(status.dataset.done)) { status.textContent = restLine(); status.dataset.done = 'ready'; }
-    if (!plainLint()) start();
+    // the findings panel shows a plain lint already
+    if (!plainLint(args.value)) start();
   }
   /** The menu entry that makes a TeX file the root. */
   const rootItem = (name) => /\.(tex|ltx)$/.test(name) && name !== state.root && !(name in state.ro) ? [['Set as root', '', () => chooseRoot(name)]] : [];
@@ -6767,6 +6947,17 @@
   // an example's edits stay (drafts): switching between examples asks nothing; an upload's would be lost
   const exampleAsked = async (ex) => { if (!state.upload || await replaceOk(ex, encodeURIComponent(ex))) await example(ex); };
   examplesBox.onclick = (e) => { const row = e.target.closest('[data-example]'); if (row) exampleAsked(row.dataset.example); };
+  /** A card pointed at or focused: the packages it names download into the browser's cache, unpacked when it opens. */
+  const warmed = new Set();
+  function warm(e) {
+    const ex = e.target.closest('[data-example]')?.dataset.example;
+    if (!ex || warmed.has(ex) || location.protocol === 'file:') return;
+    warmed.add(ex);
+    for (const id of wanted_(named(shippedList(ex).map((n) => manifest.texts[n])))) {
+      fetch(base + PACKAGES.get(id).bundle).then((r) => r.blob()).catch(() => {});
+    }
+  }
+  for (const type of ['pointerover', 'focusin']) examplesBox.addEventListener(type, warm);
   treeBox.onclick = (e) => {
     const folder = e.target.closest('[data-folder]');
     if (folder) { const f = folder.dataset.folder; if (folder.classList.contains('folded')) openDirs.add(f); else { openDirs.delete(f); for (const d of [...openDirs]) if (d.startsWith(f + '/')) openDirs.delete(d); } return drawTree(); }
@@ -7136,7 +7327,8 @@
     if (!years && !manifest.local) { bar.replaceChildren('Older TeX Live releases are not checked: this build has no release data.'); return; }
     // under satex gui the machine's own satex checks, and only once a release is chosen
     const chosen = configSet['texlive.min'] ?? (manifest.local ? '' : years[0]);
-    const offer = years ?? Array.from({ length: new Date().getFullYear() - 2018 }, (_, k) => 2019 + k);
+    const first = manifest.firstRelease;
+    const offer = years ?? Array.from({ length: new Date().getFullYear() - first + 1 }, (_, k) => first + k);
     const html = (manifest.local ? '<option value="">not checked</option>' : '') + offer.map((y) => `<option${String(y) === String(chosen) ? ' selected' : ''}>${y}</option>`).join('');
     if (box.dataset.html !== html) box.innerHTML = box.dataset.html = html;
   }
@@ -7163,7 +7355,7 @@
     }
     return [...todo].filter((id) => all || !fetchedPackages.has(id));
   }
-  /** The project's own texts: another example's are no package this one waits for (preload() fetches those later). */
+  /** The project's own texts: another example's are no package this one waits for. */
   const projectTexts = () => state.files.filter((n) => !(n in state.ro) && n in state.texts).map((n) => state.texts[n]);
   /** The packages and classes the project's own files name. */
   const named = (texts) => [...new Set(texts.flatMap((t) => [...String(t).matchAll(NAMED)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean))))];
@@ -7179,38 +7371,23 @@
   const landedAt = new Map();
   var landings = 0, ranWith = 0; // var: an analysis may start before this line
   let loadedBytes = 0;
-  /** `quiet`: in the background, after the open document's first run; the status line stays the analysis'. */
+  /** `quiet`: in the background; the status line stays the analysis'. */
   let quietLoads = 0;
   const background = new Set();
   /** Of `ids`, those being fetched now. */
   const flyingOf = (ids) => ids.filter((id) => inFlight.has(id) || background.has(id));
-  /** packages.txt's first section, after the open document's first run: a batch at a time while the page is idle, so a switch waits for one batch at most. */
-  /** The status line at rest: a package the document names still downloading keeps it from ready; the common
-   * packages fetched ahead, so another example opens at once, only say so beside it. */
+  /** The status line at rest: a package the document names still downloading keeps it from ready. */
   const READY = 'Ready.', FETCH_REST = 'Fetching ';
-  const restLine = () => {
-    const n = inFlight.size, ahead = [...background].filter((id) => !inFlight.has(id)).length;
-    if (n) return `${FETCH_REST}${plural(n, 'package')} the document uses…`;
-    return ahead ? `${READY} ${FETCH_REST.toLowerCase()}${plural(ahead, 'common package')} ahead…` : READY;
-  };
-  /** A device with little memory (a phone, a small laptop) keeps the common packages downloaded, not unpacked into the
-   * analyzer's tree with their caches (hundreds of MiB): one named is then unpacked without a download. */
-  const SMALL = (navigator.deviceMemory ?? (matchMedia('(pointer: coarse)').matches ? 4 : 8)) <= 4;
-  async function preload() {
-    const todo = [...kernelCaches().filter((id) => !fetchedPackages.has(id)), ...wanted_(manifest.preload ?? [])];
-    while (todo.length) {
-      while (act.phase || running > 0 || pending.size || !boot.started) await new Promise((r) => setTimeout(r, 500));
-      const batch = [];
-      for (let bytes = 0; todo.length && bytes < 2 ** 21;) { const id = todo.shift(); if (!fetchedPackages.has(id)) { batch.push(id); bytes += PACKAGES.get(id).size; } }
-      if (SMALL && location.protocol !== 'file:') {
-        quietLoads++;
-        try { await ask({ type: 'ahead', base, entries: batch.map((id) => PACKAGES.get(id)) }); } finally { quietLoads--; }
-        continue;
-      }
-      const load = batch.length && fetchPackages(batch, true);
-      if (load && !act.phase && (status.textContent.startsWith(READY) || status.textContent.startsWith(FETCH_REST))) status.textContent = restLine();
-      if (load && !await load) return;
-    }
+  const restLine = () =>
+    (inFlight.size ? `${FETCH_REST}${plural(inFlight.size, 'package')} the document uses…` : READY);
+  /** Above the findings while the files they need did not load (`why`, '' once a start asks anew), with a retry. */
+  const lostNote = Object.assign(document.createElement('p'), { className: 'lost-files x-err', role: 'alert', hidden: true });
+  lostNote.id = 'play-lost';
+  list.before(lostNote);
+  lostNote.onclick = (e) => { if (e.target.closest('[data-retry-load]')) restart(); };
+  function lostFiles(why) {
+    lostNote.hidden = !why;
+    lostNote.innerHTML = why && `${escape(why)} <button type="button" class="small" data-retry-load>Try again</button>`;
   }
   async function fetchPackages(ids, quiet = false) {
     if (!ids.length) return false;
@@ -7227,9 +7404,9 @@
     quietLoads += +quiet;
     try { await load; } catch (e) {
       ids.forEach((id) => fetchedPackages.delete(id));
-      // said where the work was shown, the status line, and once more as a note; the next edit tries again
+      // said where the work was shown, the status line, once more as a note, and above the findings made without it
       const why = /: 404$/m.test(e.message) ? 'The playground was updated since this page loaded: reload it to fetch packages.' : `${label} did not load (${navigator.onLine === false ? 'offline' : e.message.split('\n')[0]}). The next edit tries again.`;
-      if (!quiet) { loads.clear(); idle(why); status.dataset.done = 'error'; toast(why); }
+      if (!quiet) { loads.clear(); idle(why); status.dataset.done = 'error'; toast(why); lostFiles(why); }
       return false;
     } finally {
       ids.forEach((id) => flying.delete(id)); quietLoads -= +quiet;
@@ -7284,8 +7461,6 @@
   let readFiles = [];
   /** The run's loads (`query dependencies`): each class, package and library file once, with what its `\Provides…` says. */
   let libraries = [];
-  /** The LaTeX kernel's release the last run read (`\\fmtversion`, `2025-11-01`): what the writers may use (`\\mathcolor`). */
-  let kernelDate = null;
   const LIB_KINDS = [['class', 'Classes'], ['package', 'Packages'], ['', 'Libraries and other files']];
   const writtenShow = () => {
     const written = new Set(writtenFiles.map((f) => f.name.split('/').pop()));
@@ -8378,7 +8553,9 @@
     for (const el of fresh.querySelectorAll('.pdf-page')) {
       const was = old.get(el.dataset.page), img = was?.querySelector(':scope > img');
       if (!img?.classList.contains('pdf-drawn') || !pdfWant.has(was)) continue;
-      for (const c of [...was.children]) if (c !== img && !c.classList.contains('pdf-ov')) c.remove();
+      // (a preview of text newer than this build's stays: the build does not hold that text)
+      const newer = (c) => c.__version > pdf.version;
+      for (const c of [...was.children]) if (c !== img && !c.classList.contains('pdf-ov') && !newer(c)) c.remove();
       img.insertAdjacentHTML('afterend', pdfLinks(+el.dataset.page));
       was.__fails = 0;
       was.hidden = false;
@@ -8455,9 +8632,15 @@
   const pdfRuns = () => (pdf.commands ?? []).flatMap((r) => [r, ...(/ compile( |$)/.test(r.command) ? String(pdf.stderr ?? '').split('\n').filter((l) => l.startsWith('$ ')).map((l) => ({ command: l.slice(2), inner: true })) : [])]);
   const pdfUndoWire = () => { const undo = pdfBody.querySelector('.pdf-fail [data-do="undo"]'); if (undo) { undo.onmousedown = (e) => e.preventDefault(); undo.onclick = () => pdfTypeUndo(); }
     const down = pdfBody.querySelector('.pdf-fail [data-do="download"]'); if (down) down.onclick = () => { const { off, ...kept } = texKept(); self.satexStore.set('tex-sources', Object.keys(kept).length ? kept : null); texSettings(); $('pdf-compile').click(); }; };
-  /** Whether the build shown is of an older text of the open file than the editor's, and no newer one is on its way: its
-   * failure and counts are then the old text's (an align at a line that is a tabular now), and say so. */
-  const pdfDated = () => { const built = pdf && !pdf.slice && (pdf.of ?? pdf.texts)?.[state.file]; return typeof built === 'string' && built !== editor.text() && !pdfAuto?.want && !pdfBusy; };
+  /** Whether the build shown is of older texts than the project's, and no newer one is on its way: its failure and
+   * counts are then the old text's (an align at a line that is a tabular now), and say so. Any file it took counts. */
+  const pdfDated = () => {
+    const built = pdf && !pdf.slice && (pdf.of ?? pdf.texts);
+    return !!built && !pdfAuto?.want && !pdfBusy && Object.entries(built).some(([name, was]) => {
+      const now = name === state.file ? editor.text() : state.texts[name];
+      return typeof was === 'string' && typeof now === 'string' && now !== was;
+    });
+  };
   let pdfDatedWas = false;
   /** On an edit and a build: the banner and the bar's counts marked as the older text's once the text moved on. */
   function pdfDatedMark() {
@@ -10708,11 +10891,16 @@
       if (name) applyEdit({ changes: { [uri(name)]: [{ range: { start: at, end: at }, newText: l.text }] } });
     }
   }
+  const SAY_WAITING_MS = 1000, WRITE_WAITING = 'Waiting for the analyzer to write the change…';
   async function pdfWrite(target, node, body, how) {
     if (uri() !== target) return false;
     const v = version;
     // `later`: the text at once, the packages its new names need (probe runs, seconds) in a second request (pdfLater)
+    // an analyzer deep in a run answers seconds later: said, so a menu's row is never taken for a lost click
+    const slow = how?.say && setTimeout(toast, SAY_WAITING_MS, WRITE_WAITING, null);
     const r = await lsp('satex/dialogApply', { textDocument: { uri: target }, kind: 'snapshot', later: true, nodes: Array.isArray(node) ? node : [{ ...node, body }] }).catch((e) => ({ notes: [String(e?.message ?? e)] }));
+    clearTimeout(slow);
+    toast.off(WRITE_WAITING);
     // the text moved on during the round trip: null, the caller may print again
     if (uri() !== target || version !== v) return uri() === target ? null : false;
     // `how.say`: a refusal without a note is said too (a menu's write that does nothing looks like a lost click)
@@ -11708,7 +11896,10 @@
   /** The menu of target `t` at screen point (x, y): the run's facts of a picture waited for a moment, then the plugins' groups. */
   async function paOpen(x, y, t, more = []) {
     const text = editor.text(), at = t.n?.from ?? t.e?.from;
-    const ctx = { text, all: docTexts(), x, y, facts: null, kernel: kernelDate, write: (edits) => paWrite(text, edits), toast, pick: tikzPick, forestLink, grid: tikzGrid, fonts: fontOffers, caret: null, previews: null, ...projectCtx(), scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
+    const ctx = {
+      text, all: docTexts(), x, y, facts: null, write: (edits) => paWrite(text, edits), toast, pick: tikzPick,
+      forestLink, grid: tikzGrid, fonts: fontOffers, caret: null, previews: null, ...projectCtx(),
+      scratch: (b) => scratchOpen(b.file, b.from, b.to), insert: insertAt,
       colAlign: (i, k, a, w, h) => { pdfColMenu = null; pdfColAlign({ dataset: { t: i, k, a, ...(w != null ? { w } : {}), ...(h ? { h } : {}) } }); },
       tableOp: (i, op) => { pdfColMenu = null; pdfTableOp(i, op); } };
     // the block around what was clicked, for a scratch slice of it
@@ -12208,8 +12399,8 @@
   function pdfFindingCard(mark) {
     const r = mark.getBoundingClientRect(), found = pdfFindingsAt(r.left + r.width / 2, r.top + r.height / 2);
     if (!found.length) return;
-    hoverFixes.length = 0;
-    tips.card.show(mark, `<div class="pdf-finding-card">${found.map(({ d }) => findingCard(d, !(found[0].file in state.ro)) + explanation(d)).join('')}</div>`);
+    hoverActions.length = 0;
+    tips.card.show(mark, `<div class="pdf-finding-card">${found.map(({ d }) => findingCard(d, !(found[0].file in state.ro))).join('')}</div>`);
   }
   /** The open card once the findings changed below it: a run shows them first, their fixes come in a later answer. */
   function pdfFindingAgain() {
@@ -13312,7 +13503,7 @@
     // a display's rows (align, gather) are set at its end, all from one SyncTeX line (or the next): the clicked word is the k-th
     // spelling of it in the display's source, k the spellings before it on the page set from the display's lines
     if (!first && !span && c.view === 'pdf' && Array.isArray(c.word) && lineAt(line)) {
-      const at = lineAt(line)[0], envs = [...text.matchAll(/\\(begin|end)\s*\{(align|gather|multline|flalign|alignat|eqnarray)\*?\}/g)];
+      const at = lineAt(line)[0], envs = pdfDisplayEdges(text);
       const b = envs.findLast((m) => m[1] === 'begin' && m.index < at + lineAt(line)[1].length + 1), e = b && envs.find((m) => m.index > b.index && m[1] === 'end');
       // SyncTeX may name the line after the display's end for some of its rows (unless that line spells the word itself)
       if (b && e && (e.index >= at || e.index >= (lineAt(line - 1)?.[0] ?? at) && !PE.spans(lineAt(line)[1], word).length)) {
@@ -13329,7 +13520,10 @@
       // paragraph's lines before it, up to a blank line; never across an environment's begin or end (a float's caption
       // is set from its own lines, the text above the float is another paragraph)
       // a display formula is part of the paragraph around it (`costs \begin{equation} … \end{equation} so`): no edge
-      const edge = (n) => /\\(begin|end)\s*\{(?!(equation|align|gather|multline|displaymath|eqnarray|flalign)\*?\})/.test((lineAt(n)?.[1] ?? '').replace('\\end{document}', ''));
+      const edge = (n) => {
+        const written = (lineAt(n)?.[1] ?? '').replace('\\end{document}', '');
+        return [...written.matchAll(/\\(?:begin|end)\s*\{([^}]*)\}/g)].some((m) => !self.satexEnv.display(m[1]));
+      };
       // a blank line (or the document's end) ends the paragraph before it: what TeX sets there is that paragraph's, the next one's only at last
       const ended = /^\s*(\\end\{document\}.*)?$/.test(lineAt(line)?.[1] ?? ''), after = edge(line + 1) ? [] : [line + 1], near = [line, ...ended ? [] : after, ...edge(line) || edge(line - 1) ? [] : [line - 1]];
       for (let n = line - 2; n > 0 && n > line - 40 && (lineAt(n + 1)?.[1] ?? '').trim() && !edge(n + 1) && !edge(n); n--) near.push(n);
@@ -13574,6 +13768,14 @@
    * its page word `w` (null where the page shows none), in reading order. The paragraph's rows are those SyncTeX
    * records a point of its lines on, each as wide as its line's box. Once per build and paragraph. */
   const pdfParaOf = new WeakMap();
+  /** The hbox SyncTeX records as the typeset line `row` of build `b`, for a paragraph on the source lines `l0..l1`: the
+   * widest of theirs around any of its points (a point in a citation's or a logo's box is in that narrow box too). */
+  function pdfSetRowBox(b, row, [l0, l1]) {
+    const around = pdfBoxesOn(row.page, b).filter((box) => box.kind === '(' && Math.abs(box.y - row.y) < 0.5
+      && row.points.some((x) => box.x - 1 <= x && x <= box.x + box.w + 1));
+    const own = around.filter((box) => box.file === state.file && box.line >= l0 && box.line <= l1 + 1);
+    return own.sort((p, q) => q.w - p.w)[0] ?? around[0];
+  }
   function pdfParaWords(b, at) {
     // in a note (`\\footnote{…}`) the note is the paragraph: its text alone, on its own rows at the foot (PE.noteRow)
     const B = pdfBuiltText(b), note = PE.noteAt(B, at), [p0, p1] = note ?? PE.paragraph(B, at), key = `${state.file}:${p0}:${p1}:${pdfCaret?.page}`;
@@ -13582,22 +13784,25 @@
     if (!memo || memo.boxes !== b.boxes || memo.words !== pdfWordsIn(b)) pdfParaOf.set(b, memo = Object.assign(new Map(), { boxes: b.boxes, words: pdfWordsIn(b) }));
     if (memo.has(key)) return memo.get(key);
     const l0 = pdfPos(B, p0).line + 1, l1 = pdfPos(B, p1).line + 1, rows = new Map();
-    for (let l = l0; l <= l1; l++) for (const x of pdfBoxesAt(state.file, l, b)) if (setPoint(x)) rows.set(`${x.page}|${Math.round(x.y)}`, x);
+    const addRow = (point) => {
+      const key = `${point.page}|${Math.round(point.y)}`;
+      rows.set(key, { ...point, points: [...(rows.get(key)?.points ?? []), point.x] });
+    };
+    for (let l = l0; l <= l1; l++) pdfBoxesAt(state.file, l, b).filter(setPoint).forEach(addRow);
     // a body TeX read whole before it set it (a beamer frame, a `tabularx`) stands on the line that ended it: its rows are
     // those of the innermost such environment, its words paired over all of that body
     const whole = !note && !rows.size ? PE.envSpans(B, at).find(([, e]) => pdfBoxesAt(state.file, pdfPos(B, e).line + 1, b).some(setPoint)) : null;
     // (a frame of several steps: the page typed on)
     const all = whole ? pdfBoxesAt(state.file, pdfPos(B, whole[1]).line + 1, b).filter(setPoint) : [], pg = all.some((x) => x.page === pdfCaret?.page) ? pdfCaret.page : all[0]?.page;
-    for (const x of all) if (x.page === pg) rows.set(`${x.page}|${Math.round(x.y)}`, x);
+    all.filter((x) => x.page === pg).forEach(addRow);
     // the row after a display ends the paragraph: SyncTeX gives it the line the paragraph ended on (the next one, an
     // `\end`), so the page's next set row, when it is of that line, is the paragraph's too (`\] ok`: "ok" paired with no word)
     const last = [...rows.values()].sort((p, q) => p.page - q.page || p.y - q.y).at(-1);
     const after = last && pdfBoxesOn(last.page, b).filter((x) => setPoint(x) && x.y > last.y + 1).sort((p, q) => p.y - q.y)[0];
-    if (after?.file === state.file && after.line === l1 + 1) rows.set(`${after.page}|${Math.round(after.y)}`, after);
+    if (after?.file === state.file && after.line === l1 + 1) addRow(after);
     const words = new Set();
     for (const x of rows.values()) {
-      // the line's box: the hbox on its baseline around the point (SyncTeX's `(` record)
-      const h = pdfBoxesOn(x.page, b).find((y) => y.kind === '(' && Math.abs(y.y - x.y) < 0.5 && y.x - 1 <= x.x && x.x <= y.x + y.w + 1);
+      const h = pdfSetRowBox(b, x, [l0, l1]);
       const [l, r] = h ? [h.x - 1, h.x + h.w + 1] : [x.x - 40, x.x + 40];
       const on = pdfWordsOn(x.page, b).filter((w) => w[2] - 1 <= x.y && x.y <= w[4] + 1 && w[3] > l && w[1] < r);
       if (!note || PE.noteRow(B.slice(p0, p1), on.map((w) => w[5]))) on.forEach((w) => words.add(w));
@@ -14015,6 +14220,8 @@
    * fallback's width times `f.r`, as TeX sets it in the page's font, not the fallback's (the word is drawn in one
    * face, stretched to this width: pdfWordFont). */
   function pdfTextWidth(ctx, f, t, px) {
+    // unhinted advances: hinted ones are whole pixels, a word measured several percent off what TeX sets
+    if (ctx.textRendering !== 'geometricPrecision') ctx.textRendering = 'geometricPrecision';
     if (pdfOwns(ctx, f, t)) return ctx.measureText(t).width;
     // fixed pitch: one advance a character, as TeX sets the face
     if (f.mono) return [...t].length * f.mono * px;
@@ -14153,6 +14360,9 @@
     // a display alone in its paragraph pairs no word: right after its closer the caret still takes its box (below)
     if (!para.length && !(B === g.text && PE.displayEnd(g.text, g.at))) return false;
     const edit = B.length - S;
+    // the hyphenation points of the paragraph's words and of those typed whole, asked before a line needs them: the
+    // answer waits for the run's next pause, and one that came after a row overflowed set the row twice
+    for (const t of [...para.map((t) => t.w[5]), ...g.text.slice(Math.max(0, P - 30), g.at).match(/\p{L}{4,}(?=[^\p{L}])/gu) ?? []]) { const word = t.normalize('NFKC'); if (word.length > 3 && !pdfHyphens().has(word)) pdfHyphenate(word); }
     const verb = !!PE.verbatimAt(g.text, g.at);
     let w, cx, mathBox, set = null; // `set`: the display laid out again
     // the build is the text: else the change is echoed (below), also one after the caret (an arrow key moved it back,
@@ -14220,7 +14430,11 @@
       if (N) A = { s: N.s, e: N.s, w: [N.w[0], N.w[1], N.w[2], N.w[1], N.w[4], ''] };
       // a word the build broke at its row's end (`din-` / `go`) ends on the next row: the echo sets it whole again, from its
       // start (after its first part, at the row's edge, all that follows went a row down as the build landed)
-      if (A && pdfHyphPair(pdfWordsOn(A.w[0], b), A.w)?.[0] === A.w) A = { s: A.s, e: A.s, w: [A.w[0], A.w[1], A.w[2], A.w[1], A.w[4], ''] };
+      // (its second part, `go`, is then typed text's: the next row does not keep it; A may stand at the first part's
+      // start already, a copy of no width)
+      const pair = A && pdfHyphPair(pdfWordsOn(A.w[0], b), A.w), head = pair?.[0];
+      const second = head && head[1] === A.w[1] && head[4] === A.w[4] ? pair[1] : null;
+      if (second) A = { s: A.s, e: A.s, w: [A.w[0], A.w[1], A.w[2], A.w[1], A.w[4], ''] };
       // a word whose span starts with a call (`\\model,` set as `TinyNet,`): the glyphs before its own text are the
       // call's, the page's as they stand; the echo starts after them, at the call's end (else it drops them: `,2`)
       // (such a word often pairs with no token: then it is the page word right after A's, paired with none)
@@ -14334,7 +14548,9 @@
         // the row's page words from its first source word on (`TeXbook [2]`, `1.1`: macro output kept)
         // the words before it on its row too (a hyphenated word's tail, a reference's number: `tion 1 says`)
         const ws = pdfRun(pdfImgWords(page(n[0])).filter((v) => pdfOnRow(v, n)).sort((a, b) => a[1] - b[1]), n, true);
-        const gone = new Set(nrow.filter((u) => u.s < Math.max(edit, upto0 - dl)).map((u) => u.w)), stay = ws.slice(gone.size ? ws.findLastIndex((v) => gone.has(v)) + 1 : 0);
+        const gone = new Set(nrow.filter((u) => u.s < Math.max(edit, upto0 - dl)).map((u) => u.w));
+        for (const v of ws) if (second && v[1] === second[1] && v[4] === second[4]) gone.add(v);
+        const stay = ws.slice(gone.size ? ws.findLastIndex((v) => gone.has(v)) + 1 : 0);
         later.push({ x: ws[0][1], n, row: ws.map((v) => ({ w: v })), pieces: stay.map((v, j) => ({ gap: j ? v[1] - stay[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: n[4] })) });
         prev = last ?? prev;
         t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || pdfBelow(u.w, n)));
@@ -14420,6 +14636,10 @@
       const in0 = (ran?.indent ?? 0) * 72 / 72.27, first = para[0]?.w && pdfOnRow(para[0].w, w) ? in0 : 0;
       let start = !head.length ? w[3] : mid ? left + first + (skips?.left[0] ?? 0) : head[0][1];
       let lead = glued(null, head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] })));
+      // (typed from a word not yet on the page: the space before it belongs to neither the row's words nor the typed)
+      if (head.length && tagged[0] && !tagged[0].gap && /\s/.test(g.text[A.e - 1])) {
+        Object.assign(tagged[0], glued({ w: head.at(-1) }, [{ ...tagged[0], gap }])[0]);
+      }
       let all = null, slots = /** @type {any[]} */ (later);
       if (fits || up.length) {
         const H = pdfHyphens(), hw = width('-');
@@ -14459,12 +14679,16 @@
       if (redo.length) { slots = [...redo.slice(1), own, ...later]; start = redo[0].x; }
       const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, indent, skip, parskip, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
       const rows = [];
+      // (the height of the rows opened so far: a paragraph break typed opens one above rows of the page)
+      let opened = 0;
       for (const fr of flow.rows) {
         const prev = rows.at(-1), L = fr.from === -2 ? redo[0] ?? own : slots[fr.from];
         let r;
         if (L?.own) r = { img, w: own.n, row: own.row, x: Math.min(fr.x, head[0]?.[1] ?? fr.x), f, k, out: fr.out };
         else if (L) { const nimg = page(L.n[0]); r = { img: nimg, w: null, row: L.row, x: Math.min(fr.x, L.x), f: pdfFontOf(nimg, L.n), k: nimg.naturalWidth / pageSize(nimg)[0], out: fr.out, n: L.n }; }
         else { const o = prev.n ?? prev.w, n = [o[0], fr.x, o[2] + fr.dy, fr.x, o[4] + fr.dy, '']; r = { img: prev.img, w: null, row: [], x: fr.x, f: { ...prev.f, base: prev.f.base + fr.dy }, k: prev.k, out: fr.out, n, extra: true, dy: fr.dy }; }
+        if (r.extra) opened += r.dy;
+        else if (opened) r = pdfRowDown(r, opened);
         rows.push(r);
         // the caret after the typed piece it stands in
         // (in the part of a split word the caret's column falls in: the head's end at the cut, else after it, less
@@ -14532,7 +14756,10 @@
         else q.inks = pdfInkRuns(im, v, t) ?? undefined;
       }
       let hue0 = like && pdfColours(pdfImg(like[0]), like[1] - 12, like[2], like[3] + 12, like[4]);
-      for (const r of rows) { const h = pdfEchoPaint((r.extra || like) && hue0 ? { ...r, hue: hue0 } : r); hue0 ??= h; }
+      for (const r of rows) {
+        const h = pdfEchoPaint({ ...r, edge: right, ...((r.extra || like) && hue0 && { hue: hue0 }) });
+        hue0 ??= h;
+      }
       pdfRelay();
       }
     }
@@ -14696,16 +14923,32 @@
     }
     pdfPushWas = { key, cvs };
   }
+  /** Echo row `row` of the page laid `dy` (bp) lower, where the push under a row opened above it shows it. */
+  function pdfRowDown(row, dy) {
+    const lower = ([page, left, top, right, bottom, text]) => [page, left, top + dy, right, bottom + dy, text];
+    return {
+      ...row,
+      w: row.w && lower(row.w),
+      n: row.n && lower(row.n),
+      row: row.row.map((token) => ({ ...token, w: lower(token.w) })),
+      f: { ...row.f, base: row.f.base + dy },
+    };
+  }
   /** Paints over page image `img` the rest of a row from `x` (bp): its words (`row`'s, and `w`'s height) covered,
-   * then each piece of `out` at its `x`: a text `t` in font `f`, or a word `w` as the page drew it, moved. */
-  /** @param {{ img: any, w: any, row: any[], x: number, f: any, k: number, out: any[], n?: any, hue?: any }} piece */
-  function pdfEchoPaint({ img, w, row, x: x0, f, k, out, n, hue: given = null }) {
+   * then each piece of `out` at its `x`: a text `t` in font `f`, or a word `w` as the page drew it, moved. Ink past `edge` (bp) is only erased. */
+  /** @param {{ img: any, w: any, row: any[], x: number, f: any, k: number, out: any[], n?: any, hue?: any, edge?: number }} piece */
+  function pdfEchoPaint({ img, w, row, x: x0, f, k, out, n, hue: given = null, edge = Infinity }) {
     const [pw, ph] = pageSize(img), all = [...(w ? [w] : []), ...(n ? [n] : []), ...row.map((t) => t.w)];
     if (!all.length) return;
     // the row's band painted over; a formula taller than it reaches past, over the page
     const band = [Math.min(...all.map((v) => v[2])) - 1, Math.max(...all.map((v) => v[4])) + 1.5], math = out.filter((q) => q.math);
     const top = Math.min(band[0], ...math.map((q) => f.base - q.math.h * q.M.em - 1)), bot = Math.max(band[1], ...math.map((q) => f.base + q.math.d * q.M.em + 1));
-    const x1 = Math.max(x0, ...out.map((q) => q.x + q.n), ...row.map((t) => t.w[3])) + 1;
+    // (as far as something is drawn: a space after a full row's last word, the caret's empty piece after it, stand
+    // past the edge and TeX drops them)
+    const laidEnd = Math.max(x0, ...out.filter((q) => q.n > 0 || q.math).map((q) => q.x + q.n)) + 1;
+    const oldEnd = Math.max(x0, ...row.map((t) => t.w[3])) + 1;
+    // (an overfull line's ink past the text's edge is only erased, no part of the row laid out)
+    const x1 = Math.max(laidEnd, Math.min(oldEnd, edge + 1));
     const cv = document.createElement('canvas'), W = Math.ceil((x1 - x0) * k), H = Math.ceil((bot - top) * k), cg = cv.getContext('2d');
     Object.assign(cv, { width: W, height: H, className: 'pdf-echo' });
     // the page's own paper and ink about the row (a coloured page, a \\colorbox, coloured text)
@@ -14741,6 +14984,11 @@
     cv.style.cssText = `left:${x0 / pw * 100}%;top:${top / ph * 100}%;width:${(x1 - x0) / pw * 100}%;height:${(bot - top) / ph * 100}%`;
     pdfLaid.set(cv, { text: pdfSeen().text, t: band[0], d: band[1], x0, x1, moved, typed: typed.filter((q) => q.at != null), base: (w ?? n ?? all[0])[4], drawn: typed.map((q) => [q.x, q.x + q.n, q.t ?? '']) });
     pdfUnder(img.parentElement, cv);
+    if (oldEnd > x1) {
+      const place = pdfPlace(x1 / pw, band[0] / ph, (oldEnd - x1) / pw, (band[1] - band[0]) / ph);
+      const paper = pdfRgb(hue?.paper);
+      pdfUnder(img.parentElement, `<span class="pdf-echo pdf-erased" style="${place};background:${paper}"></span>`);
+    }
     return hue;
   }
   /** Page image `img`'s pixels, on a canvas in memory: what the echo reads its colours and ink from and copies the page's
@@ -14823,10 +15071,13 @@
     return el;
   }
   /** Drops the kept previews (pdfCaretDrawNow) their page's image holds the text of: drawn from a build of their version
-   * or a later one. Not the newest build's: the page typed on keeps its older image while the keys go on (pdfDrawNext),
-   * and its typed rows would blink out until the next key. */
+   * or a later one, or the text is that build's again (undone). Not the newest build's: the page typed on keeps its
+   * older image while the keys go on (pdfDrawNext), and its typed rows would blink out until the next key. */
   function pdfEchoSweep() {
-    pdfBody.querySelectorAll('.pdf-echo-kept').forEach((e) => { const v = e.parentElement?.querySelector(':scope > img')?.__build?.version; if (v != null && (e.__version ?? 0) <= v) e.remove(); });
+    pdfBody.querySelectorAll('.pdf-echo-kept').forEach((e) => {
+      const b = e.parentElement?.querySelector(':scope > img')?.__build;
+      if (b?.version != null && ((e.__version ?? 0) <= b.version || pdfBuiltText(b) === editor.text())) e.remove();
+    });
   }
   /** What the echo moved this draw: page words (`from`, to `page` moved `dx`, `dy` bp), the rows it typed into (`x0`,
    * band `t..d`, typed text up to `end`), the block it pushed (pdfEchoPush). */
@@ -15060,7 +15311,7 @@
       // fallback, the run's width (where TeX sets what follows) with the drawn glyph's own height and depth (TeX's cmex
       // ∑ hangs below the baseline, a Unicode font's stands on it: centered on the axis by the wrong one, it floats)
       const ink = memo.get(m);
-      return run ? own[face] && [...t].every((c) => pdfHas(ctx, own[face], c)) ? [run[0], run[1], run[2]] : [run[0], ink[1], ink[2]] : ink;
+      return run ? own[face] && [...t].every((c) => pdfHas(ctx, own[face], c)) ? [run[0], run[1], run[2], run[3]] : [run[0], ink[1], ink[2], run[3]] : ink;
     };
     const M = { key, own, font, metric, em: f.size };
     kept.set(key, M);
@@ -15278,11 +15529,15 @@
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
   }
+  /** The `\begin`s and `\end`s of display formulas in `text`, as matches: `[1]` which, `[2]` the environment. */
+  const pdfDisplayEdges = (text) =>
+    [...text.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].filter((m) => self.satexEnv.display(m[2]));
   /** The page word of `words` (all spelled as `m`, `[offset, word]` of `text`) that a display sets for it. amsmath collects a
    * display's rows and sets them at its `\\end` (or the line after): no word stands on the line it was written on, so the
    * n-th spelling in the source is the n-th of the display's on the page. */
   function pdfGathered(text, m, words) {
-    const envs = [...text.matchAll(/\\(begin|end)\s*\{(align|gather|multline|flalign|alignat|eqnarray)\*?\}/g)], b = envs.findLast((e) => e.index < m[0]), e = b?.[1] === 'begin' && envs.find((x) => x.index > m[0]);
+    const envs = pdfDisplayEdges(text), b = envs.findLast((e) => e.index < m[0]);
+    const e = b?.[1] === 'begin' && envs.find((x) => x.index > m[0]);
     if (!e) return undefined;
     const [l0, l1] = [pdfPos(text, b.index).line + 1, pdfPos(text, e.index).line + 2];
     const set = words.filter((w) => { const l = pdfSource(w[0], w[1] + 1, w[4] - 1, w)?.line; return l >= l0 && l <= l1; }).sort((p, q) => (Math.abs(p[4] - q[4]) > 1 ? p[4] - q[4] : p[1] - q[1]));
@@ -15963,6 +16218,7 @@
     (now ? pdfWritten : pdfEdit)((t, at) => [from, at + (t[at] === '}' && text.startsWith(`${item.label}}`) ? 1 : 0), text, caret], { free: true });
     // the packages the item needs (`align` → amsmath), as the command list writes them
     if (item.additionalTextEdits?.length) pdfQueue(() => pdfLoads(item));
+    if (item.data?.known === false && item.kind === 9) pdfQueue(() => bracesLater(item, pagesPlace));
     if (opensArgument(item)) pdfQueue(() => pdfMenuShow());
   }
   /** The loads item needs (`\\usetikzlibrary{arrows.meta}`, `\\usepackage{amsmath}`), each written once unless the text has
@@ -16099,7 +16355,11 @@
     const c = pdfCaret?.file === state.file ? pdfCaret.at : editor?.cursor()[1];
     if (!scratchable() || c == null) return [];
     const t = { kind: 'caret', caret: c, file: state.file }, open = pdfInline(), close = { '\\(': '\\)', '$': '$' }[open] ?? '';
-    const ctx = { text: editor.text(), all: docTexts(), x: 0, y: 0, facts: null, kernel: kernelDate, has: scopeHas(), write: () => false, toast, pick: tikzPick, colAlign: () => {}, insert: insertAt, ...(pdfCaret ? { math: typeMath, mathInline: `${open}…${close}` } : {}) };
+    const ctx = {
+      text: editor.text(), all: docTexts(), x: 0, y: 0, facts: null, has: scopeHas(), write: () => false, toast,
+      pick: tikzPick, colAlign: () => {}, insert: insertAt,
+      ...(pdfCaret ? { math: typeMath, mathInline: `${open}…${close}` } : {}),
+    };
     return PA.groups(t, ctx, configSet).filter((g) => g.title === 'Insert').flatMap((g) => g.items).map((g) => ({ title: g.label, items: g.items }));
   }
   let insWasOpen = false;
@@ -16145,14 +16405,16 @@
   pdfBody.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.pdf-records li')) e.target.click(); });
   $('play-pdf').addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft' && pdfBack.length) { e.preventDefault(); pdfReturn(); } });
   async function written(target) {
-    const request = { file: path(state.root ?? state.file), queries: [{ type: 'files' }, { type: 'dependencies' }, { type: 'project' }] };
-    const [files, [read, loads, project] = []] = await Promise.all([lsp('satex/written', { textDocument: { uri: target } }).catch(() => null),
-      lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] }).then((r) => r?.map((q) => q.records)).catch(() => null)]);
+    const request = { file: path(state.root ?? state.file), queries: [{ type: 'files' }, { type: 'dependencies' }] };
+    const [files, [read, loads] = []] = await Promise.all([
+      lsp('satex/written', { textDocument: { uri: target } }).catch(() => null),
+      lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] })
+        .then((r) => r?.map((q) => q.records)).catch(() => null),
+    ]);
     if (!files) return;
     writtenFiles = files;
     readFiles = read ?? readFiles;
     libraries = loads ?? libraries;
-    kernelDate = project?.[0]?.kernel ?? kernelDate;
     writtenShow();
   }
   /** What a run's cache report says: the packages and classes served from the caches, the ones analyzed anew. */
@@ -16662,7 +16924,7 @@
   const lackedBefore = () => [...self.satexStore.get(lackedKey(), []),
     ...manifest.kernels[state.kernel].id === 'pdftex' && state.root === state.example ? manifest.seeds?.[state.example] ?? [] : [],
     ...storedRun(), ...asShipped() && storedRun().length ? [] : kernelCaches()];
-  /** The caches of the packages many documents load, one bundle. The stored run of an example as shipped needs none: they follow it (`preload`). */
+  /** The caches no package's bundle holds. The stored run of an example as shipped needs none: they follow it. */
   const kernelCaches = () => [manifest.kernels[state.kernel].caches?.id].filter(Boolean);
   const asShipped = () => shippedList(state.example).every((n) => state.texts[n] === manifest.texts[n]);
   /** The bundle with the run the site's build made of the example as shipped, if any: that text runs nothing then, and
@@ -16765,13 +17027,14 @@
     const first = root in texts ? root : found[0];
     manualKernel = false;
     Object.assign(state, { dir, texts, root: first, file: first, open: [first], files: Object.keys(texts), example: null, upload: true, ro: {}, bins: Object.fromEntries(Object.entries(files).filter(([n]) => !TEXT.test(n))) });
-    // the upload is kept as the examples are (not `satex gui`'s, on disk): a new one in full, a kept one from where it was
-    state.uploadId = id ?? Math.random().toString(36).slice(2);
-    draftStore.track(state.uploadId, id ? undefined : {});
-    if (!manifest.local) { keepDrafts(true); try { sessionStorage.setItem('satex-upload', state.uploadId); } catch {} }
     post({ type: 'project', dir: state.dir, files, replace: true });
     redraw();
     editor.set(texts[state.file]);
+    // kept as the examples are (not `satex gui`'s, on disk): a new one in full, a kept one from where it was. Only now
+    // that the editor has the new text: keeping reads it back as the open file's
+    state.uploadId = id ?? Math.random().toString(36).slice(2);
+    draftStore.track(state.uploadId, id ? undefined : {});
+    if (!manifest.local) { keepDrafts(true); try { sessionStorage.setItem('satex-upload', state.uploadId); } catch {} }
     history.replaceState(null, '', location.pathname);
     toast(`${label}: ${Object.keys(files).length} files, root ${state.root}${found.length > 1 ? ` (${found.length} candidates: ◎ in the tree makes another the root)` : ''}`);
     await restart();
@@ -17487,13 +17750,15 @@
       // nobody waits for a file sent or a server started: said here
       if (!calls.take(data)) toast(`The analyzer failed (${data.of}): ${data.message.split('\n')[0]}`, 6000);
     } else calls.take(data);
+    if (data.heap) analyzerHeap = data.heap;
   }
 
-  /** A build file's bytes on file://, where fetch fails: build.py's `.js` copy sets them as base64. */
+  /** A build file's bytes on file://, where fetch fails: `build.py --from-disk` writes a `.js` copy that sets them. */
   async function local(file) {
     try { return new Uint8Array(await (await fetch(base + file)).arrayBuffer()); } catch {}
     await new Promise((resolve, reject) => document.head.append(Object.assign(document.createElement('script'),
-      { src: base + file + '.js', onload: resolve, onerror: () => reject(new Error(`${file}.js did not load`)) })));
+      { src: base + file + '.js', onload: resolve,
+        onerror: () => reject(new Error('this copy needs a web server: it was built without --from-disk')) })));
     const text = self.SATEX_FILES[file];
     delete self.SATEX_FILES[file];
     return Uint8Array.fromBase64?.(text) ?? Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
@@ -17564,7 +17829,16 @@
   addEventListener('online', () => { if (!offlineState.running && offlineState.todo.length && offlineBtn.textContent === 'Resume' && offlineText.textContent.includes('no connection')) offlineRun(); });
 
   /** The shown build's words, [page, left, top, right, bottom, text] in bp: what the page tests click on. Read-only. */
-  self.satexPdfWords = () => Object.assign([...(pdf?.wordList ?? [])], { dpi: pdf?.dpi });
+  /** The words of the pages as shown: the build's, before those are read the words of each page's own image (a build
+   * just landed has none until a page of it is drawn, and the pages still show the last one). Null before any. */
+  let pdfShownKept = { key: '', ws: null };
+  const pdfShownWords = () => {
+    if (pdf?.wordList) return pdf.wordList;
+    const imgs = [...pdfBody.querySelectorAll('.pdf-page img')], key = imgs.map((i) => i.__url).join() + (pdf?.drawnWords?.length ?? '');
+    if (pdfShownKept.key !== key) { const ws = imgs.flatMap((img) => pdfImgWords(img)); pdfShownKept = { key, ws: ws.length ? ws : null }; }
+    return pdfShownKept.ws;
+  };
+  self.satexPdfWords = () => Object.assign([...(pdfShownWords() ?? [])], { dpi: pdf?.dpi });
   /** The words as the pages show them now, the typing preview's rows and pushes taken in, as satexPdfWords: what the
    * e2e kind `shown` holds against the next build. Read-only. */
   self.satexPdfShown = () => {
@@ -17586,7 +17860,7 @@
    * word with in one lookup instead of a filter over every word per call. Read-only. */
   const wordIndexes = new WeakMap();
   self.satexPdfWordIndex = () => {
-    const ws = pdf?.wordList;
+    const ws = pdfShownWords();
     if (!ws) return null;
     let ix = wordIndexes.get(ws);
     if (!ix) { ix = new Map(); for (const w of ws) (ix.get(w[5]) ?? ix.set(w[5], []).get(w[5])).push(w); wordIndexes.set(ws, ix); }
@@ -17612,6 +17886,7 @@
   self.satexPageSection = () => pageSection();
   /** What doc/site/chaos.mjs reads of the page: what it shows and for which text. Read-only. */
   self.satexHealth = () => ({
+    heap: { analyzer: analyzerHeap, tex: self.satexTex?.heap() ?? 0 },
     busy: 'busy' in status.dataset, phase: act.phase, status: status.textContent, quiet: Math.round(performance.now() - act.changed), heard: Math.round(performance.now() - lastHeard),
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
     list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
@@ -17695,7 +17970,8 @@
     const opening = hash.match(/^open=(.+):(\d+)$/);
     if (opening) await openPlace(opening[1], { line: Number(opening[2]) - 1, character: 0 });
     offlineSetup();
-    preload().catch(() => {});
+    // the kernel's caches that no package's bundle holds (a --fast build's)
+    fetchPackages(kernelCaches().filter((id) => !fetchedPackages.has(id)), true).catch(() => {});
     if (!plainLint()) return link && !link.x ? start() : undefined;
     // the first analysis may already be under way: its line stays
     if (!act.phase) status.textContent = restLine();

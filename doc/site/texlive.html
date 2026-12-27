@@ -7,12 +7,13 @@
 <title>TeX Live and CTAN · SaTeX</title>
 <meta name="description" content="Every CTAN package and every TeX Live since {{first}}: commands with signatures and effects, versions, findings, documentation.">
 <link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
-<link rel="search" type="application/opensearchdescription+xml" title="SaTeX Database" href="{{root}}opensearch.xml">
+{{opensearch}}
 <link rel="stylesheet" href="{{root}}{{css}}">
 <script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; document.documentElement.classList.toggle('tl-deep', location.hash.length > 1); }</script>
 <meta name="satex-docs" content="{{root}}{{docsearch}}">
 <script src="{{root}}{{escapejs}}" defer></script>
 <script src="{{root}}{{sitejs}}" defer></script>
+<script src="{{root}}{{modeljs}}" defer></script>
 <script src="{{root}}{{texlivejs}}" defer></script>
 </head>
 <body class="tl-page">
@@ -23,16 +24,25 @@
   <search id="tl-top">
     <div id="tl-box">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-      <input type="text" id="tl-search" placeholder="Package, \command, or words like draw trees" aria-label="search packages, files, commands, topics, licenses and the words of manuals" aria-describedby="tl-keys" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <div id="tl-in"><div id="tl-paint" aria-hidden="true"></div><input type="text" id="tl-search" placeholder="Package, \command, words, or kind:class" aria-label="search packages, files, commands, topics, licenses and the words of manuals" aria-describedby="tl-keys" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></div>
       <kbd aria-hidden="true" title="press / to search">/</kbd>
+      <button type="button" id="tl-ask" aria-label="how to search" title="How to search">?</button>
       <button type="button" id="tl-clear" aria-label="clear the search" title="Clear (Esc)" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
     <span id="tl-keys" class="tl-heard">Arrow down goes to the hits, Enter opens the first, Escape clears.</span>
-    <div id="tl-filters" role="group" aria-label="filters"></div>
+    <p id="tl-wrong" role="status" hidden></p>
+    <div id="tl-offers" role="group" aria-label="filters for the words typed"></div>
+    <div id="tl-legend" role="group" aria-label="filters"></div>
   </search>
   <div id="tl-view"><p class="muted">Loading…</p></div>
+  <dialog id="tl-help" aria-labelledby="tl-help-t">
+    <h2 id="tl-help-t">Search</h2><button type="button" data-shut aria-label="close">×</button>
+    <p><button type="button" data-try="draw trees -beamer">draw trees -beamer</button> words, none with a minus<br><button type="button" data-try='"commutative diagram"'>"commutative diagram"</button> a phrase<br><button type="button" data-try="tikz*">tikz*</button> any letters<br><button type="button" data-try="/^\\pgfmath.*set/">/^\\pgfmath.*set/</button> a regular expression, for names</p>
+    <dl></dl>
+  </dialog>
   <div id="tl-tip" role="tooltip" hidden></div>
 </main>
+{{footer}}
 <script>
   addEventListener('DOMContentLoaded', () => self.satexTexlive.page({ root: document.getElementById('tl'), base: '{{data}}' }));
 </script>
