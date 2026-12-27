@@ -1,0 +1,352 @@
+"""The order of the runs, their shards, and what is made again."""
+
+import argparse
+import dataclasses
+import datetime
+import enum
+import gzip
+import functools
+import hashlib
+import json
+import re
+import statistics
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import models
+from .begin import runs_of
+from .jobs import keep_left
+from .machine import Cut, keep, processor, read_kept
+from .news import asked
+from .one_run import (
+    CHECKED,
+    confirm,
+    definition,
+    described,
+    explain,
+    lint_run,
+    load_run,
+    set_up,
+)
+from .pack import unpack
+from .package_pages import users_of
+from .progress import Progress
+from .records import finished, settled
+from .schema import FORMAT, KERNEL, NOT_RUN, Depth
+from .tlpdb import parse, plain_list, read, releases_in
+from .tree import digest, main_file, own_tex, starts, sums
+from .work import work_off
+
+
+@dataclasses.dataclass(frozen=True)
+class Task:
+    """One run: a file of a package in a release."""
+
+    year: int
+    package: str
+    path: str
+    stage: str
+    own: frozenset
+    revision: int = 0
+    modeled: bool = True  # whether its feature model is asked for
+    depth: Depth = Depth.LOADED
+
+    def kept_at(self, out):
+        return kept_at(out, self.year, self.package, self.path, self.stage)
+
+
+def kept_at(out, year, package, path, stage):
+    return out / "raw" / package / f"{path.replace('/', '~')}.{year}.{stage}.json.gz"
+
+
+def tasks(years, lists, users, newest, before={}, first=(), shown=()):
+    """The [`Task`]s of releases, soonest first: the files and packages named in `first`, then the packages `shown` by
+    the last pack, whose check fails where one is lost, then the others. Of each part the main files come first, those
+    of the packages with the most `users`, `{package: how many need it}`, before others, then the other files so. Of a
+    file the newest release goes first.
+    The lints come after all loads. An old release has the feature models of the one `before` it, `{year: its
+    list}`, where that has the same files."""
+    found, lints = [], []
+    place = {name: at for at, name in enumerate(first)}
+    for year in years:
+        for name, package in lists[year].items():
+            files, revision = starts(package), package.get("rev", 0)
+            main, own = main_file(name, files), frozenset(own_tex(package))
+            same = year != newest and before.get(year, {}).get(name, {}).get("rev") == revision
+            depth = Depth.EXPLAINED if year == newest else Depth.LOADED
+            for path in files:
+                soon = min(place.get(name, len(place)), place.get(Path(path).name, len(place)))
+                at = soon, name not in shown, path != main, -users.get(name, 0), name, path, newest - year
+                found.append((at, Task(year, name, path, "load", own, revision, not same, depth)))
+                if year == newest:
+                    lints.append((at, Task(year, name, path, "lint", own, revision)))
+    return [task for of in (found, lints) for _, task in sorted(of, key=lambda x: x[0])]
+
+
+def needed_by(pages, packages):
+    """`{package: how many others need it}`, as TeX Live says or a file of theirs loads it."""
+    needed = {name: set(of) for name, of in users_of(pages, packages).items()}
+    for name, package in packages.items():
+        for of in package["deps"]:
+            needed.setdefault(of, set()).add(name)
+    return {name: len(of) for name, of in needed.items()}
+
+
+def dealt(packages, costs, k, n):
+    """The `k`th of `n` parts of a release's packages, those with something to run. Every shard deals the same way:
+    the dearest first, each to the part with the least so far. `costs` {package: seconds} are the last pack's, a
+    package it has none of costs the median."""
+    runs = [name for name in packages if starts(packages[name])]
+    usual = statistics.median(costs.values()) if costs else 1
+    cost = lambda name: costs.get(name, usual)
+    parts, mine = [0] * n, set()
+    for name in sorted(runs, key=lambda name: (-cost(name), name)):
+        part = min(range(n), key=lambda i: (parts[i], i))
+        parts[part] += cost(name)
+        if part == k - 1:
+            mine.add(name)
+    return {name: p for name, p in packages.items() if name in mine}
+
+
+def of_n(text):
+    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
+    if not m or int(m[1]) > int(m[2]):
+        raise argparse.ArgumentTypeError("K/N, such as 2/5")
+    return int(m[1]), int(m[2])
+
+
+class Part(enum.StrEnum):
+    """What is made again of a record that another satex made."""
+
+    NONE = enum.auto()
+    MODELS = enum.auto()
+    ALL = enum.auto()
+
+
+def made_by(record):
+    """`{part of a record: the satex that made it}`."""
+    model = record.get("model")
+    return {Part.ALL: record["satex"]} | ({Part.MODELS: model.get("satex", record["satex"])} if model else {})
+
+
+def cut_off(record):
+    """Whether an engine a load was tried in did not come to its end in the time it had."""
+    return any("stopped after" in said.get("error", "") for said in record.get("said", {}).values())
+
+
+class Collection:
+    """Makes the runs of [`tasks`] that OUT does not have, several at once, and keeps their records there."""
+
+    def __init__(self, out, runner, trees, limit, redo):
+        self.out, self.runner, self.trees, self.limit, self.redo = out, runner, trees, limit, redo
+        self.made, self.kept = set(), set()
+        self.known, self.lock = {}, threading.Lock()
+        self.loads = {}  # release and file: set when the load has ended, which the lint goes by
+
+    @functools.lru_cache(maxsize=None)
+    def digest(self, year, own):
+        """Of a package's files in a release and of the form of the records."""
+        h = hashlib.sha256(str(FORMAT).encode())
+        for f in sorted(own):
+            at = self.trees[year].dist / f
+            if at.is_file():
+                h.update(f.encode() + digest(at).encode())
+        return h.hexdigest()[:16]
+
+    def changed(self, year, record):
+        """Whether a file that a run read, of whatever package, is another one now."""
+        return any(self.sum_of(year, file) != had for file, had in record.get("sums", {}).items())
+
+    @functools.lru_cache(maxsize=None)
+    def sum_of(self, year, file):
+        return sums(self.trees[year].dist, [file]).get(file)
+
+    def missing(self, task, old, limit):
+        """Whether the kept record `old` of a run does not answer it."""
+        if not settled(old, self.digest(task.year, task.own), limit) or self.changed(task.year, old):
+            return True
+        if task.stage != "load" or "defs" not in old:
+            return False
+        unconfirmed = task.package != KERNEL and old.get("checked") != CHECKED
+        if unconfirmed or task.modeled and models.due(task.path, old, old.get("limit", 0) < limit):
+            return True
+        return old["depth"] < task.depth or cut_off(old) and old.get("limit", 0) < limit
+
+    def due(self, todo, limit, version=None, part=Part.ALL):
+        """What there is to do with `limit` seconds, also where a satex other than `version` made this `part` of the
+        record."""
+        for task in todo:
+            if not (self.trees[task.year].dist / task.path).is_file():
+                continue
+            old = read_kept(task.kept_at(self.out))
+            other = version and old and part in made_by(old) and made_by(old)[part] != version
+            if other or part == Part.ALL and self.missing(task, old, limit):
+                yield task, limit
+            elif not version:
+                self.kept.add((task, limit))
+
+    def record(self, task, limit):
+        """The record of a run, made anew or, where only the commands are left to explain, from the kept one."""
+        runner, tree, key = self.runner, self.trees[task.year], self.digest(task.year, task.own)
+        old = read_kept(task.kept_at(self.out))
+        again = self.redo == Part.MODELS
+        usable = old and old["key"] == key and (again or old["satex"] == runner.version) and "defs" in old
+        if task.stage != "load":
+            loaded = read_kept(dataclasses.replace(task, stage="load").kept_at(self.out)) or {}
+            if "defs" not in loaded:
+                return {"failed": loaded.get("failed", NOT_RUN)}  # the load's reason
+            set_up(runner, tree, task.path, loaded)
+            return lint_run(runner, tree, task.path, task.own, limit)
+        if usable and not cut_off(old):
+            record = old
+        else:
+            record = load_run(runner, tree, task.package, task.path, task.own, limit)
+        if "defs" not in record:
+            return record
+        set_up(runner, tree, task.path, record)
+        if task.package != KERNEL and record.get("checked") != CHECKED:
+            confirm(runner, tree, task.path, task.own, record)
+        old_model = again and record.get("model", {}).get("satex") != runner.version
+        if task.modeled and (old_model or models.due(task.path, record, True)):
+            settings = runner.setup.get(str(runner.start(tree, task.path)), {}) | {"engine": record["engine"]}
+            file, name = models.asked(runner, tree, task.path)
+            model = models.feature_model(runner, tree, file, name, limit, settings)
+            record["model"] = models.better(record.get("model"), model) | {"satex": runner.version}
+        # another satex's record is replaced by one that goes as far
+        if max(task.depth, old["depth"] if old and "defs" in old else Depth.LOADED) == Depth.EXPLAINED:
+            self.explain(task, record)
+        return record
+
+    def explained(self, task):
+        """The [`definition`]s whose arguments a run of the package told. Kept records are read for the first."""
+        key = self.digest(task.year, task.own)
+        with self.lock:
+            if (task.year, task.package) not in self.known:
+                kept = (read_kept(at) for at in task.kept_at(self.out).parent.glob(f"*.{task.year}.load.json.gz"))
+                same = [r for r in kept if r and "defs" in r and (r["key"], r["satex"]) == (key, self.runner.version)]
+                self.known[task.year, task.package] = {
+                    definition(r, name) for r in same for name, entry in r["defs"].items() if "tag" in entry
+                }
+            return self.known[task.year, task.package]
+
+    def explain(self, task, record):
+        """Adds what the package's commands take and what its manual says."""
+        runner, tree = self.runner, self.trees[task.year]
+        described(runner, tree, task.package, task.path, record, self.limit // 3)
+        known = self.explained(task)
+        explain(runner, tree, runner.start(tree, task.path), task.own, record, 3 * self.limit, tree.dist, known=known)
+        known |= {definition(record, name) for name, entry in record["defs"].items() if "tag" in entry}
+        record["depth"] = Depth.EXPLAINED
+
+    def in_turn(self, task, limit):
+        """[`Collection.make`], a lint not before the load that another thread may still be at."""
+        load = self.loads.get((task.year, task.path))
+        if load and task.stage != "load":
+            load.wait()
+        try:
+            self.make(task, limit)
+        finally:
+            if load and task.stage == "load":
+                load.set()
+
+    def make(self, task, limit):
+        runner, tree = self.runner, self.trees[task.year]
+        began, spent = time.monotonic(), runner.spent[threading.get_ident()]
+        runner.last.pop(threading.get_ident(), None)
+        try:
+            record = self.record(task, limit)
+        except (LookupError, TypeError, ValueError, AttributeError, Cut) as e:  # one package's surprise stops no other
+            print(f"{task.year} {task.stage} {task.path}: {type(e).__name__} {e}", file=sys.stderr, flush=True)
+            record = {"failed": f"{type(e).__name__}: {e}"[:300]}
+        record = finished(runner, tree, record, tree.dist, self.digest(task.year, task.own), limit, spent)
+        record["rev"] = task.revision
+        if "defs" in record:
+            record.setdefault("depth", Depth.LOADED)
+        old = read_kept(task.kept_at(self.out))
+        if "failed" in record and old and old.get("format") == FORMAT and "failed" not in old:
+            # the last good record stays, and the next collection tries again: its files are others
+            record = old | {"again": record["failed"]}
+        keep(task.kept_at(self.out), record)
+        runner.tidy()
+        name, took = f"{task.package}/{Path(task.path).name}", time.monotonic() - began
+        why = record.get("failed") or record.get("again")
+        said = f" FAILED {why[:100]}" if why else ""
+        now = f"{datetime.datetime.now():%H:%M:%S}"
+        print(f"{now} {task.year} {task.stage:6} {name} {took:.1f} s{said}", flush=True)
+
+    def rounds(self):
+        """`(version, part)` of [`due`], in their order: the models of another satex are made again before what is
+        missing, all else of it after."""
+        missing, again = (None, Part.ALL), (self.runner.version, self.redo)
+        return {Part.NONE: [missing], Part.MODELS: [again, missing], Part.ALL: [missing, again]}[self.redo]
+
+    def run(self, todo, jobs, most):
+        """At most `most` runs, `jobs` at once. Each of the [`rounds`] ends before the next begins, which goes by its
+        records."""
+        for version, part in self.rounds():
+            due = self.announced(self.due(todo, self.limit, version, part))
+            self.made |= set(
+                work_off(self.runner.room, due, lambda run: self.in_turn(*run), jobs, most - len(self.made))
+            )
+
+    def left(self, todo):
+        """How many runs without a record, and how many records of another satex, there was no time for."""
+        missing = {*self.due(todo, self.limit)} - self.made
+        again = {*self.due(todo, self.limit, self.runner.version, self.redo)} if self.redo != Part.NONE else set()
+        return len(missing), len(again - missing - self.made)
+
+    def announced(self, due):
+        """`due`, each load noted when it is handed out."""
+        for task, limit in due:
+            if task.stage == "load":
+                self.loads[task.year, task.path] = threading.Event()
+            yield task, limit
+
+
+def listed(out, tree):
+    """The packages of a release. Its list stays in OUT/lists, for [`pack`]."""
+    text = tree.listed.read_text(encoding="utf-8", errors="replace")
+    at = out / "lists" / f"{tree.year}.gz"
+    at.parent.mkdir(exist_ok=True)
+    at.write_bytes(gzip.compress(plain_list(text).encode(), 9, mtime=0))
+    return parse(text)
+
+
+def lists_of(args, out, trees, last):
+    """`{year: {package: its entry}}`, cut to what `args` ask for."""
+    lists = {year: listed(out, tree) for year, tree in trees.items()}
+    only = asked(out, "texlive") if args.asked else args.packages
+    if only is not None:
+        lists = {y: {n: p for n, p in of.items() if n in only} for y, of in lists.items()}
+    if args.shard:
+        costs = last["timing"].get("costs", {})
+        lists = {y: dealt(of, costs.get(str(y), {}), *args.shard) for y, of in lists.items()}
+    return lists
+
+
+def collect(args):
+    """Runs satex over the packages of TeX Live."""
+    with runs_of(args, "") as (runner, trees):
+        out, newest = runner.out, args.newest or max(trees)
+        runner.newest = newest
+        has_pack = args.pack and (args.pack / "meta.json").is_file()
+        last = unpack(args.pack) if has_pack else {"pages": {}, "timing": {}}
+        lists = lists_of(args, out, trees, last)
+        (out / "machine.json").write_text(json.dumps(processor()), encoding="utf-8")
+        kept = releases_in(out / "lists")
+        before = {y: read(kept[y - 1]) for y in trees if y - 1 in kept}
+        users = needed_by(last["pages"], lists[max(trees)])
+        todo = tasks(trees, lists, users, newest, before, args.first, last["pages"])
+        collection = Collection(out, runner, trees, args.timeout, args.redo)
+        with Progress(out, runner, todo).kept_up():
+            runner.ready(trees, newest, args.jobs)
+            collection.run(todo, args.jobs, args.limit)
+        missing, stale = collection.left(todo)
+        there = len(collection.kept - collection.made)
+        print(f"{len(collection.made)} runs made, {there} there before, {missing + stale} left", flush=True)
+        if args.shard:
+            keep_left(out, max(trees), "{}/{}".format(*args.shard), missing, stale)
+        if missing + stale and not collection.made:
+            sys.exit(f"{missing + stale} runs are due and none was made")

@@ -1,0 +1,419 @@
+"""Writes, reads and checks the pack that `doc/site/texdb/README.md` describes."""
+
+import collections
+import hashlib
+import json
+import lzma
+import re
+import sys
+from pathlib import Path
+
+from .jobs import parts_after
+from .machine import read_kept
+from .one_run import lost
+from .package_pages import package_page, unsettled
+from .running import STEPS
+from .schema import NOT_RUN, ONLY, PACK_PARTS, SCHEMA, shard_of
+from .tlpdb import place, read, releases_in
+from .tree import starts
+
+
+def records(folder, name_of):
+    """{(file, year, stage): record} of a folder's runs. `name_of(record, file name)` gives the key, or None to skip
+    it."""
+    runs = {}
+    for f in folder.glob("*.json.gz"):
+        if (record := read_kept(f)) and (key := name_of(record, f.name.removesuffix(".json.gz"))):
+            runs[key] = record
+    return dict(sorted(runs.items(), key=lambda r: tuple(map(str, r[0]))))
+
+
+LEFT = ("withdrawn", "renamed")  # events after which a name has no page
+DATE = re.compile(r"\d{4}[-/]\d\d[-/]\d\d")  # a LaTeX release, not the `\fmtversion` of another format
+UNSETTLED = "its error is not settled"  # a result, if one that says little
+
+
+def open_runs(runs, year, stages):
+    """{stage: why} for the runs of a package in a release that have no result: what nobody may take for a fact."""
+    out = {}
+    for stage in stages:
+        of = [r for (_, y, s), r in runs.items() if y == year and s == stage]
+        if not any("failed" not in r for r in of):
+            out[stage] = next((r["failed"][:100] for r in of), NOT_RUN)
+        elif stage == "load" and all("failed" in r or unsettled(r) for r in of):
+            out[stage] = UNSETTLED
+        elif of[0].get("again"):
+            out[stage] = f"kept from an older revision: {of[0]['again'][:100]}"
+    return out
+
+
+NO_CATALOGUE = {"packages": {}, "people": {}}
+
+
+class Kept:
+    """The files a collection keeps in `out`."""
+
+    def __init__(self, out):
+        self.out = Path(out)
+
+    def packed(self, name, other):
+        """The value of a gzipped file, `other` where there is none."""
+        at = self.out / name
+        return read_kept(at) if at.exists() else other
+
+    def plain(self, name, other):
+        at = self.out / name
+        return json.loads(at.read_text(encoding="utf-8")) if at.exists() else other
+
+
+class Seen:
+    """What the runs of TeX Live's packages tell of the collection: with which program and clock, in how much time,
+    under which LaTeX, and what is still open."""
+
+    def __init__(self):
+        self.programs, self.clocks, self.kernels = set(), {}, {}
+        self.seconds, self.open = {}, {}
+
+    def add(self, name, year, record):
+        year = str(year)
+        self.programs.add(record.get("program", ""))
+        self.clocks[year] = max(self.clocks.get(year, ""), record.get("clock", ""))
+        kernel = record.get("kernel", "")
+        self.kernels[year] = max(self.kernels.get(year, ""), kernel if DATE.match(kernel) else "")
+        of = self.seconds.setdefault(year, {})
+        of[name] = of.get(name, 0) + record.get("s", 0)
+
+
+def with_older(runs, kernels):
+    """Adds to each load `still`, what it lacks of the release before and has from elsewhere."""
+    loads = {(f, y): r for (f, y, stage), r in runs.items() if stage == "load" and "defs" in r}
+    for (f, y), r in loads.items():
+        older = max((b for a, b in loads if a == f and b < y), default=None)
+        if older is None:
+            continue
+        gone = lost(loads[f, older], r)
+        if not gone or "there" in r and y in kernels:
+            r["still"] = {str(older): sorted(gone & {*kernels.get(y, ()), *r.get("there", ())})}
+
+
+def origin(releases, newest, last, name, revision, waits):
+    """`of`, the `last` release that has a package, `now` its revision there where the runs had an older one, and
+    `why` a run of the newest release has no result, None also for one that was not made: `unchecked` names those."""
+    now = releases[last][name].get("rev", 0)
+    why = waits.get(str(newest), {}).get(name, {}) if last == newest else {}
+    said = next((f"{stage}: {reason}" for stage, reason in why.items() if reason != NOT_RUN), None)
+    return {"of": last, "now": now if revision and revision < now else None, "why": said}
+
+
+def tree_pages(kept, releases, kernels):
+    """`{package: page}` of TeX Live's packages, and what is [`Seen`] of their runs."""
+    years, pages, seen = sorted(releases), {}, Seen()
+
+    def key(_, name):
+        path, year, stage = name.rsplit(".", 2)
+        return (path.replace("~", "/"), int(year), stage) if int(year) in releases else None
+
+    for name in sorted(set().union(*releases.values())):
+        have = [y for y in years if name in releases[y] and starts(releases[y][name])]
+        if not have:
+            continue
+        runs = {k: r for k, r in records(kept.out / "raw" / name, key).items() if k[1] in have}
+        for (_, year, _), record in runs.items():
+            seen.add(name, year, record)
+        with_older(runs, kernels)
+        for y in have:
+            if why := open_runs(runs, y, ("load", "lint") if y == years[-1] else ("load",)):
+                seen.open.setdefault(str(y), {})[name] = why
+        until = [y for y in years if y <= have[-1]]
+        revisions = {y: releases[y][name].get("rev") for y in have}
+        page = package_page(name, runs, until, kernels, revisions) if runs else None
+        if page:
+            page["analyzed"] |= origin(releases, years[-1], have[-1], name, page["analyzed"]["rev"], seen.open)
+            pages[name] = page | {"revs": {str(y): rev for y, rev in revisions.items()}}
+    return pages, seen
+
+
+def ctan_only_pages(kept, year, kernels):
+    pages = {}
+    for folder in sorted((kept.out / "ctan").glob("*")):
+        runs = records(folder, lambda r, _: (r["at"][0], year, r["at"][2]) if "at" in r else None)
+        page = package_page(folder.name, runs, [year], kernels) if runs else None
+        if page:
+            done = kept.packed(f"ctan/{folder.name}/done.json.gz", {})
+            page["analyzed"]["of"] = done.get("version")
+            pages[folder.name] = page | {k: done[k] for k in ("archive", "version") if k in done}
+    return pages
+
+
+def git_entries(kept, kernel):
+    """The packages from elsewhere, each with its page. Its tags stand for the years, by their place in the list."""
+    entries = []
+    for e in kept.plain("extra/list.json", []):
+        tags, name = [r["tag"] for r in e["releases"]], e["name"]
+        key = lambda r, _: (r["at"][0], tags.index(r["at"][1]), r["at"][2]) if r["at"][1] in tags else None
+        runs = records(kept.out / "extra" / name.replace("/", "~") / "raw", key)
+        years = range(len(tags))
+        page = package_page(name.split("/")[1], runs, years, dict.fromkeys(years, kernel)) if runs else None
+        if page:
+            page["analyzed"]["of"] = tags[-1]
+        entries.append(e | {"page": page, "styles": sorted({Path(f).name for f, *_ in runs})})
+    return entries
+
+
+def timing_of(kept, seen, pages, only, git):
+    """What tells of the machine and not of the packages, taken out of the pages."""
+    every = {"pages": pages, "ctan": only, "git": {e["name"]: e["page"] for e in git if e["page"]}}
+    ms = {k: {name: page["run"].pop("ms") for name, page in of.items() if "run" in page} for k, of in every.items()}
+    days = {
+        k: {name: [page["analyzed"].pop("day"), page["analyzed"].pop("took")] for name, page in of.items()}
+        for k, of in every.items()
+    }
+    costs = {y: {n: round(s, 1) for n, s in sorted(of.items())} for y, of in sorted(seen.seconds.items())}
+    return {
+        "machine": kept.plain("machine.json", ""),
+        "ms": ms,
+        "costs": costs,
+        "days": days,
+    }
+
+
+def news_of(kept, seen, releases, only):
+    """The last check of CTAN and TeX Live, None before the first. `failed` `{at: {package: why}}` are those that it
+    asked for, or that failed before, and that have no result of now."""
+    state = kept.packed("news.json.gz", None)
+    if not state or "asked" not in state:
+        return state
+    newest = max(releases)
+
+    def of_texlive(name):
+        if releases[newest].get(name, {}).get("rev", 0) < state["texlive"].get(name, 0):
+            return "the release that was run has an older revision"
+        why = seen.open.get(str(newest), {}).get(name, {}).get("load", "")
+        return "" if why == UNSETTLED else why
+
+    def of_ctan(key):
+        return kept.packed(f"ctan/{key}/done.json.gz", {"failed": NOT_RUN}).get("failed", "") if key in only else ""
+
+    failed = {}
+    for at, why in (("texlive", of_texlive), ("ctan", of_ctan)):
+        names = sorted({*state["asked"][at], *state["failed"].get(at, ())})
+        failed[at] = {name: reason for name in names if (reason := why(name))}
+    about = {k: v for k, v in state.items() if k not in ("asked", "jobs")}
+    return about | {"failed": failed, "parts": parts_after(kept.out, state)}
+
+
+def digest_of(release):
+    """Of a release's package list: which packages, in which revisions."""
+    listed = json.dumps(sorted((n, p.get("rev", 0)) for n, p in release.items()))
+    return hashlib.sha256(listed.encode()).hexdigest()[:16]
+
+
+def gathered(out, releases):
+    """What the runs kept in `out` show, one value of plain JSON: all of [`export`]'s input, and what [`pack`] writes.
+    It is read from the kept files alone, so that any machine makes the same of them."""
+    kept, years = Kept(out), sorted(releases)
+    newest = years[-1]
+    kernels = {y: set(names) for y in years if (names := kept.plain(f"kernel-{y}.json", None))}
+    pages, seen = tree_pages(kept, releases, kernels)
+    only, git = ctan_only_pages(kept, newest, kernels), git_entries(kept, kernels.get(newest, set()))
+    about = lambda y: {
+        "clock": seen.clocks.get(str(y), ""),
+        "kernel": seen.kernels.get(str(y), ""),
+        "list": digest_of(releases[y]),
+    }
+    catalogue = kept.packed("catalogue.json.gz", NO_CATALOGUE)
+    placed = place(catalogue["packages"], releases, catalogue["packages"])
+    return {
+        "news": news_of(kept, seen, releases, {key for key, (where, _) in placed.items() if where == ONLY}),
+        "timing": timing_of(kept, seen, pages, only, git),
+        "pages": pages,
+        "open": seen.open,
+        "ctan": only,
+        "git": git,
+        "kernel": sorted(kernels.get(newest, ())),
+        "dates": {y: date for y, date in sorted(seen.kernels.items()) if date},
+        "meta": {
+            "schema": SCHEMA,
+            "satex": sorted(seen.programs),
+            "steps": STEPS,
+            "releases": {str(y): about(y) for y in years},
+        },
+        "catalogue": catalogue,
+        "containers": containers(newest, releases[newest]),
+    }
+
+
+def containers(year, packages):
+    """Where a package that is not installed comes from: `packages` `{name: [revision, bytes, SHA-512]}` of its
+    container `archive/NAME.rREVISION.tar.xz` below a mirror's tlnet folder (`NAME.tar.xz` in a frozen release), and
+    `files` `{file name: package, or several}` for what TeX and BibTeX read. A sum is of its revision only: a rolling
+    release has another soon."""
+    files = collections.defaultdict(set)
+    for name, p in packages.items():
+        for f in p["run"]:
+            if re.match(r"(?:texmf-dist|RELOC)/(?:tex|bibtex)/", f):
+                files[f.rsplit("/", 1)[-1]].add(name)
+    return {
+        "release": year,
+        "packages": {n: [p.get("rev"), p.get("size"), p["sum"]] for n, p in sorted(packages.items()) if p.get("sum")},
+        "files": {f: min(of) if len(of) == 1 else sorted(of) for f, of in sorted(files.items())},
+    }
+
+
+def pack(got, to):
+    """Writes [`gathered`]'s value as a few xz files below `to`: the same runs give the same bytes."""
+    parts = [{"pages": {}, "ctan": {}} for _ in range(PACK_PARTS)]
+    for kind in ("pages", "ctan"):
+        for name, page in got[kind].items():
+            parts[shard_of(name, PACK_PARTS)][kind][name] = page
+    files = {f"pages-{i:02}.json.xz": part for i, part in enumerate(parts)} | {
+        f"{k}.json.xz": got[k] for k in ("catalogue", "news")
+    }
+    files["rest.json.xz"] = {k: got[k] for k in ("git", "kernel", "dates", "open")}
+    files["timing.json.xz"], files["containers.json.xz"] = got["timing"], got["containers"]
+    to.mkdir(parents=True, exist_ok=True)
+    for name, value in files.items():
+        (to / name).write_bytes(
+            lzma.compress(
+                json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(),
+                preset=9 | lzma.PRESET_EXTREME,
+            )
+        )
+    # read first, to know whether the rest can be read at all
+    (to / "meta.json").write_bytes(
+        (json.dumps(got["meta"], ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode()
+    )
+    files["meta.json"] = None
+    return {name: (to / name).stat().st_size for name in files}
+
+
+def unpack(folder):
+    """The value [`pack`] wrote."""
+    folder = Path(folder)
+    read = lambda name: json.loads(lzma.decompress((folder / name).read_bytes()))
+    try:
+        meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        sys.exit(f"{folder}: no pack with a meta.json, make one with `texdb.py pack`")
+    if meta["schema"] != SCHEMA:
+        sys.exit(f"{folder}: a pack of schema {meta['schema']}, this reads {SCHEMA}")
+    parts = ("catalogue", "news", "timing")
+    got = {k: read(f"{k}.json.xz") for k in parts} | read("rest.json.xz") | {"meta": meta, "pages": {}, "ctan": {}}
+    for i in range(PACK_PARTS):
+        for kind, pages in read(f"pages-{i:02}.json.xz").items():
+            got[kind] |= pages
+    return got
+
+
+def results(folder, releases):
+    """The runs' results in `folder`, where [`collect`] keeps them or as a [`pack`]. None: there are none."""
+    folder = Path(folder)
+    if (folder / "raw").is_dir():
+        return gathered(folder, releases)
+    return unpack(folder) if (folder / "rest.json.xz").exists() else None
+
+
+def not_lost(got, last):
+    """Puts the pages of the `last` pack back into `got` that wait for a run: a package with a release that nothing was
+    run of yet, one of CTAN without any run. They go when the new ones have all that they had."""
+    never = lambda name, year: got["open"].get(year, {}).get(name, {}).get("load") == NOT_RUN
+    waits = {
+        "pages": lambda name, page: any(
+            year not in got["meta"]["releases"] or never(name, year) for year in page.get("works", ())
+        ),
+        "ctan": lambda name, _: name not in got["ctan"] | got["pages"] and name in got["catalogue"]["packages"],
+    }
+    for kind, waiting in waits.items():
+        for name, page in last[kind].items():
+            if waiting(name, page):
+                got[kind][name] = page
+                for of in ("ms", "days"):
+                    if name in last["timing"][of][kind]:
+                        got["timing"][of][kind][name] = last["timing"][of][kind][name]
+    got["git"] = got["git"] or last["git"]
+    got["kernel"] = got["kernel"] or last["kernel"]
+    got["dates"] = {y: d for y, d in last["dates"].items() if DATE.match(d)} | got["dates"]
+    got["meta"]["releases"] = last["meta"]["releases"] | got["meta"]["releases"]
+    got["meta"]["satex"] = sorted({*got["meta"]["satex"], *last["meta"]["satex"]})
+    return got
+
+
+def packed(args):
+    releases = {y: read(p) for y, p in releases_in(args.lists or args.out / "lists").items()}
+    got = gathered(args.out, releases)
+    sizes = pack(not_lost(got, unpack(args.last)) if args.last else got, args.to)
+    print(*(f"{n} {s}" for n, s in sizes.items()), f"{sum(sizes.values())} bytes in all", sep="\n")
+
+
+PLACE = re.compile(
+    r"(?:^|[\s\"'(=])(/(?:home|usr/local|tmp|root|Users|nix|github|__w|var/folders)/[^\s\"')]*)|[A-Za-z]:\\\\Users"
+)
+
+
+def lacking(got):
+    """Of the parts of the last run those where more packages have no run than its jobs said they had no time for."""
+    news = got["news"] or {}
+    for part, last in news.get("parts", {}).items():
+        never = sum(runs.get("load") == NOT_RUN for runs in got["open"].get(part, {}).values())
+        if last["ran"] == news["checked"] and last["missing"] is not None and never > last["missing"]:
+            yield f"{part}: {never} packages have no run, its jobs had no time for {last['missing']}"
+
+
+def check(args):
+    """Ends with an error where a pack is not whole: a place on the machine that made it, what is [`lacking`], or a
+    package of the pack `--was` that has less than it had there and is not named as open with the reason."""
+    got = unpack(args.folder)
+    wrong = [*lacking(got)]
+
+    def walk(value, at):
+        if isinstance(value, str):
+            if m := PLACE.search(value):
+                wrong.append(f"{at}: the path {(m[1] or m[0])[:80]}")
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                walk(k, at), walk(v, f"{at}/{k}")
+        elif isinstance(value, list):
+            for v in value:
+                walk(v, at)
+
+    # an error message of a package may name a file of the user, `/home/me/x.tex`: only what satex or this program
+    # wrote counts
+    for kind in ("pages", "ctan"):
+        for name, page in got[kind].items():
+            walk(
+                {k: v for k, v in page.items() if k in ("files", "main", "loads", "revs", "sums", "works", "engines")},
+                f"{kind}/{name}",
+            )
+    walk({k: got[k] for k in ("meta", "dates")}, "")
+    tried = lambda runs: any(why != NOT_RUN for why in runs.values())
+    waits = {name for of in got["open"].values() for name, runs in of.items() if tried(runs)}
+    waits |= {e["before"] or e["name"] for e in (got["news"] or {}).get("events", ()) if e["what"] in LEFT}
+    if args.was and (args.was / "rest.json.xz").exists():
+        old = unpack(args.was)
+        for kind in ("pages", "ctan"):
+            for name, page in old[kind].items():
+                now, years = got[kind].get(name), set(page.get("works", ()))
+                if not now:
+                    name in waits or wrong.append(f"{name}: had a page")
+                elif name not in waits:
+                    if gone := sorted(years - set(now.get("works", ()))):
+                        wrong.append(f"{name}: nothing of {', '.join(gone)}")
+    runs = {y: len(of) for y, of in sorted(got["timing"]["costs"].items())}
+    print(
+        f"{len(got['pages'])} packages of TeX Live, {len(got['ctan'])} that only CTAN has, "
+        f"{sum(bool(e['page']) for e in got['git'])} from elsewhere"
+    )
+    print(
+        *(
+            f"{y}: {runs.get(y, 0)} packages run, {len(got['open'].get(y, ()))} with a run that is open"
+            for y in got["meta"]["releases"]
+        ),
+        sep="\n",
+    )
+    if wrong:
+        sys.exit("\n".join([*wrong[:40], f"{len(wrong)} faults"]))
+
+
+def first_with_results(*folders):
+    """The first of `folders` [`results`] reads something from, else None."""
+    return next((f for f in map(Path, folders) if (f / "raw").is_dir() or (f / "rest.json.xz").exists()), None)

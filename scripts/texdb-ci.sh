@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The steps of .github/workflows/texdb.yml.
+set -euo pipefail
+
+# The final image of each year, pinned. The newest has its documentation too and is brought up to date by tlmgr.
+declare -A IMAGE=(
+  [2019]=88a8fa8c322df335db5415f93bb465bad9c245c6bcfba363ac05cdbb2ee7b4d9
+  [2020]=459279d78b965497881c44270ca0f3cc904c70bdcc0555ff7ef4698d9c03196d
+  [2021]=95d7ad012652e534d1b5e9fb6394bf86ecae14412c19e5743afcf6262d8cff5f
+  [2022]=f8890035b91886f7f1e4db113a51e2253af9cc8ed7ff5d586961f7ce69be1d38
+  [2023]=2cfb95b6389a7a7c7912f8b9f834950fe9389437d2f24eb899fe48ecbe0b51a9
+  [2024]=01213ad4d19f38646e6d82dc680075f2bf0892af26cd96d950a9b15c0e43ec00
+  [2025]=3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+  [2026]=0b9c6d2f9404b0fb33dee279f44516bed5bafe1065c1f88257771c669b89854e
+)
+YEARS=($(printf '%s\n' "${!IMAGE[@]}" | sort))
+NEWEST=${YEARS[-1]}
+
+RUNS=(texmf-dist/tex texmf-dist/bibtex texmf-dist/makeindex texmf-dist/fonts texmf-dist/web2c texmf-dist/ls-R texmf-var
+  texmf-dist/scripts tlpkg/texlive.tlpdb release-texlive.txt bin)
+MANUALS="\$(find texmf-dist/doc -type f \\( -iname 'readme*' -o -name '*.dtx' -o -name '*.tex' \\)) texmf-dist/source"
+
+# tree YEAR NETWORK COMMANDS: a tar of what satex reads of a year's image, after COMMANDS in it
+tree() {
+  local image="texlive/texlive@sha256:${IMAGE[$1]}"
+  sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL # room for the image
+  docker run --rm --network "$2" "$image" \
+    sh -c "cd /usr/local/texlive/*/ && { $3; } >&2; tar -cf - ${RUNS[*]} $4"
+  docker image rm "$image" >&2
+}
+
+# the last pack into the folder last
+last_pack() { python3 scripts/texdb.py latest --repo "$GH_REPO" --or doc/site/texdb --to last; }
+
+# the package list of each release into out/lists
+package_lists() {
+  python3 scripts/texdb.py lists --repo "$GH_REPO" --years "$(IFS=,; echo "${YEARS[*]}")" --to out/lists
+}
+
+# the records of the runs before into the folder out
+last_records() {
+  python3 scripts/texdb.py latest --repo "$GH_REPO" --name texdb-records --to records
+  [ ! -d records ] || tar --zstd -xf records/records.tar.zst -C out
+  rm -rf records
+}
+
+case "${1:-}" in
+news)
+  last_pack
+  full=()
+  [ "$FULL" != true ] || full=(--full)
+  sources=$(git rev-parse HEAD:src HEAD:crates | tr -d '\n')
+  python3 scripts/texdb.py news --pack last --out news --years "$(IFS=,; echo "${YEARS[*]}")" --sources "$sources" \
+    "${full[@]}" --for 12600 |
+    tee -a "$GITHUB_OUTPUT"
+  echo "newest=$NEWEST" >> "$GITHUB_OUTPUT"
+  ;;
+newest)
+  update='tlmgr update --self --all || echo "::warning::the release stays as its image has it"'
+  tree "$NEWEST" bridge "$update" "$MANUALS" |
+    zstd -T0 -3 -q -o tree.tar.zst
+  ;;
+before)
+  mkdir -p out tree
+  [ "$AGAIN" = true ] || last_records
+  cp news/*.json.gz out/
+  if [ -f tree.tar.zst ]; then
+    tar --zstd -xf tree.tar.zst -C tree && rm tree.tar.zst
+  else
+    tree "$YEAR" none true "" | tar -xf - -C tree
+  fi
+  package_lists
+  # the tree's own list is the one of what runs
+  gzip -nc tree/tlpkg/texlive.tlpdb > "out/lists/$YEAR.gz"
+  touch begun
+  ;;
+collect)
+  chmod +x satex
+  status=0
+  python3 scripts/texdb.py job "$JOB" --newest "$NEWEST" --satex satex --out out --tree "$YEAR=tree" || status=$?
+  # what this job made: no cache, and no archive is passed on
+  (cd out && find . -path ./cache -prune -o -type f \( -name '*.gz' -o -name '*.json' \) -newer ../begun -print0) > made
+  tar --zstd -cf part.tar.zst -C out --null -T made
+  exit "$status"
+  ;;
+join)
+  mkdir -p out
+  last_records
+  for part in parts/*/part.tar.zst; do
+    [ ! -f "$part" ] || tar --zstd -xf "$part" -C out
+  done
+  cp news/*.json.gz out/
+  package_lists # every release, whichever jobs ran
+  tar --zstd -cf records.tar.zst -C out .
+  ;;
+pack)
+  last_pack
+  python3 scripts/texdb.py pack --out out --to pack --last last
+  ;;
+check) python3 scripts/texdb.py check pack --was last ;;
+*) echo "usage: texdb-ci.sh news|newest|before|collect|join|pack|check" >&2; exit 2 ;;
+esac

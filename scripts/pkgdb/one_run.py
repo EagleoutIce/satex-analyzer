@@ -1,0 +1,354 @@
+"""What one run says of one file of a package, reduced to the kept record."""
+
+import json
+from pathlib import Path
+
+from .running import RAISED, left, meaning
+from .schema import KERNEL, Answer, public
+from .tree import opening
+
+BRIEF = 30  # seconds of computing for the question what a few names mean
+
+
+AT_ONCE, FIRST, LAST = (
+    32,
+    12,
+    45,
+)  # commands of one question, its seconds at first, and those of a single command at the end
+
+
+def raised(got):
+    """The errors of a run, as `[message, file, line]`."""
+    return [
+        [r["key"][:300], r["file"], r.get("line") or 0]
+        for r in got["occurrences"]
+        if r["kind"] == "message" and r.get("detail") in RAISED
+    ]
+
+
+LUA = ("lua-output", "lua-function")  # what satex says where it cannot tell what Lua gives
+UNKNOWN = "\x02"  # stands in a message for a value satex could not tell
+
+
+def doubt(got):
+    """What satex could not follow in a run whose errors may come of that alone, None if nothing."""
+    errors = raised(got)
+    lines = {(file, line) for _, file, line in errors}
+    for r in got["diagnostics"]:
+        near = r.get("code", "").startswith("undecided-") and (r.get("file"), r.get("line")) in lines
+        if near or r.get("code") in LUA:
+            return r["message"]
+    return "a value in the message is not known" if any(UNKNOWN in message for message, *_ in errors) else None
+
+
+def answer(got, why=""):
+    """What a run says of its file under its engine, `why` where it did not end."""
+    if got is None:
+        return {"answer": Answer.OPEN, "error": why[:300]}
+    if not (errors := raised(got)):
+        return {"answer": Answer.LOADS}
+    if unknown := doubt(got):
+        return {"answer": Answer.OPEN, "error": unknown}
+    message, file, line = errors[0]
+    return {"answer": Answer.ERROR, "error": message, "at": [file, line]}
+
+
+def reduced(got, own, kernel, dist):
+    """A load's records cut to the facts of the package's `own` files: what it defines, and what it changes besides."""
+    rel = lambda r: (r.get("path") or "").removeprefix(f"{dist}/")
+    mine = lambda r: rel(r) in own
+    files, others, defs, redefined = [], set(), {}, set()
+    for r in got["side-effects"]:
+        name = r["name"]
+        if r["tag"] == "variable-definition":
+            if not mine(r):
+                others.add(name)
+                continue
+            if rel(r) not in files:
+                files.append(rel(r))
+            if name in others:
+                redefined.add(name)
+            defs[name] = {"f": files.index(rel(r)), "l": r["line"]}
+    for r in got.get("definitions", []):
+        if mine(r):
+            if rel(r) not in files:
+                files.append(rel(r))
+            d = defs.setdefault(r["name"], {"f": files.index(rel(r)), "l": r["line"]})
+            if public(r["name"]) and r.get("body") is not None:  # the last one counts
+                d["h"] = meaning(r)
+    files += [rel(r) for r in got["files"] if mine(r) and rel(r) not in files]
+    # how deep a load is depends on what satex had in its caches, whether the document asked for it does not
+    nested = lambda r: int(bool(r.get("depth")))
+    return {
+        "files": files,
+        "defs": defs,
+        "redefines": sorted(redefined | defs.keys() & kernel),
+        "others": sorted(others - kernel - set(defs)),
+        "ident": {r["key"]: r["detail"] for r in got["occurrences"] if r["kind"] == "identification"},
+        "errors": raised(got),
+        "loads": [
+            [r["kind"], r["name"], r["by"], r.get("provided") or "", r["status"], nested(r), int(r["certain"])]
+            for r in got["dependencies"]
+        ],
+        "catcodes": [[r["key"], r["kind"], r["detail"]] for r in got.get("catcodes", [])],
+        "keys": [
+            {k: r[k] for k in ("key", "kind", "default", "choices", "argument") if r.get(k)}
+            for r in got.get("keys", [])
+            if mine(r) and not r.get("internal")
+        ],
+        "tagging": {r["name"]: r["detail"] for r in got.get("tagging", []) if r["kind"] == "status"},
+    }
+
+
+EXPLAINED = (
+    "tag",
+    "args",
+    "does_from",
+    "parameters",
+    "signature",
+    "effective",
+    "usage",
+    "takes",
+    "certain",
+    "does",
+    "documentation",
+    "types",
+    "error",
+    "when",
+    "creates",
+    "expands",
+    "value",
+    "redefined",
+    "by",
+)
+
+
+def definition(record, name):
+    """A name with the file that defines it: the same in every run that loads this file."""
+    return name, record["files"][record["defs"][name]["f"]]
+
+
+def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), engine="pdftex", known=()):
+    """Adds what each command for users is, documented ones first, then those of the first files, for `limit` seconds
+    of computing. The number left out is `unexplained`. What another file's run explained is `known`,
+    as [`definition`]s."""
+    manual, defs = record.get("docs", {}), record["defs"]
+    said = {n for n in defs if definition(record, n) in known}
+    todo = sorted(
+        (n for n in defs if public(n) and "tag" not in defs[n] and n not in said),
+        key=lambda n: (n[1:] not in manual, n in record["redefines"], defs[n]["f"], n),
+    )
+    # small parts, and little time at first: one command can take longer than all the others of its package
+    parts, dear, used = [todo[i : i + AT_ONCE] for i in range(0, len(todo), AT_ONCE)], [], 0
+    while (parts or dear) and used < limit:
+        names, seconds = (parts.pop(0), FIRST) if parts else ([dear.pop(0)], LAST)
+        more, _, cpu = runner.ask(
+            tree,
+            full,
+            [{"type": "explain", "names": names}],
+            engine,
+            min(seconds, limit),
+            dirs=dirs,
+            batches=batches,
+            probe=True,
+        )
+        used += cpu
+        if more is None:
+            if len(names) > 1:
+                size = max(1, len(names) // 4)
+                parts[:0] = [names[i : i + size] for i in range(0, len(names), size)]
+            elif seconds == FIRST:
+                dear.append(names[0])
+            continue
+        for r in more["explain"]:
+            at = (r.get("path") or "").removeprefix(f"{root}/")
+            # a command only the preamble may use has a second record, the error it is in the document
+            if r["name"] in defs and "tag" in r and "tag" not in defs[r["name"]] and at in own:
+                if at not in record["files"]:
+                    record["files"].append(at)
+                defs[r["name"]] |= {"f": record["files"].index(at), "l": r["line"]} | {
+                    k: r[k] for k in EXPLAINED if r.get(k) not in (None, "", [])
+                }
+        for n in names:  # one the file may define on another path, or that another file has taken over since
+            if "tag" not in defs[n]:
+                del defs[n]
+    left(record, sum(public(n) and "tag" not in d for n, d in defs.items() if n not in said))
+
+
+def sure(findings):
+    """The findings of a lint that hold whatever the run could not decide. None: this satex does not say which."""
+    if any("unsure" not in f for f in findings):
+        return None
+    return [
+        [f["severity"], f["code"], f["category"], f["file"], f["line"], f["message"][:400], f["name"]]
+        for f in findings
+        if not f["unsure"]
+    ]
+
+
+def linted(got, err):
+    """A lint run's findings and, from its last line of stderr, what it cost."""
+    line = next((l for l in reversed(err.splitlines()) if l.startswith("{")), "{}")
+    stats = json.loads(line)
+    return {
+        "stats": {
+            k: stats.get(k) for k in ("steps", "seconds", "exhausted", "stopped", "forks", "limits_hit", "phases_ms")
+        },
+        "lint": sure(got),
+    }
+
+
+def cost(got, err, cpu):
+    """A lint run's facts, its cost as processor time: the clock says how busy the machine was."""
+    record = linted(got, err)
+    record["stats"]["cpu"] = round(cpu, 3)
+    return record
+
+
+CHECKED = 2  # what [`confirm`] does, counted up when it does more
+
+
+def made_last(got):
+    """`(name, file)` of each name a run leaves, the file the one that defined it last, "" where none did."""
+    last = {r["name"]: r.get("path") or "" for r in got["definitions"]}
+    return [(r["name"], last.get(r["name"], "")) for r in got["scope"]]
+
+
+def confirm(runner, tree, path, own, record, scope=()):
+    """Keeps of the names a load seems to define those that are the package's behind it, and of the ones it seems to
+    redefine those whose meaning is another one there: a `\\providecommand` of a name there is does nothing, and what
+    is set for a while or in a group is gone. `scope`, what the load left, tells most of it: only the meaning of a
+    command there was before takes a second run. Leaves the record as it is where that did not end."""
+    full, defs, engine = runner.start(tree, path), record["defs"], record["engine"]
+    again = [n for n in record["redefines"] if public(n)]
+    unseen = [n for n, d in defs.items() if public(n) and n not in again and "tag" not in d]
+    after, before = {}, {}
+    left_in = {n: f.removeprefix(f"{tree.dist}/") for n, f in scope}
+    names = again + unseen
+    if scope:
+        after = {n: "" for n in unseen if left_in.get(n) in own}
+        names = [n for n in again if left_in.get(n) in own] + [n for n in unseen if left_in.get(n) == ""]
+    if names:
+        got, _, _ = runner.ask(tree, full, [{"type": "explain", "names": names}], engine, BRIEF)
+        if got is None:
+            return
+        for r in got["explain"]:
+            if (r.get("path") or "").removeprefix(f"{tree.dist}/") in own and r.get("tag") != "undefined":
+                after.setdefault(r["name"], meaning(r))
+        before = runner.meanings(tree, engine, again, opening(path)[0]) if again else {}
+    record["redefines"] = [n for n in again if n in after and after[n] not in before.get(n, [])]
+    gone = {n for n in again if n not in record["redefines"]} | {n for n in unseen if n not in after}
+    for n in gone:
+        defs.pop(n, None)
+    record["others"] = sorted({*record["others"], *again} - set(defs))
+    record |= {"checked": CHECKED, "passing": sorted(gone)}
+
+
+def lost(old, new):
+    """The commands for users of one release's record that another's does not define."""
+    return (
+        {n for n, d in old["defs"].items() if public(n) and ("l" in d or "tag" in d)}
+        - set(new["defs"])
+        - set(new["others"])
+    )
+
+
+def described(runner, tree, package, path, record, limit):
+    """Adds the manual's words on the commands. One that was cut off is not there, and asked again."""
+    if "docs" in record:
+        return
+    asked = [{"type": "docs", "filter": f"from={package}"}]
+    if got := runner.ask(tree, runner.start(tree, path), asked, record["engine"], limit)[0]:
+        record["docs"] = {r["name"]: [r["audience"], (r.get("text") or "")[:300]] for r in got["docs"]}
+
+
+def lint_run(runner, tree, path, own, limit):
+    """The kept record of a lint, in the engine and with the settings of its load."""
+    full, form = runner.start(tree, path), opening(path)[0]
+    settings = {"engine": runner.engines.get(str(full), "pdftex"), "kernel": form} | runner.setup.get(str(full), {})
+    got, err, cpu = runner.run(tree, ["lint", "--format", "json", "--stats-json", "-f", str(full)], limit, settings)
+    if got is None:
+        return {"failed": err[:300]}
+    record = cost(got, err, cpu)
+    if record["stats"]["exhausted"]:
+        return {"failed": "stopped at a limit"}
+    return record | {"own": sorted({f["file"] for f in got} & {Path(f).name for f in own})}
+
+
+LOAD = ("side-effects", "files", "occurrences", "dependencies", "diagnostics")
+
+
+JAPANESE = {"eptex": "platex", "euptex": "uplatex"}  # each with the folder of the LaTeX made for it
+
+
+def engines_of(tree):
+    """The engines beside pdfTeX that satex can load a LaTeX file in."""
+    return ["xetex", "luatex", *(e for e, folder in JAPANESE.items() if (tree.dist / "tex" / folder / "base").is_dir())]
+
+
+def elsewhere(ask, engines, here, every=True):
+    """`{engine: `[`answer`]`}`, `here` that in pdfTeX, `ask(engine)` a run in another. A file that no engine before
+    them loads is not asked in those of Japanese. Without `every` the first engine that loads it is the last."""
+    said = {"pdftex": here}
+    for engine in engines:
+        works = any(of["answer"] == Answer.LOADS for of in said.values())
+        if works and not every or not works and engine in JAPANESE:
+            break
+        got, why, _ = ask(engine)
+        said[engine] = answer(got, why)
+    return said
+
+
+SHELL = {"shell_escape": "full"}
+ERRORS = [{"type": "occurrences"}]  # what [`answer`] goes by
+
+
+def tried(runner, tree, full, form, queries, limit):
+    """`(rows, engine, settings, `[`elsewhere`]`)` of a load in pdfTeX, with a shell where it raises an error without
+    one, else in the first other engine that loads the file. The rows are the reason where there are none."""
+    ask = lambda engine, settings, asked=queries: runner.ask(tree, full, asked, engine, limit, more=settings)
+    got, why, _ = ask("pdftex", {})
+    if got is None:
+        return why, "pdftex", {}, {}
+    settings = {}
+    if raised(got) and (with_shell := ask("pdftex", SHELL)[0]) and not raised(with_shell):
+        got, settings = with_shell, SHELL
+    said = {"pdftex": answer(got)}
+    if form == "latex2e":
+        brief = lambda engine: ask(engine, settings, ERRORS)
+        said = elsewhere(brief, engines_of(tree), said["pdftex"], tree.year == runner.newest)
+    loads = next((engine for engine, of in said.items() if of["answer"] == Answer.LOADS), "pdftex")
+    if loads != "pdftex" and (there := ask(loads, settings)[0]):
+        return there, loads, settings, said
+    return got, "pdftex", settings, said
+
+
+def load_run(runner, tree, package, path, own, limit):
+    """The kept record of a load, as it is [`tried`]."""
+    full, form = runner.start(tree, path), opening(path)[0]
+    # the whole scope looks up each name's description, four times the work of the load
+    queries = [{"type": q} for q in (*LOAD, "definitions")] + [{"type": "scope", "lean": True}]
+    if tree.year == runner.newest:
+        queries += [{"type": q} for q in ("catcodes", "keys", "tagging")]
+    got, engine, settings, said = tried(runner, tree, full, form, queries, limit)
+    names, kernel = runner.kernel(tree, engine, form)
+    if isinstance(got, str):
+        return {"kernel": kernel, "failed": got[:300]}
+    record = {"kernel": kernel, "form": form, "engine": engine, "said": said, "shell": bool(settings)}
+    record |= reduced(got, own, names, tree.dist)
+    set_up(runner, tree, path, record)
+    if package != KERNEL:
+        confirm(runner, tree, path, own, record, made_last(got))
+        # what else is there, however it came: an older release's command among it is not gone
+        left_over = {r["name"] for r in got["scope"] if public(r["name"])} - {*record["defs"], *record["others"]}
+        record["there"] = sorted(left_over - names)
+    left(record, sum(public(n) for n in record["defs"]))
+    return record
+
+
+def set_up(runner, tree, path, record):
+    """Gives the further runs of a file the engine and the settings of its kept load."""
+    full = str(runner.start(tree, path))
+    runner.engines[full] = record["engine"]
+    if record["shell"]:
+        runner.setup[full] = SHELL

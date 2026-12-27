@@ -9,7 +9,7 @@ keeps the text of the READMEs and main manuals in `FOLDER/words-YEAR.json.gz` (r
 import argparse, collections, concurrent.futures, gzip, heapq, json, re, subprocess, unicodedata
 from pathlib import Path
 
-import tlpdb_site
+from pkgdb import schema, tlpdb
 
 SHARDS, ROWS, COMMON, PASSAGES, PASSAGE = 64, 400, 2000, 60, 300
 PAGES, SECONDS, READMES = 60, 20, 2  # of a manual, for a manual, per package
@@ -100,7 +100,7 @@ def index(rows, texts, topic_names):
     shards = [{} for _ in range(SHARDS)]
     for s in sorted(kept):
         best = sorted(kept[s].items(), key=lambda x: (-x[1], x[0]))[:ROWS]
-        shards[tlpdb_site.shard(s, SHARDS)][s] = [n for pair in best for n in pair]
+        shards[schema.shard_of(s, SHARDS)][s] = [n for pair in best for n in pair]
     files = {"words.json": " ".join(sorted(kept))} | {f"w-{i}.json": shard for i, shard in enumerate(shards)}
     indexed = set(kept)
     for name, all_of in found.items():
@@ -117,7 +117,7 @@ def texts_of(tree, p):
     readmes = sorted((d for d, _ in docs if re.fullmatch(r"readme(\.(md|txt|en|english))?", Path(d).name.lower())), key=lambda d: (d.count("/"), d))
     for d in readmes[:READMES]:
         out["readme"].append([Path(d).name, at(d).read_text(errors="replace")[:40_000]])
-    pdfs = [f for f, _ in tlpdb_site.doc_files(p) if f.endswith(".pdf")]
+    pdfs = [f for f, _ in tlpdb.doc_files(p) if f.endswith(".pdf")]
     path = next((at(d) for f in pdfs[:1] for d, _ in docs if Path(d).name == f), None)
     if path:
         try:
@@ -138,7 +138,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=2)
     args = ap.parse_args()
     year, root = args.tree.split("=", 1)
-    packages = tlpdb_site.read(tlpdb_site.releases_in(args.lists)[int(year)])
+    packages = tlpdb.read(tlpdb.releases_in(args.lists)[int(year)])
     kept = args.out / f"words-{year}.json.gz"
     have = json.loads(gzip.decompress(kept.read_bytes())) if kept.exists() else {}
     todo = [n for n, p in packages.items() if have.get(n, {}).get("rev") != p.get("rev")]

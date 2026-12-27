@@ -1,0 +1,205 @@
+name: Package database
+
+# What satex finds out about every TeX package of TeX Live 2019 to today, of CTAN and of scripts/packages-extra.txt: the
+# pack the site's database pages and satex itself read (doc/site/texdb/README.md). Each night takes the next part of what
+# has no record or one of another satex, in four jobs of three hours (scripts/pkgdb/jobs.py), and hands in all there is so
+# far. CTAN and TeX Live are asked what is new, and that is run as well. Nobody has to start anything. Nothing is
+# published here: the last job hands in an artifact, which the Pages workflow takes.
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Every part in one run, with more jobs and more time, not only the next part"
+        type: boolean
+        default: false
+      again:
+        description: "With it, run every package again, whatever the last run found"
+        type: boolean
+        default: false
+
+# The code of all these packages is read by satex, which runs no program of theirs.
+# No job that runs it has a secret or may write anything.
+permissions:
+  contents: read
+
+# one waits for the other: each goes on from the records of the one before
+concurrency:
+  group: texdb
+  cancel-in-progress: false
+
+env:
+  FULL: ${{ inputs.full || inputs.again || false }}
+  AGAIN: ${{ inputs.again || false }}
+  GH_REPO: ${{ github.repository }}
+
+# with `pipefail`, unlike the default
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  news:
+    name: What is new
+    runs-on: ubuntu-latest
+    timeout-minutes: 240 # a minute, but the first one asks for the record of every package: texdb-ci.sh stops it
+    permissions:
+      contents: read
+      actions: read # the last pack
+    outputs:
+      changed: ${{ steps.news.outputs.changed }}
+      jobs: ${{ steps.news.outputs.jobs }}
+      newest: ${{ steps.news.outputs.newest }}
+      at_once: ${{ steps.news.outputs.at_once }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Test the scripts
+        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site
+      - id: news
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/texdb-ci.sh news
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.news.outputs.changed == 'true'
+        with:
+          name: texdb-news
+          path: news
+          retention-days: 3
+
+  binary:
+    name: Build satex
+    needs: news
+    if: needs.news.outputs.jobs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --locked --release --bin satex
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-satex
+          path: target/release/satex
+          retention-days: 3
+
+  # once for all jobs: two updates may differ by a day
+  newest:
+    name: The newest release, up to date
+    needs: news
+    if: needs.news.outputs.jobs != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: scripts/texdb-ci.sh newest
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-tree
+          path: tree.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  collect:
+    name: ${{ matrix.job.year }}, ${{ matrix.job.shard }}
+    needs: [news, binary, newest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    permissions:
+      contents: read
+      actions: read # the last run's records
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.news.outputs.at_once) }} # the other workflows go on beside it
+      matrix:
+        job: ${{ fromJSON(needs.news.outputs.jobs) }}
+    env:
+      YEAR: ${{ matrix.job.year }}
+      SHARD: ${{ matrix.job.shard }}
+      JOB: ${{ toJSON(matrix.job) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-satex
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-news
+          path: news
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: matrix.job.year == needs.news.outputs.newest
+        with:
+          name: texdb-tree
+      - name: Take the last run's records and the release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/texdb-ci.sh before
+      # what its time does not reach is named as open in the pack, and the next night goes on with it
+      - name: Run
+        run: scripts/texdb-ci.sh collect
+      - id: name
+        if: ${{ !cancelled() }}
+        run: echo "of=$YEAR-${SHARD//\//of}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: texdb-part-${{ steps.name.outputs.of }}
+          path: part.tar.zst
+          compression-level: 0
+          retention-days: 7
+
+  pack:
+    name: Pack and check
+    needs: [news, collect]
+    # a job that failed leaves its packages with their last good record, the others count
+    if: ${{ !cancelled() && needs.news.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # the last run's records and pack
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-news
+          path: news
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: texdb-part-*
+          path: parts
+      - name: Join the records
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/texdb-ci.sh join
+      # before the check: what the jobs found stays, whatever is wrong with the pack
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-records
+          path: records.tar.zst
+          compression-level: 0
+          retention-days: 90
+      - name: Pack
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: scripts/texdb-ci.sh pack
+      - name: Check
+        run: scripts/texdb-ci.sh check | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-pack
+          path: pack
+          retention-days: 90

@@ -1,0 +1,108 @@
+"""How a run of texdb.yml is dealt over jobs, and what they left for the next one."""
+
+import typing
+
+from .machine import keep, read_kept
+
+
+class Budget(typing.NamedTuple):
+    """How many jobs a run has at once, and the minutes satex has in each."""
+
+    at_once: int
+    minutes: int
+
+
+# GitHub runs 20 jobs of an account at once and ends one after six hours. A night leaves most of them to the other
+# workflows and is over before the day begins; who starts a run by hand wants it done.
+NIGHT, BY_HAND = Budget(4, 180), Budget(10, 240)
+SHARDS = 4  # of a release: a night has room for all of them, so a part is never done by halves
+
+
+class Job(typing.NamedTuple):
+    """A job of a run: the packages of a release that a `shard` names, `K/N`, or those of `ctan` or `extra`. Of them it
+    runs what has no record, then what another satex made, or only those `asked` for."""
+
+    year: int
+    shard: str
+    asked: bool
+    minutes: int
+
+
+def parts_of(years):
+    """The parts of the collection, soonest first: the newest release, what is not in TeX Live, the older releases."""
+    newest, *older = sorted(years, reverse=True)
+    return [str(newest), "ctan", "extra", *map(str, older)]
+
+
+def shards_of(part):
+    return [part] if part.isalpha() else [f"{k}/{SHARDS}" for k in range(1, SHARDS + 1)]
+
+
+def due_in(years, state):
+    """The parts with something to do, soonest first: those that lack runs, then those that failed twice or have only
+    records of another satex to renew, the one whose turn was longest ago before the others."""
+    found = []
+    for place, part in enumerate(parts_of(years)):
+        last = state["parts"].get(part)
+        if not last or last["died"] < 2 and last["missing"] != 0:
+            found.append((0, "", place, part))
+        elif last["died"] or last["stale"] or last["satex"] != state["satex"]:
+            found.append((1, last["ran"], place, part))
+    return [part for *_, part in sorted(found)]
+
+
+def jobs_of(years, state, everything):
+    """The [`Job`]s of a run: of `everything`, else of the next parts that are due and fit into a night, and one for
+    the packages asked for in each place that these leave out."""
+    budget, newest, jobs, taken = BY_HAND if everything else NIGHT, max(years), [], set()
+    for part in parts_of(years) if everything else due_in(years, state):
+        shards = shards_of(part)
+        if not everything and len(jobs) + len(shards) > budget.at_once:
+            break
+        year = newest if part.isalpha() else int(part)
+        jobs += [Job(year, shard, False, budget.minutes) for shard in shards]
+        taken.add(part)
+    for at, part, shard in (("texlive", str(newest), "1/1"), ("ctan", "ctan", "ctan")):
+        if state["asked"][at] and part not in taken:
+            jobs.append(Job(newest, shard, True, budget.minutes))
+    return jobs
+
+
+def argv_of(job, newest):
+    """The command line of a job on a machine it has for itself."""
+    own = ["--jobs", "4", "--always", "4", "--min-disk", "3", "--for", str(60 * job.minutes)]
+    own += ["--asked"] if job.asked else []
+    if job.shard.isalpha():
+        return [job.shard, *own]
+    return ["collect", *own, "--newest", str(newest), "--shard", job.shard]
+
+
+def left_at(out, year, shard):
+    return out / "left" / f"{year}-{shard.replace('/', 'of')}.json.gz"
+
+
+def keep_left(out, year, shard, missing, stale=0):
+    """Keeps what a [`Job`] had no time for, with the check it belongs to: runs that have no record, and records that
+    another satex made."""
+    of = (read_kept(out / "news.json.gz") or {}).get("checked")
+    keep(left_at(out, year, shard), {"checked": of, "missing": missing, "stale": stale})
+
+
+def parts_after(out, state):
+    """`{part: {missing, stale, died, ran, satex}}` after the run of `state`: what it lacks, None where a job of its
+    last run said nothing, how many such runs there were in a row, the day of the last one, and its satex."""
+    parts, ran = dict(state["parts"]), {}
+    for job in (Job(*job) for job in state["jobs"]):
+        said = read_kept(left_at(out, job.year, job.shard)) or {}
+        part = job.shard if job.shard.isalpha() else str(job.year)
+        ran.setdefault((part, job.asked), []).append(said if said.get("checked") == state["checked"] else None)
+    for (part, asked), said in ran.items():
+        last, whole = parts.get(part), None not in said
+        missing = sum(of["missing"] for of in said) if whole else None
+        now = {"missing": missing, "died": 0 if whole else last["died"] + 1 if last else 1}
+        if not asked:
+            stale = sum(of["stale"] for of in said if of)
+            parts[part] = now | {"stale": stale, "ran": state["checked"], "satex": state["satex"]}
+        elif last and missing != 0:  # of a part that never ran all is missing anyway
+            parts[part] = last | now
+    return parts

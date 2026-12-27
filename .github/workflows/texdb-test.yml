@@ -1,0 +1,58 @@
+name: Package database, end to end
+
+# From a clone to an open page, with the satex of this push: scripts/test_texdb_e2e.py.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "scripts/pkgdb/**"
+      - "scripts/*texdb*"
+      - "scripts/tlpdb_site.py"
+      - "tests/texdb/**"
+      - "doc/site/build.py"
+      - "doc/site/texlive*"
+      - "doc/site/texdb/**"
+      - "doc/site/e2e/database.mjs"
+      - ".github/workflows/texdb*.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+      options: --shm-size=2g
+    steps:
+      - name: Install Chromium and what builds satex
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates curl build-essential poppler-utils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install esbuild
+        run: |
+          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
+          echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release --bin satex
+      - run: cd scripts && python3 -m unittest test_texdb test_tlpdb_site test_superseded
+      - run: python3 scripts/test_texdb_e2e.py
+        env:
+          CHROME: /usr/bin/chromium
