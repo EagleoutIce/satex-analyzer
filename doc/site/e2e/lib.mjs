@@ -204,13 +204,13 @@ export async function browser(outDir) {
  * `doc/site` at `dir`, as `--dev` serves them (TypeScript through esbuild): a work copy's site against a running server. */
 /** The body `--dev` would serve for a script or style URL from the `doc/site` at `dir` (TypeScript through esbuild), else null. */
 export const siteBody = (dir) => {
-  const esbuild = join(dir, '../../editors/vscode/node_modules/.bin/esbuild');
+  const local = join(dir, '../../editors/vscode/node_modules/.bin/esbuild'), esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
   return (u) => {
     const m = new URL(u).pathname.match(/\/([\w-]+?)\.(js|css)$/);
     if (!m) return null;
     // a hashed name (`style-d35bf134f7a2.css`) is its source's, as `--dev` serves it
     const stem = m[1].replace(/-[0-9a-f]{12}$/, ''), ts = join(dir, `${stem}.ts`), own = join(dir, `${stem}.${m[2]}`);
-    if (m[2] === 'js' && existsSync(ts)) return execFileSync(existsSync(esbuild) ? esbuild : 'esbuild', ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
+    if (m[2] === 'js' && existsSync(ts)) return execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
     return existsSync(own) ? readFileSync(own) : null;
   };
 };

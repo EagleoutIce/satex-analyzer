@@ -1677,7 +1677,11 @@ declare global {
     const from = (li: number) => { const s = line.rows[li - 1] ?? line.rows.at(-1); return !li ? at0 : fil || !s ? line.left : s.x - sk.left[0]; };
     const given = !!all && !!line.breaks && line.breaks.breaks.every((b) => b > 0 && b < all.length)
       && [0, ...line.breaks.breaks].every((a, li, s) => setLine(all, a, s[li + 1] ?? all.length, line.right - from(li), s[li + 1] == null, sk).r > TIGHTEST);
-    const k = all && (given ? line.breaks : lines(all, line.right - at0, line.right - from(1), sk, line.passes ?? PASSES));
+    let k = all && (given ? line.breaks : lines(all, line.right - at0, line.right - from(1), sk, line.passes ?? PASSES));
+    // TeX's last pass leaves a line past the edge where nothing else fits; the echo, which may not have a word's
+    // hyphenation points yet, takes that word down instead (\emergencystretch as wide as a line)
+    const past = !!all && !!k && !given && [0, ...k.breaks].some((a, li, s) => setLine(all, a, s[li + 1] ?? all.length, line.right - from(li), s[li + 1] == null, sk).r < TIGHTEST);
+    if (past) k = lines(all!, line.right - at0, line.right - from(1), sk, { ...(line.passes ?? PASSES), emergency: line.right - line.left });
     if (all && k) {
       const starts = [0, ...k.breaks], rows: Flow<P>['rows'] = starts.map((a, li) => {
         const b = starts[li + 1] ?? all.length, slot = li ? line.rows[li - 1] : null, out: (P & { x: number })[] = [];

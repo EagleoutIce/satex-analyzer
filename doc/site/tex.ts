@@ -135,16 +135,37 @@ const satexTex = (() => {
     });
     return out;
   }
+  /** Where each character of a text run starts, and its end, along its baseline. pdf.js gives a run one width, often a
+   * whole line: its words are as wide as the run's face (else Computer Modern's) sets them, its spaces (TeX's glue, no
+   * glyph of the face) share what is left, all alike as one line's glue is. A character's share alone made every
+   * glyph equally wide, and the echo set the line with other widths than the build had. */
+  let probe: CanvasRenderingContext2D | null = null;
+  function stopsOf(str: string, width: number, size: number, face: string): number[] {
+    probe ??= document.createElement('canvas').getContext('2d')!;
+    probe.font = `100px "${face}", "Latin Modern Roman", serif`;
+    const at: number[] = [0], wide = (t: string) => probe!.measureText(t).width * size / 100;
+    const spaces = str.match(/\s/g)?.length ?? 0, words = str.split(/\s/).map(wide), ink = words.reduce((a, b) => a + b, 0);
+    let space = spaces ? (width - ink) / spaces : 0;
+    // (a face that measures nothing like the run: its characters by their own widths, scaled to it)
+    const fits = spaces > 0 && space > 0.1 * size && space < 2 * size;
+    const scale = fits ? 1 : width / (wide(str) || 1);
+    if (!fits) space = wide(' ') * scale;
+    let from = 0, word = 0;
+    for (let i = 0; i < str.length; i++) {
+      if (/\s/.test(str[i]!)) { from = at[i]! + space; word = i + 1; at.push(from); } else at.push(from + wide(str.slice(word, i + 1)) * scale);
+    }
+    return at;
+  }
   /** A page's words as `pdftotext -bbox` gives them: `[page, x0, y0, x1, y1, text]` in bp from the top left. */
   async function wordsOf(page: PdfPage, number: number) {
     const [x0, , , y1] = page.view as [number, number, number, number], out: (string | number)[][] = [];
     for (const item of (await page.getTextContent()).items) {
       if (!item.str?.trim()) continue;
-      const [a, b, c, d, e, f] = item.transform as number[], x = e! - x0, y = y1 - f!, each = item.width / item.str.length;
+      const [a, b, c, d, e, f] = item.transform as number[], x = e! - x0, y = y1 - f!, stops = stopsOf(item.str, item.width, Math.hypot(c!, d!), item.fontName);
       // the box stands along the item's baseline and its up direction, so a turned word's box is where its glyphs are
       const along = Math.hypot(a!, b!) || 1, up = Math.hypot(c!, d!) || 1;
       for (const m of item.str.matchAll(/\S+/g)) {
-        const s = [m.index * each, (m.index + m[0].length) * each], t = [-item.height * 0.2, item.height * 0.8];
+        const s = [stops[m.index]!, stops[m.index + m[0].length]!], t = [-item.height * 0.2, item.height * 0.8];
         const xs = s.flatMap((p) => t.map((q) => x + (a! * p) / along + (c! * q) / up)), ys = s.flatMap((p) => t.map((q) => y - (b! * p) / along - (d! * q) / up));
         out.push([number, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), m[0]]);
       }
@@ -236,6 +257,8 @@ const satexTex = (() => {
         const name = (f: string) => { try { return p.commonObjs.has(f) ? String(p.commonObjs.get(f)?.name ?? '') : ''; } catch { return ''; } };
         return (await p.getTextContent()).items.filter((i) => i.str?.trim()).map((i) => ({ x: i.transform[4] - x0, y: y1 - i.transform[5], w: i.width, size: Math.hypot(i.transform[2], i.transform[3]), str: i.str, font: i.fontName, name: name(i.fontName) }));
       },
+      /** Page `n`'s words alone, for the echo before every page's are read. */
+      words: async (n: number) => wordsOf(await page(n), n),
       /** The words and links of every page, as `pdftotext -bbox` and the server's links give them. */
       async text() {
         const wordList: unknown[] = [], linkList: unknown[] = [];

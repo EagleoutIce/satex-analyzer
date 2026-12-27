@@ -8130,6 +8130,7 @@
     await img.decode().catch(() => {});
     if (!img.naturalWidth) { URL.revokeObjectURL(url); throw new Error('the page image did not decode'); }
     img.__rasters = view.images?.(n) ?? [];
+    if (pdf?.browser && !pdf.wordList) img.__words = await view.words?.(n).catch(() => null);
     await pdfPrepare(img, n);
     return { el, img, old };
   }
@@ -8186,6 +8187,7 @@
     // drawn: the page's overlays show (style.css hides them over a page with no drawn image)
     img.classList.add('pdf-drawn');
     img.__build = pdf;
+    if (img.__words) pdf.drawnWords = [...(pdf.drawnWords ?? []).filter((w) => w[0] !== +el.dataset.page), ...img.__words];
     // a page with no image yet (a placeholder the overlay replaced) gets one
     // swapped at once, never faded over: two builds' images at once show their text doubled wherever the layouts differ
     if (old) old.replaceWith(img); else el.prepend(img);
@@ -8664,7 +8666,10 @@
   const pdfBoxesOn = (page, b = pdf) => pdfBy(b?.boxes, 'page', (x) => x.page).get(page) ?? NONE;
   const pdfBoxesAt = (file, line, b = pdf) => pdfBy(b?.boxes, 'line', (x) => `${x.file}\n${x.line}`).get(`${file}\n${line}`) ?? NONE;
   const pdfBoxFiles = (b = pdf) => [...pdfBy(b?.boxes, 'file', (x) => x.file).keys()];
-  const pdfWordsOn = (page, b = pdf) => pdfBy(b?.wordList, 'page', (w) => w[0]).get(page) ?? NONE;
+  const pdfWordsOn = (page, b = pdf) => pdfBy(pdfWordsIn(b), 'page', (w) => w[0]).get(page) ?? NONE;
+  /** A build's words: all of them (`wordList`), before that those of the pages drawn (a browser build's, read page by
+   * page as each is drawn: the echo lays out on a page as it shows, not once every page was read). */
+  const pdfWordsIn = (b) => b?.wordList ?? b?.drawnWords;
   /** The word of the page whose box holds the baseline `y` and is the first at or after `x` (`before`: the last ending by it). */
   function pdfWordAt(page, y, x, before = false) {
     const row = pdfWordsOn(page).filter((w) => w[2] - 1 <= y && y <= w[4] + 1);
@@ -13571,8 +13576,10 @@
   const pdfParaOf = new WeakMap();
   function pdfParaWords(b, at) {
     // in a note (`\\footnote{…}`) the note is the paragraph: its text alone, on its own rows at the foot (PE.noteRow)
-    const B = pdfBuiltText(b), note = PE.noteAt(B, at), [p0, p1] = note ?? PE.paragraph(B, at), key = `${state.file}:${p0}:${p1}:${pdfCaret?.page}`, memo = pdfParaOf.get(b) ?? new Map();
-    pdfParaOf.set(b, memo);
+    const B = pdfBuiltText(b), note = PE.noteAt(B, at), [p0, p1] = note ?? PE.paragraph(B, at), key = `${state.file}:${p0}:${p1}:${pdfCaret?.page}`;
+    // of these very lists: a build's boxes and words arrive after it (pdfPart), and a pairing made before is none
+    let memo = pdfParaOf.get(b);
+    if (!memo || memo.boxes !== b.boxes || memo.words !== pdfWordsIn(b)) pdfParaOf.set(b, memo = Object.assign(new Map(), { boxes: b.boxes, words: pdfWordsIn(b) }));
     if (memo.has(key)) return memo.get(key);
     const l0 = pdfPos(B, p0).line + 1, l1 = pdfPos(B, p1).line + 1, rows = new Map();
     for (let l = l0; l <= l1; l++) for (const x of pdfBoxesAt(state.file, l, b)) if (setPoint(x)) rows.set(`${x.page}|${Math.round(x.y)}`, x);
@@ -13617,7 +13624,7 @@
   function pdfCallLead(b, B, at, next, prev) {
     if (!/^\s*\\[A-Za-z@]/.test(B.slice(at, next.e))) return null;
     const n = next.w, paired = new Set(pdfParaWords(b, at).map((t) => t.w).filter(Boolean));
-    const order = (b.wordList ?? []).filter((v) => v[0] === n[0]).sort((p, q) => Math.abs(p[4] - q[4]) < 2 ? p[1] - q[1] : p[4] - q[4]);
+    const order = (pdfWordsIn(b) ?? []).filter((v) => v[0] === n[0]).sort((p, q) => Math.abs(p[4] - q[4]) < 2 ? p[1] - q[1] : p[4] - q[4]);
     let i = order.indexOf(n), lead = null;
     while (--i >= 0 && order[i] !== prev?.w && !paired.has(order[i]) && (prev || Math.abs(order[i][4] - n[4]) < 2)) lead = order[i];
     return lead;
@@ -13630,7 +13637,7 @@
   function pdfCallWords(b, para, [s, e]) {
     const prev = para.findLast((t) => t.e <= s), next = para.find((t) => t.s >= e), n = prev?.w ?? next?.w;
     if (!n || prev && next && prev.w[0] !== next.w[0]) return [];
-    const order = (b.wordList ?? []).filter((v) => v[0] === n[0]).sort((p, q) => pdfOnRow(p, q) || pdfOnRow(q, p) ? p[1] - q[1] : p[4] - q[4]);
+    const order = (pdfWordsIn(b) ?? []).filter((v) => v[0] === n[0]).sort((p, q) => pdfOnRow(p, q) || pdfOnRow(q, p) ? p[1] - q[1] : p[4] - q[4]);
     const i = prev ? order.indexOf(prev.w) + 1 : order.findIndex((v) => pdfOnRow(v, n)), j = next ? order.indexOf(next.w) : order.findLastIndex((v) => pdfOnRow(v, n)) + 1;
     return order.slice(i, Math.max(i, j));
   }
@@ -13651,6 +13658,8 @@
   const pdfCaps = (shown, src) => shown !== src && shown === src.toUpperCase();
   /** Whether page word `v` stands on the row of word `r` (pdfedit.ts `onRow`). */
   const pdfOnRow = (v, r) => PE.onRow(v, r);
+  /** Whether word `v` stands on a row under `r`'s: its baseline half of `r`'s height lower (a subscript's is not). */
+  const pdfBelow = (v, r) => v[4] - r[4] > (r[4] - r[2]) / 2;
   /** The words of row `line` from word `w` on while they follow each other (pdfedit.ts `run`). */
   const pdfRun = (line, w, back = false) => PE.run(line, w, back);
   /** TeX's hyphenation points of the run's words, as the typeset rows mark them (a `·` before each): word → the
@@ -14107,7 +14116,7 @@
     const pic = pdfPictureAt(g);
     if (pic >= 0) return pdfSketchDraw(c, g, pic);
     const page = (n) => pdfImg(n), base = pdfImg(c.page), b = base?.__build ?? pdf;
-    if (!pdfBuiltText(b) || b.slice || !b.wordList || !base?.naturalWidth) return false;
+    if (!pdfBuiltText(b) || b.slice || !pdfWordsIn(b) || !base?.naturalWidth) return false;
     let B = pdfBuiltText(b), d1 = 0, qb = Infinity;
     // edits the build lacks in other paragraphs than the caret's: the build's text taken with them, its offsets from the
     // caret's paragraph on moved by what they add, so the change laid out is the caret paragraph's own (one change
@@ -14320,7 +14329,7 @@
       const forced = (a, b) => PE.breaksRow(B.slice(a, b));
       // (none after a display laid out in its place: the rows below it, its own glyphs' too, stand as they are)
       // (words the change took away stand on them as the page set them: painted over, no pieces of the new lines)
-      for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || u.w[4] > w[4] + 1)), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
+      for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || pdfBelow(u.w, w))), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
         const n = t.w, s0 = t.s, nrow = para.filter((u) => u.w[0] === n[0] && Math.abs(u.w[4] - n[4]) < 1 && u.s >= s0), last = nrow.at(-1);
         // the row's page words from its first source word on (`TeXbook [2]`, `1.1`: macro output kept)
         // the words before it on its row too (a hyphenated word's tail, a reference's number: `tion 1 says`)
@@ -14328,7 +14337,7 @@
         const gone = new Set(nrow.filter((u) => u.s < Math.max(edit, upto0 - dl)).map((u) => u.w)), stay = ws.slice(gone.size ? ws.findLastIndex((v) => gone.has(v)) + 1 : 0);
         later.push({ x: ws[0][1], n, row: ws.map((v) => ({ w: v })), pieces: stay.map((v, j) => ({ gap: j ? v[1] - stay[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: n[4] })) });
         prev = last ?? prev;
-        t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || u.w[4] > n[4] + 1));
+        t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || pdfBelow(u.w, n)));
         if (t && forced(prev.s, t.s)) break;
       }
       // a word the build broke at a row's end (`Sec-` / `tion`) is one word again with a hyphenation point in it, no space:
