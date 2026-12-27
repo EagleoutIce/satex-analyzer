@@ -165,9 +165,9 @@ impl Machine<'_> {
         }
     }
 
-    /// A box made after a direction other than `TLT` was used keeps its own.
+    /// A box made after a direction other than `TLT` was used keeps its own, and every one of pTeX's.
     pub(crate) fn note_box_direction(&mut self, register: Option<i64>, direction: Option<i64>) {
-        if self.engine_value_set(USED) {
+        if self.out.plugins.engine.has_ptex() || self.engine_value_set(USED) {
             self.set_box_slot(register, "dir", direction.map_or(Value::Unknown, Value::Int));
         }
     }

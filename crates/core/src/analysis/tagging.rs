@@ -12,28 +12,79 @@ use crate::analysis::probe::State;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Catcode, Meaning, Tok};
 
-/// What an accessor returned.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+/// What an accessor returned: `Empty` and each text, below a set of them, below `Unknown`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "lowercase", tag = "kind", content = "text")]
 pub enum Val {
     /// Nothing: the property was never set.
     Empty,
     /// Characters only.
     Text(String),
+    /// Two or more of the above, one per path that set the property apart.
+    OneOf(Vec<Val>),
     /// Text the run did not know, or commands that survived expansion.
     Unknown,
 }
 
 impl Val {
+    /// The one text it is on every path.
     pub fn text(&self) -> Option<&str> {
         match self {
             Val::Text(t) => Some(t),
             _ => None,
         }
     }
-    /// Set to something, known or not.
-    pub fn set(&self) -> bool {
-        *self != Val::Empty
+
+    /// Whether it is `text`, `None` where the run does not know: a rule never takes that for a no.
+    pub fn is(&self, text: &str) -> Option<bool> {
+        self.all(|v| v.text().unwrap_or_default() == text)
+    }
+
+    /// Whether it is nothing, `None` where the run does not know.
+    pub fn empty(&self) -> Option<bool> {
+        self.all(|v| *v == Val::Empty)
+    }
+
+    /// Whether `test` holds of each value it may have, `None` where of some or unknown.
+    fn all(&self, test: impl Fn(&Val) -> bool) -> Option<bool> {
+        match self {
+            Val::Unknown => None,
+            Val::OneOf(vals) => {
+                let holds = vals.iter().filter(|v| test(v)).count();
+                (holds == 0 || holds == vals.len()).then_some(holds > 0)
+            }
+            v => Some(test(v)),
+        }
+    }
+
+    /// The least value above both: the set of what either may be, `Unknown` past `limits.value_set`.
+    pub fn join(self, other: Val, most: usize) -> Val {
+        let members = |v| match v {
+            Val::OneOf(vals) => vals,
+            v => vec![v],
+        };
+        let mut all = members(self);
+        all.extend(members(other));
+        all.sort_unstable();
+        all.dedup();
+        match all.len() {
+            _ if all.contains(&Val::Unknown) => Val::Unknown,
+            1 => all.remove(0),
+            n if n > most => Val::Unknown,
+            _ => Val::OneOf(all),
+        }
+    }
+
+    /// Each value it may have through `f`.
+    fn map(self, f: impl Fn(String) -> Val + Copy) -> Val {
+        match self {
+            Val::Text(t) => f(t),
+            Val::OneOf(vals) => {
+                let most = vals.len();
+                vals.into_iter().map(|v| v.map(f)).reduce(|a, b| a.join(b, most)).unwrap_or(Val::Unknown)
+            }
+            v => v,
+        }
     }
 }
 
@@ -52,9 +103,9 @@ pub struct Tagging {
     pub marked: Vec<(String, usize)>,
     /// The standards claimed, as pdfmanagement names them: `A-4F`, `UA-2`, `X-4`.
     pub standards: Vec<String>,
-    /// `document/lang`: the `/Lang` of the catalog.
+    /// The `/Lang` of the catalog, whoever added it (`\DocumentMetadata`, `\pdfmanagement_add:nnn`).
     pub lang: Val,
-    /// `document/lang` at `\begin{document}`: what the document set, before LaTeX guesses one
+    /// `lang` at `\begin{document}`: what the document set, before LaTeX guesses one
     /// from babel (warning `meta/lang-missing`).
     pub lang_set: Val,
     /// `hyperref/pdftitle`: what the XMP `dc:title` is made of.
@@ -66,9 +117,13 @@ pub struct Tagging {
 }
 
 impl Tagging {
-    /// Whether the document is tagged: the tagging code's own answer, else the declaration.
-    pub fn active(&self) -> bool {
-        self.running.text().map_or(self.tagging.text() == Some("active"), |r| r == "1")
+    /// Whether the document is tagged: the tagging code's own answer, else the declaration. `None` where the run
+    /// does not know.
+    pub fn active(&self) -> Option<bool> {
+        match self.running {
+            Val::Empty => self.tagging.is("active"),
+            _ => self.running.is("1"),
+        }
     }
     /// Whether a PDF/UA standard is claimed: what makes a missing title or language an error.
     pub fn ua(&self) -> Option<&str> {
@@ -129,16 +184,25 @@ const PROPERTIES: [&str; 6] = [
     "hyperref/pdftitle",
 ];
 
+/// Asks pdfmanagement for the catalog's `/Lang`, which is what LaTeX looks at before it guesses one: `[LANG]` is it
+/// then. A LaTeX without that accessor gives the property.
+const ASK_LANG: &str = "\\let\\satexlang\\empty\\ifcsname pdfmanagement_get:nnN\\endcsname\
+\\csname pdfmanagement_get:nnN\\endcsname{Catalog}{Lang}\\satexlang\
+\\expandafter\\ifx\\csname q_no_value\\endcsname\\satexlang\\let\\satexlang\\empty\\fi\
+\\else\\edef\\satexlang{\\GetDocumentProperties{document/lang}}\\fi";
+const LANG: usize = 4;
+
 fn read(analysis: &Analysis) -> Option<Tagging> {
     if !analysis.defined("GetDocumentProperties") {
         return None;
     }
     let mut exprs: Vec<String> = PROPERTIES.iter().map(|p| format!("\\GetDocumentProperties{{{p}}}")).collect();
+    exprs[LANG] = "\\satexlang".into();
     // the kernel's predicate, which tagpdf redefines: no name of its switches is read here
     exprs.push("\\ifcsname tag_if_active:TF\\endcsname\\csname tag_if_active:TF\\endcsname{1}{0}\\fi".into());
     // Nothing set and nothing tagging: no lookup, and the status file is costly.
     let unset = |v: &[Val]| v[..RUNNING].iter().all(|v| *v == Val::Empty) && v[RUNNING].text() != Some("1");
-    if unset(&evaluate(analysis, State::End, None, &exprs)?) {
+    if unset(&evaluate(analysis, State::End, None, ASK_LANG, &exprs)?) {
         return None;
     }
     exprs.push("\\ifcsname pdf_version:\\endcsname\\csname pdf_version:\\endcsname\\fi".into());
@@ -148,10 +212,10 @@ fn read(analysis: &Analysis) -> Option<Tagging> {
     let loads: Vec<(usize, String)> = files(analysis);
     let mut with_status = exprs.clone();
     with_status.extend(lookups(&loads));
-    let pre = evaluate(analysis, State::Preamble, Some(STATUS_FILE), &with_status);
+    let pre = evaluate(analysis, State::Preamble, Some(STATUS_FILE), ASK_LANG, &with_status);
     let end = match &pre {
-        Some(_) => evaluate(analysis, State::End, None, &exprs)?,
-        None => evaluate(analysis, State::End, Some(STATUS_FILE), &with_status)?,
+        Some(_) => evaluate(analysis, State::End, None, ASK_LANG, &exprs)?,
+        None => evaluate(analysis, State::End, Some(STATUS_FILE), ASK_LANG, &with_status)?,
     };
     let codes = pre.as_ref().unwrap_or(&end).clone();
     let at = |i: usize| end.get(i).cloned().unwrap_or(Val::Unknown);
@@ -173,9 +237,16 @@ fn read(analysis: &Analysis) -> Option<Tagging> {
     // `{2}{2024}`: the part, then the year
     standards.extend(ua.text().and_then(|t| t.trim_start_matches('{').split('}').next()).map(|n| format!("UA-{n}")));
     standards.extend(x.text().map(|t| t.trim_start_matches("PDF/").to_uppercase()));
-    let lang_set = before(4).unwrap_or(Val::Unknown);
+    // a PDF string, `(de)`
+    let named = |v: Val| {
+        v.map(|t| match t.strip_prefix('(').and_then(|t| t.strip_suffix(')')).unwrap_or(&t).trim() {
+            "" => Val::Empty,
+            t => Val::Text(t.to_string()),
+        })
+    };
+    let lang_set = named(before(LANG).unwrap_or(Val::Unknown));
     // a language the document set stays: LaTeX only adds one where none is
-    let lang = match (at(4), &lang_set) {
+    let lang = match (named(at(LANG)), &lang_set) {
         (Val::Unknown, Val::Text(_)) => lang_set.clone(),
         (v, _) => v,
     };
@@ -314,14 +385,20 @@ fn file_name(load: &Load) -> Option<String> {
 
 /// [`evaluate`] in the preamble, else at the end of the run; empty when neither could be made.
 fn either(analysis: &Analysis, prelude: Option<&str>, exprs: &[String]) -> Vec<Val> {
-    evaluate(analysis, State::Preamble, prelude, exprs)
-        .or_else(|| evaluate(analysis, State::End, prelude, exprs))
+    evaluate(analysis, State::Preamble, prelude, "", exprs)
+        .or_else(|| evaluate(analysis, State::End, prelude, "", exprs))
         .unwrap_or_default()
 }
 
 /// Each of `exprs` expanded (`\edef`) in the run's `state`, after `prelude` (a file the
-/// installation has) ran there; `None` when no sandbox can be made.
-fn evaluate(analysis: &Analysis, state: State, prelude: Option<&str>, exprs: &[String]) -> Option<Vec<Val>> {
+/// installation has) and the line `setup` ran there; `None` when no sandbox can be made.
+fn evaluate(
+    analysis: &Analysis,
+    state: State,
+    prelude: Option<&str>,
+    setup: &str,
+    exprs: &[String],
+) -> Option<Vec<Val>> {
     // A sandbox that loads only the prelude, with the probes' step budget per line. The cache
     // stays on: with nothing loaded it serves only the installation's roots, which a fresh
     // `kpsewhich` probe takes 0.3 s for.
@@ -334,6 +411,9 @@ fn evaluate(analysis: &Analysis, state: State, prelude: Option<&str>, exprs: &[S
     if let Some(bytes) = prelude {
         // the file's own `\makeatletter` and `\catcode` restore are part of it
         m.run_line(&String::from_utf8_lossy(&bytes));
+    }
+    if !setup.is_empty() {
+        m.run_line(setup);
     }
     // letters only: a digit would end the name
     let name = |i: usize| {
@@ -360,17 +440,16 @@ fn evaluate(analysis: &Analysis, state: State, prelude: Option<&str>, exprs: &[S
 }
 
 /// The characters of an expansion, braces kept; a command or unknown text in it makes it
-/// unknown. Text a join left one of several (`one of`, paths that set the property apart) is
-/// the value all members share, else unknown.
+/// unknown. Text a join left one of several (paths that set the property apart) is the join of its members.
 fn value(m: &Machine, toks: &[crate::engine::tex::Token]) -> Val {
     if let [one] = toks
         && m.one_of_members(*one).is_some()
     {
         // A text that holds itself, or nested too deep: unknown.
         let crate::analysis::machine::explore::Nested::Open(inner) = m.one_of_nested(*one) else { return Val::Unknown };
-        let mut vals = inner.texts.iter().map(|t| value(m, t));
-        let first = vals.next().unwrap_or(Val::Unknown);
-        return if vals.all(|v| v == first) { first } else { Val::Unknown };
+        let most = usize::from(m.cfg.limits.value_set);
+        let vals = inner.texts.iter().map(|t| value(m, t));
+        return vals.reduce(|a, b| a.join(b, most)).unwrap_or(Val::Unknown);
     }
     let mut out = String::new();
     for t in toks {

@@ -787,6 +787,11 @@ impl Exports {
     /// fewer packages than classes do and each is read by no other file or by one class alone, whose part it is
     /// (gridslides.sty and its `\\let\\chapter\\undefined`). Of several the one most files build on.
     pub fn class_for(&self, name: &str) -> Option<String> {
+        self.classes_for(name).into_iter().next()
+    }
+
+    /// Every class `name` is of ([`Exports::class_for`]), the one most files build on first.
+    pub fn classes_for(&self, name: &str) -> Vec<String> {
         let count = self.load_counts();
         let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
         let also = self.also.get(name).into_iter().flatten().copied();
@@ -801,11 +806,33 @@ impl Exports {
             Some(first) => class(first),
             None => others.is_empty() || others.len() < classes.len() && others.iter().all(part),
         };
-        let best = classes
-            .iter()
-            .filter(|_| own)
-            .max_by_key(|&&f| (named == Some(&f), count[f as usize], std::cmp::Reverse(&self.files[f as usize])))?;
-        self.files[*best as usize].strip_suffix(".cls").map(str::to_string)
+        let mut classes = if own { classes } else { Vec::new() };
+        classes.sort_by_key(|&f| (named != Some(&f), std::cmp::Reverse(count[f as usize]), &self.files[f as usize]));
+        classes.dedup();
+        classes.iter().filter_map(|&f| self.files[f as usize].strip_suffix(".cls").map(str::to_string)).collect()
+    }
+
+    /// The classes that load every one of `packages`, without those that build on another of them, the most used first.
+    /// One that loads the file `own` is no answer to what `own` needs, unless every class with `own` builds on it.
+    pub fn classes_around(&self, packages: &[String], own: &str) -> Vec<String> {
+        let class = |f: &u32| self.files[*f as usize].ends_with(".cls");
+        let at = |file: &str| self.position().get(file).copied();
+        let Some(wanted) = packages.iter().map(|p| at(&format!("{p}.sty"))).collect::<Option<Vec<u32>>>() else {
+            return Vec::new();
+        };
+        let Some(&first) = wanted.first() else { return Vec::new() };
+        let with = |file: u32| closure(self.loaded_by(), vec![file], usize::MAX).into_iter().filter(class);
+        let around: Vec<(u32, HashSet<u32>)> =
+            with(first).map(|c| (c, self.reach(c))).filter(|(_, r)| wanted.iter().all(|w| r.contains(w))).collect();
+        let users: Vec<HashSet<u32>> = at(own).into_iter().flat_map(with).map(|c| self.reach(c)).collect();
+        let count = self.load_counts();
+        let mut least: Vec<u32> = (around.iter())
+            .filter(|(c, r)| !around.iter().any(|(o, _)| o != c && r.contains(o)))
+            .filter(|(c, r)| !at(own).is_some_and(|own| r.contains(&own)) || users.iter().all(|u| u.contains(c)))
+            .map(|(c, _)| *c)
+            .collect();
+        least.sort_by_key(|&f| (std::cmp::Reverse(count[f as usize]), &self.files[f as usize]));
+        least.into_iter().map(|f| self.files[f as usize].trim_end_matches(".cls").to_string()).collect()
     }
 
     /// The names `keep` takes that are a class's ([`Exports::class_for`]), each with it (`pair`: environments only).

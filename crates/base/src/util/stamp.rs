@@ -68,6 +68,8 @@ mod tests {
         let after = |seconds| Stamp::at(&meta, SystemTime::now() + Duration::from_secs(seconds)).unwrap();
         assert!(after(10).same(&after(20)));
         assert!(!after(0).same(&after(0)) && !after(0).same(&after(10)) && !after(10).same(&after(0)));
+        // (in doubt a file counts as changed: the write lies more than a look at the clock before the start)
+        std::thread::sleep(Duration::from_millis(50));
         let start = std::time::Instant::now();
         std::thread::sleep(Duration::from_millis(50));
         assert!(!changed_since(&path, start));

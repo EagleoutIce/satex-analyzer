@@ -3,8 +3,8 @@
 use crate::analysis::machine::Machine;
 use crate::engine::builtins::{CodeTable, Direction, PtexNumber, PtexText};
 use crate::engine::kanji;
-use crate::engine::mode::{Dim, Last, Modes};
-use crate::engine::tex::Sym;
+use crate::engine::mode::{Dim, Last, Modes, Natural, Nest};
+use crate::engine::tex::{Span, Sym};
 use crate::engine::value::Value;
 
 /// The release assumed without an engine to ask: TeX Live 2026's, `\ptexversion` and `\ptexrevision`, then
@@ -104,13 +104,92 @@ impl Machine<'_> {
         }
     }
 
-    pub(super) fn turn(&mut self, direction: Direction) {
+    /// The direction is the list's, set at its top: a group in the list gives nothing back, the list's end does
+    /// ([`Machine::end_direction`]). What a list out of yoko holds has no known size.
+    pub(super) fn turn(&mut self, direction: Direction, by: Sym, span: Span) {
+        let main = !self.env.nests().flatten().any(|n| n.level);
+        let improper = self.mode.within(Modes::HORIZONTAL.union(Modes::ANY_MATH));
+        let filled = !main && self.natural.is_some_and(|n| !matches!(n.tail[0], Last::Empty | Last::UNKNOWN));
+        // ptex-base.ch: a group in the entry may turn it, the entry alone not
+        let entry = self.env.nest().is_some_and(|n| n.align.is_some());
+        if entry || !self.mode.is_empty() && improper || filled {
+            let name = format!("\\{}", self.name(self.env.identity(by)));
+            let text = match improper {
+                _ if entry => format!("You can't use `{name}` in an alignment"),
+                true => format!("Improper `{name}`: no list starts here"),
+                false => format!("Use `{name}` at the top of the list"),
+            };
+            return self.diagnose(crate::analysis::facts::Severity::Warning, "misused-command", span, text);
+        }
         let was = self.direction();
-        self.set_engine(DIRECTION, Value::Int(direction as i64), false);
+        // An error, and nothing turns, on a page that holds something.
+        let sure = !main || *self.material == 0 || was == Some(direction);
+        self.set_engine(DIRECTION, if sure { Value::Int(direction as i64) } else { Value::Unknown }, true);
         if was != Some(direction) {
             self.set_engine(TURNED, Value::Int(1), true);
-            *self.natural = None;
+            *self.natural = (!main && direction == Direction::Yoko).then(Natural::started);
         }
+    }
+
+    /// The list that `nest` began ends, or an entry of an alignment: the direction around it is in force again, and
+    /// `nest` has the list's own.
+    pub(crate) fn end_direction(&mut self, nest: &mut Nest) {
+        if nest.spaces.is_none() || !self.may_be_turned() {
+            return;
+        }
+        let own = self.direction().map(|d| d as i64);
+        if own.is_none() || own != nest.direction {
+            self.set_engine(DIRECTION, nest.direction.map_or(Value::Unknown, Value::Int), true);
+        }
+        nest.direction = own;
+    }
+
+    /// At the shipout no list is open.
+    pub(crate) fn main_direction(&mut self) {
+        let list = self.env.nests().flatten().find(|n| n.spaces.is_some()).copied();
+        if let Some(mut nest) = list {
+            self.end_direction(&mut nest);
+        }
+    }
+
+    /// The direction a new list takes from the one around it, and whether its material keeps the size of its fonts:
+    /// out of yoko, or with a `\ybaselineshift`, letters are moved off the line (ptex-manual.pdf § 5).
+    pub(super) fn list_direction(&mut self) -> (Option<i64>, bool) {
+        let direction = self.direction().map(|d| d as i64);
+        (direction, direction == Some(0) && self.dimen_parameter("ybaselineshift") == Dim::exact(0))
+    }
+
+    /// The direction of the box in register `n`, once one was turned.
+    fn box_turn(&mut self, n: i64) -> Option<i64> {
+        if self.never_turned() { Some(0) } else { self.box_fact(n, "dir").as_int() }
+    }
+
+    /// `dims`, those of a box made in the direction `of`, as the list here reads them (ptex-base.ch, `new_dir_node`).
+    pub(super) fn dims_here(&mut self, dims: [Dim; 3], of: Option<i64>) -> [Dim; 3] {
+        let Some((of, here)) = of.zip(self.direction().map(|d| d as i64)) else { return [Dim::ANY; 3] };
+        let [w, h, d] = dims;
+        match (of, here) {
+            _ if of == here => dims,
+            (1, 2) | (2, 1) => [w, d, h],
+            // the line of tate runs through the box's middle
+            (0, 2) => {
+                let half = Dim::range(w.lo.div_euclid(2), (w.hi + 1).div_euclid(2));
+                [h.extended_by(d), half, half]
+            }
+            _ => [h.extended_by(d), w, Dim::exact(0)],
+        }
+    }
+
+    /// The size of register `n` as the list here reads it.
+    pub(super) fn turned_dims(&mut self, n: i64, dims: [Dim; 3]) -> [Dim; 3] {
+        let of = self.box_turn(n);
+        self.dims_here(dims, of)
+    }
+
+    /// Whether the list here has the direction register `n` was made in.
+    pub(super) fn reads_as_made(&mut self, n: i64) -> bool {
+        let of = self.box_turn(n);
+        of.is_some() && of == self.direction().map(|d| d as i64)
     }
 
     /// Whether every box so far was made in yoko.
@@ -136,13 +215,13 @@ impl Machine<'_> {
 
     pub(super) fn box_direction_is(&mut self, n: i64, asked: Direction) -> Option<bool> {
         use crate::engine::mode::BoxState;
-        if !self.never_turned() {
-            return None;
-        }
+        let of = self.box_turn(n);
         match self.box_state(n) {
             BoxState::Void => Some(false),
-            BoxState::Unknown => (asked != Direction::Yoko).then_some(false),
-            _ => Some(asked == Direction::Yoko),
+            // Boxes in the math of tate hold on to that.
+            _ if asked == Direction::Math => (of == Some(0) || of == Some(Direction::Dtou as i64)).then_some(false),
+            BoxState::Unknown => of.filter(|of| *of != asked as i64).map(|_| false),
+            _ => of.map(|of| of == asked as i64),
         }
     }
 

@@ -13,7 +13,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::engine::tex::{ArgSpec, ArgType, FileId, Span, Sym, Token};
+use crate::engine::tex::{ArgSpec, ArgType, FileId, LeftOut, Optional, Span, Sym, Token};
 
 /// Runs' worth of tokens one question may read (each run up to `limits.probe_steps`), plus one run.
 const QUESTION_RUNS: u64 = 8;
@@ -300,8 +300,10 @@ pub struct Bound {
     pub call: usize,
     pub param: usize,
     pub positions: Vec<usize>,
-    /// `None` where the text cannot be typed.
+    /// `None` where the text cannot be typed. Of an argument with one probe character, what surrounds it.
     pub text: Option<String>,
+    /// It is ltcmd's marker for no value (`\c_novalue_tl`).
+    pub no_value: bool,
 }
 
 /// What a parameter text wanted where the probe offered something else (tex.web §§ 392, 398).
@@ -440,9 +442,8 @@ impl Watch {
         }
     }
 
-    /// `text` is `None` for tokens no call can write (a marker such as
-    /// ltcmd's `-NoValue-`, whose first `-` is a letter).
-    pub(crate) fn render(&mut self, text: impl Fn(&[Token]) -> Option<String>) {
+    /// `text` is `None` for tokens no call can write.
+    pub(crate) fn render(&mut self, text: impl Fn(&[Token]) -> Option<String>, no_value: impl Fn(&[Token]) -> bool) {
         let file = self.file;
         self.bound = std::mem::take(&mut self.raw)
             .into_iter()
@@ -452,8 +453,16 @@ impl Watch {
                     .filter(|t| t.span.file == file)
                     .map(|t| t.span.col.saturating_sub(1) as usize)
                     .collect();
-                let text = if positions.is_empty() { text(&toks) } else { Some(String::new()) };
-                Bound { mac, call, param, positions, text }
+                let text = match positions[..] {
+                    [_] if toks.len() > 1 => {
+                        let at = toks.iter().position(|t| t.span.file == file).expect("one of the file");
+                        text(&toks[..at]).zip(text(&toks[at + 1..])).map(|(before, after)| format!("{before}\0{after}"))
+                    }
+                    [] => text(&toks),
+                    _ => Some(String::new()),
+                };
+                let no_value = no_value(&toks);
+                Bound { mac, call, param, positions, text, no_value }
             })
             .collect();
     }
@@ -909,11 +918,13 @@ fn told_to(analysis: &Analysis, sym: Sym, depth: u8, left: &Cell<u32>) -> Option
     let depth = depth.checked_sub(1)?;
     let meaning = analysis.env.meaning(sym);
     let mac = meaning.as_macro()?;
-    Some(mac.undelimited()? + lacks(analysis, &mac.replacement_text, depth, left)?)
+    let types = analysis.interner.name(sym).rsplit_once(':').map_or("", |(_, types)| types);
+    Some(mac.undelimited()? + lacks(analysis, &mac.replacement_text, types, depth, left)?)
 }
 
-/// How many arguments the last command of `text` lacks in it.
-fn lacks(analysis: &Analysis, text: &[Token], depth: u8, left: &Cell<u32>) -> Option<u8> {
+/// How many arguments the last command of `text` lacks in it. `types`: the argument types in the name of the function
+/// whose text it is.
+fn lacks(analysis: &Analysis, text: &[Token], types: &str, depth: u8, left: &Cell<u32>) -> Option<u8> {
     use crate::engine::tex::{Catcode, Meaning, Tok, expl3_arity};
     let own =
         |sym| analysis.defs_of(sym).last().is_some_and(|&i| analysis.project_file(analysis.facts.defs[i].span.file));
@@ -928,7 +939,9 @@ fn lacks(analysis: &Analysis, text: &[Token], depth: u8, left: &Cell<u32>) -> Op
         (_, Meaning::Macro(_)) => told_to(analysis, sym, depth, left),
         _ => None,
     };
-    let (mut lacking, mut at) = (0u8, 0);
+    // A parameter without braces is as many arguments as its text has (`#1` of `{a}{b}`): one only for the type `N`.
+    let single = |n: u8| types.as_bytes().get(usize::from(n).wrapping_sub(1)) == Some(&b'N');
+    let (mut lacking, mut at, mut loose) = (0u8, 0, false);
     while let Some(token) = text.get(at) {
         at += 1;
         left.set(left.get().checked_sub(1)?);
@@ -946,9 +959,13 @@ fn lacks(analysis: &Analysis, text: &[Token], depth: u8, left: &Cell<u32>) -> Op
                     at += 1;
                 }
                 // an argument may be run last, where what it lacks is read from behind the call
-                lacks(analysis, &text[from..at - 1], depth.checked_sub(1)?, left).filter(|&n| n == 0)
+                lacks(analysis, &text[from..at - 1], types, depth.checked_sub(1)?, left).filter(|&n| n == 0)
             }
-            Tok::Param(_) | Tok::Chr(_, Catcode::Letter | Catcode::Other) => Some(0),
+            Tok::Param(n) => {
+                loose |= lacking > 0 && !single(n);
+                Some(0)
+            }
+            Tok::Chr(_, Catcode::Letter | Catcode::Other) => Some(0),
             // a variable given to a command is no call
             Tok::Cs(sym) if lacking > 0 && named(sym).is_none() => match analysis.env.meaning(sym) {
                 Meaning::Macro(mac) => mac.undelimited().filter(|&n| n == 0),
@@ -961,12 +978,42 @@ fn lacks(analysis: &Analysis, text: &[Token], depth: u8, left: &Cell<u32>) -> Op
         }?;
         lacking = if lacking > 0 { lacking - 1 } else { reads };
     }
-    Some(lacking)
+    (lacking == 0 || !loose).then_some(lacking)
+}
+
+thread_local! {
+    /// The names whose trials an answer shows ([`showing`]); without a set, any that is kept.
+    static SHOWN: std::cell::RefCell<Option<crate::fixed::HashSet<Sym>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While `f` answers, [`taken`] and [`known_math`] know the trials of `syms` alone, those the answer asked for: what an
+/// earlier command kept of others is no part of it, so it is the same whatever ran before.
+pub fn showing<T>(syms: impl IntoIterator<Item = Sym>, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<crate::fixed::HashSet<Sym>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            SHOWN.set(self.0.take());
+        }
+    }
+    let _back = Back(SHOWN.replace(Some(syms.into_iter().collect())));
+    f()
+}
+
+/// The answer being [`showing`] asks for `sym` too: its later rows may show it.
+pub fn show(sym: Sym) {
+    SHOWN.with_borrow_mut(|shown| _ = shown.as_mut().map(|all| all.insert(sym)));
+}
+
+fn shown(sym: Sym) -> bool {
+    SHOWN.with_borrow(|shown| shown.as_ref().is_none_or(|all| all.contains(&sym)))
 }
 
 /// [`takes`] as far as it is worked out, with no run: `None` while it is not known yet, which is never "takes
 /// nothing".
 pub fn taken(analysis: &Analysis, sym: Sym) -> Option<Option<Probed>> {
+    if !shown(sym) {
+        return None;
+    }
     if let Some(found) = known(analysis, sym, State::Inside) {
         return Some(found);
     }
@@ -1300,6 +1347,9 @@ pub fn known_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
             Some(crate::engine::builtins::math_material(name) == Some(true))
         }
         Meaning::Macro(_) => {
+            if !shown(sym) {
+                return None;
+            }
             if let Some(kept) = crate::util::lock(&analysis.sandboxes.math).get(&sym) {
                 return kept.found;
             }
@@ -1644,7 +1694,9 @@ impl<'b> Prober<'b> {
         let consumed = watch.reached.unwrap_or(text.len());
         // An argument a parameter text wanted delimited, and did not get,
         // was not read (tex.web § 398).
-        let consumed = watch.demand.as_ref().map_or(consumed, |d| consumed.min(d.at));
+        // An empty text up to a `{` that the prefix offers is read: the reading goes on behind it (`\def\a#1#{\b}`).
+        let met = |d: &&Demand| d.at < prefix.len() && d.want == Want::Until && d.text == "{";
+        let consumed = watch.demand.as_ref().filter(|d| !met(d)).map_or(consumed, |d| consumed.min(d.at));
         // Stopped inside the prefix: the command handed what it was offered to the main loop (a box's contents).
         Some((consumed.saturating_sub(prefix.len()), watch))
     }
@@ -1679,6 +1731,51 @@ impl<'b> Prober<'b> {
         Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get(), bare })
     }
 
+    /// What an optional argument holds when a call leaves it out: what a macro gets that gets the given one as often in
+    /// both runs, so they went the same way. First the command's own body (a macro its definition made with it), then
+    /// the last call handed what follows too. `items` stand before the argument.
+    fn left_out(&self, given: &Watch, plain: &Watch, at: usize, items: &[ArgType]) -> Optional {
+        let site = |s: Sym| match self.analysis.defs_of(s).last() {
+            Some(&i) => Some(self.analysis.facts.defs[i].span),
+            None => self.analysis.kernel_sites.get(&s).copied(),
+        };
+        let own = site(self.sym);
+        let calls = |w: &Watch, b: &Bound| w.bound.iter().filter(|c| c.mac == b.mac && c.param == b.param).count();
+        let holding = || given.bound.iter().enumerate().filter(|(_, b)| b.positions == [at]);
+        let bodies = holding().rev().filter(|(_, b)| own.is_some() && site(b.mac) == own);
+        let delivered = holding()
+            .rev()
+            .find(|(_, b)| given.bound.iter().any(|c| c.call == b.call && c.positions.iter().any(|p| *p > at + 1)));
+        let mut found = bodies.chain(delivered).chain(holding()).filter(|(_, b)| calls(given, b) == calls(plain, b));
+        let Some((nth, slot)) = found.next() else { return Optional::default() };
+        let same = |b: &&Bound| b.mac == slot.mac && b.param == slot.param;
+        let nth = given.bound[..nth].iter().filter(same).count();
+        let Some(held) = plain.bound.iter().filter(same).nth(nth) else { return Optional::default() };
+        // `={key}` hands `key={P}` on
+        let around = slot.text.as_deref().and_then(|t| t.split_once('\0'));
+        let key = around.and_then(|(before, after)| {
+            let key = before.trim_end_matches('{').strip_suffix('=')?;
+            (!key.is_empty() && after.chars().all(|c| c == '}')).then(|| key.to_string())
+        });
+        let left_out = match (&held.positions[..], &held.text) {
+            _ if held.no_value => LeftOut::NoValue,
+            ([], Some(text)) => {
+                let own = around.filter(|_| key.is_some()).and_then(|(b, a)| text.strip_prefix(b)?.strip_suffix(a));
+                LeftOut::Default(own.unwrap_or(text).trim_end().to_string())
+            }
+            // what the next argument holds (`O{#2}m`), with text around it (`O{see #2}m`)
+            ([p], Some(text)) if *p == at || *p + 1 == at => {
+                let whole = text.split_once('\0').unwrap_or_default();
+                let inner = around.filter(|_| key.is_some());
+                let inner = inner.and_then(|(b, a)| Some((whole.0.strip_prefix(b)?, whole.1.strip_suffix(a)?)));
+                let (before, after) = inner.unwrap_or(whole);
+                LeftOut::Default(format!("{before}#{}{after}", numbered(items) + 2))
+            }
+            _ => LeftOut::Unknown,
+        };
+        Optional { left_out, key, tight: false }
+    }
+
     /// Items from `prefix` on, after `items` found before it; `bare` is where an optional argument is left out.
     /// With `branch`, the forms an item leads to are derived too.
     fn derive_from(
@@ -1704,7 +1801,7 @@ impl<'b> Prober<'b> {
         // A `#{` delimiter wants a group next, which is the probe's to offer.
         let mut group_next = false;
         let mut error = None;
-        while items.len() < MAX_ITEMS {
+        'items: while items.len() < MAX_ITEMS {
             if std::mem::take(&mut group_next) {
                 let Some((clipped, w)) = self.run(&prefix, ARG) else {
                     complete = false;
@@ -1793,14 +1890,26 @@ impl<'b> Prober<'b> {
                     })
                     .map(|(_, w)| w)
             };
+            // Text read whatever it is (a letter as well, and more follows): the parameter text of a `\def` the call ends
+            // in, all up to its group (`\csdef{a}#1{…}`), or an environment's body, where a star or `[P]` is none.
+            let any = base > 0
+                && plain.demand.is_none()
+                && !plain.looked_for.iter().any(|(p, _)| *p == at)
+                && adds("P").is_some();
+            if any && base == ARG.len() {
+                items.push(ArgType::Until("{".to_string()));
+                group_next = true;
+                continue;
+            }
             // A star form may read other arguments (`\@ifstar\a\b`). Where a control sequence is wanted (`\newif`),
             // a star is no form unless looked for.
             let looked = plain.looked_for.contains(&(at, '*'));
             let cs_here = plain.demand.is_none() && wants_cs(&plain, at);
-            let star_same = !star_seen && (!cs_here || looked) && adds("*").is_some();
+            let star_same = !star_seen && !any && (!cs_here || looked) && adds("*").is_some();
             // Or it reads other arguments than the plain form (`\@ifstar\a\b`,
             // `\a` taking two): the star was looked for, and taken.
             let star_own = !star_seen
+                && !any
                 && !star_same
                 && (!cs_here || looked)
                 && (plain.demand.is_none() || looked)
@@ -1810,7 +1919,7 @@ impl<'b> Prober<'b> {
                         && (looked || w.demand.as_ref().is_some_and(|d| d.at == at + 1 && d.want == Want::Until))
                 });
             let star = star_same || star_own;
-            let optional = if bare == Some(at) || cs_here { None } else { adds("[P]") };
+            let optional = if bare == Some(at) || cs_here || any { None } else { adds("[P]") };
             let optional_first = star && optional.is_some() && adds("[P]*").is_some() && adds("*[P]").is_none();
             if star && !optional_first {
                 items.push(ArgType::Star);
@@ -1835,7 +1944,11 @@ impl<'b> Prober<'b> {
                         if !same_demand(&plain, given, 3) {
                             form(prefix.clone(), items.clone(), Some(at));
                         }
-                        found = Some((ArgType::Optional(default(given, &plain, at + 1)), "[P]".to_string()));
+                        let mut optional = self.left_out(given, &plain, at + 1, &items);
+                        // the space a control word ends with is no answer
+                        optional.tight = !prefix.is_empty()
+                            && self.run(&prefix, " [P]").is_some_and(|(n, _)| n < base + " [P]".len());
+                        found = Some((ArgType::Optional(optional), "[P]".to_string()));
                         break;
                     }
                     continue;
@@ -1851,17 +1964,30 @@ impl<'b> Prober<'b> {
                     break;
                 }
                 let embellished = format!("{c}{ARG}");
-                if close.is_none() && adds(&embellished).is_some() {
-                    found = Some((ArgType::Embellishment(open), embellished));
+                if let Some(given) = adds(&embellished).filter(|_| close.is_none()) {
+                    let holds = self.left_out(&given, &plain, at + 2, &items).left_out;
+                    // one `e{^_}` takes them in any order, `e{^}e{_}` in this one
+                    if let Some(ArgType::Embellishment(marks)) = items.last_mut()
+                        && let Some((last, _)) = marks.last()
+                        && let earlier = format!("{last}{ARG}")
+                        && let Some(before) = prefix.strip_suffix(&earlier)
+                        && let swapped = format!("{embellished}{earlier}")
+                        && self.run(before, &swapped).is_some_and(|(n, _)| n == base + swapped.len())
+                    {
+                        marks.push((c, holds));
+                        prefix.push_str(&embellished);
+                        continue 'items;
+                    }
+                    found = Some((ArgType::Embellishment(vec![(c, holds)]), embellished));
                     break;
                 }
                 if let Some(close) = close {
                     let text = format!("{c}P{close}");
                     if let Some(given) = adds(&text) {
                         let required = plain.errors > given.errors;
-                        let default = default(&given, &plain, at + 1);
+                        let optional = self.left_out(&given, &plain, at + 1, &items);
                         if let [close] = close.chars().collect::<Vec<_>>()[..] {
-                            found = Some((ArgType::Delimited { open: c, close, required, default }, text));
+                            found = Some((ArgType::Delimited { open: c, close, required, optional }, text));
                             break;
                         }
                     }
@@ -2090,15 +2216,18 @@ fn same_demand(plain: &Watch, variant: &Watch, by: usize) -> bool {
 
 /// Items as an xparse argument specification, with `u{…}` for text up to
 /// a delimiter and required text in `‹…›`, so its letters are not read as
-/// argument types (`‹super›u{\; }`).
+/// argument types (`‹super›u{\; }`). A letter tells no value, an empty default and one taken from another argument not
+/// apart: [`Optional::left_out`] does.
 pub fn raw_of(items: &[ArgType]) -> String {
     let mut raw = String::new();
     for item in items {
         match item {
             ArgType::Mandatory => raw.push('m'),
             ArgType::Star => raw.push('s'),
-            ArgType::Optional(None) => raw.push('o'),
-            ArgType::Optional(Some(d)) => raw.push_str(&format!("O{{{d}}}")),
+            ArgType::Optional(o) => match o.left_out.text() {
+                Some(d) => raw.push_str(&format!("O{{{d}}}")),
+                None => raw.push('o'),
+            },
             ArgType::Until(d) if d == "{" => raw.push('l'),
             ArgType::Until(d) => raw.push_str(&format!("u{{{d}}}")),
             ArgType::Literal(text) => raw.push_str(&format!("‹{text}›")),
@@ -2107,7 +2236,8 @@ pub fn raw_of(items: &[ArgType]) -> String {
             ArgType::Quantity(value) if value == SWITCH => raw.push_str(value),
             ArgType::Quantity(value) => raw.push_str(&format!("⟨{value}⟩")),
             ArgType::TokenFlag(c) => raw.push_str(&format!("t{c}")),
-            ArgType::Delimited { open, close, required, default } => {
+            ArgType::Delimited { open, close, required, optional } => {
+                let default = optional.left_out.text();
                 let letter = match (required, default) {
                     (true, None) => 'r',
                     (true, Some(_)) => 'R',
@@ -2119,34 +2249,21 @@ pub fn raw_of(items: &[ArgType]) -> String {
                     raw.push_str(&format!("{{{d}}}"));
                 }
             }
-            ArgType::Embellishment(e) => raw.push_str(&format!("e{{{e}}}")),
+            ArgType::Embellishment(marks) => marks.iter().for_each(|(c, _)| raw.push_str(&format!("e{{{c}}}"))),
         }
     }
     raw
 }
 
-/// The default an optional argument shows: the argument holding the given `[P]` (of the last call handed what
-/// follows it, when there is one) holds text of its own when `[P]` is left out. The macro must be called as often
-/// in both runs, or they went different ways.
-fn default(given: &Watch, plain: &Watch, at: usize) -> Option<String> {
-    let calls = |w: &Watch, b: &Bound| w.bound.iter().filter(|c| c.mac == b.mac && c.param == b.param).count();
-    let holds = |b: &Bound| b.positions == [at];
-    let delivered = given.bound.iter().rposition(|b| {
-        holds(b) && given.bound.iter().any(|c| c.call == b.call && c.positions.iter().any(|p| *p > at + 1))
-    });
-    let found = delivered.or_else(|| given.bound.iter().position(holds))?;
-    let slot = &given.bound[found];
-    if calls(given, slot) != calls(plain, slot) {
-        return None;
-    }
-    let same = |b: &&Bound| b.mac == slot.mac && b.param == slot.param;
-    let nth = given.bound[..found].iter().filter(same).count();
-    let left_out = plain.bound.iter().filter(same).nth(nth)?;
-    // No text to show: an empty default, or the marker ltcmd hands a
-    // left-out `o` (`\NoValue` since the 2026-06-01 kernel).
-    let text = left_out.text.as_deref()?;
-    let marker = matches!(text.trim(), r"\NoValue" | r"\c_novalue_tl");
-    (left_out.positions.is_empty() && !text.trim().is_empty() && !marker).then(|| text.trim_end().to_string())
+/// How many numbered arguments `items` are.
+fn numbered(items: &[ArgType]) -> usize {
+    (items.iter())
+        .map(|i| match i {
+            ArgType::Mandatory | ArgType::Optional(_) | ArgType::Delimited { .. } | ArgType::Until(_) => 1,
+            ArgType::Embellishment(marks) => marks.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Whether a name starting with `prefix` stores a key: pgfkeys' `pgfk@⟨path⟩`, l3keys' `key code > `, or a keyval

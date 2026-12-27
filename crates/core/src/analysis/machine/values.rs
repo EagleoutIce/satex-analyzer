@@ -353,7 +353,20 @@ impl<'a> Machine<'a> {
         let kind = kind.or_else(|| self.conds.iter().rev().find(|c| c.at == at).and_then(|c| c.kind));
         let skipping = self.scratch.skipping.replace((self.position_span().line, kind));
         let id = self.scan_begin();
-        let found = self.pass_text_in(to_fi, at, level);
+        // Past an approximation a skip may have lost its `\fi` to a call: in a scan of text it stays in that text.
+        let body = self.scans.iter().rposition(|a| a.text).filter(|&j| !self.scans[j].list);
+        let body = body.filter(|_| self.approximated || self.skip_unsure(at, level));
+        let log = body.and_then(|_| self.skip_log.replace(Vec::new()));
+        let found = self.pass_text_in(to_fi, at, level, body);
+        if body.is_some() {
+            let skipped = std::mem::replace(&mut self.skip_log, log).unwrap_or_default();
+            if self.scan_stop.is_some() && self.scan_stop == body {
+                self.unread_all(&skipped);
+            }
+            if let Some(log) = &mut self.skip_log {
+                log.extend(skipped);
+            }
+        }
         self.scan_end(id);
         (self.scanner, self.scratch.skipping) = (scanner, skipping);
         found
@@ -524,12 +537,54 @@ impl<'a> Machine<'a> {
         (!open).then_some(prim)
     }
 
+    /// Whether the text a skip passed holds the `}` that ends the body scan `j`.
+    fn skipped_end(&self, j: usize) -> bool {
+        let mut open = self.scans[j].depth;
+        self.skip_log.iter().flatten().any(|t| match t.tok {
+            Tok::Chr(_, Catcode::Begin) => {
+                open += 1;
+                false
+            }
+            Tok::Chr(_, Catcode::End) if open == 0 => true,
+            Tok::Chr(_, Catcode::End) => {
+                open -= 1;
+                false
+            }
+            _ => false,
+        })
+    }
+
     /// Skipping expands nothing, so it reads only the input stack or a file, and no token budget cuts it short.
-    pub(super) fn pass_text_in(&mut self, to_fi: bool, at: Span, level: usize) -> Option<(Primitive, Span)> {
+    /// `body`: the body scan it stays in. Where it passes that body's `}` and leaves the lists it began in, the scan ends
+    /// in unknown text. Without the `}`, a later macro may end the body (`\iffalse{\fi}`).
+    pub(super) fn pass_text_in(
+        &mut self,
+        to_fi: bool,
+        at: Span,
+        level: usize,
+        mut body: Option<usize>,
+    ) -> Option<(Primitive, Span)> {
         let mut nesting = CondDepth::default();
         loop {
+            // Decided once, where the skip leaves the lists.
+            if let Some(scan) = body.filter(|&j| self.text_levels() < self.scans[j].base) {
+                body = None;
+                if self.skipped_end(scan) {
+                    let name = self.out.short_name(at.file).to_string();
+                    let message = format!(
+                        "skipping a conditional begun at {name}:{} after an approximation ran past the text it stands in, which is taken as unknown text",
+                        at.line
+                    );
+                    self.diagnose(Severity::Assumption, "undecided-condition", at, message);
+                    self.scan_stop = Some(scan);
+                    return None;
+                }
+            }
             if let Some(found) = self.pass_list(&mut nesting, to_fi) {
                 return Some(found);
+            }
+            if body.is_some_and(|j| self.text_levels() < self.scans[j].base) {
+                continue;
             }
             let Some(t) = self.next_token() else {
                 // tex.web §§ 336, 362: a file ending inside skipped text is closed and `\fi` inserted. That ends this skip

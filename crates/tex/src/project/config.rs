@@ -1987,8 +1987,9 @@ area! {
         /// Classes and packages the file expects loaded before it, as a beamer
         /// theme expects beamer: read first, as a document would load them.
         pub expect: Vec<String> = Vec::new(),
-        /// Find what a package or class file expects loaded from the names it
-        /// uses and the packages on disk that define them.
+        /// Find what a package or class file expects from its own code: a class
+        /// it tests or names in an error, and the classes, packages and engine
+        /// whose commands it uses.
         pub expect_detect: bool = true,
         /// The class a file analyzed alone is read under. Such a file is
         /// read as a document loads it: a package by `\usepackage` under this
@@ -2661,7 +2662,7 @@ named_enum! {
     /// ([`crate::plugins::Plugins::binary`]). LuaTeX is built with HarfBuzz or LuaJIT too. pTeX typesets Japanese,
     /// upTeX all of Unicode, both also with ε-TeX's extensions (ptex-guide-en.pdf § 3).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
-    #[serde(rename_all = "lowercase")]
+    #[serde(rename_all = "lowercase", remote = "Self")]
     pub enum Engine {
         Tex => "tex",
         PdfTeX => "pdftex",
@@ -2674,6 +2675,24 @@ named_enum! {
         EPTeX => "eptex",
         UpTeX => "uptex",
         EUpTeX => "euptex",
+    }
+}
+
+impl Serialize for Engine {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, to)
+    }
+}
+
+/// A setting names an engine by any of its programs ([`Engine::PROGRAMS`]), a cache holds the variant.
+impl<'de> Deserialize<'de> for Engine {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        if !from.is_human_readable() {
+            return Self::deserialize(from);
+        }
+        let name = String::deserialize(from)?;
+        let known = Self::named(&name).map(|(_, engine)| engine);
+        known.ok_or_else(|| serde::de::Error::unknown_variant(&name, Self::NAMES))
     }
 }
 
@@ -2745,6 +2764,17 @@ impl Engine {
         ("uptex", Engine::UpTeX),
         ("euptex", Engine::EUpTeX),
     ];
+
+    /// The names of [`Self::PROGRAMS`].
+    pub const NAMES: &'static [&'static str] = &{
+        let mut names = [""; Self::PROGRAMS.len()];
+        let mut i = 0;
+        while i < names.len() {
+            names[i] = Self::PROGRAMS[i].0;
+            i += 1;
+        }
+        names
+    };
 
     /// The engine whose primitives and rules this one has: every build of LuaTeX is LuaTeX.
     pub fn family(self) -> Engine {
@@ -4325,9 +4355,9 @@ impl Config {
     }
 
     /// Undoes what a layer on top of `before` raised past the user's own settings ([`Config::users`]), unless the user
-    /// trusts `folder`, where the layer comes from. `place` names it. In the browser the page's project holds the
+    /// trusts `folder`, where the layer comes from. In the browser the page's project holds the
     /// user's settings.
-    fn hold(&mut self, before: &serde_yaml_ng::Value, place: &str, folder: &Path) {
+    fn hold(&mut self, before: &serde_yaml_ng::Value, folder: &Path) {
         let Some(user) = self.user.clone().filter(|_| !cfg!(target_os = "emscripten")) else { return };
         let mut tree = serde_yaml_ng::to_value(&*self).unwrap_or_default();
         let past_user = self.raised(&user);
@@ -4337,13 +4367,14 @@ impl Config {
         if raised.is_empty() || crate::project::trust::known(folder) {
             return;
         }
+        let said: Vec<String> =
+            raised.iter().map(|(key, most)| format!("{key} ignored, {} used", spelled(most))).collect();
+        warn(format!(
+            "satex: {}. Trust {} (`satex compile --trust`) or set it in your own config",
+            said.join(", "),
+            shown(folder)
+        ));
         for (key, most) in raised {
-            warn(format!(
-                "satex: {place}: {key} ignored, {} used: only a folder you trust raises a limit. Trust {} \
-                 (`satex compile --trust` on a document in it) or set {key} in your own config",
-                spelled(&most),
-                shown(folder)
-            ));
             if let Some(map) = tree.as_mapping_mut() {
                 set_nested(map, &key.split('.').collect::<Vec<_>>(), most);
             }
@@ -4432,7 +4463,7 @@ impl Config {
             cfg.replace(serde_yaml_ng::from_value(value).unwrap_or_default());
             if !trust {
                 let folder = crate::project::paths::dir_of(&candidate);
-                cfg.hold(&before, &shown(&candidate), &folder);
+                cfg.hold(&before, &folder);
                 cfg.foreign = if profiles { Some(folder) } else { cfg.foreign };
             }
             value = serde_yaml_ng::to_value(&cfg).unwrap_or_default();
@@ -4458,7 +4489,7 @@ impl Config {
         merge_value(&mut value, &overlay);
         self.replace(read_checked(value).map_err(|e| format!("profiles.{}: {e}", profile.as_str()))?);
         if let Some(folder) = self.foreign.clone() {
-            self.hold(&before, &format!("profiles.{}", profile.as_str()), &folder);
+            self.hold(&before, &folder);
         }
         self.profile = Some(profile);
         Ok(())
@@ -4550,10 +4581,20 @@ fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
 pub fn warn(notice: String) {
     WARNED.with_borrow_mut(|w| w.iter_mut().for_each(|w| w.push(notice.clone())));
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+    if QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let mut said = crate::util::lock(&SAID);
     if said.get_or_insert_default().insert(notice.clone()) {
         crate::util::progress::message(format_args!("{notice}"));
     }
+}
+
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// No notice is printed from here on: for a command that runs no document.
+pub fn quiet() {
+    QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// What `f` gives and every notice [`warn`] got meanwhile, also one said before.
@@ -5004,6 +5045,12 @@ fn in_yaml_words(said: &str) -> String {
     format!("{found}, expected {name}")
 }
 
+/// What `value` must be instead, where the reference lists the values of `doc`'s key and it is none of them.
+fn none_of(value: &str, doc: &Documented) -> Option<String> {
+    let names: Vec<&str> = doc.options.iter().map(|(o, _)| o.as_str()).collect();
+    (!names.is_empty() && !names.contains(&value)).then(|| format!("`{value}` is none of {}", names.join(", ")))
+}
+
 /// The config `tree` holds, each value within the `#! range:` and among the `#! option:`s the reference `satex.yaml`
 /// gives its key: what the reference promises is what loads. `Err` says what the first other value must be.
 fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
@@ -5015,7 +5062,17 @@ fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
         bounds.sort_by(|a, b| a.0.cmp(&b.0));
         bounds
     });
-    let config: Config = serde_yaml_ng::from_value(tree).map_err(|e| in_yaml_words(&e.to_string()))?;
+    // a number or `false` where the reference lists names: serde names its own type, not the names
+    let unnamed = BOUNDS.iter().filter(|(_, doc)| !doc.options.is_empty()).find_map(|(path, doc)| {
+        let value = match path.split('.').try_fold(&tree, |v, key| v.get(key))? {
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return None,
+        };
+        none_of(&value, doc)
+    });
+    let config: Config =
+        serde_yaml_ng::from_value(tree).map_err(|e| unnamed.unwrap_or_else(|| in_yaml_words(&e.to_string())))?;
     // a value's own spelling, whichever of them was read
     let read = serde_yaml_ng::to_value(&config).map_err(|e| e.to_string())?;
     for (path, doc) in BOUNDS.iter() {
@@ -5026,10 +5083,8 @@ fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
             return Err(format!("{n} is outside {lo} to {hi}"));
         }
         let items = value.as_sequence().map_or(std::slice::from_ref(value), Vec::as_slice);
-        let other = items.iter().filter_map(Value::as_str).find(|v| !doc.options.iter().any(|(o, _)| o == v));
-        if let Some(other) = other.filter(|_| !doc.options.is_empty()) {
-            let names: Vec<&str> = doc.options.iter().map(|(o, _)| o.as_str()).collect();
-            return Err(format!("`{other}` is none of {}", names.join(", ")));
+        if let Some(said) = items.iter().filter_map(Value::as_str).find_map(|v| none_of(v, doc)) {
+            return Err(said);
         }
     }
     Ok(config)
@@ -5101,7 +5156,7 @@ fn choices(path: &str) -> Option<Vec<&'static str>> {
         Some(all.iter().map(|&value| as_str(value)).collect())
     }
     match path {
-        "engine" => spell(Engine::ALL, Engine::as_str),
+        "engine" => Some(Engine::NAMES.to_vec()),
         "kernel" => spell(crate::plugins::Kernel::ALL, crate::plugins::Kernel::as_str),
         "provider" => spell(crate::plugins::Provider::ALL, crate::plugins::Provider::as_str),
         "platform" => spell(crate::plugins::Platform::ALL, crate::plugins::Platform::as_str),
@@ -5221,6 +5276,30 @@ pub fn schema(documented: &str) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A user names the engine by the program they run. Pins that `--set engine=lualatex` was refused, and
+    /// that a cache holds the engine's place in the list, whatever it was called.
+    #[test]
+    fn every_program_is_an_engine_setting() {
+        assert!(Engine::ALL.iter().all(|e| Engine::NAMES.contains(&e.as_str())));
+        for name in Engine::NAMES {
+            let magic =
+                crate::plugins::Plugins::sniff_engine(&Config::default(), &format!("% !TEX program = {name}\n"));
+            let mut set = Config::default();
+            set.set("engine", name).unwrap();
+            let file: Config =
+                serde_yaml_ng::from_str(&format!("engine: {name}\ncache: {{index: {{engines: [{name}]}}}}")).unwrap();
+            let engine = Engine::named(name).unwrap().1;
+            assert_eq!((set.engine, file.engine), (Some(engine), Some(engine)), "{name}");
+            assert_eq!(file.cache.index.engines, [engine], "{name}");
+            assert_eq!(magic, engine, "{name}");
+        }
+        assert!(Config::default().set("engine", "luatexx").is_err());
+        for (at, engine) in Engine::ALL.iter().enumerate() {
+            let stored = postcard::to_allocvec(engine).unwrap();
+            assert_eq!((&stored[..], postcard::from_bytes(&stored)), (&[at as u8][..], Ok(*engine)));
+        }
+    }
 
     /// Bug: sizes were written as "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and
     /// left the directory over the bound (CI). The editor and the command line build and read one kernel: what a report

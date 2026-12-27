@@ -144,10 +144,11 @@ pub(crate) struct Lists {
 /// A record the run owes: each is what the full machine records at the same point.
 #[derive(Clone)]
 enum Event {
-    /// A primitive expanded at the token.
-    Primitive(Token),
-    /// A macro called at the token, its first argument's first token, the text it was read from.
-    Call(Token, Option<Span>),
+    /// A primitive expanded at the token, and whether the lists held more behind it ([`Lists::more`]).
+    Primitive(Token, bool),
+    /// A macro called at the token, its first argument's first token, the text it was read from, and whether the
+    /// lists held more behind it.
+    Call(Token, Option<Span>, bool),
     /// The call's text is pushed: calls in it are made within it.
     Open(crate::engine::tex::Sym),
     /// A list ran out: the call it was the text of ends, or an input frame of the machine's goes.
@@ -281,11 +282,24 @@ impl Lists {
         self.events.push(Event::Ended(ends));
     }
 
-    /// Owes the record of an expansion at `t`. [`Lists::undo`] takes it out if the expansion is not done after all.
-    fn owe(&mut self, t: Token) -> usize {
+    /// Whether the lists hold tokens past the next `read` at `cur`.
+    fn more(&self, cur: Cur, read: usize) -> bool {
+        let at = |f: usize| if f == cur.f { cur.i } else { self.stack[f].pos };
+        let mut left = (0..=cur.f).rev().map(|f| self.stack[f].all().len().saturating_sub(at(f)));
+        let mut seen = 0;
+        left.any(|n| {
+            seen += n;
+            seen > read
+        })
+    }
+
+    /// Owes the record of an expansion at `t`, whose text lies at `cur`. [`Lists::undo`] takes it out if the
+    /// expansion is not done after all.
+    fn owe(&mut self, t: Token, cur: Cur) -> usize {
         let at = self.events.len();
         if self.record {
-            self.events.push(Event::Primitive(t));
+            let more = self.more(cur, 0);
+            self.events.push(Event::Primitive(t, more));
         }
         at
     }
@@ -617,7 +631,7 @@ impl Machine<'_> {
         match record {
             true => {
                 let calls = lists.events.iter().any(|e| matches!(e, Event::Call(..)));
-                self.fast_record(&mut lists.events);
+                self.fast_record(&mut lists.events, real);
                 if calls && !self.call_recs.is_empty() {
                     self.drop_long_records();
                 }
@@ -1187,11 +1201,13 @@ impl Machine<'_> {
     }
 
     /// Makes the records a run owes, in the full machine's order, through the same recorder ([`super::recorder`]), so facts and graph match whichever tier ran. Input frames used up go here in turn.
-    fn fast_record(&mut self, events: &mut Vec<Event>) {
+    /// The top `real` frames are the run's, and stand yet where it began.
+    fn fast_record(&mut self, events: &mut Vec<Event>, real: usize) {
+        let below = self.input.tokenized_under(real);
         let mut node = None;
         for event in events.drain(..) {
-            let t = match event {
-                Event::Primitive(t) | Event::Call(t, _) => t,
+            let (t, more) = match event {
+                Event::Primitive(t, more) | Event::Call(t, _, more) => (t, more || below),
                 Event::Open(sym) => {
                     if let Some(node) = node.take() {
                         self.open_call(sym, node);
@@ -1234,18 +1250,18 @@ impl Machine<'_> {
             self.note_cs(sym, t.span);
             self.env.read_meaning(sym);
             match event {
-                Event::Call(_, first) => {
+                Event::Call(_, first, _) => {
                     let (call, definition) = self.note_call(sym, t.span);
                     self.call_in_library = !self.own_file(t.span.file);
                     if let Some(at) = self.out.graph.vertex(call).map(|v| v.span) {
                         self.note_project_call(sym, at, first);
                     }
                     let meaning = crate::analysis::facts::MeaningKind::Macro(definition.unwrap_or(call));
-                    self.count_expansion(sym, t.span, meaning, Some(call), Vec::new());
+                    self.count_expansion_before(sym, t.span, meaning, Some(call), more);
                     node = Some(call);
                 }
                 _ => {
-                    self.note_primitive(sym, t.span);
+                    self.note_primitive_before(sym, t.span, more);
                     self.finish_shape();
                 }
             }
@@ -1277,7 +1293,7 @@ impl Machine<'_> {
         // A macro call owes its records where it commits ([`Machine::fast_call`]); anything else
         // owes them now, before what it expands.
         let macro_call = matches!(kind, Kind::Macro(_));
-        let owed = if macro_call { at } else { lists.owe(t) };
+        let owed = if macro_call { at } else { lists.owe(t, cur) };
         lists.nested += 1;
         let done = self.fast_expand_op(lists, kind, t, cur, pre, steps, level);
         lists.nested -= 1;
@@ -1542,7 +1558,7 @@ impl Machine<'_> {
             return open > usize::from(self.limits.recursion_depth);
         }
         let progress = self.site_progress();
-        let met = |e: &Event| matches!(e, Event::Call(t, _) if t.span == span && t.cs() == Some(sym));
+        let met = |e: &Event| matches!(e, Event::Call(t, ..) if t.span == span && t.cs() == Some(sym));
         open > 0
             || lists.events.iter().any(met)
             || self.expansion_sites.get(&(span, sym)).is_some_and(|site| site.progress == progress)
@@ -1648,7 +1664,8 @@ impl Machine<'_> {
         lists.align += align;
         if lists.record {
             let first = arguments.first().and_then(|a| a.first()).map(|t| t.span);
-            lists.events.push(Event::Call(t, first));
+            let more = lists.more(cur, read);
+            lists.events.push(Event::Call(t, first, more));
         }
         let end = if flattened {
             let (mut f, mut i, mut left) = (cur.f, cur.i, read);
@@ -1947,6 +1964,8 @@ impl Machine<'_> {
         let mut taken = lists.taken();
         lists.testing += 1;
         let mut tested = None;
+        // The name one side of a number test was, and the test it decided.
+        let (mut named, mut test) = (None, None);
         let holds = (|| {
             match cond {
                 // e-TeX: the next token unexpanded, defined unless its meaning is undefined.
@@ -1995,7 +2014,13 @@ impl Machine<'_> {
                 let (a, b) = (operand()?, operand()?);
                 return Some(if cond == Cond::Chars { a.0 == b.0 } else { a.1 == b.1 });
             }
-            let a = self.fast_int(lists, steps, &mut taken)?;
+            // A side that is one name's digits: its reads are the test's ([`Env::tested`]).
+            let left = (cond == Cond::Num).then(|| self.fast_named_side(lists, false)).flatten();
+            self.env.testing.set(left.map(|(s, _)| s.0));
+            named = left.map(|(s, _)| s);
+            let a = self.fast_int(lists, steps, &mut taken);
+            self.env.testing.set(None);
+            let a = a?;
             if cond == Cond::Odd {
                 self.note_numbers(t.span, a, 0);
                 return Some(a % 2 != 0);
@@ -2005,13 +2030,24 @@ impl Machine<'_> {
                 Tok::Chr(c @ ('<' | '=' | '>'), Catcode::Other) => c,
                 _ => return None,
             };
-            let b = self.fast_int(lists, steps, &mut taken)?;
+            let right = (cond == Cond::Num && left.is_none()).then(|| self.fast_named_side(lists, true)).flatten();
+            self.env.testing.set(right.map(|(s, _)| s.0));
+            named = named.or(right.map(|(s, _)| s));
+            let b = self.fast_int(lists, steps, &mut taken);
+            self.env.testing.set(None);
+            let b = b?;
             self.note_numbers(t.span, a, b);
-            Some(match rel {
+            let holds = match rel {
                 '<' => a < b,
                 '=' => a == b,
                 _ => a > b,
-            })
+            };
+            test = match (left, right) {
+                (Some((_, n)), _) if n == a => Some((rel, b, true, holds)),
+                (None, Some((_, n))) if n == b => Some((rel, a, false, holds)),
+                _ => None,
+            };
+            Some(holds)
         })();
         lists.testing -= 1;
         // A false test skips its text: what the tier cannot skip leaves the whole test to the full
@@ -2020,6 +2056,9 @@ impl Machine<'_> {
         let holds = holds.filter(|&h| {
             h || self.fast_skip(&lists.stack, Cur { f: top, i: lists.stack[top].pos }, Skip::Else, false).is_some()
         });
+        if let Some(sym) = named {
+            self.env.tested_as(sym, test.filter(|_| holds.is_some()));
+        }
         match holds {
             None => _ = self.fast_give_back(lists, t, taken, steps),
             // the test's own step is the caller's, as for `\iftrue`
@@ -2092,6 +2131,39 @@ impl Machine<'_> {
         lists.align += brace(&t);
         taken.toks.push(t);
         Some(t)
+    }
+
+    /// [`Machine::named_side`] of the tokens ahead in the tier's lists. Nothing is read.
+    fn fast_named_side(&self, lists: &Lists, last: bool) -> Option<(crate::engine::tex::Sym, i64)> {
+        let top = lists.stack.len() - 1;
+        let mut at = Cur { f: top, i: lists.stack[top].pos };
+        let ahead = std::iter::from_fn(|| {
+            let (&t, next) = get(&lists.stack, at)?;
+            at = next;
+            Some(t)
+        });
+        self.named_side(ahead, last)
+    }
+
+    /// [`Machine::named_side`] of the tokens ahead in the list on top of the input.
+    pub(crate) fn named_side_ahead(&self, last: bool) -> Option<(crate::engine::tex::Sym, i64)> {
+        let Some(Frame::Tokens { toks, pos, .. }) = self.input.last() else { return None };
+        self.named_side(toks.get(*pos..).unwrap_or_default().iter().copied(), last)
+    }
+
+    /// The name and number where the side of a number test that `ahead` begins is one macro of digits and nothing
+    /// else ([`crate::engine::env::Env::digits_of`]), `\numexpr` before it or not: the relation follows it, or
+    /// `\relax` (the `last` side: only that).
+    fn named_side(&self, mut ahead: impl Iterator<Item = Token>, last: bool) -> Option<(crate::engine::tex::Sym, i64)> {
+        let meaning = |t: Token| self.env.peek(t.cs()?.0).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning);
+        let first = ahead.next()?;
+        let wrapped = matches!(meaning(first), Some(Meaning::Primitive(P::Expr(RegKind::Count))));
+        let sym = if wrapped { ahead.next()? } else { first }.cs()?;
+        let n = self.env.digits_of(sym)?;
+        let end = ahead.next()?;
+        let relax = matches!(meaning(end), Some(Meaning::Primitive(P::Relax)));
+        let relation = matches!(end.tok, Tok::Chr('<' | '=' | '>', Catcode::Other));
+        (if last { relax } else { relation || wrapped && relax }).then_some((sym, n))
     }
 
     /// [`Machine::fast_read`] with the token left in its list, and the place behind it.

@@ -650,6 +650,7 @@ pub mod shared {
     use std::rc::Rc;
 
     /// A pointer the table numbered. Held on writing too: no later one takes its address.
+    #[derive(Clone)]
     pub enum Kept {
         Rc(Rc<dyn Any>),
     }
@@ -659,6 +660,8 @@ pub mod shared {
         fn addr(&self) -> usize;
         fn keep(&self) -> Kept;
         fn kept(k: &Kept) -> Option<Self>;
+        /// How many hold what `k` keeps, a pointer of this type, besides it.
+        fn others(k: &Kept) -> usize;
     }
 
     /// How what a pointer points to is written.
@@ -724,6 +727,11 @@ pub mod shared {
                 Kept::Rc(rc) => rc.downcast_ref::<Self>().cloned(),
             }
         }
+        fn others(k: &Kept) -> usize {
+            match k {
+                Kept::Rc(rc) => rc.downcast_ref::<Self>().map_or(0, |p| Rc::strong_count(p) - 1),
+            }
+        }
     }
 
     impl<T: 'static> Ptr for Rc<T> {
@@ -738,6 +746,11 @@ pub mod shared {
                 Kept::Rc(rc) => rc.clone().downcast().ok(),
             }
         }
+        fn others(k: &Kept) -> usize {
+            match k {
+                Kept::Rc(rc) => Rc::strong_count(rc) - 1,
+            }
+        }
     }
 
     #[derive(Default)]
@@ -746,6 +759,8 @@ pub mod shared {
         ids: super::LookupMap<usize, u32>,
         /// The pointers written or read, by number.
         all: Vec<Kept>,
+        /// Per number written: [`Ptr::others`] of its type.
+        others: Vec<fn(&Kept) -> usize>,
         /// The last list of names written.
         names: Option<Box<dyn Any>>,
         /// The last interner read ([`read_last`]).
@@ -755,6 +770,44 @@ pub mod shared {
         moved: Vec<bool>,
         /// What an earlier writing met: pointers it wrote as they stand are kept, not written ([`rewritten`]).
         held: Option<Rc<Table>>,
+        /// What the rewritings before read back ([`rewritten_after`]).
+        done: Option<Rc<Done>>,
+    }
+
+    /// Each pointer [`rewritten_after`] wrote and what it was read back as. A later value that holds the pointer
+    /// still takes the same one, neither read nor written.
+    #[derive(Default)]
+    pub struct Done {
+        ids: super::LookupMap<usize, u32>,
+        all: Vec<Pair>,
+        /// How many there were when the ones nobody else holds last went ([`Done::sweep`]).
+        swept: usize,
+    }
+
+    /// A pointer written, what it was read back as where something in it moved, and [`Ptr::others`] of its type.
+    type Pair = (Kept, Option<Kept>, fn(&Kept) -> usize);
+
+    impl Done {
+        fn at(&self, addr: usize) -> Option<(u32, bool)> {
+            self.ids.get(&addr).map(|&i| (i, self.all[i as usize].1.is_some()))
+        }
+
+        /// Drops the pointers no value holds any more, once there are twice as many as were left the last time.
+        fn sweep(&mut self) {
+            if self.all.len() <= 2 * self.swept {
+                return;
+            }
+            let mut left = vec![None; self.all.len()];
+            let mut kept = Vec::new();
+            for (i, pair) in std::mem::take(&mut self.all).into_iter().enumerate() {
+                if pair.2(&pair.0) > 0 {
+                    left[i] = Some(kept.len() as u32);
+                    kept.push(pair);
+                }
+            }
+            self.ids.retain(|_, i| left[*i as usize].map(|at| *i = at).is_some());
+            (self.swept, self.all) = (kept.len(), kept);
+        }
     }
 
     impl Table {
@@ -768,6 +821,8 @@ pub mod shared {
         static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
         /// How often a writer called [`moved`].
         static MOVES: Cell<u64> = const { Cell::new(0) };
+        /// How many places were written otherwise than they stand ([`places`]).
+        static PLACES: Cell<u64> = const { Cell::new(0) };
     }
 
     /// `f` with `table`, and the table after it.
@@ -783,22 +838,55 @@ pub mod shared {
 
     /// Said by a writer that puts something else for a value than it is (a vertex renumbered).
     pub fn moved() {
+        PLACES.set(PLACES.get() + 1);
+        holds_moved();
+    }
+
+    /// Said where a pointer to what moved is written again.
+    fn holds_moved() {
         MOVES.set(MOVES.get() + 1);
+    }
+
+    /// How often this thread said [`moved`].
+    pub fn places() -> u64 {
+        PLACES.get()
     }
 
     /// `v` as its writers put it ([`moved`]), read back. A pointer to what none of them changed
     /// is read back as the same pointer: the copy shares it with `v` as a clone would, and only
     /// the rest is held twice. `None` where a writer fails.
     pub fn rewritten<T: Serialize + DeserializeOwned>(v: &T) -> Option<T> {
-        let states = |held| Table { states: true, held, ..Table::default() };
+        rewritten_after(v, &mut Done::default())
+    }
+
+    /// [`rewritten`] where `done` holds what the same writers put for the values before: only what those did not hold
+    /// is written.
+    pub fn rewritten_after<T: Serialize + DeserializeOwned>(v: &T, done: &mut Done) -> Option<T> {
+        done.sweep();
+        let before = Rc::new(std::mem::take(done));
+        let states = |held| Table { states: true, held, done: Some(before.clone()), ..Table::default() };
         // Written once for what moves alone, no bytes kept.
         let size = postcard::ser_flavors::Size::default();
-        let (met, first) = within(states(None), || postcard::serialize_with_flavor(v, size));
+        let (met, mut first) = within(states(None), || postcard::serialize_with_flavor(v, size));
         met.ok()?;
+        first.done = None;
         let first = Rc::new(first);
-        let (bytes, _) = within(states(Some(first.clone())), || postcard::to_allocvec(v));
+        let (bytes, mut written) = within(states(Some(first.clone())), || postcard::to_allocvec(v));
         let bytes = bytes.ok()?;
-        within(states(Some(first)), || postcard::from_bytes(&bytes).ok()).0
+        let (back, mut read) = within(states(Some(first.clone())), || postcard::from_bytes(&bytes).ok());
+        let back = back?;
+        (written.done, read.done) = (None, None);
+        *done = Rc::into_inner(before).expect("held by the tables alone");
+        // Read in the order written. The other pointers were kept.
+        let whole =
+            first.ids.iter().filter(|(_, id)| !first.moved[**id as usize]).map(|(at, id)| (at, id, &*first, None));
+        let moved = written.ids.iter().map(|(at, id)| (at, id, &written, Some(&read)));
+        for (&at, &id, table, read) in whole.chain(moved) {
+            let id = id as usize;
+            done.ids.insert(at, done.all.len() as u32);
+            done.all.push((table.all[id].clone(), read.map(|r| r.all[id].clone()), table.others[id]));
+        }
+        Some(back)
     }
 
     /// [`with`] for whole run states: chunked lists and layered maps are written as chunks and
@@ -838,6 +926,7 @@ pub mod shared {
         New(T),
         Seen(u32),
         Held(u32),
+        Done(u32),
     }
 
     #[derive(Deserialize)]
@@ -846,6 +935,8 @@ pub mod shared {
         Seen(u32),
         /// The number [`Table::held`] gives it. Only between two steps of [`rewritten`], never stored.
         Held(u32),
+        /// As `Held`, by its number in [`Table::done`].
+        Done(u32),
     }
 
     /// The last list of names written here, which `names` then replaces. None outside a table and for the first.
@@ -869,16 +960,24 @@ pub mod shared {
     pub fn serialize<S: Serializer, P: Put>(p: &P, s: S) -> Result<S::Ok, S::Error> {
         let at = p.addr().rotate_right(4);
         let known = TABLE.with_borrow(|t| {
-            t.as_ref().map(|t| match (t.held.as_ref().and_then(|h| h.whole(at)), t.ids.get(&at)) {
-                (Some(id), _) => Some(Out::<Inner<&P>>::Held(id)),
-                (None, Some(&id)) => {
-                    // What holds it again holds what moved in it.
-                    if t.moved[id as usize] {
-                        moved();
+            t.as_ref().map(|t| {
+                if let Some((id, moves)) = t.done.as_ref().and_then(|d| d.at(at)) {
+                    if moves {
+                        holds_moved();
                     }
-                    Some(Out::Seen(id))
+                    return Some(Out::Done(id));
                 }
-                (None, None) => None,
+                match (t.held.as_ref().and_then(|h| h.whole(at)), t.ids.get(&at)) {
+                    (Some(id), _) => Some(Out::<Inner<&P>>::Held(id)),
+                    (None, Some(&id)) => {
+                        // What holds it again holds what moved in it.
+                        if t.moved[id as usize] {
+                            holds_moved();
+                        }
+                        Some(Out::Seen(id))
+                    }
+                    (None, None) => None,
+                }
             })
         });
         match known {
@@ -892,6 +991,7 @@ pub mod shared {
                     let t = t.as_mut().expect("the table it was not found in");
                     t.ids.insert(at, t.all.len() as u32);
                     t.all.push(p.keep());
+                    t.others.push(P::others);
                     t.moved.push(MOVES.get() != before);
                 });
                 Ok(out)
@@ -914,6 +1014,11 @@ pub mod shared {
             In::Held(id) => TABLE
                 .with_borrow(|t| t.as_ref()?.held.as_ref()?.all.get(id as usize).and_then(P::kept))
                 .ok_or_else(|| serde::de::Error::custom("a kept value out of place")),
+            In::Done(id) => TABLE
+                .with_borrow(|t| {
+                    t.as_ref()?.done.as_ref()?.all.get(id as usize).and_then(|p| P::kept(p.1.as_ref().unwrap_or(&p.0)))
+                })
+                .ok_or_else(|| serde::de::Error::custom("a rewritten value out of place")),
         }
     }
 

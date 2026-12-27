@@ -1232,7 +1232,10 @@ mod tests {
             parameter_text: ParameterText::from_tokens(&body, |_| false),
             arg_spec: Some(ArgSpec {
                 items: vec![
-                    crate::engine::tex::ArgType::Optional(Some("d".into())),
+                    crate::engine::tex::ArgType::Optional(crate::engine::tex::Optional {
+                        left_out: crate::engine::tex::LeftOut::Default("d".into()),
+                        ..Default::default()
+                    }),
                     crate::engine::tex::ArgType::Mandatory,
                 ],
                 raw: "O{d}m".into(),

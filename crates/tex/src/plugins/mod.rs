@@ -2,6 +2,7 @@
 
 pub mod bib;
 pub mod build;
+pub mod class;
 pub mod depp;
 pub mod discovery;
 pub mod docs;
@@ -476,6 +477,23 @@ impl Plugins {
             self.set_engine(Engine::LuaTeX);
             self.program = Kernel::Context.as_str().to_string();
             self.decide(Kind::Engine, "kernel");
+        }
+    }
+
+    /// The engine the document's class runs on, where nothing else named one: `file` finds a class's path and text.
+    pub fn read_class(&mut self, source: &str, file: impl FnOnce(&str) -> Option<(std::path::PathBuf, String)>) {
+        if self.kernel != Kernel::Latex || self.source(Kind::Engine) != "default" {
+            return;
+        }
+        let Some((name, options)) = class::named(source) else { return };
+        let Some((path, text)) = file(&name) else { return };
+        let Some((program, engine)) = class::program(&options, &path, &text) else { return };
+        self.set_engine(engine);
+        self.program = program.to_string();
+        self.decide(Kind::Engine, "document class");
+        if Engine::writes_dvi(program) && !matches!(self.source(Kind::Output), "configured" | "build configuration") {
+            self.output = Output::Dvi;
+            self.decide(Kind::Output, "document class");
         }
     }
 

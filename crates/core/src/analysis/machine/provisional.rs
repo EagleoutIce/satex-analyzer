@@ -2,7 +2,7 @@
 //! (the lax page model) both reuse it once the states meet.
 
 use super::checkpoint::{Window, edited_lines, mentions};
-use super::{Analysis, FormatInfo, Machine};
+use super::{Analysis, FormatInfo, Frame, Machine};
 use std::rc::Rc;
 
 impl Machine<'_> {
@@ -572,12 +572,31 @@ pub(super) fn splice_records(
     window: Option<Window>,
 ) -> Result<(), &'static str> {
     let span = |s: Span| window.is_none_or(|w| s.file == w.0 && (w.1..=w.2).contains(&s.line));
+    // A read stands at its call in a file. The rest does not read the edited file again, so it makes none at a call
+    // on an earlier line that is over: whether that one ran or was replayed, which its context tells, is this run's to say.
+    let here = |file: crate::engine::tex::FileId| {
+        new.input.iter().try_fold(u32::MAX, |line, f| match f {
+            Frame::File { mouth, .. } if mouth.file == file => Some(line.min(mouth.here().line)),
+            Frame::File { .. } => Some(line),
+            _ => None,
+        })
+    };
+    let before = window.and_then(|w| Some((w.0, here(w.0)?)));
+    let calls = || new.file_call.iter().chain(new.file_calls.iter().filter_map(|c| c.1.as_ref()));
+    let open = |s: Span| calls().any(|c| c.1 == s);
+    // A call that goes on looks at the last few reads before it adds one (`observe::read_sym`).
+    let last = |m: &Machine| {
+        let reads = m.name_reads.list.iter().rev().take(8).enumerate();
+        reads.filter(|(_, r)| open(r.place())).map(|(i, r)| (i, r.name, r.place())).collect::<Vec<_>>()
+    };
+    let before = before.filter(|_| last(new) == last(at));
+    let past = |s: Span| span(s) || before.is_some_and(|b| s.file == b.0 && s.line < b.1) && !open(s);
     // The names read are indexed: kept where this run read what the last one had.
     let reindex = !Rows::differing(&new.name_reads.list, &at.name_reads.list).is_empty();
     let mut reads = if reindex { std::mem::take(&mut end.name_reads).list } else { Default::default() };
     let a = rows(&new.written_lines, &at.written_lines, &mut end.written_lines, |r| span(r.place()));
     let b = !reindex && end.name_reads.list.count() >= at.name_reads.list.count()
-        || rows(&new.name_reads.list, &at.name_reads.list, &mut reads, |r| span(r.place()));
+        || rows(&new.name_reads.list, &at.name_reads.list, &mut reads, |r| past(r.place()));
     let c = rows(&new.key_names, &at.key_names, &mut end.key_names, |r| span(r.3));
     // The conditionals are found by place: kept where both runs hold the same rows. One the rest met first and this
     // run had met too would stand twice.
@@ -745,6 +764,21 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     }
     let rest = typeset.get(at.typeset.len()..).filter(|_| typeset.starts_with(&at.typeset)).map(str::to_string);
     *typeset = format!("{}{}", new.typeset, rest.ok_or("typeset")?);
+    // A row says how many occurrences and uses came before it: of one made alike this run's count stands, of one the
+    // rest made the last run's moves by what this run made more.
+    let mut said = a.diagnostics.to_vec();
+    for ((was, mine), last) in said.iter_mut().zip(n.diagnostics.iter()).zip(diagnostics.iter_mut()) {
+        for d in [was, last] {
+            (d.after, d.uses) = (mine.after, mine.uses);
+        }
+    }
+    let more = |new: usize, was: usize| new as isize - was as isize;
+    let by_rows = (more(n.occurrences.len(), a.occurrences.len()), more(n.expansions.len(), a.expansions.len()));
+    if by_rows != (0, 0) {
+        for d in diagnostics.iter_mut().skip(said.len()) {
+            (d.after, d.uses) = (d.after.saturating_add_signed(by_rows.0), d.uses.saturating_add_signed(by_rows.1));
+        }
+    }
     let checks = [
         // Made in a package's file by a call on an edited line: that call's place moved.
         (joined || rows(&*n.defs, &*a.defs, &mut **defs, |r| span(&r.span) || r.call.as_ref().is_some_and(span)), "defs"),
@@ -759,7 +793,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         }), "occurrences"),
         (rows(&*n.literals, &at_literals, &mut **literals, |r| span(&r.at)), "literals"),
         // A repeat is counted on its first row, which `diag_seen` names by index.
-        (n.diagnostics.len() == a.diagnostics.len() && rows(&*n.diagnostics, &*a.diagnostics, &mut **diagnostics, |r| span(&r.span)), "diagnostics"),
+        (n.diagnostics.len() == a.diagnostics.len() && rows(&*n.diagnostics, &said, &mut **diagnostics, |r| span(&r.span)), "diagnostics"),
         // Skips stand at occurrence counts: alike, so the end's stand.
         (n.skips == a.skips, "skips"), (n.touched == a.touched, "touched"),
         (rows(&*n.groups, &*a.groups, &mut **groups, |r| span(&r.0)), "groups"), (rows(&*n.raised, &*a.raised, &mut **raised, |r| span(&r.span)), "raised"),

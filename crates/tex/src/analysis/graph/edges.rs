@@ -171,6 +171,13 @@ impl Edges {
         }
     }
 
+    /// The edges of the vertex at `i`, each to another vertex.
+    pub fn put(&mut self, i: usize, slot: Vec<(NodeId, EdgeKind)>) {
+        self.here.table[i] = slot;
+        self.here.wide.remove(&NodeId::at(i));
+        (self.here.from, self.here.stamps) = (None, Vec::new());
+    }
+
     /// The table as every write so far left it.
     pub fn table(&self) -> &Table {
         &self.here.table

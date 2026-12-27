@@ -63,7 +63,12 @@ impl Machine<'_> {
             Cond::Num | Cond::Odd | Cond::AbsNum => {
                 self.abs_from = None;
                 self.abs_odd = None;
+                // A side that is one name's digits: its reads are the test's ([`crate::engine::env::Env::tested`]).
+                let named = |m: &Self, last: bool| (cond == Cond::Num).then(|| m.named_side_ahead(last)).flatten();
+                let left = named(self, false);
+                self.env.testing.set(left.map(|(s, _)| s.0));
                 let a = self.scan_number();
+                self.env.testing.set(None);
                 // A side the recorded load knows as an expression over its leaves: the test's
                 // outcome is kept as a guard on them, not their exact values.
                 let scanned = |m: &mut Self, n: Option<i64>| {
@@ -88,7 +93,10 @@ impl Machine<'_> {
                     return exact.or_else(|| xs?.odd()).or(odd);
                 }
                 let relation = self.scan_relation(operands[0], a.is_some());
+                let right = left.is_none().then(|| named(self, true)).flatten();
+                self.env.testing.set(right.map(|(s, _)| s.0));
                 let b = self.scan_number();
+                self.env.testing.set(None);
                 let ys = b.map(Num::exact).or_else(|| self.abs.take());
                 if let (Some(a), Some(b)) = (a, b) {
                     self.note_numbers(self.read_at, a, b);
@@ -107,6 +115,11 @@ impl Machine<'_> {
                 let ((xs, xs_exact, a, from), (ys, ys_exact, b, from_b)) =
                     absolute(cond == Cond::AbsNum, [(xs, xs_exact, a, from), (ys, ys_exact, b, from_b)]);
                 let decided = self.decide_numbers(xs, xs_exact, relation, ys, ys_exact, (a, b), (from, from_b), forms);
+                if let Some((sym, n)) = left.or(right) {
+                    let (own, other) = if left.is_some() { (a, b) } else { (b, a) };
+                    let test = (own == Some(n)).then(|| Some((relation?, other?, left.is_some(), decided?))).flatten();
+                    self.env.tested_as(sym, test);
+                }
                 if kept_a.is_some() || kept_b.is_some() {
                     use crate::engine::env::Expr;
                     let side = |kept: Option<crate::engine::env::Scanned>, n: Option<i64>| {

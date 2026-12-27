@@ -14,7 +14,7 @@ Static analysis for LaTeX and TeX documents, powered by [SaTeX](https://github.c
 - `satex: Library` (`satex.library`): the names in force at the end of the document and what the loaded packages' manuals document. Search them, and a click inserts one at the cursor.
 - `satex: Project Settings` (`satex.projectSettings`): every key of `satex.yaml`, with its description and default. An edit writes the key in place. With the YAML extension, `satex.yaml` also completes and checks against the schema.
 - With another copy of SaTeX installed, it warns once and offers to uninstall the other copy (`code --uninstall-extension <id>`). Two copies start two servers and two status items.
-- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics. An unsaved document has no file for SaTeX: it gets no findings until you save it, and compile and trace ask you to save it first.
+- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics. A document never saved gets findings, hover and completion. Compile and trace ask you to save it first.
 - `satex: Open Picker, Converter or Drawing Here` (`satex.openView`): opens the picker, converter or drawing for the text at the cursor beside the editor.
 - `satex: Manage Glossary, Bibliography, Index, Theorems or Accessibility` (`satex.manage`): opens the manager for the whole document.
 - `satex: Show Findings` (`satex.focus`): shows the Problems view.

@@ -61,6 +61,8 @@ pub struct Resolver {
     unpacked: std::collections::BTreeMap<String, (PathBuf, std::sync::Arc<crate::project::literate::Product>)>,
     /// Files an earlier build wrote count as absent (`load.build_files` off).
     hidden: Option<crate::project::config::Load>,
+    /// A development format's search (texmf.cnf `TEXINPUTS.pdflatex-dev`): `tex/latex-dev` of every tree first.
+    dev: bool,
 }
 
 impl Resolver {
@@ -75,6 +77,7 @@ impl Resolver {
             asked: Vec::new(),
             unpacked: Default::default(),
             hidden: None,
+            dev: false,
         }
     }
 
@@ -154,12 +157,31 @@ impl Resolver {
         (found.0 == path).then_some(&found.1)
     }
 
+    /// Whether the program is a development format (`pdflatex-dev`).
+    pub(crate) fn develops(&mut self, dev: bool) {
+        if std::mem::replace(&mut self.dev, dev) != dev {
+            self.cache.clear();
+        }
+    }
+
+    /// Where the development tree has `name`, for a development format.
+    pub(crate) fn dev_file(&self, name: &str) -> Option<PathBuf> {
+        self.dev.then(|| distribution::file_under(&self.distribution().roots, "tex/latex-dev", name)).flatten()
+    }
+
     fn trees(&self) -> &Trees {
         self.trees.get_or_init(|| distribution::discover(&self.request))
     }
 
     pub fn distribution(&self) -> &Distribution {
         &self.trees().distribution
+    }
+
+    /// Searches the trees `run` found, not those its own settings would.
+    pub(crate) fn within(&mut self, run: &Distribution) {
+        if !run.roots.is_empty() {
+            (self.request.roots, self.trees) = (run.roots.clone(), OnceCell::new());
+        }
     }
 
     /// This resolver as a new one: the installation indexed again, nothing looked up yet.
@@ -282,6 +304,7 @@ impl Resolver {
         // The distribution index is keyed by bare file names: a name spelling folders is the file under them.
         candidates.iter().find_map(|file| match spells_a_path(file) {
             _ if kind == LoadKind::Font => self.trees().font(file),
+            false if let Some(found) = self.dev_file(file) => Some(found),
             true => self.trees().get_under(file),
             false => self.trees().get(file),
         })

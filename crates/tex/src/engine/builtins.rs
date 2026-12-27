@@ -3295,7 +3295,7 @@ fn cond_verdict(c: Cond) -> Judgment {
     use Verdict as V;
     match c {
         Cond::Direction(_) => at!(V::Exact, "the direction the list was given"),
-        Cond::BoxDirection(_) => at!(V::Approximated, "every box is yoko until a direction is set, then either answer"),
+        Cond::BoxDirection(_) => at!(V::Exact, "the direction the box was made in"),
         Cond::JapaneseFont { .. } => at!(V::Exact, "the font's JFM file says"),
         C::True | C::False => at!(V::Exact, "a constant"),
         C::IfX => at!(
@@ -3431,7 +3431,7 @@ fn syntax_verdict(s: Syntax) -> Judgment {
     use Syntax as S;
     use Verdict as V;
     match s {
-        Syntax::Direction(_) => at!(V::Approximated, "the direction is kept, sizes of what it holds are unknown"),
+        Syntax::Direction(_) => at!(V::Approximated, "set for the list, sizes of text in a vertical one are unknown"),
         Syntax::CjkToken(_) => at!(V::Exact, "what a character past ASCII is read as"),
         S::NoEffect => at!(V::Exact, "no operand, no effect"),
         S::Nothing => at!(

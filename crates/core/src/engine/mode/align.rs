@@ -458,6 +458,7 @@ impl Machine<'_> {
     pub(crate) fn close_entry(&mut self) -> bool {
         let Some(nest) = self.halign().filter(|n| n.part == ENTRY) else { return false };
         let after = self.unsave();
+        self.end_direction(&mut { nest });
         self.env.set_nest(Nest { part: 0, ..nest });
         self.unread_all(&after.unwrap_or_default());
         true
@@ -1316,7 +1317,7 @@ impl Machine<'_> {
                 // (tex.web § 1079).
                 Meaning::Primitive(Primitive::Register(crate::engine::tex::RegKind::Box)) => {
                     let n = self.scan_box_number();
-                    let dims = self.box_dims(n);
+                    let dims = self.fetched_dims(n, context);
                     let last = self.box_kept(n);
                     let fetched = self.fetch_box(n, true);
                     self.box_end(context, fetched, dims);
@@ -1353,7 +1354,7 @@ impl Machine<'_> {
         let (code, modes) = match kind {
             BoxCmd::Copy => {
                 let n = self.scan_box_number();
-                let dims = self.box_dims(n);
+                let dims = self.fetched_dims(n, context);
                 let last = self.box_kept(n);
                 let state = self.fetch_box(n, false);
                 self.box_end(context, state, dims);

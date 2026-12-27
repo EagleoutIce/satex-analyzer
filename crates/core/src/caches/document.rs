@@ -19,7 +19,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from the interpreter's [`format::cache_key`].
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 
 /// Most bytes of the project's texts a stored run keeps ([`Head::texts`]).
 const TEXTS_MAX: usize = 8 << 20;
@@ -460,6 +460,8 @@ pub(crate) fn lookup(source: &str, path: Option<&Path>, cfg: &Config) -> Lookup 
         match serve(&file, (key.0, text.0), cfg, path.is_some()) {
             Ok((mut analysis, None)) => {
                 analysis.plugins.discovery = found;
+                // as the run that made it left it: its columns are the engine's
+                crate::engine::source::set_encoding(analysis.plugins.engine.encoding());
                 format::touch(&file);
                 return Lookup::Served(Box::new(analysis));
             }
@@ -536,7 +538,7 @@ fn serve(
     stored.read_to_end(&mut bytes).map_err(|e| none(e.to_string()))?;
     let (body, digest) = whole_body(&bytes[at..]).map_err(none)?;
     let pending = head.pending.clone();
-    let phases = head.phases.clone();
+    let (phases, files) = (head.phases.clone(), head.files.clone());
     let mut analysis: Analysis =
         crate::fixed::shared::with(|| postcard::from_bytes(body)).map_err(|e| none(e.to_string()))?;
     if let Some(edits) = edited {
@@ -556,6 +558,10 @@ fn serve(
         analysis.timings.restore(phases);
         crate::util::progress::note!("satex: the phases are those of the stored run, `cache.document: false` measures");
     }
+    if let Some(dir) = file.parent() {
+        crate::caches::distribution::stored(&analysis.distribution.roots, dir);
+    }
+    analysis.build_files = files;
     analysis.stored = Some(digest);
     analysis.served_steps = analysis.steps;
     analysis.cached_files = (0..analysis.files.len()).filter_map(|i| i.try_into().ok()).collect();
@@ -764,6 +770,7 @@ impl Recording {
             // What the encoding leaves out is this run's own.
             copy.timings = std::mem::take(&mut analysis.timings);
             copy.settings = std::mem::take(&mut analysis.settings);
+            copy.build_files = head.files;
             (copy.started, copy.hot) = (analysis.started, analysis.hot.take());
             copy.package_caches.push(("document".into(), self.file.display().to_string(), "stored".into()));
             *analysis = copy;

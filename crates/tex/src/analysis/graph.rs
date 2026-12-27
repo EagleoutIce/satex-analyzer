@@ -651,6 +651,59 @@ impl DependencyGraph {
         g
     }
 
+    /// [`DependencyGraph::compacted`], from `done`, which it gave with the same `map` for `was`: only what differs from
+    /// `was` is written, with how many rows. `done` holds [`DependencyGraph::own_sites`]. `None` where the graph would
+    /// not, or a row went that `done` has.
+    pub fn compacted_after(&self, map: &[u32], was: &Self, done: &Self) -> Option<(Self, usize)> {
+        let get = |id: NodeId| map.get(id.index()).copied().filter(|&a| a != u32::MAX).map(NodeId);
+        let alike = self.vertices.len() == was.vertices.len()
+            && self.edges.table().len() == was.edges.table().len()
+            && (self.cap, self.vertices_only) == (done.cap, done.vertices_only);
+        if !alike {
+            return None;
+        }
+        let mut g = done.clone();
+        let site = |v: &Vertex| (v.span, v.name, v.tag);
+        let differing = |i: &usize| get(NodeId::at(*i)).map(|a| (*i, a));
+        let vertices = self.vertices.differing(&was.vertices, |x, y| x == y);
+        let vertices: Vec<(usize, NodeId)> = vertices.iter().filter_map(differing).collect();
+        for &(_, a) in &vertices {
+            g.sites.remove(&site(&g.vertices[a.index()]));
+        }
+        for &(i, a) in &vertices {
+            let v = &self.vertices[i];
+            let cds = v.cds.iter().filter_map(|d| Some(ControlDep { on: get(d.on)?, ..*d })).collect();
+            let v = Vertex { cds, within: v.within.and_then(get), ..v.clone() };
+            if g.sites.get(&site(&v)).is_some() {
+                return None;
+            }
+            g.sites.insert_mut(site(&v), a);
+            g.vertices[a.index()] = v;
+        }
+        let table = self.edges.table();
+        let edges = table.differing(was.edges.table(), |x, y| x == y);
+        let edges: Vec<(usize, NodeId)> = edges.iter().filter_map(differing).collect();
+        for &(i, a) in &edges {
+            g.edges.put(a.index(), table[i].iter().filter_map(|&(to, kind)| Some((get(to)?, kind))).collect());
+        }
+        g.extents = self.extents.clone();
+        let makers = self.made_by.0.differing(&was.made_by.0, |x, y| x == y);
+        for &(i, k) in &makers.iter().filter_map(differing).collect::<Vec<_>>() {
+            g.made_by.set(k, get(self.made_by.get(NodeId::at(i))?)?);
+        }
+        g.defs_of = self.defs_of.clone();
+        g.ends = self.ends.iter().filter_map(|(k, v)| Some((get(*k)?, *v))).collect();
+        g.reader = self.reader.and_then(get);
+        g.overflow = self.overflow.and_then(get);
+        Some((g, vertices.len() + edges.len() + makers.len()))
+    }
+
+    /// Whether each site names its own vertex.
+    pub fn own_sites(&self) -> bool {
+        let own = |(i, v): (usize, &Vertex)| self.sites.get(&(v.span, v.name, v.tag)) == Some(&NodeId::at(i));
+        self.vertices.iter().enumerate().all(own)
+    }
+
     /// Whether all but the vertices is `old`'s, by vertex number. Who reads any of it reads [`EDGES`].
     pub fn edges_alike(&self, old: &Self) -> bool {
         let seeds = |g: &Self| g.seed.as_ref().map(|s| (s.lo, s.hi, s.made));
@@ -2324,6 +2377,15 @@ mod seeded {
         assert_eq!(compact.len(), 3);
         assert_eq!(compact.find(at(1, 3), Sym(3), VertexTag::MacroCall), Some(NodeId::at(2)));
         let _ = b;
+        // A later run with the same numbers: only what it holds otherwise is written, and the graph is the same.
+        let mut next = g.clone();
+        next.edge(d, c, EdgeKind::READS);
+        next.vertices[c.index()].span = at(1, 4);
+        next.sites.remove(&(at(1, 3), Sym(3), VertexTag::MacroCall));
+        next.sites.insert_mut((at(1, 4), Sym(3), VertexTag::MacroCall), c);
+        let (after, rows) = next.compacted_after(&map, &g, &compact).expect("the same numbers");
+        assert!(after == next.compacted(&map) && after != compact);
+        assert_eq!(rows, 2, "a vertex and the edges of another");
     }
 
     /// Build-file vertices match by kind and order, not place: the k-th call of a name is the

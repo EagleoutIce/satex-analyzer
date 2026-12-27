@@ -383,7 +383,8 @@ impl<'a> Machine<'a> {
                 // never reads it for the format. Only without an installed one (the playground's files) the project's serves.
                 let base = self.base.clone();
                 let doc = document.and_then(|d| std::fs::canonicalize(d).ok());
-                crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file).or_else(|| {
+                let installed = || crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file);
+                self.resolver.dev_file(kernel_file).or_else(installed).or_else(|| {
                     let local = self.resolver.resolve(kernel_file, LoadKind::Input, &base);
                     local.filter(|p| doc.is_none() || std::fs::canonicalize(p).ok() != doc)
                 })

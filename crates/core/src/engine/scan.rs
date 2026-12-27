@@ -1560,13 +1560,11 @@ impl Machine<'_> {
             }
             None => return None,
         };
-        // A whole number begins with the prefix only on [P·10^r, (P+1)·10^r).
-        if whole == sym {
-            let (p, r) = (digits.parse::<i64>().ok()?, 10i64.pow(k - d));
-            let Some(narrow) = num.meet(&Num::range(p * r, (p + 1) * r - 1)) else { return Some(None) };
-            if !self.refine_value(sym, Value::from_num(crate::engine::value::Quantity::Int, narrow)) {
-                return Some(None);
-            }
+        // The places hold the prefix only on [P·10^r, (P+1)·10^r).
+        let (p, r) = (digits.parse::<i64>().ok()?, 10i64.pow(j - i - d));
+        let Some(narrow) = num.meet(&Num::range(p * r, (p + 1) * r - 1)) else { return Some(None) };
+        if whole == sym && !self.refine_value(sym, Value::from_num(crate::engine::value::Quantity::Int, narrow)) {
+            return Some(None);
         }
         if i + d == j {
             return Some(Some(Vec::new()));

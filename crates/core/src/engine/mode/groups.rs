@@ -75,8 +75,11 @@ impl Machine<'_> {
             self.set_prevgraf(Value::Int(0));
             outer
         });
+        let ptex = self.out.plugins.engine.has_ptex();
+        let (direction, as_made) = if ptex { self.list_direction() } else { (Some(0), true) };
         self.env.set_nest(Nest {
             graf,
+            direction,
             spaces: Some(self.open_spaces.len() as u32),
             ..self.nest_here(code, true, part)
         });
@@ -84,7 +87,7 @@ impl Machine<'_> {
         // tex.web § 1083: a box's horizontal list starts at 1000. A
         // vertical list's items are recorded for `\vsplit`.
         let para = Para { items: (modes == Modes::INTERNAL_VERTICAL).then_some(0), ..Para::default() };
-        *self.natural = Some(Natural { para, ..Natural::started() });
+        *self.natural = as_made.then(|| Natural { para, ..Natural::started() });
         self.mode = modes;
         self.list = modes;
         // tex.web § 1083: a box's vertical list starts with `\prevdepth` at
@@ -186,6 +189,7 @@ impl Machine<'_> {
             crate::analysis::observe::align(self, crate::analysis::facts::Align::ScriptEnd);
         }
         let Some(mut nest) = nest else { return };
+        self.end_direction(&mut nest);
         if let Some(outer) = nest.graf {
             self.set_prevgraf(Value::from_num(crate::engine::value::Quantity::Int, outer));
         }
@@ -547,6 +551,7 @@ impl Machine<'_> {
                 crate::analysis::observe::placed(self, nest.literals, &own, nest.shift);
             }
             self.place_chars(own, inside);
+            let dims = if self.may_be_turned() { self.dims_here(dims, nest.direction) } else { dims };
             let dims = self.shifted(dims, nest.shift);
             self.note_content(&Item::Box(dims));
             self.append_item(Item::Box(dims));

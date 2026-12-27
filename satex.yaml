@@ -609,7 +609,7 @@ profiles:  # the settings each kind of input (document, package, class, literate
     lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]  # rules that do not fit plain TeX
 
 # Detected when left out.
-# engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex
+# engine: pdftex         # the engine whose primitives exist: tex, pdftex, luatex, xetex, luahbtex, luajittex, luajithbtex, ptex, eptex, uptex or euptex, or a program that runs on one: pdflatex, lualatex, xelatex, platex, uplatex, …
 #! affects: precision
 #! example: `engine: luatex`
 #! example: `\directlua` is known and `\pdfliteral` is not

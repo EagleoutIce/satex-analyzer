@@ -1290,7 +1290,10 @@ impl Machine<'_> {
             }
             Special::KcatCode => {
                 let c = self.scan_named(Names::Char, self.read_at)?;
-                let Some(key) = kanji_of(c).and_then(crate::engine::kanji::key) else { return Some(Value::Int(15)) };
+                let Some(key) = kanji_of(c).and_then(crate::engine::kanji::key) else {
+                    // a byte: pTeX has no category 15
+                    return Some(Value::Int(if self.out.plugins.engine.has_uptex() { 15 } else { 18 }));
+                };
                 Some(self.catcodes.cat(key).map_or(Value::Unknown, |cat| Value::Int(cat.kcatcode())))
             }
             Special::OmegaCode => {
@@ -2999,7 +3002,7 @@ impl Machine<'_> {
             Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
                 self.pdf_nesting(by, span);
             }
-            Syntax::Direction(direction) => self.turn(direction),
+            Syntax::Direction(direction) => self.turn(direction, by, span),
             Syntax::CjkToken(how) => {
                 self.set_catcode(crate::engine::kanji::MODE, crate::engine::kanji::mode(how), None);
             }
@@ -3737,7 +3740,12 @@ impl Machine<'_> {
                 self.scan_positive("page number", span)?;
                 self.read_general_text();
             }
-            (Some(1), _) => _ = self.read_general_text(),
+            (Some(1), _) => {
+                let name = self.read_general_text();
+                if goto && !file {
+                    crate::analysis::observe::record_pdf(self, &name, "goto", span);
+                }
+            }
             (Some(_), _) => {
                 if goto && file {
                     self.pdf_refuses(true, "`goto' option cannot be used with both `file' and `num'", span)?;
@@ -3941,20 +3949,22 @@ impl Machine<'_> {
                         .collect(),
                 )
             })(),
-            C::EscapeString => (|| {
-                let text = self.expanded_text()?;
-                Some(
-                    crate::engine::source::encode(&text)
-                        .iter()
-                        .copied()
-                        .map(|b| match b {
-                            b'(' | b')' | b'\\' => format!("\\{}", b as char),
-                            0x21..=0x7e => (b as char).to_string(),
-                            _ => format!("\\{b:03o}"),
-                        })
-                        .collect(),
-                )
-            })(),
+            C::EscapeString => {
+                let body = self.expanded_general_text();
+                let Some(chars) = self.detokenized(&body, span) else { return vec![self.unknown_text(Unk::Any, span)] };
+                // each character stands where it was written, as after `\detokenize`
+                let escaped = |t: &Token| -> String {
+                    let Tok::Chr(c, _) = t.tok else { return String::new() };
+                    let bytes = crate::engine::source::encode(c.encode_utf8(&mut [0; 4])).into_owned();
+                    let escape = |b| match b {
+                        b'(' | b')' | b'\\' => format!("\\{}", b as char),
+                        0x21..=0x7e => (b as char).to_string(),
+                        _ => format!("\\{b:03o}"),
+                    };
+                    bytes.into_iter().map(escape).collect()
+                };
+                return chars.iter().flat_map(|t| self.text_tokens(&escaped(t), t.span)).collect();
+            }
             C::EscapeName => (|| {
                 let text = self.expanded_text()?;
                 Some(
@@ -3975,7 +3985,28 @@ impl Machine<'_> {
             C::FileSize | C::FileModDate => {
                 // web2c drops the quotes a name may carry, and a file the
                 // engine cannot find gives the empty string.
-                let name = self.expanded_text().map(|name| crate::engine::source::file_name(&name).replace('"', ""));
+                let body = self.expanded_general_text();
+                let named = |text: String| crate::engine::source::file_name(&text).replace('"', "");
+                let name = self.text_known(&body).map(named);
+                // Of a name not known the file may be absent, unless every text it may be finds one.
+                if name.is_none() {
+                    let texts = self.spelled_bodies(&body).unwrap_or_else(|| vec![Rc::from(body)]);
+                    let mut absent = Vec::new();
+                    for text in texts {
+                        let name = self.text_known(&text).map(named);
+                        absent.push(name.map(|name| self.input_bytes(&name) == Some(None)));
+                    }
+                    if absent.iter().all(|&a| a == Some(true)) {
+                        return Vec::new();
+                    }
+                    if absent.iter().any(|&a| a != Some(false)) {
+                        if matches!(convert, C::FileSize) {
+                            return vec![Token::new(Tok::Cs(self.unknown_more), span)];
+                        }
+                        let date = self.unknown_pdf_date(span);
+                        return vec![self.one_of(vec![Rc::from(Vec::new()), Rc::from(date)], span)];
+                    }
+                }
                 // A file of the project is under edit: of its size the run knows only whether
                 // it is empty and how many digits it has (what `\\IfFileExists` asks, l3file's
                 // `\\file_full_name:n`), so an edit there leaves what the run read before the file itself standing.

@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::{Carried, CarriedDelta, Frame, LimitHit, Machine, Metadata, RECENT_FILE_SPANS, Site};
 use crate::analysis::facts::{
     ColorDef, ColorStack, ColorUse, CsnameRole, Definition, Diagnostic, Expansion, ListItem, Literal, Load, LoadStatus,
-    MeaningKind, Occurrence, RaisedError, StackOp, Wrote,
+    MeaningKind, Occurrence, RaisedError, StackOp, Typed, Wrote,
 };
 use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
 use crate::caches::format::{Digest, SEVERITIES, leak};
@@ -142,7 +142,7 @@ const SHELL_ESCAPE: &str = "shell escape";
 /// keys the segment alone ([`Node::written`]).
 pub(super) const WRITTEN: &str = "files written";
 /// The root part for the writes that wait for the shipout: a load adds to them.
-const HELD_WRITES: &str = "deferred writes";
+pub(super) const HELD_WRITES: &str = "deferred writes";
 /// The root part for the conditionals the load stands in.
 const OPEN_CONDS: &str = "the conditionals open";
 /// Whether the run kept its calls' arguments: stored open ([`ANY`]) by a run that did.
@@ -507,6 +507,7 @@ struct CachedOccurrence {
     call: Option<(Sym, Span)>,
     site: Option<(Sym, Span)>,
     written: Box<[Span]>,
+    typed: Typed,
     #[serde(default)]
     arg: Option<(Span, Span)>,
 }
@@ -658,7 +659,8 @@ fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>
 /// whether it is reported, and how many of the segment's occurrences it was raised
 /// after ([`crate::analysis::facts::Diagnostic::after`]). A row only refuted paths
 /// raised still counts, but is not reported ([`Machine::retract`]).
-type CachedDiagnostic = (u8, String, String, Span, Option<(String, Sym)>, u32, bool, u32);
+/// Last: how many of the segment's occurrences and of its [`Effect::expansions`] come before it.
+type CachedDiagnostic = (u8, String, String, Span, Option<(String, Sym)>, u32, bool, (u32, u32));
 
 /// A color definition: name, value, model, where defined and via which command.
 #[derive(Serialize, Deserialize)]
@@ -3780,8 +3782,12 @@ impl Machine<'_> {
             around.into_iter().flatten().map(|d| d.name).filter(|&name| self.env.meaning_written(name)).collect();
         // Vertices, in the order the segment first reached them.
         let mut ids: Vec<Option<NodeId>> = vec![None; st.vertices.len()];
-        let reached: HashSet<u32> = st.reached.iter().map(|(i, _)| *i).collect();
-        for (i, reader) in &st.reached {
+        // The nodes of arguments are a run's that records them: another makes none ([`ARGUMENTS`]).
+        let value = |i: u32| TAGS[st.vertices[i as usize].tag as usize] == VertexTag::Value;
+        let made_here = |(i, _): &&(u32, _)| self.cfg.record_arguments || !value(*i);
+        let order: Vec<_> = st.reached.iter().filter(made_here).collect();
+        let reached: HashSet<u32> = order.iter().map(|(i, _)| *i).collect();
+        for (i, reader) in order {
             let reader = reader.and_then(|r| self.resolve_one(&st, &mut ids, &reached, before, site, r));
             let charged = self.out.graph.reader;
             self.out.graph.set_reader(reader);
@@ -4011,7 +4017,10 @@ impl Machine<'_> {
             }
         }
         let mut sites = Vec::with_capacity(st.expansions.len());
+        // where each of them comes to stand, for the diagnostics raised before it
+        let mut used = Vec::with_capacity(st.expansions.len());
         for e in &st.expansions {
+            used.push(self.out.facts.expansions.len());
             let key = (span_in(e.span, site), e.name);
             let existing = self.expansion_sites.get(&key).map(|s| s.fact());
             let unread = existing.is_some_and(|fact| self.out.facts.expansions[fact].cds.is_empty());
@@ -4052,7 +4061,7 @@ impl Machine<'_> {
                 node: node_id,
                 meaning,
                 within: f.within,
-                arguments: f.arguments.clone(),
+                arguments: if self.cfg.record_arguments { f.arguments.clone() } else { Vec::new() },
                 cds,
                 count: e.count,
                 mode: e.mode,
@@ -4114,6 +4123,7 @@ impl Machine<'_> {
                 call: o.call.map(|(c, s)| (c, span_in(s, site))),
                 site: o.site.map(|(c, s)| (c, span_in(s, site))),
                 written: o.written.iter().map(|s| span_in(*s, site)).collect(),
+                typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_in(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_in(a, site), span_in(b, site))),
                 package: o.package,
                 node: node_id,
@@ -4181,9 +4191,10 @@ impl Machine<'_> {
                     i
                 }
                 None => {
-                    let after = placed.get(*raised as usize).copied().unwrap_or(self.out.facts.occurrences.len());
+                    let after = placed.get(raised.0 as usize).copied().unwrap_or(self.out.facts.occurrences.len());
+                    let uses = used.get(raised.1 as usize).copied().unwrap_or(self.out.facts.expansions.len());
                     let (count, opened) = (*count, None);
-                    let row = Diagnostic { severity, code, message, span, count, origin, opened, after };
+                    let row = Diagnostic { severity, code, message, span, count, origin, opened, after, uses };
                     self.push_row(key, row);
                     if !live {
                         self.retract_row();
@@ -5416,9 +5427,14 @@ impl Machine<'_> {
         let definitions = merge_sites(definitions);
         let now = self.site_progress();
         let mut expansions = Vec::new();
+        // The rows the segment made, in run order: where each stands, and its place among the kept ones.
+        let mut made: Vec<(usize, usize)> = Vec::new();
         for (key, base) in &rec.log.sites {
             let Some(site_state) = self.expansion_sites.get(key) else { continue };
             let current = &self.out.facts.expansions[site_state.fact()];
+            if made.last().is_none_or(|&(row, _)| row < site_state.fact()) {
+                made.push((site_state.fact(), expansions.len()));
+            }
             let template = match rec.log.touched.get(key) {
                 Some((fact, _)) => fact,
                 None => current,
@@ -5476,6 +5492,7 @@ impl Machine<'_> {
                 call: o.call.map(|(c, s)| (c, span_out(s, site))),
                 site: o.site.map(|(c, s)| (c, span_out(s, site))),
                 written: o.written.iter().map(|s| span_out(*s, site)).collect(),
+                typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_out(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_out(a, site), span_out(b, site))),
             })
             .collect();
@@ -5536,7 +5553,11 @@ impl Machine<'_> {
                         gap_of.get(&i).map(|(code, sym)| (code.to_string(), *sym)),
                         d.count - then,
                         self.diag_live.get(i).is_none_or(|&n| n > 0),
-                        d.after.saturating_sub(m.occurrences) as u32,
+                        (
+                            d.after.saturating_sub(m.occurrences) as u32,
+                            made.get(made.partition_point(|&(row, _)| row < d.uses)).map_or(expansions.len(), |m| m.1)
+                                as u32,
+                        ),
                     )
                 })
             })

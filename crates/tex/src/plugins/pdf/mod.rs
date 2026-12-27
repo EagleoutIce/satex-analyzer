@@ -338,6 +338,16 @@ pub fn names(object: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `object` is a structure element that shows a figure and says nothing of it: neither `/Alt` nor `/ActualText`
+/// (ISO 32000-2 § 14.9.3).
+pub fn silent_figure(object: &str) -> bool {
+    let names = names(object);
+    let holds = |key: &str, value: &str| names.windows(2).any(|pair| pair[0] == key && pair[1] == value);
+    holds("Type", "StructElem")
+        && holds("S", "Figure")
+        && !names.iter().any(|name| matches!(name.as_str(), "Alt" | "ActualText"))
+}
+
 #[cfg(test)]
 mod broken_input {
     use super::*;

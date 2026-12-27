@@ -84,7 +84,8 @@ impl<'a> Machine<'a> {
                 self.head_call = head;
                 self.expand_macro(sym, m, span)
             }
-            Meaning::Undefined if self.may_be_defined(sym) => self.widen_mode(true),
+            Meaning::Undefined if self.may_be_real(sym) => self.widen_mode(true),
+            Meaning::Undefined if self.may_be_defined(sym) => self.perhaps_undefined(sym, span),
             // the kernel's expl3 runs for real, so a name it never defined is undefined (`\prop_bogus:Nn`)
             Meaning::Undefined => self.undefined(sym, span, true),
             Meaning::Register(kind, _) => {
@@ -204,6 +205,17 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// A name that is `\relax` in some runs, as a `\csname` made it or another one ([`Wild`]), is undefined in the
+    /// others: said as on an undecided path, and no error of every run. Either way it does nothing.
+    pub(super) fn perhaps_undefined(&mut self, sym: Sym, span: Span) {
+        let node = self.reference(sym, span);
+        let kind = match self.undefined_kind() {
+            MeaningKind::Undefined => MeaningKind::UndefinedOnArm,
+            kind => kind,
+        };
+        self.count_expansion(sym, span, kind, node, Vec::new());
+    }
+
     /// An undefined name met here is [`MeaningKind::UndefinedApproximated`] on a path that approximated
     /// since the paths parted: a possible error ([`Machine::certain_error`]). On an arm no undecided
     /// conditional names (a joined value read apart) it is TeX's in some runs.
@@ -224,7 +236,21 @@ impl<'a> Machine<'a> {
         arguments: Vec<Box<[Token]>>,
     ) {
         let watch = self.watch_loops(None);
-        self.count_site(name, span, meaning, node, arguments, watch);
+        let tokenized = self.input.ahead_tokenized();
+        self.count_site(name, span, meaning, node, arguments, watch, tokenized);
+    }
+
+    /// [`Machine::count_expansion`] where the input has moved on: `tokenized` says whether tokens stood behind `name`.
+    pub(super) fn count_expansion_before(
+        &mut self,
+        name: Sym,
+        span: Span,
+        meaning: MeaningKind,
+        node: Option<NodeId>,
+        tokenized: bool,
+    ) {
+        let watch = self.watch_loops(None);
+        self.count_site(name, span, meaning, node, Vec::new(), watch, tokenized);
     }
 
     /// Whether the loop checks run at this call. A lone path that approximated nothing and took no arm
@@ -301,6 +327,7 @@ impl<'a> Machine<'a> {
     }
 
     /// [`Machine::count_expansion`], giving the site as counted where the loop checks `watch`: no second lookup.
+    #[allow(clippy::too_many_arguments)]
     fn count_site(
         &mut self,
         name: Sym,
@@ -309,6 +336,7 @@ impl<'a> Machine<'a> {
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
         watch: bool,
+        tokenized: bool,
     ) -> Option<Site> {
         // A join left the name undefined on some arm (env.rs `join`): it runs with the meaning it has
         // elsewhere. Where it is undefined TeX stops here (tex.web § 370), as the conditionals decide.
@@ -336,12 +364,7 @@ impl<'a> Machine<'a> {
         let fact = |m: &Self, count, arguments| {
             let (meaning, cds) = fact_of(m);
             let (package, within, mode, depth) = (m.package(), within(m), m.mode, m.env.group_level() as u16);
-            let parameters = || {
-                m.env
-                    .peek(name.0)
-                    .is_some_and(|b| matches!(&b.meaning, Meaning::Macro(d) if d.parameter_text.arity > 0))
-            };
-            let tokenized = m.input.ahead_tokenized() || parameters();
+            let tokenized = tokenized || m.takes_parameters(name);
             Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth, tokenized }
         };
         // A site the run had before a package was cached: the package records the fact it would make,
@@ -408,6 +431,11 @@ impl<'a> Machine<'a> {
         self.expansion_sites.insert_get(key, site)
     }
 
+    /// Whether `name` is a macro with parameters now.
+    pub(super) fn takes_parameters(&self, name: Sym) -> bool {
+        (self.env.peek(name.0)).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(d) if d.parameter_text.arity > 0))
+    }
+
     /// An expansion site a kept effect makes again ([`Machine::remake_sites`]): the fact
     /// [`Machine::count_site`] makes for a new site, with no use counted yet.
     #[allow(clippy::too_many_arguments)]
@@ -422,10 +450,11 @@ impl<'a> Machine<'a> {
         cds: Vec<ControlDep>,
         mode: crate::engine::mode::Modes,
         depth: u16,
+        tokenized: bool,
     ) {
+        let arguments = Vec::new();
         let made =
-            // Every replayed site stands at a token of the call's arguments, tokenized before it.
-            Expansion { name, span, package, node, meaning, within, arguments: Vec::new(), cds, count: 0, mode, depth, tokenized: true };
+            Expansion { name, span, package, node, meaning, within, arguments, cds, count: 0, mode, depth, tokenized };
         let site = Site::fresh(self.out.facts.expansions.len());
         self.push_site((span, name), made, site);
     }
@@ -1077,7 +1106,8 @@ impl<'a> Machine<'a> {
         let resolved = MeaningKind::Macro(definition.unwrap_or(node));
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
-        let last = self.count_site(sym, span, resolved, Some(node), recorded, watch);
+        let tokenized = self.input.ahead_tokenized();
+        let last = self.count_site(sym, span, resolved, Some(node), recorded, watch, tokenized);
         self.note_repeated_load(sym, &arguments);
         // Only the main loop's calls are summarized or recorded by it ([`Machine::summary_after`]).
         let call_key = match self.step_depth == 1 {
@@ -1456,7 +1486,7 @@ impl<'a> Machine<'a> {
                     .filter(|c| !c.is_whitespace())
                     .map(|c| match c {
                         's' => ArgType::Star,
-                        'o' => ArgType::Optional(None),
+                        'o' => ArgType::Optional(Default::default()),
                         _ => ArgType::Mandatory,
                     })
                     .collect();

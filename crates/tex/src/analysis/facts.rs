@@ -246,6 +246,10 @@ pub struct Load {
     pub call: Option<Span>,
 }
 
+/// The parts of a message's text or a link's target that a project file spells: where each begins and ends, and its first token.
+/// The rest is a library's or unknown.
+pub type Typed = Box<[(u32, u32, Span)]>;
+
 /// Anything named that is not itself a control sequence: labels, citations,
 /// environment delimiters, hook names, identification banners, messages.
 /// Tagged by [`OccKind`]. Part of [`Facts::occurrences`].
@@ -273,6 +277,7 @@ pub struct Occurrence {
     /// per line. An error that tokens stored earlier raise later (a key list `\pgfkeys` runs at the group's
     /// end) points back there.
     pub written: Box<[Span]>,
+    pub typed: Typed,
     /// Where the call's own text spells the key, at or after `span`: its first character and the delimiter
     /// closing the argument the run read it from. `None` for a key the text does not spell (built in a macro body).
     #[serde(default)]
@@ -883,6 +888,8 @@ pub struct Diagnostic {
     /// How many [`Occurrence`]s the run had recorded when it first raised
     /// this: its place in run order among them.
     pub after: usize,
+    /// How many [`Facts::expansions`] rows there were then: a use met first at that index or behind it came later.
+    pub uses: usize,
 }
 
 /// Codes of code the run did not follow: what it would have written there is unknown. A call

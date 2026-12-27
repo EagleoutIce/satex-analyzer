@@ -849,10 +849,7 @@ impl Machine<'_> {
         next: Option<Token>,
     ) -> Option<Token> {
         if let Some(names) = spelled {
-            for name in &names {
-                crate::analysis::observe::csname(self, name, span, next);
-                self.may_be_relax(name);
-            }
+            names.iter().for_each(|name| crate::analysis::observe::csname(self, name, span, next));
             let token = self.one_of_spelled(&names, &crate::analysis::machine::one_of_names_text(&names), at);
             self.unread(token);
             return None;
@@ -922,23 +919,26 @@ impl Machine<'_> {
         Some(Token::new(Tok::Cs(sym), at))
     }
 
-    /// `\csname` may have made `name`, or another it was one of, so where it is undefined it may be `\relax`
-    /// (tex.web § 372). That is noted by its family ([`crate::analysis::machine::Wild`]), with any number at its end, and
-    /// is no assignment: a loop that counts by names adds no name per pass, and a load stays cacheable. A later test of
-    /// such a name reads either.
-    fn may_be_relax(&mut self, name: &str) {
-        let sym = self.intern(name);
-        let undefined = self.env.slot(sym).is_none_or(|b| {
-            b.may.as_deref().map_or(b.meaning == Meaning::Undefined, |may| may.contains(&Meaning::Undefined))
-        });
-        if !undefined || self.may_be_defined(sym) {
-            return;
+    /// `\csname` made one of `names`, so each that is undefined may be `\relax` (tex.web § 372). Only
+    /// [`crate::analysis::machine::Wild`] notes it. That is no assignment, so a load stays cacheable. A later test of such
+    /// a name reads either.
+    fn may_be_relax(&mut self, names: &[String]) {
+        let limit = self.env.sets.meanings;
+        let mut spelled: Vec<&str> = Vec::new();
+        for name in names {
+            let sym = self.intern(name);
+            let undefined = self.env.slot(sym).is_none_or(|b| {
+                b.may.as_deref().map_or(b.meaning == Meaning::Undefined, |may| may.contains(&Meaning::Undefined))
+            });
+            if !undefined || self.may_be_defined(sym) {
+                continue;
+            }
+            match crate::engine::exec::around_unknown(name) {
+                Some((prefix, suffix)) => self.wild.add(prefix.to_string(), suffix.to_string(), false, None, limit),
+                None => spelled.push(name),
+            }
         }
-        let (prefix, suffix, digits) = match crate::engine::exec::around_unknown(name) {
-            Some((prefix, suffix)) => (prefix, suffix, false),
-            None => (name.trim_end_matches(|c: char| c.is_ascii_digit()), "", true),
-        };
-        self.wild.add(prefix.to_string(), suffix.to_string(), digits, None, self.env.sets.meanings);
+        self.wild.add_names(&spelled, usize::from(self.limits.choices), limit);
     }
 
     /// An undefined name a family write may have reached
@@ -967,6 +967,9 @@ impl Machine<'_> {
         }
         // Too many to spell out: the names with a meaning that fit, and `\relax` for the others.
         let (prefix, suffix) = crate::engine::exec::around_unknown(name).unwrap_or_default();
+        let digit = |c: char| c.is_ascii_digit() || crate::engine::tex::is_unknown_digit(c);
+        let digits = name[prefix.len()..name.len() - suffix.len()].chars().all(digit);
+        self.wild.add(prefix.to_string(), suffix.to_string(), digits, None, self.env.sets.meanings);
         let fits = |n: &str| {
             let fit = |(c, p): (char, char)| {
                 c == p || crate::engine::tex::unknown_number_chars(p).is_some_and(|cs| cs.contains(c))
@@ -1006,7 +1009,8 @@ impl Machine<'_> {
     /// Token `name` for a `\csname` that is one of `candidates`: it holds
     /// one of their meanings, an undefined one made `\relax`.
     pub(super) fn one_of_spelled(&mut self, candidates: &[String], name: &str, at: Span) -> Token {
-        let binding = self.spelled_binding(candidates, name);
+        self.may_be_relax(candidates);
+        let binding = self.spelled_binding(candidates);
         let sym = self.intern(name);
         // Read again unchanged, it is no assignment.
         if self
@@ -1019,8 +1023,8 @@ impl Machine<'_> {
         Token::new(Tok::Cs(sym), at)
     }
 
-    /// What the one of `candidates` that `name` stands for may mean now.
-    fn spelled_binding(&mut self, candidates: &[String], name: &str) -> Binding {
+    /// What a name that is one of `candidates` may mean now.
+    fn spelled_binding(&mut self, candidates: &[String]) -> Binding {
         let mut meanings: Vec<Meaning> = Vec::new();
         let mut add = |m: &Meaning| {
             if !meanings.contains(m) {
@@ -1038,14 +1042,7 @@ impl Machine<'_> {
                         .all(|c| c == crate::engine::tex::UNKNOWN_LETTER);
                     self.family_binding(prefix, suffix, if letters { TextClass::LETTER } else { TextClass::ANY })
                 }
-                Meaning::Undefined => {
-                    if let Some((prefix, suffix)) =
-                        name.split_once(|c| crate::engine::tex::unknown_number_chars(c).is_some())
-                    {
-                        self.wild.add(prefix.to_string(), suffix.to_string(), false, None, self.env.sets.meanings);
-                    }
-                    Binding::builtin(Meaning::Primitive(Primitive::Relax))
-                }
+                Meaning::Undefined => Binding::builtin(Meaning::Primitive(Primitive::Relax)),
                 m => self.env.slot(sym).cloned().unwrap_or_else(|| Binding::builtin(m)),
             };
             // Undefined on some paths: `\relax` there (tex.web § 372).
@@ -1082,8 +1079,7 @@ impl Machine<'_> {
     /// Where none was defined since, it keeps what the path took of their meanings.
     pub(crate) fn names_read(&mut self, sym: Sym) {
         let Some(names) = self.names_of_one(sym) else { return };
-        let name = self.name(sym).to_string();
-        let now = self.spelled_binding(&names, &name);
+        let now = self.spelled_binding(&names);
         fn may(b: &Binding) -> &[Meaning] {
             b.may.as_deref().unwrap_or(std::slice::from_ref(&b.meaning))
         }

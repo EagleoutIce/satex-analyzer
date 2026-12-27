@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
 const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
@@ -253,19 +253,25 @@ pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m:
 /// vertices it made, numbered in the order it made them: what every reader of an analysis
 /// takes a vertex's number for. One that names a vertex the run never made keeps every
 /// seeded one after the made ones: such a vertex is a site of the last run's, never lost.
-pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
-    let Some(mut map) = a.graph.compaction() else { return };
+///
+/// `kept`: what the run before was numbered as. With the same numbers, only what differs from that run is written.
+/// The number of places and rows written. `check`: whether the whole numbered anew is the same.
+pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis, kept: &mut Option<Numbered>, check: bool) -> u64 {
+    let check = check || roundtrips();
+    let Some(mut map) = a.graph.compaction() else { return 0 };
     // A word typed in a paragraph makes no vertex and moves none.
     if map.iter().enumerate().all(|(i, &at)| at as usize == i) {
-        return a.graph.unseeded();
+        a.graph.unseeded();
+        return 0;
     }
+    let mut last = kept.take().filter(|l| l.map == map).unwrap_or_default();
     let graph = std::mem::take(&mut a.graph);
     // no vertex number, and no encoding carries where they came from (`settings.user`)
     let settings = std::mem::take(&mut a.settings);
-    // Checked: the whole analysis renumbered as one ([`roundtrips`]), its untaken tables left out.
+    // Checked: the whole analysis renumbered as one, its untaken tables left out.
     let encode =
         |a: &crate::analysis::machine::Analysis| crate::fixed::shared::with_states(|| postcard::to_allocvec(a)).ok();
-    let mut whole = roundtrips().then(|| renumbered_value(&*a, map.clone())).flatten().map(|mut w| {
+    let mut whole = check.then(|| renumbered_value(&*a, map.clone())).flatten().map(|mut w| {
         (w.interner, w.calls, w.observed, w.files, w.kernel_sites) = Default::default();
         encode(&w)
     });
@@ -274,8 +280,14 @@ pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
     let names = std::mem::take(&mut a.interner);
     let calls = (std::mem::take(&mut a.calls), std::mem::take(&mut a.observed));
     let (files, sites) = (std::mem::take(&mut a.files), std::mem::take(&mut a.kernel_sites));
-    let back = renumbered_value(&*a, map.clone()).or_else(|| {
-        whole = None;
+    let before = crate::fixed::shared::places();
+    let since = |rows: usize| crate::fixed::shared::places() - before + rows as u64;
+    let mut lost = false;
+    let after =
+        crate::engine::env::renumbered(map.clone(), || crate::fixed::shared::rewritten_after(&*a, &mut last.done));
+    let back = after.flatten().or_else(|| {
+        (whole, last) = Default::default();
+        lost = true;
         let mut next = graph.made() as u32;
         map.iter_mut().filter(|a| **a == u32::MAX).for_each(|a| (*a, next) = (next, next + 1));
         renumbered_value(&*a, map.clone())
@@ -292,14 +304,39 @@ pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
             (back.started, back.caching, back.run, back.since) = (a.started, a.caching, a.run, a.since.take());
             (back.build_pending, back.build_files) = (a.build_pending.take(), std::mem::take(&mut a.build_files));
             *a = back;
-            a.graph = graph.compacted(&map);
+            let done = last.graph.as_ref().and_then(|(was, done)| graph.compacted_after(&map, was, done));
+            let whole = done.is_none();
+            let (compact, rows) = done.unwrap_or_else(|| (graph.compacted(&map), graph.len()));
+            if check {
+                assert!(
+                    compact == graph.compacted(&map),
+                    "a graph compacted after another differs from one compacted whole"
+                );
+            }
+            a.graph = compact.clone();
+            if !lost {
+                last.map = map;
+                last.graph = (!whole || compact.own_sites()).then_some((graph, compact));
+                *kept = Some(last);
+            }
+            since(rows)
         }
         None => {
             a.graph = graph;
             (a.interner, (a.calls, a.observed)) = (names, calls);
             (a.files, a.kernel_sites, a.settings) = (files, sites, settings);
+            since(0)
         }
     }
+}
+
+/// An analysis as [`compacted`] numbered it, for the next run's, which is mostly the same.
+#[derive(Default)]
+pub(super) struct Numbered {
+    map: Vec<u32>,
+    done: crate::fixed::shared::Done,
+    /// The graph before and after.
+    graph: Option<(crate::analysis::graph::DependencyGraph, crate::analysis::graph::DependencyGraph)>,
 }
 
 /// [`renumbered`] for any value. What names no moved vertex stays shared with `v`.

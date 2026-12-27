@@ -676,6 +676,10 @@ fn run() -> Result<(), String> {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
     cli.command = cli.command.take().map(|c| c.folded(cli.format));
+    // notices about the settings are for a run of the document
+    if cli.version || cli.command.as_ref().is_none_or(|c| !c.needs_source() && !c.idles()) {
+        satex::project::config::quiet();
+    }
     let words = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     cli.set = every_set(words, std::mem::take(&mut cli.set));
     // `satex lint DOCUMENT` and `satex compile DOCUMENT`: the document as `-f` names it
@@ -685,6 +689,9 @@ fn run() -> Result<(), String> {
             return Err(format!("two documents: -f {} and {}", f.display(), doc.display()));
         }
         cli.file = Some(doc.clone());
+    }
+    if matches!(cli.command, Some(Command::Lint { .. })) {
+        installed_by_name(&mut cli)?;
     }
     if let Some(command) = &cli.command
         && !cli.version
@@ -848,6 +855,32 @@ fn run() -> Result<(), String> {
     // `satex cache` without a document: the smallest LaTeX document, for the kernel
     let smallest = explaining || (caching && cli.file.is_none());
     run_on(&mut cli, None, smallest, piped, false)
+}
+
+/// `satex lint geometry`: where no file is so named, the installation's package or class of that name is read.
+fn installed_by_name(cli: &mut Cli) -> Result<(), String> {
+    let Some(path) = cli.file.clone().filter(|p| !p.exists() && p.components().count() == 1 && !is_stream(p)) else {
+        return Ok(());
+    };
+    let name = path.to_string_lossy().into_owned();
+    let names = match path.extension().and_then(|e| e.to_str()) {
+        Some("sty" | "cls") => vec![name.clone()],
+        None => vec![format!("{name}.sty"), format!("{name}.cls")],
+        Some(_) => return Ok(()),
+    };
+    let trees = satex::caches::distribution::discover(&configure(cli, None)?.0.distribution_request());
+    let Some(found) = names.iter().find_map(|n| trees.get(n)) else {
+        return Err(format!(
+            "{name}: no file here, and no package or class of the installation. `lint` takes a .tex file, a folder \
+             or archive of a package, or the name of an installed package or class"
+        ));
+    };
+    if matches!(cli.command, Some(Command::Lint { fix: true, .. })) {
+        return Err(format!("{}: --fix does not write into the installation", found.display()));
+    }
+    satex::util::progress::message(format_args!("satex: {name} is {}", name_of(&found)));
+    cli.file = Some(found);
+    Ok(())
 }
 
 /// Whether `-f path` names a stream, not a document with a folder of its own: `-`, a standard input
@@ -1174,14 +1207,13 @@ fn run_on(
     // on a terminal one line counts them and `l` lists them
     let keys = match early.is_empty() && !streams {
         true => None,
-        false => satex::util::progress::findings((!early.is_empty()).then(|| render::early_head(&early, &[], (1, 1)))),
+        false => satex::util::progress::findings((!early.is_empty()).then(|| render::early_head(&early, &[], 1))),
     };
     if !early.is_empty() && keys.is_none() {
         anstream::eprint!("{}", listing(&early, true));
     }
     // What the last pass found that another one may still change, and the pass that will say.
-    let waiting = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), (1u32, 1u32))));
-    let most = u32::from(cfg.limits.build_runs);
+    let waiting = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), 1u32)));
     // Takes the findings of a prefix or of a whole pass (`ended`).
     let take = {
         let (shown, waiting, keyed) = (shown.clone(), waiting.clone(), keys.is_some());
@@ -1205,7 +1237,7 @@ fn run_on(
             if ended {
                 let mut all = shown.clone();
                 let fresh = satex::linter::early::add(&mut all, rest);
-                *waiting = (all.split_off(all.len() - fresh), (satex::util::progress::run() + 1, most));
+                *waiting = (all.split_off(all.len() - fresh), satex::util::progress::run() + 1);
             } else if new == 0 {
                 return;
             }

@@ -58,6 +58,13 @@ impl Machine<'_> {
         self.count_expansion(sym, span, MeaningKind::Primitive, node, Vec::new());
     }
 
+    /// [`Machine::note_primitive`], by the fast tier: `tokenized` as [`Machine::count_expansion_before`].
+    pub(super) fn note_primitive_before(&mut self, sym: Sym, span: Span, tokenized: bool) {
+        self.record(Step::Execute, sym, span);
+        let node = self.reference(sym, span);
+        self.count_expansion_before(sym, span, MeaningKind::Primitive, node, tokenized);
+    }
+
     /// A macro call's vertex, wired to the definitions it reads. Returns the vertex and the
     /// definition it runs.
     pub(super) fn note_call(&mut self, sym: Sym, span: Span) -> (NodeId, Option<NodeId>) {

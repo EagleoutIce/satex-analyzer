@@ -226,8 +226,8 @@ impl<'a> Machine<'a> {
         // The name with the directory the kernel keeps in `\@currpath`: the only place `../template/` survives.
         let search = format!("{directory}{name}");
         // The load stands at the call from a file whose text names it. A file opened by another
-        // call's code stands at the `\input` that opened it.
-        let span = self.naming_place(name).unwrap_or(span);
+        // call's code stands at the `\input` that opened it, by the format's at the library's call.
+        let span = self.naming_place(name).or_else(|| self.asking_place(span)).unwrap_or(span);
         let follow = match kind {
             _ if self.building_kernel => true,
             LoadKind::Package | LoadKind::Inherited => self.cfg.load.packages,
@@ -261,12 +261,17 @@ impl<'a> Machine<'a> {
                 true => self.out.plugins.kernel.source().filter(|k| *k == name || k.strip_suffix(".tex") == Some(name)),
                 false => None,
             };
-            let mut found =
-                own.and_then(|own| crate::caches::distribution::tex_file(&self.out.distribution.roots, own));
+            let installed = |name: &str| crate::caches::distribution::tex_file(&self.out.distribution.roots, name);
+            let mut found = own.and_then(|own| self.resolver.dev_file(own).or_else(|| installed(own)));
             found = found.or_else(|| self.resolver.resolve(&search, kind, &base));
             // The directory is only where the kernel looked: a name resolving without it is the same file.
             if found.is_none() && search != name {
                 found = self.resolver.resolve(name, kind, &base);
+            }
+            // Nor is any other file of the format the document (`ptex.tex` beside a document of that name).
+            let main = Path::new(self.out.file_name(self.out.main_file));
+            if self.building_kernel && found.as_deref().is_some_and(|p| crate::project::paths::same_file(p, main)) {
+                found = installed(&format!("{name}.tex")).or_else(|| installed(name));
             }
             found.filter(|path| !self.elsewhere(path))
         } else {
@@ -662,6 +667,15 @@ impl<'a> Machine<'a> {
             Some((sym, call)) if self.call_names_file(sym, call, name) => Some(call),
             _ => self.line_naming_file(name),
         }
+    }
+
+    /// The library's call a file is opened under by the format's own `\input` at `span` (expl3's `\file_input:n`).
+    /// No load leads from the format's file back to the document.
+    fn asking_place(&mut self, span: Span) -> Option<Span> {
+        let (_, call) = self.file_call?;
+        let read = |file: FileId| self.out.facts.loads.iter().any(|l| l.file == Some(file));
+        let library = !read(span.file) && read(call.file);
+        (library && !self.own_file(span.file) && !self.own_file(call.file)).then_some(call)
     }
 
     /// Whether the call `sym` at `call` names the file `name`, in its source text or in the body

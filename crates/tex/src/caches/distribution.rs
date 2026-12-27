@@ -202,7 +202,13 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
 
 /// Where the installation's `tex` tree has the file `name`.
 pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
-    index_for(roots, None).0.tex.get(name).find(|path| path.is_file())
+    let whole = match roots {
+        [root] => index_around(root),
+        _ => None,
+    };
+    let there = |path: &PathBuf| path.is_file() && (whole.is_none() || path.starts_with(&roots[0]));
+    let index = whole.clone().unwrap_or_else(|| index_for(roots, None).0);
+    index.tex.get(name).find(there)
 }
 
 /// Where the first of `roots` has the file `name` under `dir`.
@@ -575,8 +581,9 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     if let Some(index) = held {
         return (index, true);
     }
-    if let Some(dir) = cache
-        && let Some(index) = read_cached_index(dir, roots)
+    let stored = || crate::util::lock(&STORED).iter().find(|(known, _)| known == roots).map(|(_, dir)| dir.clone());
+    if let Some(dir) = cache.map(Path::to_path_buf).or_else(stored)
+        && let Some(index) = read_cached_index(&dir, roots)
     {
         let index: Index = Arc::new(index);
         remember(cache_entries(), roots, &index);
@@ -625,6 +632,34 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     let index: Index = Arc::new(files);
     remember(cache_entries(), roots, &index);
     (index, false)
+}
+
+/// Roots, and the cache folder that holds their index.
+static STORED: Mutex<Vec<(Vec<PathBuf>, PathBuf)>> = Mutex::new(Vec::new());
+
+/// The index of `roots` lies in `dir`: a process served a kept run indexed nothing itself, and would index the whole
+/// installation for the first file it looks up. It is checked against the trees when read.
+pub fn stored(roots: &[PathBuf], dir: &Path) {
+    let mut all = crate::util::lock(&STORED);
+    all.retain(|(known, _)| known != roots);
+    all.push((roots.to_vec(), dir.to_path_buf()));
+    if all.len() > REMEMBERED {
+        all.remove(0);
+    }
+}
+
+/// The index at hand of several trees one of which is `root`, none of them in another.
+fn index_around(root: &Path) -> Option<Index> {
+    let apart = |known: &[PathBuf]| {
+        let near = known.iter().filter(|r| r.starts_with(root) || root.starts_with(r)).count();
+        near == 1 && known.iter().any(|r| r == root)
+    };
+    let held = crate::util::lock(cache_entries()).iter().find(|(known, _)| apart(known)).map(|(_, i)| i.clone());
+    held.or_else(|| {
+        let known =
+            crate::util::lock(&STORED).iter().find(|(known, _)| apart(known)).map(|(known, _)| known.clone())?;
+        Some(index_for(&known, None).0)
+    })
 }
 
 type Cached = Vec<(Vec<PathBuf>, Index)>;
@@ -947,9 +982,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Held by tests that count on the few indexes kept: another's would put theirs out.
+    static KEEPS: Mutex<()> = Mutex::new(());
+
     /// Pins that the kept index is not checked again; an unchanged tree keeps it.
     #[test]
     fn a_kept_index_is_checked_at_the_next_run() {
+        let _held = crate::util::lock(&KEEPS);
         let dir = std::env::temp_dir().join(format!("satex-kept-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (deep, other) = (dir.join("tex/latex/a/b/x.sty"), dir.join("tex/generic/c/x.sty"));
@@ -1017,6 +1056,38 @@ mod tests {
         let all = fonts_with(&roots, ".tfm");
         assert_eq!(all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cmr10.tfm", "mine.tfm", "new.tfm"]);
         assert_eq!(all[1].1, own.join("fonts/tfm/x/mine.tfm"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bug: a process served a kept run indexed all of TeX Live anew for the first file it looked up, and once more for a
+    /// file of one tree.
+    #[test]
+    fn a_stored_index_serves_a_process_that_made_none() {
+        let _held = crate::util::lock(&KEEPS);
+        let dir = std::env::temp_dir().join(format!("satex-stored-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let roots = [dir.join("own"), dir.join("dist")];
+        for tree in &roots {
+            std::fs::create_dir_all(tree.join("tex")).unwrap();
+            std::fs::write(tree.join("tex/a.sty"), "").unwrap();
+        }
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let forget = || cache_entries().lock().unwrap().retain(|(known, _)| !known[0].starts_with(&dir));
+        assert!(!index_for(&roots, Some(&cache)).1);
+        forget();
+        assert!(!index_for(&roots, None).1, "nobody said where it lies");
+        forget();
+        stored(&roots, &cache);
+        // one tree's file is found in the index of all, and is that tree's
+        let one = |root: &PathBuf| tex_file(std::slice::from_ref(root), "a.sty");
+        assert_eq!([one(&roots[0]), one(&roots[1])], [0, 1].map(|i| Some(roots[i].join("tex/a.sty"))));
+        let held = cache_entries().lock().unwrap().iter().filter(|(known, _)| known[0].starts_with(&dir)).count();
+        assert_eq!(held, 1, "an index of its own");
+        forget();
+        std::fs::write(roots[0].join("tex/b.sty"), "").unwrap();
+        assert!(!index_for(&roots, None).1, "the tree changed");
+        assert!(tex_file(&roots, "b.sty").is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

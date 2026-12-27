@@ -2,8 +2,11 @@
 
 use super::*;
 
+/// Waiting paths whose square charges a step to its line once more.
+const WAITING_PER_STEP: usize = 16;
+
 /// How often a cut halves the budget of the lines after it ([`LineGuard::cuts`]).
-const LINE_HALVINGS: u32 = 5;
+pub(super) const LINE_HALVINGS: u32 = 5;
 
 impl<'a> Machine<'a> {
     /// One step. `read`: the token a scan just read for it ([`Machine::step_read`]).
@@ -1080,13 +1083,22 @@ impl<'a> Machine<'a> {
         if self.guard.body.is_none() && at.file == self.out.main_file && !self.in_preamble() {
             let begins = |o: &&Occurrence| o.kind == OccKind::BeginEnvironment && o.key == "document";
             let began = self.out.facts.occurrences.iter().find(begins).map(|o| o.span);
-            self.guard.body = Some(began.map_or(key, |s| (s.file, s.line, 0, 0)));
+            // the check comes now and then: it may first see the body further on in the line
+            let col = began.map_or(at.col, |s| at.col.min(s.col + r"\begin{document}".len() as u32));
+            self.guard.body = Some((began.map_or(key, |s| (s.file, s.line, 0, 0)), col));
+        }
+        let mut body = false;
+        if let Some((begun, col)) = self.guard.body {
+            // `\begin{document}x\end{document}`: what follows on the line is text, with a count of its own
+            if begun == key && at.col > col {
+                self.guard.body = Some((begun, u32::MAX));
+                self.guard.lines.entry(key).or_default().0 = 0;
+            }
+            body = begun != key || self.guard.body.is_some_and(|b| b.1 == u32::MAX);
         }
         let (name, limit) = match (self.limits.line_steps, self.limits.text_line_steps) {
             _ if self.building_kernel => ("format_line_steps", self.limits.format_line_steps),
-            (line, text) if (1..line).contains(&text) && self.guard.body.is_some_and(|b| b != key) => {
-                ("text_line_steps", text)
-            }
+            (line, text) if (1..line).contains(&text) && body => ("text_line_steps", text),
             (line, _) => ("line_steps", line),
         };
         let limit = if limit == 0 { 0 } else { (limit >> self.guard.cuts.min(LINE_HALVINGS)).max(1) };
@@ -1096,6 +1108,9 @@ impl<'a> Machine<'a> {
         if self.cfg.verbose >= 2 {
             *self.guard.tally.entry((at.file, at.line)).or_default() += spent;
         }
+        // Paths that part without end keep each other waiting, and each is compared with each: a step costs more with
+        // the square of their number, so a walk of unknown text ends in seconds, and a line on few paths keeps its budget.
+        let spent = spent * (1 + (self.waiting.pow(2) / WAITING_PER_STEP.pow(2)) as u64);
         let entry = self.guard.lines.entry(key).or_default();
         entry.0 += spent;
         if entry.0 > self.guard.peak {

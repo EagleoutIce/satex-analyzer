@@ -592,6 +592,7 @@ const OPS: &[(&str, Op)] = &[
     ("satex.program", program),
     ("satex.file", file),
     ("satex.note", note),
+    ("satex.typesets", typesets),
     ("satex.chdir", chdir),
     ("satex.parameter_set", parameter_set),
     ("satex.font_provides", font_provides),
@@ -1471,9 +1472,13 @@ fn functions(lua: &State, bytecode: bool) -> R<Table> {
 pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<Origin> {
     let lua = state(m)?;
     let LV::Function(f) = functions(&lua, bytecode).ok()?.raw_get::<LV>(id).ok()? else { return None };
+    origin_of(&lua, f)
+}
+
+fn origin_of(lua: &State, f: mlua::Function) -> Option<Origin> {
     let info = f.info();
     let file = info.source?.strip_prefix(['@', '='])?.to_string();
-    source_text(&lua, &file)?;
+    source_text(lua, &file)?;
     let nth = lua.named_registry_value::<mlua::Function>(NTH).ok()?.call(f).ok()?;
     Some(Origin { file, lines: (info.line_defined?, info.last_line_defined?), nth })
 }
@@ -2735,6 +2740,17 @@ fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
 /// `satex.note(what, name)`: Lua does something satex cannot follow ([`UNREAD`]).
 fn note<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     deed(&mut run.borrow_mut(), lua, "satex.note", &args);
+    ret(lua, ())
+}
+
+/// `satex.typesets(function)`: LuaTeX calls the function on the lists it makes, any number of times from here on. What it
+/// may do to TeX's state is done once, over-approximated; what it does to the lists is a finding (`unread-lua`).
+fn typesets<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let LV::Function(f) = arg(&args, 0) else { return ret(lua, ()) };
+    let Some(origin) = origin_of(lua, f) else { return ret(lua, ()) };
+    let mut run = run.borrow_mut();
+    let (span, by) = (run.span, run.m.intern("callback.register"));
+    super::may_have_run(run.m, by, &Code::Function(&origin), span);
     ret(lua, ())
 }
 

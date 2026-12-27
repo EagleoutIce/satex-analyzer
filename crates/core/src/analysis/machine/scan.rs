@@ -674,15 +674,16 @@ impl<'a> Machine<'a> {
         self.scratch.dropped_text.extend(acc.to_vec().drain(before.min(acc.len())..));
         acc.truncate(before);
         acc.hole = true;
-        // Its expansions' text goes with what they opened: braces, conditionals.
-        (acc.done, acc.depth) = (false, acc.own);
+        // Its expansions' text goes with the conditionals they opened.
+        acc.done = false;
         let (base, conds) = (acc.base, acc.conds);
+        let mut dropped = Vec::new();
         while self.text_levels() > base && matches!(self.input.last(), Some(Frame::Tokens { .. } | Frame::Returned(_)))
         {
-            let mut dropped = std::mem::take(&mut self.scratch.dropped_text);
             self.drop_list(&mut dropped);
-            self.scratch.dropped_text = dropped;
         }
+        self.keep_braces(&dropped);
+        self.scratch.dropped_text.extend(dropped);
         while self.conds.len() > conds {
             self.pop_conditional();
         }
@@ -693,6 +694,24 @@ impl<'a> Machine<'a> {
         let open = std::mem::take(&mut acc.depth);
         acc.tail.extend((0..open).map(|_| Token::new(Tok::Chr('}', Catcode::End), span)));
         acc.freeze();
+    }
+
+    /// Puts back the braces of `dropped`, lists a cut scan of a body leaves unread, that match none in them: a `}` closes a
+    /// brace the scan holds or the body itself, and a token of the body put back behind an expansion (`\expandafter\a}`)
+    /// lies in these lists too. The scan then ends where TeX ends it.
+    pub(super) fn keep_braces(&mut self, dropped: &[Token]) {
+        if !matches!(self.unit, Unit::Body { .. }) {
+            return;
+        }
+        let mut kept: Vec<Token> = Vec::new();
+        for &t in dropped {
+            match t.tok {
+                Tok::Chr(_, Catcode::End) if kept.last().is_some_and(|k| k.is_cat(Catcode::Begin)) => _ = kept.pop(),
+                Tok::Chr(_, Catcode::Begin | Catcode::End) => kept.push(t),
+                _ => {}
+            }
+        }
+        self.unread_all(&kept);
     }
 
     /// Text a cut gave up, standing for one unknown token. In a scan of text the cut loop may read to its end: the scan
@@ -1066,7 +1085,12 @@ impl<'a> Machine<'a> {
                 }
                 out.push(text);
             }
-            Meaning::Undefined if self.may_be_defined(sym) => self.end_expansion(sym, token.span, out),
+            Meaning::Undefined if self.may_be_defined(sym) => {
+                if !self.may_be_real(sym) {
+                    self.perhaps_undefined(sym, token.span);
+                }
+                self.end_expansion(sym, token.span, out)
+            }
             // Kept, `\edef\x{\x}` would make `\x` its own text.
             Meaning::Undefined => self.undefined(sym, token.span, false),
             // `\unexpanded{…}` contributes its group unexpanded, which is what `\edef` stores (eTeX manual § 3.4).

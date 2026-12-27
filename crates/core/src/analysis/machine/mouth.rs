@@ -852,8 +852,7 @@ impl<'a> Machine<'a> {
                 self.pass_directives_on(&mut mouth);
                 self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
                 self.out.timings.leave_file();
-                // counted in the file: a build file names its lines by their text
-                self.out.lines += u64::from(mouth.tex_line());
+                self.out.lines += u64::from(mouth.line_of_text());
                 // tex.web § 362: the end of an `\input` file closes no group.
                 if package.is_some() || mouth.file == self.out.main_file {
                     self.balance_file(mouth.file, depth);

@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use super::Machine;
-use crate::analysis::facts::Severity;
+use crate::analysis::facts::{Severity, Typed};
 use crate::analysis::graph::DependencyGraph;
 use crate::analysis::graph::charges::CallEdges;
 use crate::engine::env::{Binding, Defs, Made, NodeId};
@@ -197,10 +197,10 @@ pub(crate) struct MemoStart {
     count: usize,
     /// [`Machine::mints`] at the start.
     mints: u64,
-    /// The conditionals around the call, the group level, and the call's vertex
-    /// ([`Machine::sites_again`]).
+    /// The conditionals around the call, the group level, the call's vertex, and whether tokens read already
+    /// follow it ([`Machine::sites_again`]).
     #[serde(skip)]
-    context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>),
+    context: (Vec<crate::analysis::graph::ControlDep>, usize, Option<NodeId>, bool),
     /// The call its own was made in.
     outer: Option<NodeId>,
     /// How many calls were open, its own the last, and [`crate::analysis::graph::CallGraph::turn`] ([`Use::Call`]).
@@ -299,6 +299,8 @@ pub(crate) struct SiteAgain {
     depth: usize,
     mode: crate::engine::mode::Modes,
     package: Option<Sym>,
+    /// [`crate::analysis::facts::Expansion::tokenized`], and whether what followed the call had no part in it.
+    tokenized: (bool, bool),
 }
 
 /// A definition site a run met, by its place in [`Memo::uses`], and the text it left the site's fact with.
@@ -320,7 +322,7 @@ type Raise = (Option<(Sym, Span)>, Option<Span>, Option<Span>);
 enum SaidAgain {
     /// An occurrence with its kind, text, detail and place: `None` for the place its call
     /// raised at, which a replay takes from its own call.
-    Occurrence(crate::engine::builtins::OccKind, String, Option<String>, Option<Span>),
+    Occurrence(crate::engine::builtins::OccKind, String, Option<String>, Typed, Option<Span>),
     /// What was done there, the vertex it was made within, and the user's command it stood for
     /// ([`Machine::raised_at`]), each `None` where it is the call's own.
     Did(Deed, Option<VertexKey>, Option<Span>),
@@ -329,7 +331,7 @@ enum SaidAgain {
 impl SaidAgain {
     fn same(&self, other: &SaidAgain) -> bool {
         match (self, other) {
-            (Self::Occurrence(a, b, c, d), Self::Occurrence(e, f, g, h)) => (a, b, c, d) == (e, f, g, h),
+            (Self::Occurrence(a, b, c, t, d), Self::Occurrence(e, f, g, u, h)) => (a, b, c, t, d) == (e, f, g, u, h),
             (Self::Did(Deed::Name(a), v, p), Self::Did(Deed::Name(b), w, q)) => (a, v, p) == (b, w, q),
             (Self::Did(Deed::Color(a, s), v, p), Self::Did(Deed::Color(b, t), w, q)) => (a, s, v, p) == (b, t, w, q),
             (Self::Did(Deed::Stack(a, b, s), v, p), Self::Did(Deed::Stack(c, d, t), w, q)) => {
@@ -401,7 +403,7 @@ impl WriteText {
 /// What open recordings hold of what was said ([`Machine::memo_said`]).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Again {
-    Said(crate::engine::builtins::OccKind, String, Option<String>, Span),
+    Said(crate::engine::builtins::OccKind, String, Option<String>, Typed, Span),
     Did(Box<Did>),
 }
 
@@ -1988,7 +1990,12 @@ impl Machine<'_> {
                         nest: self.nest(),
                         count: self.memo_uses_count.0,
                         mints: self.mints,
-                        context: (self.cds.to_vec(), self.env.group_level(), self.within.last().map(|w| w.1)),
+                        context: (
+                            self.cds.to_vec(),
+                            self.env.group_level(),
+                            self.within.last().map(|w| w.1),
+                            self.input.ahead_tokenized(),
+                        ),
                         outer: self.within.iter().nth_back(1).map(|w| w.1),
                         open: self.within.len() as u32,
                         turn: self.out.calls.turn(),
@@ -3400,7 +3407,7 @@ impl Machine<'_> {
     /// conditionals within the call it hung on, its group level past the call's, its meaning
     /// (`None`: the name's macro, read now), the macro whose text held it.
     fn sites_again(&mut self, rec: &CallRec, start: &MemoStart) -> Option<Rc<[SiteAgain]>> {
-        let (cds, level, call) = &start.context;
+        let (cds, level, call, ahead) = &start.context;
         let rows: Vec<crate::analysis::facts::Expansion> =
             self.out.facts.expansions.iter_from(start.facts[1]).cloned().collect();
         let key = |graph: &crate::analysis::graph::DependencyGraph, id: NodeId| {
@@ -3438,15 +3445,21 @@ impl Machine<'_> {
                 depth: usize::from(e.depth).checked_sub(*level)?,
                 mode: e.mode,
                 package: e.package,
+                tokenized: (e.tokenized, !ahead || self.takes_parameters(e.name)),
             });
         }
         Some(out.into())
     }
 
-    /// Whether every vertex `s` names stands here, and the package is the run's ([`SiteAgain`]).
+    /// Whether every vertex `s` names stands here, the package is the run's, and what follows the call leaves its
+    /// name read as the run did ([`SiteAgain`]).
     fn site_ready(&self, s: &SiteAgain) -> bool {
         let found = |k: &VertexKey| self.out.graph.find(k.0, k.1, k.2).is_some();
-        s.within.as_ref().is_none_or(found) && s.cds.iter().all(|(k, _)| found(k)) && s.package == self.package()
+        let (tokenized, alone) = s.tokenized;
+        s.within.as_ref().is_none_or(found)
+            && s.cds.iter().all(|(k, _)| found(k))
+            && s.package == self.package()
+            && (!tokenized || alone || self.input.ahead_tokenized())
     }
 
     /// Makes the sites a replayed run made at its arguments' tokens again, at `moved` places.
@@ -3479,7 +3492,8 @@ impl Machine<'_> {
             let meaning =
                 s.meaning.unwrap_or(crate::analysis::facts::MeaningKind::Macro(def.or(node).unwrap_or(call.1)));
             let depth = u16::try_from(level + s.depth).unwrap_or(u16::MAX);
-            self.remake_site(s.name, at, node, meaning, s.package, s.held, cds, s.mode, depth);
+            let tokenized = s.tokenized.0 || self.input.ahead_tokenized();
+            self.remake_site(s.name, at, node, meaning, s.package, s.held, cds, s.mode, depth, tokenized);
         }
     }
 
@@ -3770,13 +3784,13 @@ impl Machine<'_> {
     fn said_again(&self, start: &MemoStart) -> Option<Vec<SaidAgain>> {
         let Some(told) = self.memo_said.get(start.said..).filter(|t| !t.is_empty()) else { return Some(Vec::new()) };
         let graph = &self.out.graph;
-        let (cds, _, vertex) = &start.context;
+        let (cds, _, vertex, _) = &start.context;
         let moves = self.raise() == start.occ.0;
         let again = |s: &Again| match s {
             // A catcode one's place, where the call raised, is the replay's own, unless the run raised elsewhere too.
-            Again::Said(k, key, detail, at) => {
+            Again::Said(k, key, detail, typed, at) => {
                 let own = moves && *k == crate::engine::builtins::OccKind::Catcode && Some(*at) == start.occ.1;
-                Some(SaidAgain::Occurrence(*k, key.clone(), detail.clone(), (!own).then_some(*at)))
+                Some(SaidAgain::Occurrence(*k, key.clone(), detail.clone(), typed.clone(), (!own).then_some(*at)))
             }
             Again::Did(w) => {
                 let (call, command, typed) = start.occ.0;
@@ -4312,9 +4326,9 @@ impl Machine<'_> {
         self.charge_to(call.1);
         for said in memo.said() {
             match said {
-                SaidAgain::Occurrence(kind, key, detail, at) => {
+                SaidAgain::Occurrence(kind, key, detail, typed, at) => {
                     let at = at.unwrap_or_else(|| self.raised_at(Span::default()));
-                    self.occurrence(*kind, key.clone(), detail.clone(), at);
+                    self.occurrence_written(*kind, key.clone(), detail.clone(), at, Box::default(), typed.clone());
                 }
                 SaidAgain::Did(deed, within, site) => {
                     // Found by `stands`.
@@ -4677,7 +4691,7 @@ impl Machine<'_> {
             },
             &|| {
                 m.said().iter().all(|s| match s {
-                    SaidAgain::Occurrence(k, key, _, Some(at)) => self.said_before(*k, key, *at).is_some(),
+                    SaidAgain::Occurrence(k, key, .., Some(at)) => self.said_before(*k, key, *at).is_some(),
                     SaidAgain::Occurrence(.., None) => self.raised(Span::default()).is_some(),
                     SaidAgain::Did(_, None, _) => self.file_call.is_some(),
                     SaidAgain::Did(_, Some(k), _) => {

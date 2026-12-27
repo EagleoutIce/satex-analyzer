@@ -34,7 +34,17 @@ const FIRST_NAMES: [&str; 18] = [
 
 /// A finding of the run as a whole, made where no machine is at hand to diagnose it.
 fn finding(severity: Severity, code: &'static str, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
-    crate::analysis::facts::Diagnostic { severity, code, span, message, count: 1, origin: None, opened: None, after: 0 }
+    crate::analysis::facts::Diagnostic {
+        severity,
+        code,
+        span,
+        message,
+        count: 1,
+        origin: None,
+        opened: None,
+        after: 0,
+        uses: 0,
+    }
 }
 
 impl<'a> Machine<'a> {
@@ -574,7 +584,7 @@ impl<'a> Machine<'a> {
                 }
                 analysis
             }
-            None => Machine::without_what_crashed(|| Machine::analyze_once(source, path, cfg)),
+            None => Machine::without_what_crashed(|| Machine::analyze_single(source, path, cfg)),
         };
         let own = matches!(
             crate::project::config::Profile::of_name(path),
@@ -583,54 +593,177 @@ impl<'a> Machine<'a> {
         if !own || !cfg.load.expect.is_empty() || !cfg.load.expect_detect {
             return (first, later);
         }
-        let missing = |a: &Analysis| -> Vec<String> {
-            let mut names: Vec<String> = a
-                .facts
-                .expansions
-                .iter()
-                .filter(|e| e.meaning == MeaningKind::Undefined && e.cds.is_empty() && e.span.file == a.main_file)
-                .map(|e| a.interner.name(e.name).to_string())
-                .collect();
-            names.sort();
-            names.dedup();
-            names
-        };
-        let names = missing(&first);
-        if names.is_empty() {
-            return (first, later);
-        }
-        for name in Machine::expected_first(&first, &names) {
+        let class = crate::project::config::Profile::of_name(path) == Some(crate::project::config::Profile::Class);
+        let run = |engine: Option<crate::project::config::Engine>, expect: &[String]| {
             let mut with = cfg.clone();
-            with.load.expect = vec![name.clone()];
-            let mut second = Machine::analyze_once(source, path, &with);
-            let left = missing(&second).len();
-            if left >= names.len() {
-                continue;
+            with.engine = engine.or(with.engine);
+            with.load.expect = expect.to_vec();
+            Machine::analyze_once(source, path, &with)
+        };
+        let main = |a: &Analysis| Some(a.main_file);
+        let assume = |a: &mut Analysis, message: String| {
+            let at = Span { file: a.main_file, line: 1, col: 1 };
+            a.facts.diagnostics.push(finding(Severity::Assumption, "expected-load", at, message));
+        };
+        let (mut best, mut engine) = (first, None);
+        if let Some((program, of, names)) = Machine::expected_engine(&best) {
+            let second = run(Some(of), &[]);
+            if Unmet::of(&second, main).meets(&Unmet::of(&best, main), &second) {
+                (best, engine) = (second, Some((program, of)));
+                let names: Vec<String> = names.iter().map(|n| format!("`\\{n}`")).collect();
+                let message = format!(
+                    "read with {program}, whose engine has the primitives this file uses: {}. \
+                     Set `engine: {program}` to say so, or `load.expect_detect: false`",
+                    names.join(", ")
+                );
+                assume(&mut best, message);
             }
-            let message = format!(
-                "read after {name}, which defines {} of the {} names this file uses without defining them. \
-                 Set `load.expect: [{name}]` to say so, or `load.expect_detect: false`",
-                names.len() - left,
-                names.len()
-            );
-            second.facts.diagnostics.push(finding(
-                Severity::Assumption,
-                "expected-load",
-                Span { file: second.main_file, line: 1, col: 1 },
-                message,
-            ));
-            return (second, later);
         }
-        (first, later)
+        if let Some((mut second, expected)) =
+            Machine::expecting(&best, main, class, |expect| run(engine.map(|e| e.1), expect))
+        {
+            // the premises of the run before hold for this one too
+            let said = best.facts.diagnostics.iter().filter(|d| d.code == "expected-load");
+            second.facts.diagnostics.extend(said.cloned().collect::<Vec<_>>());
+            assume(&mut second, expected.message());
+            best = second;
+        }
+        (best, later)
     }
 
-    /// The installed files that define most of `names`, which the run `first` lacked: what may be expected loaded first.
-    pub fn expected_first(first: &Analysis, names: &[String]) -> Vec<String> {
+    /// The LaTeX program whose engine has every primitive the main file runs and this run's engine lacks, with them.
+    /// Only where nothing named an engine.
+    fn expected_engine(first: &Analysis) -> Option<(&'static str, crate::project::config::Engine, Vec<String>)> {
+        use crate::project::config::Engine;
+        if first.plugins.source(crate::plugins::Kind::Engine) != "default" {
+            return None;
+        }
+        let mut names = Unmet::of(first, |a| Some(a.main_file)).names;
+        names.retain(|n| crate::engine::exec::primitive_of_any(n).is_some());
+        let has = |engine: Engine| {
+            let all = crate::engine::builtins::primitive_names(engine);
+            names.iter().all(|n| all.contains_key(n.as_str()))
+        };
+        let mut programs = Engine::PROGRAMS.iter().filter(|(p, _)| p.ends_with("latex"));
+        let (program, engine) = programs.find(|(_, e)| !names.is_empty() && has(*e)).copied()?;
+        Some((program, engine, names))
+    }
+
+    /// `first` run again after what the package `own` finds in it needs, where that leaves it less unmet. What it needs
+    /// is what its code says, never which file happens to load it:
+    ///
+    /// * a class it tests for, names in an error of its own, or tests a command of, where it raises an error without
+    /// * a class whose command it runs
+    /// * the packages whose commands it runs. Where those do not work alone, the class they are a part of.
+    pub fn expecting(
+        first: &Analysis,
+        own: impl Fn(&Analysis) -> Option<FileId> + Copy,
+        class: bool,
+        mut run: impl FnMut(&[String]) -> Analysis,
+    ) -> Option<(Analysis, Expected)> {
+        /// Classes tried, a run each.
+        const TRIED: usize = 3;
+        let lacks = Unmet::of(first, own);
+        if lacks.names.is_empty() && lacks.errors.is_empty() {
+            return None;
+        }
+        let file = own(first)?;
+        let path = Path::new(&first.files.get(usize::from(file))?.path);
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        // a primitive is an engine's, whatever file writes over it
+        let names: Vec<&String> =
+            lacks.names.iter().filter(|n| crate::engine::exec::primitive_of_any(n).is_none()).collect();
+        if names.is_empty() && lacks.errors.is_empty() {
+            return None;
+        }
         let cache = crate::caches::format::enabled_cache_dir(&first.settings);
         let definers = crate::caches::exports::definers(first, &first.settings.conventions.definers);
         let exports = crate::caches::exports::Exports::of(&first.distribution.roots, cache.as_deref(), &definers);
-        let files = exports.providers(names).into_iter().take(3);
-        files.map(|(f, _)| f.trim_end_matches(".sty").trim_end_matches(".cls").to_string()).collect()
+
+        // what the file asked for before it raised an error
+        let mut tested: Vec<&str> = Vec::new();
+        if !lacks.errors.is_empty() {
+            for (_, touched) in first.facts.touched.iter().filter(|(f, _)| *f == file) {
+                let open = |sym: &Sym| {
+                    matches!(first.env.meaning(*sym), Meaning::Undefined)
+                        || touched.writes.iter().any(|(written, _)| written == sym)
+                };
+                tested.extend(
+                    touched.reads.iter().map(|(sym, _)| sym).filter(|s| open(s)).map(|s| first.interner.name(*s)),
+                );
+            }
+            tested.sort_unstable();
+            tested.dedup();
+        }
+        let extension = |l: &Load| if l.kind == LoadKind::Class { "cls" } else { "sty" };
+        let loads = first.facts.loads.iter().filter(|l| l.file.is_some());
+        let loaded: HashSet<String> = loads.map(|l| format!("{}.{}", l.name, extension(l))).collect();
+        let fits = |file: &str| file != name && !loaded.contains(file) && !exports.reaches(file, &name);
+        let known = |file: &str| exports.files.iter().any(|f| f == file);
+
+        // classes by how much of what the file says they answer
+        let mut classes: Vec<(String, usize)> = Vec::new();
+        let mut vote = |class: &str, by: usize| {
+            if fits(&format!("{class}.cls")) {
+                match classes.iter_mut().find(|(c, _)| c == class) {
+                    Some((_, votes)) => *votes = votes.saturating_add(by),
+                    None => classes.push((class.to_string(), by)),
+                }
+            }
+        };
+        if !class {
+            let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.strip_suffix(".cls"));
+            asked.for_each(|c| vote(c, usize::MAX));
+            let words = lacks.errors.iter().flat_map(|e| e.split(|c: char| !c.is_alphanumeric() && c != '-'));
+            let words = words.flat_map(|w| [w].into_iter().chain(w.split('-').filter(move |p| *p != w)));
+            words.filter(|w| !w.is_empty() && known(&format!("{w}.cls"))).for_each(|w| vote(w, usize::MAX));
+            let of = names.iter().map(|n| n.as_str()).chain(tested.iter().copied());
+            of.for_each(|n| exports.classes_for(n).iter().for_each(|c| vote(c, 1)));
+        }
+        classes.sort_by_key(|(_, votes)| std::cmp::Reverse(*votes));
+
+        let mut packages: Vec<String> = names.iter().filter_map(|n| exports.package_for(n)).collect();
+        packages.retain(|p| fits(&format!("{p}.sty")));
+        packages.sort();
+        packages.dedup();
+        let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.strip_suffix(".sty"));
+        let asked: Vec<String> = asked.filter(|p| fits(&format!("{p}.sty"))).map(str::to_string).collect();
+
+        // a second run and whether what it read first lacks names itself, which is then no file to read alone
+        let mut attempt = |class: Option<&String>, packages: &[String], among: &[String]| {
+            let files: Vec<String> = class.into_iter().chain(packages).cloned().collect();
+            let second = run(&files);
+            let left = Unmet::of(&second, own);
+            let expected =
+                Expected { files, among: among.to_vec(), names: lacks.names.len(), defined: lacks.defined_in(&second) };
+            let broken = left.around > lacks.around;
+            let met = !broken && left.meets(&lacks, &second);
+            (met.then_some((second, expected)), broken, left.names.is_empty() && left.errors.is_empty())
+        };
+        // packages that answer all of it need no class
+        let (partly, broken) = match packages.is_empty() {
+            true => (None, false),
+            false => match attempt(None, &packages, &[]) {
+                (Some(met), _, true) => return Some(met),
+                (met, broken, _) => (met, broken),
+            },
+        };
+        for (class, votes) in classes.iter().take(TRIED) {
+            let among: Vec<String> = classes.iter().filter(|c| c.1 == *votes).map(|c| c.0.clone()).collect();
+            if let (Some(met), ..) = attempt(Some(class), &packages, &among) {
+                return Some(met);
+            }
+        }
+        if partly.is_some() {
+            return partly;
+        }
+        if broken && !class {
+            let among = exports.classes_around(&packages, &name);
+            if let Some(met) = among.iter().take(TRIED).find_map(|c| attempt(Some(c), &[], &among).0) {
+                return Some(met);
+            }
+        }
+        asked.iter().take(TRIED).find_map(|p| attempt(None, std::slice::from_ref(p), &[]).0)
     }
 
     /// The build as latexmk runs it (challenge 11): runs until the files read back
@@ -640,8 +773,36 @@ impl<'a> Machine<'a> {
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
-            None => Machine::analyze_once(source, path, cfg),
+            None => Machine::analyze_single(source, path, cfg),
         }
+    }
+
+    /// [`Machine::analyze_once`], for a build of one run (`limits.build_runs` 1). TeX would run again where the run
+    /// wrote a file it looked for, or cited or indexed for one: then the limit cut the build.
+    fn analyze_single(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
+        let Some(path) = path else { return Machine::analyze_once(source, None, cfg) };
+        let (mut analysis, reads) = crate::project::overlay::logged(|| Machine::analyze_once(source, Some(path), cfg));
+        let base = Machine::base_of(Some(path));
+        let looked = |at: &Path| reads.iter().any(|r| r.path.components().eq(at.components()));
+        // An empty text is as good as no file.
+        let filled = |text: &Option<String>| text.as_ref().is_none_or(|t| !t.trim().is_empty());
+        let again = |(at, text): (PathBuf, Option<String>)| filled(&text) && looked(&at);
+        let tool = |at: Option<PathBuf>, made: &dyn Fn() -> Made| {
+            let at = at.filter(|at| looked(at))?;
+            Machine::contained("", Some(at), made).0.filter(|(_, text)| text.is_some())
+        };
+        let stale = !analysis.exhausted
+            && (analysis.written.iter().any(|(name, text)| again((base.join(name), text.clone())))
+                || tool(Machine::bbl_path(&base, path), &|| {
+                    Machine::virtual_bbl(&analysis, &base, path, &mut Vec::new())
+                })
+                .into_iter()
+                .chain(tool(Some(Machine::job_file(path, "ind")), &|| Machine::virtual_ind(&analysis, path)))
+                .any(again));
+        if stale {
+            analysis.limits.push(LimitHit { key: "build_runs", value: 1, at: Span::default(), count: 1 });
+        }
+        analysis
     }
 
     /// `run`, and once more where it hit a bug with packages served from their caches: those are read live then and
@@ -751,19 +912,21 @@ impl<'a> Machine<'a> {
             let before = elapsed(checkpoints);
             let stat = RunStat::now().filter(|_| cfg.verbose >= 1);
             crate::util::progress::set_run(run, runs);
+            crate::util::work::did("build run");
             let mut laps = crate::util::progress::Laps::new(cfg.verbose >= 2, "build run");
-            let bbl = Machine::bbl_path(&base, path);
-            let early = bbl.as_ref().filter(|at| !crate::project::overlay::holds(at));
+            let mut early: Vec<PathBuf> =
+                Machine::bbl_path(&base, path).into_iter().chain([Machine::job_file(path, "ind")]).collect();
+            early.retain(|at| !crate::project::overlay::holds(at));
             // Each build file as it was before this run, where the build changes it after
             // ([`Report::Files`]): a `.bbl` the run makes itself was not there.
-            let mut undo: Vec<(PathBuf, Option<String>)> = early.iter().map(|at| ((*at).clone(), None)).collect();
+            let mut undo: Vec<(PathBuf, Option<String>)> = early.iter().map(|at| (at.clone(), None)).collect();
             let (mut analysis, _) =
                 crate::util::slot::within(&CUT_NOW, RUN_CUT.get() == run, || checkpoints.analyze(source, path));
             laps.lap("run");
             analysis.build_runs = run;
-            // A `.bbl` the run made when it looked for one ([`Machine::early_tool_file`]) is
+            // A `.bbl` or `.ind` the run made when it looked for one ([`Machine::early_tool_file`]) is
             // the build's. One the run did not read is gone, so the one made below counts as new.
-            if let Some(at) = early.filter(|at| crate::project::overlay::holds(at)) {
+            for at in early.iter().filter(|at| crate::project::overlay::holds(at)) {
                 files.placed.push(at.clone());
                 if !analysis.files.iter().any(|f| Path::new(&f.path).components().eq(at.components())) {
                     crate::project::overlay::remove(at);
@@ -1286,14 +1449,14 @@ impl<'a> Machine<'a> {
         Some(base.join(Machine::job_file(path, "bbl")))
     }
 
-    /// The build's `.bbl`, made when its first run looks for it, from the citations so far.
-    /// Where `\bibliography` stands after the citations, the tool's input is complete, so
+    /// The build's `.bbl` or `.ind`, made when its first run looks for it, from the citations or index entries so far.
+    /// Where `\bibliography` or `\printindex` stands after them, the tool's input is complete, so
     /// the build needs a run less. At the run's end the file is made from the whole run and
     /// compared: a later citation changes it, and the build goes round again.
     pub(crate) fn early_tool_file(&mut self, name: &str) {
         let name = name.trim();
         if self.building_kernel
-            || !name.ends_with(".bbl")
+            || ![".bbl", ".ind"].iter().any(|ext| name.ends_with(ext))
             || !IN_BUILD.get()
             || !self.cfg.bib.early
             || self.cfg.load.build_files
@@ -1302,15 +1465,29 @@ impl<'a> Machine<'a> {
         }
         let Some(main) = self.out.file_path(self.out.main_file).map(Path::to_path_buf) else { return };
         let base = Machine::base_of(Some(&main));
-        let Some(at) = Machine::bbl_path(&base, &main) else { return };
+        let index = name.ends_with(".ind");
+        let at = if index { Some(Machine::job_file(&main, "ind")) } else { Machine::bbl_path(&base, &main) };
+        let Some(at) = at else { return };
         if at.file_name() != Path::new(name).file_name() || crate::project::overlay::holds(&at) {
             return;
         }
         // What the run wrote so far, related as its end relates it: the same keys, the same file.
+        // Entries wait for their page to ship: the page set now.
         let mut so_far = self.clone();
-        crate::analysis::observe::relate(&mut so_far);
         // a bug here is told at the run's end, where the file is made again
-        let made = || Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new());
+        let made = || match index {
+            true => {
+                crate::util::seen::own(|| so_far.ship_pending());
+                let as_written = |t: &str| crate::engine::source::as_written(t).into_owned();
+                let written = so_far.outputs.iter().filter(|(name, _)| name.ends_with(".idx"));
+                so_far.out.written = written.map(|(n, t)| (n.clone(), t.as_deref().map(as_written))).collect();
+                Machine::virtual_ind(&so_far.out, &main)
+            }
+            false => {
+                crate::analysis::observe::relate(&mut so_far);
+                Machine::virtual_bbl(&so_far.out, &base, &main, &mut Vec::new())
+            }
+        };
         if let Some((at, Some(text))) = Machine::contained("", Some(at), made).0 {
             crate::project::overlay::set_written(&at, text);
         }
@@ -2017,9 +2194,10 @@ impl<'a> Machine<'a> {
         let out = f(self);
         self.restore_path(state);
         // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
-        let touched = (std::mem::take(&mut self.env.touched), std::mem::take(&mut self.env.kind_touched));
+        let take = std::mem::take::<crate::engine::env::LastUse>;
+        let touched = (take(&mut self.env.touched), take(&mut self.env.kind_touched), take(&mut self.env.tested));
         (self.env, self.out.limits) = (env, limits);
-        (self.env.touched, self.env.kind_touched) = touched;
+        (self.env.touched, self.env.kind_touched, self.env.tested) = touched;
         (self.out.facts, self.tex_errors) = kept;
         if let (Some(rec), Some(log)) = (&mut self.package_capture, log) {
             rec.log.back_to(log);
@@ -2238,5 +2416,84 @@ mod broken_input {
             analysis.written = vec![("a.idx".into(), Some(written))];
             Machine::virtual_ind(&analysis, std::path::Path::new("a.tex"));
         }
+    }
+}
+
+/// What a file lacks in a run of it.
+struct Unmet {
+    /// The names it runs that nothing defines.
+    names: Vec<String>,
+    /// The errors its own code raises.
+    errors: Vec<String>,
+    /// How many names the rest of the run lacks.
+    around: usize,
+}
+
+impl Unmet {
+    fn of(a: &Analysis, own: impl Fn(&Analysis) -> Option<FileId>) -> Self {
+        let own = own(a);
+        let sorted = |mut all: Vec<String>| {
+            all.sort();
+            all.dedup();
+            all
+        };
+        let undefined = |mine: bool| {
+            let lacking = a.facts.expansions.iter().filter(|e| e.meaning == MeaningKind::Undefined && e.cds.is_empty());
+            let lacking = lacking.filter(|e| (Some(e.span.file) == own) == mine);
+            sorted(lacking.map(|e| a.interner.name(e.name).to_string()).collect())
+        };
+        let raised = a.facts.raised.iter().filter(|r| r.certain && Some(r.span.file) == own);
+        Unmet {
+            names: undefined(true),
+            errors: sorted(raised.map(|r| r.text.clone()).collect()),
+            around: undefined(false).len(),
+        }
+    }
+
+    /// Whether the run `after` that left this needs less than `before`: it defines a name that one lacked, or its file
+    /// raises fewer errors. A name only no longer reached is not defined.
+    fn meets(&self, before: &Unmet, after: &Analysis) -> bool {
+        let (names, errors) = (self.names.len(), self.errors.len());
+        names < before.names.len() && before.defined_in(after) > 0
+            || names <= before.names.len() && errors < before.errors.len()
+    }
+
+    /// How many of the names the run `after` defines.
+    fn defined_in(&self, after: &Analysis) -> usize {
+        let defined =
+            |n: &&String| after.interner.lookup(n).is_some_and(|s| !matches!(after.env.meaning(s), Meaning::Undefined));
+        self.names.iter().filter(defined).count()
+    }
+}
+
+/// What a file was read after ([`Machine::expecting`]).
+pub struct Expected {
+    /// The class or packages.
+    pub files: Vec<String>,
+    /// The classes that fit as well, this one among them.
+    among: Vec<String>,
+    /// How many names the file uses without defining them, and how many of them `files` define.
+    names: usize,
+    defined: usize,
+}
+
+impl Expected {
+    fn message(&self) -> String {
+        /// Classes named, the rest are counted.
+        const NAMED: usize = 5;
+        let files = self.files.join(", ");
+        let why = match self.defined {
+            0 => "without which this file raises an error".to_string(),
+            n => format!("which defines {n} of the {} names this file uses without defining them", self.names),
+        };
+        let others: Vec<&str> = self.among.iter().filter(|c| !self.files.contains(c)).map(String::as_str).collect();
+        let set = match others.len() {
+            0 => String::new(),
+            n if n <= NAMED => format!(" It may also be {}.", others.join(", ")),
+            n => format!(" It may also be {} or one of {} more.", others[..NAMED].join(", "), n - NAMED),
+        };
+        format!(
+            "read after {files}, {why}.{set} Set `load.expect: [{files}]` to say so, or `load.expect_detect: false`"
+        )
     }
 }

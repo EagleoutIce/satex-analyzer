@@ -361,6 +361,29 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The writes held at `t`, had the run it is a later state of held this run's at `c`, where both meet: those it
+    /// deferred since follow this run's. `None` where that run looked at the held ones since
+    /// ([`Machine::note_held_writes`]: a shipout runs them), or where paths hold them apart.
+    pub(super) fn held_on(&self, c: &Machine, t: &Machine) -> Option<super::Pending> {
+        if self.pending == c.pending {
+            return Some(t.pending.clone());
+        }
+        if t.state_used.pending != c.state_used.pending {
+            return None;
+        }
+        let one = |m: &Machine| match m.pending.as_slice() {
+            [] => Some(rpds::Vector::new()),
+            [alt] => Some(alt.clone()),
+            _ => None,
+        };
+        let (mut end, met, then) = (one(self)?, one(c)?, one(t)?);
+        if then.len() < met.len() || !met.iter().zip(then.iter()).all(|(a, b)| a == b) {
+            return None;
+        }
+        then.iter().skip(met.len()).for_each(|w| end.push_back_mut(w.clone()));
+        Some(Rc::new(vec![end]))
+    }
+
     /// The files written at `t`, had the run it is a later state of held this run's at `c`, where both meet: what
     /// it added since follows this run's text. With the uses counted on. `None` where one of the two wrote another
     /// file, where that run read a text held otherwise since, or where what it added is not known alone.

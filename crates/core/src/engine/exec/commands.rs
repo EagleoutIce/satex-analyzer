@@ -49,6 +49,7 @@ impl Machine<'_> {
                 | Primitive::Write
         ) && !self.immediate_whatsit(p)
             && !crate::engine::builtins::assignment(p)
+            && !matches!(p, Primitive::Command(crate::engine::builtins::Syntax::Direction(_)))
             || matches!(p, Primitive::Mode(cmd) if cmd != crate::engine::builtins::ModeCmd::Par)
         {
             use crate::engine::builtins::PdfOp;

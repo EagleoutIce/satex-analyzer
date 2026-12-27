@@ -240,11 +240,16 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     let own: Vec<bool> =
         (0..analysis.files.len()).map(|f| analysis.project_file(f as crate::engine::tex::FileId)).collect();
     let own = |f: crate::engine::tex::FileId| own.get(usize::from(f)).copied().unwrap_or(false);
-    let defs = analysis.facts.defs.iter().filter(|d| own(d.span.file));
-    let bodies: Vec<crate::engine::tex::Span> =
-        defs.filter_map(|d| d.mac.as_ref()?.replacement_text.first().map(|t| t.span)).collect();
-    for at in bodies.iter().chain(analysis.facts.types.keys()) {
-        texts.entry(at.file).or_insert_with(|| lined_text(analysis, at.file));
+    let defs = || analysis.facts.defs.iter().filter(|d| own(d.span.file));
+    // a stored counter name is a name, not code (`\def\alias@ctr@new{old}`)
+    let name = |at: &crate::engine::tex::Span| matches!(analysis.facts.types.get(at), Some(Ty::Named(_)));
+    let start = |d: &crate::analysis::facts::Definition| {
+        d.mac.as_ref()?.replacement_text.first().map(|t| t.span).filter(|at| !name(at))
+    };
+    let bodies: Vec<crate::engine::tex::Span> = defs().filter_map(start).collect();
+    let files = defs().map(|d| d.span.file).chain(bodies.iter().chain(analysis.facts.types.keys()).map(|at| at.file));
+    for file in files {
+        texts.entry(file).or_insert_with(|| lined_text(analysis, file));
     }
     let source = |at: crate::engine::tex::Span| -> Option<(&str, usize)> {
         let (text, lines) = texts.get(&at.file)?.as_ref()?;
@@ -253,13 +258,25 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     };
     let bodies: crate::fixed::HashSet<(crate::engine::tex::FileId, usize)> =
         bodies.iter().filter_map(|at| Some((at.file, source(*at)?.1))).collect();
+    // Where a definition names what it defines (`\newcommand\x[2]{…}`): the arguments behind that name are the definer's.
+    let named: crate::fixed::HashSet<(crate::engine::tex::FileId, usize)> = defs()
+        .filter_map(|d| {
+            let (text, byte) = source(d.span)?;
+            let rest = text[byte..].strip_prefix('\\')?.strip_prefix(analysis.interner.name(d.name))?;
+            (!rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '@')).then_some((d.span.file, byte))
+        })
+        .collect();
+    let calls = |file, text: &str, cmd: &str| !named.contains(&(file, cmd.as_ptr().addr() - text.as_ptr().addr() - 1));
     let mut out = Typed::default();
     // A body that stands in another command's argument makes that argument
     // a body (`\newcommand{\x}{…}`); `\def\x{…}` names no other command.
-    for d in analysis.facts.defs.iter().filter(|d| own(d.span.file)) {
-        let Some(at) = d.mac.as_ref().and_then(|m| m.replacement_text.first()).map(|t| t.span) else { continue };
+    for d in defs() {
+        let Some(at) = start(d) else { continue };
         let Some((text, byte)) = source(at) else { continue };
         let Some((cmd, arg, _, optional)) = enclosing_call(text, byte) else { continue };
+        if !calls(at.file, text, cmd) {
+            continue;
+        }
         let name = analysis.interner.name(d.name);
         // A robust command's body stands under its own name with a space (`\\rob `).
         if cmd != name && name.strip_suffix(' ') != Some(cmd) && analysis.defined(cmd) {
@@ -277,6 +294,9 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
             values.push((key.to_string(), *ty));
         }
         let Some((cmd, arg, open, optional)) = enclosing_call(text, byte) else { continue };
+        if !calls(at.file, text, cmd) {
+            continue;
+        }
         // an environment's arguments are its command's: `\begin{minted}{python}` is `\minted{python}`
         let (cmd, arg) = match environment(text, cmd) {
             Some(env) if optional => (env, arg),

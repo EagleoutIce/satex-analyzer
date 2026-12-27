@@ -599,6 +599,8 @@ impl<'a> Machine<'a> {
         *crate::util::lock(&analysis.sandboxes.count) += 1;
         // files beside the document are found from any folder satex runs in
         let mut m = crate::util::seen::own(|| Machine::new(cfg, Self::base_of(Some(analysis.main_path()))));
+        // the run's own trees: without `kpsewhich` ([`crate::analysis::probe::sandbox_config`]) others were searched
+        m.resolver.within(&analysis.distribution);
         if let Some(started) = crate::analysis::probe::run_started() {
             m.started = started;
         }

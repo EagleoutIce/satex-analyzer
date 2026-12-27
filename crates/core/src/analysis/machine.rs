@@ -937,6 +937,69 @@ pub struct Recursion {
     pub observed: bool,
 }
 
+/// The names the kernel keeps counters under: the prefix of its `\value` (ltcounts: `\csname c@#1\endcsname`),
+/// read from its text.
+pub fn counter_prefix(interner: &Interner, env: &Env) -> Option<String> {
+    let value = env.meaning(interner.lookup("value")?);
+    let m = value.as_macro()?;
+    let is = |t: &Token, p: Primitive| t.cs().is_some_and(|s| env.meaning(s).prim() == Some(p));
+    let [open, prefix @ .., last, close] = &m.replacement_text[..] else { return None };
+    let simple = m.parameter_text.arity == 1 && m.parameter_text.items.len() == 1;
+    if !(simple && is(open, Primitive::Csname) && last.tok == Tok::Param(1) && is(close, Primitive::Endcsname)) {
+        return None;
+    }
+    let chr = |t: &Token| match t.tok {
+        Tok::Chr(c, Catcode::Letter | Catcode::Other) => Some(c),
+        _ => None,
+    };
+    prefix.iter().map(chr).collect()
+}
+
+/// The LaTeX counters by the register each name stands for: two names of one register are one counter, however the
+/// second was made (`\let\c@lemma\c@theorem`, aliascnt, the 2026 kernel's `\newcounteralias`).
+pub struct Counters {
+    prefix: String,
+    names: crate::fixed::HashMap<u16, Vec<String>>,
+}
+
+impl Counters {
+    pub fn of(analysis: &Analysis) -> Counters {
+        let prefix = counter_prefix(&analysis.interner, &analysis.env).filter(|p| !p.is_empty()).unwrap_or_default();
+        let mut names: crate::fixed::HashMap<u16, Vec<String>> = Default::default();
+        for sym in (0..analysis.interner.len() as u32).map(Sym).filter(|_| !prefix.is_empty()) {
+            let Some(name) = analysis.interner.name(sym).strip_prefix(prefix.as_str()) else { continue };
+            if let Some(n) = register(&analysis.env.meaning(sym)).filter(|_| !name.is_empty()) {
+                names.entry(n).or_default().push(name.to_string());
+            }
+        }
+        names.values_mut().for_each(|n| n.sort());
+        Counters { prefix, names }
+    }
+
+    /// Every counter's name.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.values().flatten().map(String::as_str)
+    }
+
+    /// The other names of the counter `name`.
+    pub fn others(&self, name: &str) -> Vec<&str> {
+        let same = self.names.values().find(|n| n.iter().any(|n| n == name));
+        same.into_iter().flatten().map(String::as_str).filter(|n| *n != name).collect()
+    }
+
+    /// [`Counters::others`] of the counter whose register is the command `name` (`c@main`).
+    pub fn others_of_register(&self, name: &str) -> Vec<&str> {
+        name.strip_prefix(self.prefix.as_str()).map(|n| self.others(n)).unwrap_or_default()
+    }
+}
+
+fn register(meaning: &Meaning) -> Option<u16> {
+    match meaning {
+        Meaning::Register(crate::engine::tex::RegKind::Count, n) if *n != crate::engine::tex::UNNUMBERED => Some(*n),
+        _ => None,
+    }
+}
+
 impl Analysis {
     /// The steps TeX takes: those run, and those kept call effects stood for.
     pub fn tex_steps(&self) -> u64 {
@@ -1734,9 +1797,15 @@ impl Input {
     /// Whether the next token comes from a token list, not a file's mouth: TeX tokenized it
     /// already, so a catcode change now cannot reach it (tex.web § 325).
     pub(crate) fn ahead_tokenized(&self) -> bool {
+        self.tokenized_under(0)
+    }
+
+    /// [`Self::ahead_tokenized`], had the `top` frames ended.
+    pub(crate) fn tokenized_under(&self, top: usize) -> bool {
         self.0
             .iter()
             .rev()
+            .skip(top)
             .find(|f| !read_out(f))
             .is_some_and(|f| matches!(f, Frame::Tokens { .. } | Frame::Returned(_)))
     }
@@ -1942,7 +2011,7 @@ pub enum CondLimit {
 }
 
 /// Looks at state a package cache may leave open ([`Machine::state_used`]).
-#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct StateUsed {
     outputs: std::cell::Cell<u64>,
     pending: std::cell::Cell<u64>,
@@ -3413,7 +3482,7 @@ pub struct Machine<'a> {
     /// names were looked at for them ([`Machine::kind_shape`]).
     kind_constants: (u32, Vec<Sym>),
     /// Typed names an env call made, interned by [`Machine::mint`].
-    pub(crate) minted: std::cell::RefCell<Vec<String>>,
+    pub(crate) minted: std::cell::RefCell<crate::engine::env::Minted>,
     /// The `edef_depth` of the expansion that makes a definition's replacement text: what `\the`
     /// and `\unexpanded` give it is stored as it stands (tex.web § 478), so a `#` in it is no
     /// parameter.
@@ -4574,8 +4643,8 @@ type HeldCharges = (LookupMap<GuardKey, (u64, u8)>, LookupMap<(GuardKey, Span), 
 /// that line overran `limits.line_steps`.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct LineGuard {
-    /// The line after which the document's body has begun.
-    body: Option<GuardKey>,
+    /// The line after which the document's body has begun, and the column on it.
+    body: Option<(GuardKey, u32)>,
     /// The step the last check charged up to.
     step: u64,
     lines: LookupMap<GuardKey, (u64, u8)>,
@@ -5080,14 +5149,47 @@ fn skip_keyword(tokens: &[Token], i: &mut usize, keyword: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Wild(#[serde(with = "crate::fixed::shared")] Rc<Vec<Pattern>>);
 
-/// Names of a known prefix and suffix around unknown text, digits alone where `digits`. They
+/// What stands between the known ends of a [`Pattern`]'s names.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum Between {
+    /// Nothing: one name.
+    None,
+    /// A number of this interval, spelled as `\number` prints it.
+    Number(i64, i64),
+    /// Digits, if any.
+    Digits,
+    Any,
+}
+
+impl From<bool> for Between {
+    /// Digits alone or any text.
+    fn from(digits: bool) -> Between {
+        if digits { Between::Digits } else { Between::Any }
+    }
+}
+
+/// `name` as its text before and after the last number in it, and that number.
+fn around_number(name: &str) -> (String, String, Between) {
+    let digit = |b: u8| b.is_ascii_digit();
+    let Some(last) = name.bytes().rposition(digit) else { return (name.to_string(), String::new(), Between::None) };
+    let end = last + 1;
+    // At most what an `i64` holds, and no leading zero.
+    let mut start = end - name[..end].bytes().rev().take(18).take_while(|&b| digit(b)).count();
+    while start < last && name.as_bytes()[start] == b'0' {
+        start += 1;
+    }
+    let n = name[start..end].parse().expect("at most 18 digits");
+    (name[..start].to_string(), name[end..].to_string(), Between::Number(n, n))
+}
+
+/// Names of a known prefix and suffix around a [`Between`]. They
 /// may be `\relax`, and where `real` one of `meanings` (`None`: any meaning; a cache keeps
 /// none, a checkpoint on disk does).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Pattern {
     prefix: String,
     suffix: String,
-    digits: bool,
+    gap: Between,
     real: bool,
     #[serde(with = "crate::fixed::shared::in_states")]
     meanings: Option<Rc<[Meaning]>>,
@@ -5101,17 +5203,31 @@ impl Pattern {
 
     fn fits(&self, name: &str) -> bool {
         let (p, s) = (self.prefix.as_str(), self.suffix.as_str());
-        name.len() >= p.len() + s.len()
-            && name.starts_with(p)
-            && name.ends_with(s)
-            && (!self.digits || name[p.len()..name.len() - s.len()].chars().all(|c| c.is_ascii_digit()))
+        if name.len() < p.len() + s.len() || !name.starts_with(p) || !name.ends_with(s) {
+            return false;
+        }
+        let text = &name[p.len()..name.len() - s.len()];
+        match self.gap {
+            Between::None => text.is_empty(),
+            Between::Number(lo, hi) => text.parse().is_ok_and(|n: i64| (lo..=hi).contains(&n) && n.to_string() == text),
+            Between::Digits => text.bytes().all(|b| b.is_ascii_digit()),
+            Between::Any => true,
+        }
     }
 
     /// Whether this fits every name `other` fits.
     fn spells(&self, other: &Pattern) -> bool {
         let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
         let rest = other.prefix.strip_prefix(self.prefix.as_str()).zip(other.suffix.strip_suffix(self.suffix.as_str()));
-        rest.is_some_and(|(p, s)| !self.digits || other.digits && digits(p) && digits(s))
+        match (self.gap, other.gap) {
+            (_, Between::None) => self.fits(&format!("{}{}", other.prefix, other.suffix)),
+            (Between::Number(lo, hi), Between::Number(a, b)) => rest == Some(("", "")) && lo <= a && b <= hi,
+            (Between::Digits, Between::Number(0.., _) | Between::Digits) => {
+                rest.is_some_and(|(p, s)| digits(p) && digits(s))
+            }
+            (Between::Any, _) => rest.is_some(),
+            _ => false,
+        }
     }
 
     /// Every name `other` fits, this fits, with its meanings among these.
@@ -5150,12 +5266,19 @@ impl Wild {
         self.0.is_empty()
     }
 
-    /// Names beginning with `prefix` and ending with `suffix` may be defined, with digits alone
-    /// between where `digits`. `meaning` is what one may have besides the `\relax` a `\csname`
+    /// Names beginning with `prefix` and ending with `suffix` may be defined, with `gap` between. `meaning` is what one may have besides the `\relax` a `\csname`
     /// gives (`Meaning::Unknown`: any), `None` where only that.
-    pub(crate) fn add(&mut self, prefix: String, suffix: String, digits: bool, meaning: Option<Meaning>, limit: usize) {
+    pub(crate) fn add(
+        &mut self,
+        prefix: String,
+        suffix: String,
+        gap: impl Into<Between>,
+        meaning: Option<Meaning>,
+        limit: usize,
+    ) {
+        let gap = gap.into();
         // A name of wholly unknown text is assumed fresh (`unknown-name-defines-fresh`).
-        if prefix.is_empty() && suffix.is_empty() && !digits {
+        if prefix.is_empty() && suffix.is_empty() && gap == Between::Any {
             return;
         }
         let meanings: Option<Rc<[Meaning]>> = match meaning {
@@ -5164,16 +5287,29 @@ impl Wild {
             Some(m) => Some(Rc::from([m])),
         };
         self.put(
-            Pattern { prefix, suffix, digits, real: meanings.as_ref().is_none_or(|m| !m.is_empty()), meanings },
+            Pattern { prefix, suffix, gap, real: meanings.as_ref().is_none_or(|m| !m.is_empty()), meanings },
             limit,
         );
+    }
+
+    /// Each of `names` may be `\relax`. Past `most` of them, those that differ in a number are its interval.
+    pub(crate) fn add_names(&mut self, names: &[&str], most: usize, limit: usize) {
+        let mut families: Vec<(String, String, Between)> = Vec::new();
+        for (prefix, suffix, gap) in names.iter().map(|name| around_number(name)) {
+            let same = families.iter_mut().find(|f| names.len() > most && f.0 == prefix && f.1 == suffix);
+            match (same, gap) {
+                (Some((.., Between::Number(lo, hi))), Between::Number(n, _)) => (*lo, *hi) = (n.min(*lo), n.max(*hi)),
+                _ => families.push((prefix, suffix, gap)),
+            }
+        }
+        families.into_iter().for_each(|(prefix, suffix, gap)| self.add(prefix, suffix, gap, None, limit));
     }
 
     fn put(&mut self, new: Pattern, limit: usize) {
         // The same names: their meanings join.
         if let Some(old) = Rc::make_mut(&mut self.0)
             .iter_mut()
-            .find(|p| (&p.prefix, &p.suffix, p.digits) == (&new.prefix, &new.suffix, new.digits))
+            .find(|p| (&p.prefix, &p.suffix, p.gap) == (&new.prefix, &new.suffix, new.gap))
         {
             old.meanings = join_may(old.may(), new.may(), limit);
             old.real = old.meanings.as_ref().is_none_or(|m| !m.is_empty());
@@ -5181,6 +5317,21 @@ impl Wild {
         }
         if self.0.iter().any(|p| p.covers(&new)) {
             return;
+        }
+        // Past `limit` numbers in one place, any digits: a loop that counts by names adds one per pass.
+        let numbered =
+            |p: &&Pattern| matches!(p.gap, Between::Number(..)) && (&p.prefix, &p.suffix) == (&new.prefix, &new.suffix);
+        if numbered(&&new) && self.0.iter().filter(numbered).count() >= limit {
+            let all = |p: &Pattern| matches!(p.gap, Between::Number(0.., _));
+            let gap = Between::from(all(&new) && self.0.iter().filter(numbered).all(all));
+            let meanings = self
+                .0
+                .iter()
+                .filter(numbered)
+                .try_fold(new.may().map(Rc::from), |m, p| Some(join_may(m.as_deref(), p.may(), limit)));
+            let meanings = meanings.flatten();
+            let real = meanings.as_ref().is_none_or(|m| !m.is_empty());
+            return self.put(Pattern { gap, real, meanings, ..new }, limit);
         }
         Rc::make_mut(&mut self.0).retain(|p| !new.covers(p));
         Rc::make_mut(&mut self.0).push(new);
@@ -5202,8 +5353,8 @@ impl Wild {
                     .map(|(a, _)| a.len_utf8())
                     .sum();
                 all.suffix = s[s.len() - keep..].to_string();
-                all.digits = true;
-                all.digits = all.spells(&old) && all.spells(q);
+                all.gap = Between::Digits;
+                all.gap = Between::from(all.spells(&old) && all.spells(q));
                 all.meanings = join_may(all.may(), q.may(), limit);
                 all.real |= q.real;
             }
@@ -5235,7 +5386,8 @@ impl Wild {
 
     /// Every name may have any meaning: what a kernel that was not read may have defined.
     pub(crate) fn any() -> Self {
-        let all = Pattern { prefix: String::new(), suffix: String::new(), digits: false, real: true, meanings: None };
+        let all =
+            Pattern { prefix: String::new(), suffix: String::new(), gap: Between::Any, real: true, meanings: None };
         Wild(Rc::new(vec![all]))
     }
 
@@ -5633,17 +5785,31 @@ impl Machine<'_> {
     }
 
     /// Interns the typed names an env call made ([`crate::engine::env::Typed::named`]),
-    /// in the order their symbols were given.
+    /// in the order their symbols were given, and binds each name this run has not bound.
     pub(crate) fn mint(&mut self) {
-        for name in std::mem::take(self.minted.get_mut()) {
+        if self.minted.get_mut().is_empty() {
+            return;
+        }
+        let crate::engine::env::Minted { new, known } = std::mem::take(self.minted.get_mut());
+        for name in new {
             let at = self.out.interner.len();
-            let sym = match crate::engine::scan::typed_range(&name) {
-                Some(num) => self.digits_of(num, name.split_once('#').map_or("", |n| n.1), Span::default())[0]
-                    .cs()
-                    .expect("digits"),
-                None => self.typed_named(&name),
-            };
+            let sym = self.minted_name(&name);
             crate::invariant!(sym.0 as usize == at, "minted name interned in order");
+        }
+        for sym in known {
+            if self.env.peek(sym.0).is_none() {
+                let name = self.name(sym).to_string();
+                self.minted_name(&name);
+            }
+        }
+    }
+
+    fn minted_name(&mut self, name: &str) -> Sym {
+        match crate::engine::scan::typed_range(name) {
+            Some(num) => {
+                self.digits_of(num, name.split_once('#').map_or("", |n| n.1), Span::default())[0].cs().expect("digits")
+            }
+            None => self.typed_named(name),
         }
     }
 
@@ -6185,8 +6351,6 @@ impl Machine<'_> {
                 None => break b,
             }
         };
-        // The narrower family is walked: paid like a walk, families grow with the run.
-        self.env.walked.add(found.len());
         found.retain(|&s| {
             let name = &names[s as usize];
             name.len() >= prefix.len() + suffix.len()
@@ -6194,6 +6358,9 @@ impl Machine<'_> {
                 && name.ends_with(suffix)
                 && self.env.slot(Sym(s)).is_some()
         });
+        // Paid like a walk, families grow with the run. Not by the names read: an earlier run of the document may have
+        // interned names this one does not bind.
+        self.env.walked.add(found.len());
         found.sort_unstable();
         found.into_iter().map(Sym).collect()
     }
@@ -6202,9 +6369,9 @@ impl Machine<'_> {
     /// known part is every bound name, listed as far as read and not swept.
     pub(crate) fn bound_names<'s>(&'s self, prefix: &str, suffix: &str) -> Box<dyn Iterator<Item = Sym> + 's> {
         if prefix.is_empty() && suffix.is_empty() {
-            // Every name is walked as far as read: paid like a walk.
-            let names = (0..self.out.interner.len() as u32).map(Sym).inspect(|_| self.env.walked.add(1));
-            return Box::new(names.filter(|&s| self.env.slot(s).is_some()));
+            // Every bound name is walked as far as read: paid like a walk.
+            let names = (0..self.out.interner.len() as u32).map(Sym);
+            return Box::new(names.filter(|&s| self.env.slot(s).is_some()).inspect(|_| self.env.walked.add(1)));
         }
         Box::new(self.bound_shaped(prefix, suffix).into_iter())
     }
@@ -6259,12 +6426,13 @@ impl Machine<'_> {
         };
         // Each undefined name it may spell may now be `\relax` (tex.web § 372).
         // A wholly unknown name is a fresh one, as for `\def` (unknown-name-defines-fresh).
+        let num = number.and_then(|n| self.typed_digits_of(n));
         if !(prefix.is_empty() && suffix.is_empty()) {
-            self.wild.add(prefix.to_string(), suffix.to_string(), digits, None, self.env.sets.meanings);
+            let gap = num.map_or(Between::from(digits), |n| Between::Number(n.lo, n.hi));
+            self.wild.add(prefix.to_string(), suffix.to_string(), gap, None, self.env.sets.meanings);
         }
         // tex.web § 372: `\relax` where the name is undefined, else a meaning
         // a name it may spell holds; a family too wide to list is any.
-        let num = number.and_then(|n| self.typed_digits_of(n));
         let relax = Meaning::Primitive(Primitive::Relax);
         let binding = match self.spelled_meanings(prefix, suffix, class, num) {
             Some(ms) if ms.is_empty() => Binding::builtin(relax),
@@ -7298,6 +7466,28 @@ mod shape {
             m.call_shape_hash(&[vec![rest]], 0)
         };
         assert_eq!(shape(true), shape(false));
+    }
+
+    /// An earlier run may have interned a typed name this run has not bound. Joined text of that name is
+    /// unknown here too, never an undefined command.
+    #[test]
+    fn a_typed_name_of_an_earlier_run_is_bound_again() {
+        use crate::engine::env::named_text;
+        use crate::engine::tex::{Meaning, TextClass};
+        let cfg = bare_config();
+        let names = std::collections::BTreeSet::from(["a".to_string(), "b".to_string()]);
+        let meaning = |interned: bool| {
+            let mut m = Machine::new(&cfg, std::path::PathBuf::new());
+            let syms = m.typed_syms();
+            if interned {
+                m.intern(&named_text(TextClass::EMPTY, true, names.iter()));
+            }
+            let sym = crate::engine::env::typed!(m, syms).named(true, &names);
+            m.mint();
+            m.env.meaning(sym)
+        };
+        assert_eq!(meaning(false), Meaning::Unknown);
+        assert_eq!(meaning(true), Meaning::Unknown);
     }
 }
 

@@ -387,6 +387,13 @@ pub struct Env {
     /// meets them): two bindings that agree on that read alike.
     #[serde(skip)]
     pub kind_touched: LastUse,
+    /// Like `touched`, for a name read only as one whole side of a decided number test: a binding that leaves each
+    /// such test ([`LastUse::tests`]) its outcome reads alike. Timed by `touched`'s clock.
+    #[serde(skip)]
+    pub tested: LastUse,
+    /// The name whose reads are such a test's side, while that side is scanned.
+    #[serde(skip)]
+    pub testing: Testing,
     /// While a trial's reads are noted ([`Env::note_own`]): the groups open, plus one, when a slot last took a whole new
     /// binding on every path. 0 where it may still hold, or a group's end may bring back, what it held before the noting.
     #[serde(skip)]
@@ -629,6 +636,37 @@ pub struct LastUse {
     now: std::cell::Cell<u64>,
     shift: std::cell::Cell<u64>,
     last: std::cell::RefCell<Vec<u64>>,
+    tests: std::cell::RefCell<Vec<Test>>,
+}
+
+/// [`Env::testing`]: a copy is scanning no side.
+#[derive(Default)]
+pub struct Testing(std::cell::Cell<Option<u32>>);
+
+impl Clone for Testing {
+    fn clone(&self) -> Self {
+        Testing::default()
+    }
+}
+
+impl Testing {
+    pub fn set(&self, sym: Option<u32>) {
+        self.0.set(sym);
+    }
+}
+
+/// A decided number test one side of which was a name's digits and nothing else: the name's slot, the relation,
+/// the other side, whether the name stood left, the outcome, and when.
+pub type Test = (u32, char, i64, bool, bool, u64);
+
+/// Whether `test` comes out as it did with `value` for its name.
+pub fn test_holds(&(_, relation, other, left, out, _): &Test, value: i64) -> bool {
+    let (a, b) = if left { (value, other) } else { (other, value) };
+    out == match relation {
+        '<' => a < b,
+        '>' => a > b,
+        _ => a == b,
+    }
 }
 
 impl Clone for LastUse {
@@ -653,6 +691,27 @@ impl LastUse {
             last.resize(i + 1, 0);
             last[i] = now;
         }
+    }
+
+    /// Notes entry `i` as used at `at`, whether or not uses are noted here.
+    fn put(&self, i: usize, at: u64) {
+        let mut last = self.last.borrow_mut();
+        if last.len() <= i {
+            last.resize(i + 1, 0);
+        }
+        last[i] = at;
+    }
+
+    /// The tests noted at step `from` or later.
+    pub fn tests(&self, from: u64) -> Vec<Test> {
+        let mut tests = self.tests.borrow_mut();
+        tests.retain(|t| t.5 >= from);
+        tests.clone()
+    }
+
+    /// Goes on with these times and tests.
+    pub fn carry(&self, last: Vec<u64>, tests: Vec<Test>) {
+        (*self.last.borrow_mut(), *self.tests.borrow_mut()) = (last, tests);
     }
 
     /// Sets whether uses are noted and returns the old setting. Reads made only to store a cache are not uses.
@@ -1918,7 +1977,37 @@ impl Env {
     #[inline]
     fn touch(&self, sym: u32) {
         if self.touched.on() && self.own_since(sym as usize) == 0 {
-            self.touched.note(sym as usize);
+            match self.testing.0.get() == Some(sym) {
+                true => self.tested.put(sym as usize, self.touched.now()),
+                false => self.touched.note(sym as usize),
+            }
+        }
+    }
+
+    /// The number `sym` stands for as a macro without parameters whose text is digits only.
+    pub fn digits_of(&self, sym: Sym) -> Option<i64> {
+        let b = self.peek(sym.0).filter(|b| b.certain && b.may.is_none())?;
+        let Meaning::Macro(m) = &b.meaning else { return None };
+        let digit = |t: &Token| match t.tok {
+            Tok::Chr(d @ '0'..='9', Catcode::Other) => Some(i64::from(d as u8 - b'0')),
+            _ => None,
+        };
+        let text = &m.replacement_text;
+        (m.plain() && (1..=9).contains(&text.len())).then_some(())?;
+        text.iter().try_fold(0, |n, t| Some(n * 10 + digit(t)?))
+    }
+
+    /// The side of a number test scanned as `sym` alone decided it as `test` says, or (`None`) decided nothing kept:
+    /// its reads are then whole reads after all.
+    pub fn tested_as(&self, sym: Sym, test: Option<(char, i64, bool, bool)>) {
+        if !self.touched.on() || self.own_since(sym.0 as usize) != 0 {
+            return;
+        }
+        // Each state a run keeps takes the tests before it: a run that keeps none holds few.
+        let mut tests = self.tested.tests.borrow_mut();
+        match test.filter(|_| tests.len() < 1 << 12) {
+            Some((relation, other, left, out)) => tests.push((sym.0, relation, other, left, out, self.touched.now())),
+            None => self.touched.note(sym.0 as usize),
         }
     }
 
@@ -2439,9 +2528,11 @@ impl Env {
 
     /// When each slot was last used in any way ([`Env::touched`] and [`Env::kind_touched`]).
     pub fn use_times(&self) -> Vec<u64> {
-        let (mut all, kind) = (self.touched.times(), self.kind_touched.times());
-        all.resize(all.len().max(kind.len()), 0);
-        all.iter_mut().zip(kind).for_each(|(a, k)| *a = (*a).max(k));
+        let mut all = self.touched.times();
+        for other in [self.kind_touched.times(), self.tested.times()] {
+            all.resize(all.len().max(other.len()), 0);
+            all.iter_mut().zip(other).for_each(|(a, k)| *a = (*a).max(k));
+        }
         all
     }
 
@@ -2449,7 +2540,8 @@ impl Env {
     /// both. With [`Env::note_own`], only those read before they were written.
     pub fn used(&self) -> [Vec<usize>; 2] {
         const BLOCK: usize = 64;
-        [&self.touched, &self.kind_touched].map(|of| {
+        // a name read as a test's side counts as read whole here
+        let [mut all, kind] = [&self.touched, &self.kind_touched].map(|of| {
             let mut all = Vec::new();
             let last = of.last.borrow();
             // most of a format's names are never used: a block of them is passed over at once
@@ -2457,7 +2549,15 @@ impl Env {
                 all.extend(times.iter().enumerate().filter(|&(_, &t)| t > 0).map(|(i, _)| block * BLOCK + i));
             }
             all
-        })
+        });
+        // a name read as a test's side counts as read whole here
+        let tested = self.tested.last.borrow();
+        if tested.iter().any(|&t| t > 0) {
+            all.extend(tested.iter().enumerate().filter(|&(_, &t)| t > 0).map(|(i, _)| i));
+            all.sort_unstable();
+            all.dedup();
+        }
+        [all, kind]
     }
 
     /// Room in the tables a run grows by name for the names below `n`: a copy then takes them as they are, and grows none.
@@ -5272,6 +5372,22 @@ macro_rules! typed {
 }
 pub use crate::typed;
 
+/// Typed names an env call gave.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Minted {
+    /// Those not yet interned, in the order of their symbols.
+    pub new: Vec<String>,
+    /// Those interned before. An earlier run may have interned a name this run has not bound.
+    pub known: Vec<Sym>,
+}
+
+impl Minted {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.new.is_empty() && self.known.is_empty()
+    }
+}
+
 /// The names of typed unknown text, for widening without the machine: what a token stands for, and
 /// the token for a class.
 pub struct Typed<'a> {
@@ -5280,9 +5396,9 @@ pub struct Typed<'a> {
     pub syms: &'a [Sym],
     pub digits: Sym,
     pub more: Sym,
-    /// Typed names made here, not yet interned. The machine interns them in order after the env call
+    /// Typed names made here. The machine interns and binds them after the env call
     /// ([`crate::analysis::machine::Machine::mint`]).
-    pub minted: &'a std::cell::RefCell<Vec<String>>,
+    pub minted: &'a std::cell::RefCell<Minted>,
     /// The line and steps since it began, which name the numbers made here
     /// ([`crate::analysis::machine::Machine::digits_in`]).
     pub serial: (u64, u64),
@@ -5317,7 +5433,7 @@ impl Typed<'_> {
             }
         }
         let mut minted = self.minted.borrow_mut();
-        let ((line, steps), at) = (self.serial, minted.len());
+        let ((line, steps), at) = (self.serial, minted.new.len());
         // Four places: never the name of a number the machine made.
         let name = format!(
             "{}{}..{}#{line}.{steps}.{at}.{}",
@@ -5326,23 +5442,30 @@ impl Typed<'_> {
             num.hi,
             hash.finish()
         );
-        let sym = self.interner.lookup(&name).unwrap_or_else(|| {
-            minted.push(name);
-            Sym((self.interner.len() + at) as u32)
-        });
+        let sym = match self.interner.lookup(&name) {
+            Some(sym) => {
+                minted.known.push(sym);
+                sym
+            }
+            None => {
+                minted.new.push(name);
+                Sym((self.interner.len() + at) as u32)
+            }
+        };
         vec![Token::new(Tok::Cs(sym), span)]
     }
 
     /// Typed text holding only `names`, at least one token where `one`. Interned if known, else minted.
     pub fn named(&self, one: bool, names: &std::collections::BTreeSet<String>) -> Sym {
         let name = named_text(TextClass::EMPTY, one, names.iter());
+        let mut minted = self.minted.borrow_mut();
         if let Some(sym) = self.interner.lookup(&name) {
+            minted.known.push(sym);
             return sym;
         }
-        let mut minted = self.minted.borrow_mut();
-        let at = minted.iter().position(|n| *n == name).unwrap_or_else(|| {
-            minted.push(name);
-            minted.len() - 1
+        let at = minted.new.iter().position(|n| *n == name).unwrap_or_else(|| {
+            minted.new.push(name);
+            minted.new.len() - 1
         });
         Sym((self.interner.len() + at) as u32)
     }
@@ -5436,7 +5559,7 @@ impl Typed<'_> {
                 // Made by this env call: not interned yet.
                 let minted = (sym.0 as usize)
                     .checked_sub(self.interner.len())
-                    .and_then(|k| self.minted.borrow().get(k).cloned());
+                    .and_then(|k| self.minted.borrow().new.get(k).cloned());
                 let name = minted.as_deref().unwrap_or_else(|| self.interner.name(sym));
                 match Self::parse_name(name) {
                     Some((class, o, cs)) if class == TextClass::EMPTY && !cs.is_empty() => {

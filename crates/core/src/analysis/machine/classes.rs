@@ -233,7 +233,14 @@ impl Machine<'_> {
             let other = |c: char| (c as u32, Catcode::Other);
             // Only a slice starting at the first digit has a known first digit (no leading zero).
             let num = self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none_or(|(.., i, _)| i == 0));
+            // One place holds the digits of its interval.
+            let place = self.typed_digits_of(sym).filter(|n| {
+                0 <= n.lo && n.hi <= 9 && self.typed_slice(sym).is_none_or(|(_, _, i, j)| j.checked_sub(i) == Some(1))
+            });
             let mut chars: Vec<(u32, Catcode)> = match (num, first) {
+                _ if let Some(n) = place => {
+                    ('0'..='9').skip(n.lo as usize).take((n.hi - n.lo + 1) as usize).map(other).collect()
+                }
                 (Some(num), true) => self.typed_first_digits(sym, num).into_iter().map(other).collect(),
                 _ => ('0'..='9').map(other).collect(),
             };

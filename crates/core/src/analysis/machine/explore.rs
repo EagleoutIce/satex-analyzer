@@ -2391,10 +2391,7 @@ impl Machine<'_> {
         self.resume_config(fork, Config::new(here.state, env, false));
         let l = paths.stopped.iter().rposition(|l| l.id == id);
         let carried = cut && l.is_some_and(|l| self.exits_carry(paths, fork, l, progress, span));
-        let frames = self.input.len();
-        if cut && !carried {
-            self.unwind(depth, span);
-        }
+        let dropped = cut && !carried && self.unwind(depth, span);
         self.diagnose(
             Severity::Imprecision,
             "recursion-widened",
@@ -2418,8 +2415,8 @@ impl Machine<'_> {
         // add a token no run has: the path runs on from the widened state instead. In a text scan it stands for the
         // rest of that text.
         let text = matches!(self.unit, Unit::Body { .. } | Unit::Expand);
-        if cut && (text || self.input.len() < frames) {
-            self.read_unknown_from(span, self.input.len() == frames);
+        if cut && (text || dropped) {
+            self.read_unknown_from(span, !dropped);
         }
         self.explore(paths, false)
     }
@@ -2522,8 +2519,8 @@ impl Machine<'_> {
     /// Drops the token lists above `depth.0` input levels (never source text)
     /// and closes what they opened: the conditionals and groups opened since
     /// the lowest dropped list was pushed ([`Machine::close_since`]). If no
-    /// list was dropped, those above `depth.1` conditionals and `depth.2` groups.
-    pub(super) fn unwind(&mut self, depth: (usize, usize, usize), span: Span) {
+    /// list was dropped, those above `depth.1` conditionals and `depth.2` groups. Returns whether one was.
+    pub(super) fn unwind(&mut self, depth: (usize, usize, usize), span: Span) -> bool {
         self.soften_call_recs();
         let (mut at, mut dropped) = (None, Vec::new());
         while self.input.iter().filter_map(place).count() > depth.0
@@ -2533,15 +2530,18 @@ impl Machine<'_> {
             self.drop_list(&mut dropped);
         }
         self.mark_cut_scans();
+        self.keep_braces(&dropped);
         // What the dropped text closes itself is what running it would do, so it is no assumption.
         let memo = &mut Closing::default();
         let closes = dropped.iter().map(|t| self.closing(t, memo)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+        let any = at.is_some();
         let at = at.unwrap_or((depth.1, self.env.group_id_at(depth.2), 0));
         // What the dropped text leaves open becomes "any number" of one kind (stacks as intervals).
         let from = self.env.depth_upto(at.1);
         let open = (self.conds.len().saturating_sub(at.0) as i64, (self.env.depth() - from) as i64);
         if (open.0 > closes.0 || open.1 > closes.1) && self.many_since(at.0, from) {
-            return self.may_run_dropped(&dropped, 0, &[], span);
+            self.may_run_dropped(&dropped, 0, &[], span);
+            return any;
         }
         let (groups, conds) = self.close_since(at, false);
         self.may_run_dropped(&dropped, groups, &[], span);
@@ -2553,6 +2553,7 @@ impl Machine<'_> {
                 "a loop opened conditionals or groups it was summarized in. They are assumed closed".into(),
             );
         }
+        any
     }
 
     /// Collapses the conditionals above `conds` and the groups from `groups`

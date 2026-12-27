@@ -347,6 +347,20 @@ impl<'a> Machine<'a> {
                     },
                     false => None,
                 };
+                // One digit that is the delimiter leaves nothing before or after it.
+                if ends == Some(0) && delimiter.len() == 1 && self.text_len(t) == Some(1) {
+                    match self.digits_after(t, delimiter) {
+                        Some(Some(_)) => {
+                            self.delimiter_met = true;
+                            return self.found_end(out, &[], unforked, fuzzy);
+                        }
+                        Some(None) => {
+                            self.refute();
+                            return Vec::new();
+                        }
+                        None => {}
+                    }
+                }
                 if depth == 0 && (!unknown_text || ends == Some(0)) {
                     out.push(self.split_prefix(t, delimiter));
                     self.unread_rest(t, delimiter, t.span);
@@ -1118,10 +1132,17 @@ impl<'a> Machine<'a> {
                         self.unread_rest(t, &[*expected], t.span);
                         continue;
                     }
+                    // Digits of a known length keep their places after the literal's.
+                    let after = t.filter(|t| t.tok != *expected).and_then(|t| self.digits_after(t, &[*expected]));
+                    if let Some(Some(rest)) = &after {
+                        self.unread_all(rest);
+                        i += 1;
+                        continue;
+                    }
                     // Typed text that may hold the literal (a hull of a list of
                     // names, or text of no known class) begins with it, and
                     // stands for its own rest.
-                    if let Some(t) = t
+                    if let Some(t) = t.filter(|_| after.is_none())
                         && t.tok != *expected
                         && let Some((class, ..)) = self.typed_shape(t)
                         && (class == TextClass::WIDE || self.token_class(t, false).may_be(*expected))
@@ -1344,9 +1365,9 @@ impl<'a> Machine<'a> {
             let sym = m.intern(if seen { "BooleanTrue" } else { "BooleanFalse" });
             vec![Token::new(Tok::Cs(sym), Span::default())]
         };
-        let no_value = |m: &mut Self, default: Option<&str>| match default {
-            Some(text) => m.tokenize(text),
-            None => "-NoValue-"
+        let left_out = |m: &mut Self, optional: &crate::engine::tex::Optional| match &optional.left_out {
+            crate::engine::tex::LeftOut::Default(text) => m.tokenize(text),
+            _ => "-NoValue-"
                 .chars()
                 .enumerate()
                 .map(|(i, c)| {
@@ -1376,13 +1397,13 @@ impl<'a> Machine<'a> {
                     });
                     boolean(self, seen)
                 }
-                ArgType::Optional(default) => match self.read_optional('[', ']') {
+                ArgType::Optional(optional) => match self.read_optional('[', ']') {
                     Some(given) => given,
-                    None => no_value(self, default.as_deref()),
+                    None => left_out(self, optional),
                 },
-                ArgType::Delimited { open, close, default, .. } => match self.read_optional(*open, *close) {
+                ArgType::Delimited { open, close, optional, .. } => match self.read_optional(*open, *close) {
                     Some(given) => given,
-                    None => no_value(self, default.as_deref()),
+                    None => left_out(self, optional),
                 },
                 ArgType::Embellishment(_) => Vec::new(),
             };

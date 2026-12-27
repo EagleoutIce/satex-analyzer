@@ -196,13 +196,19 @@ fn pairs<'a>(x: Option<&'a Kid>, y: Option<&'a Kid>, skip: &dyn Fn(u32) -> bool,
         (Some(Kid::Node(p)), Some(Kid::Node(q))) if Rc::ptr_eq(p, q) && skip(p.summary()) => {}
         (Some(Kid::Node(p)), Some(Kid::Node(q))) => pairs_nodes(p, q, skip, out),
         (Some(Kid::Leaf(l)), Some(Kid::Leaf(m))) if Rc::ptr_eq(l, m) && skip(leaf_summary(l)) => {}
+        // A leaf beside a deeper one is skipped as two side by side are: what is walked must not depend on where the
+        // numbers of the names split the maps.
         (Some(Kid::Leaf(l)), y) => {
-            let other = y.map(|y| with(y, l.key, false, out));
-            out.push((l.key, Some(&l.entry), other.flatten()));
+            let other = y.and_then(|y| with(y, l.key, false, out));
+            if !(other.is_some_and(|o| std::ptr::eq(o, &l.entry)) && skip(leaf_summary(l))) {
+                out.push((l.key, Some(&l.entry), other));
+            }
         }
         (x, Some(Kid::Leaf(m))) => {
-            let mine = x.map(|x| with(x, m.key, true, out));
-            out.push((m.key, mine.flatten(), Some(&m.entry)));
+            let mine = x.and_then(|x| with(x, m.key, true, out));
+            if !(mine.is_some_and(|o| std::ptr::eq(o, &m.entry)) && skip(leaf_summary(m))) {
+                out.push((m.key, mine, Some(&m.entry)));
+            }
         }
         (Some(Kid::Node(p)), None) => p.kids.iter().for_each(|k| pairs(Some(k), None, skip, out)),
         (None, Some(Kid::Node(q))) => q.kids.iter().for_each(|k| pairs(None, Some(k), skip, out)),
@@ -362,6 +368,27 @@ impl<'de> serde::Deserialize<'de> for Changed {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    /// What two paths are charged for does not depend on the numbers of the names, which differ between two runs of
+    /// one document.
+    #[test]
+    fn a_comparison_walks_as_much_under_other_numbers() {
+        let walked = |number: &dyn Fn(u32) -> u32| {
+            let mut base = Changed::new();
+            for k in 0..200 {
+                base.insert_mut(number(k), (None, 0));
+            }
+            let (mut a, mut b) = (base.clone(), base.clone());
+            (200..260).for_each(|k| a.insert_mut(number(k), (None, 0)));
+            (0..20).for_each(|k| b.insert_mut(number(7 * k), (None, 1)));
+            let walked = Walked::default();
+            a.pairs(&b, |s| Changed::settled(s, u32::MAX), &walked);
+            walked.take()
+        };
+        assert_eq!(walked(&|k| k), 80);
+        assert_eq!(walked(&|k| 1000 + 3 * k), 80);
+        assert_eq!(walked(&|k| k.wrapping_mul(2_654_435_761)), 80);
+    }
 
     /// Copies that share nodes agree with a plain map, and `pairs` names every key either side
     /// holds. With skipping on, no key whose entries differ is dropped. Keys over all 32 bits

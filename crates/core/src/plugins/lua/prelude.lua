@@ -74,8 +74,10 @@ end
 _G.unpack = table.unpack
 math.pow = function(x, y) return x ^ y end
 math.log10 = function(x) return math.log(x, 10) end
-local random = math.random
-math.random = function(...) satex.random() return random(...) end
+local random, seed, lost = math.random, math.randomseed, false
+math.random = function(...) satex.random() if lost then return marker end return random(...) end
+-- What follows an unknown seed is unknown.
+math.randomseed = function(x) lost = not rawpcall(type, x) if not lost then seed(x) end end
 math.ldexp = function(m, e) return m * 2.0 ^ e end
 -- No precompiled chunks.
 load = function(chunk, name, _, ...) return textload(chunk, name, "t", ...) end
@@ -200,7 +202,8 @@ lua = partly({ get_functions_table = function() return satex.functions end,
   version = satex.jit and "Lua 5.1" or "Lua 5.3" }, "lua")
 lua.setbytecode, lua.getbytecode = function(n, f) lua.bytecode[n] = f end, function(n) return lua.bytecode[n] end
 font = partly({ id = libs.font.id }, "font")
-kpse = partly({ find_file = libs.kpse.find_file }, "kpse")
+-- `kpse.new`: another program's search, which finds what satex does not know.
+kpse = partly({ find_file = libs.kpse.find_file, new = function() return marker end }, "kpse")
 lfs = partly({
   attributes = libs.lfs.attributes,
   isfile = function(p) return libs.lfs.attributes(p, "mode") == "file" end,
@@ -227,6 +230,15 @@ for _, n in ipairs {
   "finish_pdffile", "finish_pdfpage", "start_file", "stop_file", "call_edit", "finish_synctex",
   "input_level_string", "page_order_index",
 } do harmless[n] = true end
+-- Those that see lists TeX has read: nothing of the input or the fonts depends on them, but what they do on the way
+-- (`satex.typesets`).
+local typesets = {}
+for _, n in ipairs {
+  "append_to_vlist_filter", "build_page_insert", "buildpage_filter", "contribute_filter", "finish_pdffile", "hpack_filter",
+  "hpack_quality", "hyphenate", "insert_local_par", "kerning", "ligaturing", "linebreak_filter", "mlist_to_hlist",
+  "new_graf", "post_linebreak_filter", "pre_linebreak_filter", "pre_output_filter", "process_rule", "vpack_filter",
+  "vpack_quality",
+} do typesets[n] = true end
 local registered, numbers = {}, inverse("callback.register")
 -- `process_jobname`: whether `f` names the job as satex's `\jobname` does, as lualatexquotejobname.lua's quotes do.
 local function same_job(f)
@@ -244,6 +256,10 @@ callback = partly({
     if ty ~= "function" and f then unknown() end
     registered[name] = f
     if ty == "function" then satex.note("callback", name) end
+    if typesets[name] then
+      if ty == "function" then satex.typesets(f) end
+      return number
+    end
     if not harmless[name] and not (name == "process_jobname" and ty == "function" and same_job(f)) then unknown() end
     return number
   end,
@@ -359,8 +375,14 @@ node = partly({
   subtype = function(name) return whatsits[name] or unknown() end,
   types = function() return listed("node.types") end,
   whatsits = function() return listed("node.whatsits") end,
+  subtypes = function(kind)
+    local f = "node.subtypes." .. kind
+    if not engine_numbers[f] then f = "node.subtypes." .. (engine_numbers["node.types"][kind] or "") end
+    if not engine_numbers[f] then unknown() end
+    return listed(f)
+  end,
   get_properties_table = function() return properties end,
-  direct = partly(),
+  direct = partly({ get_properties_table = function() return properties end }),
 }, "node")
 -- A node the program made itself, which no list of TeX's holds: what is done to it changes nothing of TeX, and what it
 -- holds is unknown. Every function that gives or takes one of TeX's nodes is unknown.
@@ -452,9 +474,10 @@ function starts.luaotfload()
     if rawget(_G, "fonts") == nil then rawset(_G, "fonts", loader_table({}, "fonts")) end
     if rawget(_G, "nodes") == nil then rawset(_G, "nodes", loader_table({ nuts = loader_table({}, "nuts") }, "nodes")) end
     local provides = satex.font_provides
-    -- Whose color stack a font's transparency goes on: no analysis asks.
-    if loader_table({}, "luaotfload").set_transparent_colorstack == unknown_function then
-      loader.set_transparent_colorstack = function() end
+    -- Whose color stack a font's transparency goes on, and what sets a glyph's color: no analysis asks.
+    for name, set in pairs { set_transparent_colorstack = function() end,
+      set_colorhandler = function(f) if f then satex.typesets(f) end end } do
+      if loader_table({}, "luaotfload")[name] == unknown_function then loader[name] = set end
     end
     loader.aux = loader_table({
       provides_script = function(id, script) return provides(id, script) end,

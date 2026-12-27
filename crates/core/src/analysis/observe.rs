@@ -503,6 +503,8 @@ pub struct OccContext {
     pub certain: bool,
     /// [`Occurrence::written`].
     pub written: Box<[Span]>,
+    /// [`Occurrence::typed`].
+    pub typed: crate::analysis::facts::Typed,
     /// The braced and bracketed parts of the call's own text, as far as it was read ([`call_parts`]).
     #[serde(default)]
     pub parts: std::rc::Rc<[Part]>,
@@ -1111,6 +1113,7 @@ fn shown_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
         return shipped(m, tokens);
     }
     let (fork, catcodes) = (m.env.fork(), m.catcodes.clone());
+    m.main_direction();
     while m.env.depth() > m.source_depth() && m.env.pop_group(&mut m.catcodes).is_some() {}
     let out = shipped(m, tokens);
     m.env.rewind(&fork);
@@ -2190,7 +2193,9 @@ pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) 
     if detail == "literal" && m.out.facts.literals.len() < m.cfg.limits.facts {
         literal(m, at, text.clone());
     }
-    m.occurrence(OccKind::Pdf, text, Some(detail.to_string()), at);
+    let bytes = |t: &Token| crate::engine::tex::text_with_groups(&[*t], &m.out.interner).len();
+    let typed = m.typed_in(expanded.iter().map(|t| (bytes(t), t.span)));
+    m.occurrence_written(OccKind::Pdf, text, Some(detail.to_string()), at, Box::default(), typed);
 }
 
 /// The character an escape sets: `\&`, `\%`, `\$`, `\#`, `\_`, `\{` and `\}`, the ones

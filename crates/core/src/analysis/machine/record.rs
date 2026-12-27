@@ -1,6 +1,7 @@
 //! Recording facts, diagnostics, occurrences and references.
 
 use super::*;
+use crate::analysis::facts::Typed;
 use crate::engine::env::{Defs, Made};
 
 /// Whether `file` is the one a trace's lines refer to: the one `name` names, else the main file.
@@ -442,8 +443,8 @@ impl<'a> Machine<'a> {
         }
         let n = self.out.facts.diagnostics.len();
         self.log_raise(n);
-        let after = self.out.facts.occurrences.len();
-        self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, opened, after });
+        let (after, uses) = (self.out.facts.occurrences.len(), self.out.facts.expansions.len());
+        self.push_row(key, Diagnostic { severity, code, message, span, count: 1, origin, opened, after, uses });
     }
 
     /// Code was not followed here, met again or not ([`crate::analysis::facts::Facts::skips`]).
@@ -588,7 +589,7 @@ impl<'a> Machine<'a> {
     /// Named things get a vertex too, so that a label, a citation or a section heading can be a slicing criterion. The caller
     /// wires the returned vertex to what the name stands for.
     pub fn occurrence(&mut self, kind: OccKind, key: String, detail: Option<String>, span: Span) -> Option<NodeId> {
-        self.occurrence_written(kind, key, detail, span, Box::default())
+        self.occurrence_written(kind, key, detail, span, Box::default(), Box::default())
     }
 
     /// [`Machine::occurrence`] of a text written at `written` ([`Occurrence::written`]).
@@ -599,6 +600,7 @@ impl<'a> Machine<'a> {
         detail: Option<String>,
         span: Span,
         written: Box<[Span]>,
+        typed: Typed,
     ) -> Option<NodeId> {
         // A command that has acted has read its arguments.
         self.finish_shape();
@@ -607,7 +609,7 @@ impl<'a> Machine<'a> {
         let seen = self.said_before(kind, &key, span);
         // A kept effect says it again where it is replayed ([`calls`]).
         if self.env.memo_recording() {
-            self.memo_said.push(calls::Again::Said(kind, key.clone(), detail.clone(), span));
+            self.memo_said.push(calls::Again::Said(kind, key.clone(), detail.clone(), typed.clone(), span));
         }
         if seen.is_some() {
             return seen;
@@ -617,7 +619,7 @@ impl<'a> Machine<'a> {
             (OccKind::Graphics, Some((_, call))) => crate::analysis::observe::call_context(self, call),
             _ => self.occurrence_context(),
         };
-        let context = crate::analysis::observe::OccContext { written, ..context };
+        let context = crate::analysis::observe::OccContext { written, typed, ..context };
         let node = self.occurrence_in(kind, key, detail, span, &context);
         Some(node)
     }
@@ -651,6 +653,7 @@ impl<'a> Machine<'a> {
             section: self.section.clone(),
             certain: self.exact(),
             written: Box::default(),
+            typed: Box::default(),
             parts: Default::default(),
         }
     }
@@ -690,6 +693,7 @@ impl<'a> Machine<'a> {
             section: context.section.clone(),
             certain: context.certain,
             written: context.written.clone(),
+            typed: context.typed.clone(),
         });
         node
     }
@@ -884,24 +888,12 @@ impl<'a> Machine<'a> {
     /// document's own `\value` (texinfo's never returns) where TeX runs nothing. Read each time, so a
     /// cached package keys on `\value` alone, not on whether a register was made before it.
     pub(super) fn counter_namespace(&self) -> Option<String> {
-        let value = self.out.interner.lookup("value")?;
-        let m = self.env.meaning(value).as_macro()?.clone();
-        let is = |t: &Token, p: Primitive| t.cs().is_some_and(|s| self.env.meaning(s).prim() == Some(p));
-        let [open, prefix @ .., last, close] = &m.replacement_text[..] else { return None };
-        let simple = m.parameter_text.arity == 1 && m.parameter_text.items.len() == 1;
-        if !(simple && is(open, Primitive::Csname) && last.tok == Tok::Param(1) && is(close, Primitive::Endcsname)) {
-            return None;
-        }
-        let chr = |t: &Token| match t.tok {
-            Tok::Chr(c, Catcode::Letter | Catcode::Other) => Some(c),
-            _ => None,
-        };
-        prefix.iter().map(chr).collect()
+        super::counter_prefix(&self.out.interner, &self.env)
     }
 
     /// The texts `body` spells when each one-of token in it is one of its texts, at most `limits.meaning_set` of them; `None`
     /// without such a token or past the bound.
-    pub(super) fn spelled_bodies(&self, body: &[Token]) -> Option<Vec<Rc<[Token]>>> {
+    pub(crate) fn spelled_bodies(&self, body: &[Token]) -> Option<Vec<Rc<[Token]>>> {
         let limit = usize::from(self.limits.meaning_set);
         let mut bodies: Vec<Vec<Token>> = vec![Vec::new()];
         let mut split = false;

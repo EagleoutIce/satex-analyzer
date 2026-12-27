@@ -1,6 +1,7 @@
 //! Files and terminal: \write, \read, \openin, \message.
 
 use super::*;
+use crate::analysis::facts::Typed;
 use crate::analysis::machine::WriteText;
 
 /// The `\write` stream that goes to the shell (TeX Live, "Shell escape").
@@ -342,7 +343,15 @@ impl Machine<'_> {
                 self.note_missing_file_error(&text, at);
             }
             let text = crate::analysis::machine::without_serials(&text).into_owned();
-            self.occurrence(OccKind::Message, text, Some(format!("stream {stream}")), at);
+            let typed = self.typed_runs(tokens, &text);
+            self.occurrence_written(
+                OccKind::Message,
+                text,
+                Some(format!("stream {stream}")),
+                at,
+                Box::default(),
+                typed,
+            );
             return;
         }
         let kind = if stream == SHELL_ESCAPE_STREAM { OccKind::ShellEscape } else { OccKind::Write };
@@ -661,7 +670,8 @@ impl Machine<'_> {
             self.note_missing_file_error(&text, at);
         }
         let text = crate::analysis::machine::without_serials(&text).into_owned();
-        if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written.into()) {
+        let typed = self.typed_runs(&expanded, &text);
+        if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written.into(), typed) {
             self.reads_value(node, &raw);
         }
     }
@@ -673,6 +683,39 @@ impl Machine<'_> {
         let lasts = self.par_inserted.is_some_and(|(_, again)| again > 0);
         let on_page = self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL;
         self.out.facts.text.par_starts.last().filter(|_| lasts && on_page).map(|p| p.1)
+    }
+
+    /// [`Typed`] of a text printed as `shown`: none where the tokens print another text than that.
+    fn typed_runs(&mut self, text: &[Token], shown: &str) -> Typed {
+        if !text.iter().any(|t| self.project_file(t.span.file)) {
+            return Typed::default();
+        }
+        let (to, escape) = (self.file_selector(), self.escape_char());
+        let mut rest = Some(shown);
+        let pieces: Vec<(usize, Span)> = (text.iter())
+            .map(|t| {
+                let piece = crate::engine::tex::detokenize_in(&[*t], &self.out.interner, escape, &self.catcodes, to);
+                let piece = crate::analysis::machine::without_serials(&piece);
+                rest = rest.and_then(|rest| rest.strip_prefix(&*piece));
+                (piece.len(), t.span)
+            })
+            .collect();
+        rest.map(|_| self.typed_in(pieces)).unwrap_or_default()
+    }
+
+    /// [`Typed`] of a text whose tokens print as `pieces`: how many bytes each, and where it was read.
+    pub(crate) fn typed_in(&self, pieces: impl IntoIterator<Item = (usize, Span)>) -> Typed {
+        let (mut runs, mut at): (Vec<(u32, u32, Span)>, u32) = (Vec::new(), 0);
+        for (bytes, span) in pieces {
+            let from = at;
+            at += bytes as u32;
+            match runs.last_mut().filter(|r| r.1 == from && r.2.file == span.file) {
+                Some(run) => run.1 = at,
+                None if self.project_file(span.file) => runs.push((from, at, span)),
+                None => {}
+            }
+        }
+        runs.into()
     }
 
     /// Where each run of `text`'s tokens read from a project file starts, one place per line.

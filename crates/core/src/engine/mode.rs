@@ -262,7 +262,7 @@ pub(crate) struct BoxStage {
 type Kept = ([Last; TAIL], bool, [u8; 2], Breaks, [Shrinks; 2], Vec<Value>);
 
 /// What `\unvbox` and `\unhbox` read of a list, the record first.
-const LIST_FACTS: [&str; 5] = ["vl", "nh", "nd", "first", "solid"];
+const LIST_FACTS: [&str; 6] = ["vl", "nh", "nd", "first", "solid", "dir"];
 
 /// tex.web § 463 `default_rule`: 0.4pt.
 const DEFAULT_RULE: Scaled = 2 * crate::engine::value::UNIT / 5;
@@ -992,13 +992,26 @@ impl Machine<'_> {
         if self.box_state(n) == BoxState::Void {
             return [Dim::exact(0); 3];
         }
-        if self.may_be_turned() {
-            return [Dim::ANY; 3];
-        }
+        let dims = self.box_dims_made(n);
+        if self.may_be_turned() { self.turned_dims(n, dims) } else { dims }
+    }
+
+    /// [`Machine::box_dims`] as the box was made: its own list may run in another direction (pTeX).
+    fn box_dims_made(&mut self, n: i64) -> [Dim; 3] {
         ["wd", "ht", "dp"].map(|which| {
             let key = self.box_key(which, n);
             Dim::of(&self.box_slot(key))
         })
+    }
+
+    /// The size a `\copy` or `\box` of register `n` takes to `context`: a register gets the box as it was made.
+    fn fetched_dims(&mut self, n: Option<i64>, context: BoxContext) -> [Dim; 3] {
+        match (context, n) {
+            (BoxContext::Set { .. }, Some(n)) if self.may_be_turned() && self.box_state(n) != BoxState::Void => {
+                self.box_dims_made(n)
+            }
+            _ => self.box_dims(n),
+        }
     }
 
     /// What `hpack` and `vpack` found, kept as the interval it is: a
@@ -1034,7 +1047,11 @@ impl Machine<'_> {
         let n = n?;
         match self.box_state(n) {
             BoxState::Void => Some(Value::Dimen(0)),
-            _ if self.may_be_turned() => None,
+            _ if self.may_be_turned() && !self.reads_as_made(n) => {
+                let dims = self.box_dims(Some(n));
+                let dim = dims[["wd", "ht", "dp"].iter().position(|w| *w == which)?];
+                Some(dim.value()).filter(|v| *v != Value::Unknown)
+            }
             _ => {
                 let key = self.box_key(which, n);
                 match self.box_slot(key) {
@@ -1055,6 +1072,8 @@ impl Machine<'_> {
         self.box_commit();
         match self.box_state(n) {
             BoxState::Void => {}
+            // the box keeps its size in its own direction (ptex-manual.pdf): the two are not followed apart
+            _ if self.may_be_turned() && !self.reads_as_made(n) => self.set_box_slot(Some(n), "dir", Value::Unknown),
             state => {
                 let key = self.box_key(which, n);
                 let value = if state == BoxState::Unknown {

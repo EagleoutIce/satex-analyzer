@@ -18,9 +18,9 @@ named_enum! {
 #[serde(default, deny_unknown_fields)]
 pub struct BibConfig {
     pub backend: Backend,
-    /// Whether a build run makes the `.bbl` itself when it first looks for it, from what it
-    /// cited so far ([`crate::analysis::machine::Machine`]'s `early_tool_file`). Off, the
-    /// bibliography tool runs between two runs only, as in a LaTeX build.
+    /// Whether a build run makes the `.bbl` and the index's `.ind` itself when it first looks for one, from what it
+    /// cited or indexed so far ([`crate::analysis::machine::Machine`]'s `early_tool_file`). Off, the
+    /// bibliography and index tools run between two runs only, as in a LaTeX build.
     pub early: bool,
     /// The `\bibliographystyle` quick fixes write where no class or package chooses one.
     pub style: String,

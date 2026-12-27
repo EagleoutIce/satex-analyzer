@@ -3272,6 +3272,11 @@ impl Mouth {
         self.placed(self.line, self.col)
     }
 
+    /// The line of this text the mouth stands on: [`Self::here`] names the place a written line was copied from.
+    pub fn line_of_text(&self) -> u32 {
+        self.line
+    }
+
     /// Line and column of `src` as a place: in the file a written line was copied from, where known.
     fn placed(&self, line: u32, col: u32) -> Span {
         match self.origins.as_ref().and_then(|o| o.get(line as usize - 1).or(o.last())) {
@@ -3900,20 +3905,53 @@ impl ParameterText {
     }
 }
 
+/// What the code gets for an optional argument a call leaves out (usrguide, "Special values").
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum LeftOut {
+    /// Not seen: the call may run other code.
+    #[default]
+    Unknown,
+    /// No value, which is not an empty one (`\IfNoValueTF`).
+    NoValue,
+    /// This text, maybe empty. `#2` is what argument 2 holds, a star not counted (`O{#2}m`).
+    Default(String),
+}
+
+impl LeftOut {
+    /// A default of its own text.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            LeftOut::Default(d) if !d.is_empty() && !d.contains('#') => Some(d),
+            _ => None,
+        }
+    }
+}
+
+/// How an optional argument is read.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct Optional {
+    pub left_out: LeftOut,
+    /// The key a text without one is handed on as the value of (ltcmd's `={key}`).
+    pub key: Option<String>,
+    /// No space may stand before it (ltcmd's `!`).
+    pub tight: bool,
+}
+
 /// One xparse argument type (`m`, `o`, `s`, …), as `\NewDocumentCommand` reads its arguments.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ArgType {
     Mandatory,
-    Optional(Option<String>),
+    Optional(Optional),
     Star,
     TokenFlag(char),
     Delimited {
         open: char,
         close: char,
         required: bool,
-        default: Option<String>,
+        optional: Optional,
     },
-    Embellishment(String),
+    /// `e{^_}`: the characters, in any order, each with what it holds when left out.
+    Embellishment(Vec<(char, LeftOut)>),
     /// `u{…}`: everything up to the delimiter, a `#n` a `\def` delimits.
     Until(String),
     /// Text a `\def`'s parameter text requires before its first argument.

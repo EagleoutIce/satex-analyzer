@@ -101,7 +101,13 @@ impl<'a> Machine<'a> {
             Tok::Chr(c, cat) => cat == Catcode::Space || catcodes.get(c) == cat,
             _ => true,
         };
-        watch.render(|toks| toks.iter().all(typable).then(|| crate::engine::tex::detokenize(toks, interner)));
+        let marker = interner.lookup("c_novalue_tl");
+        let marked = marker.and_then(|m| self.env.meaning(m).as_macro().map(|m| m.replacement_text.clone()));
+        let no_value = |toks: &[Token]| match toks {
+            [Token { tok: Tok::Cs(s), .. }] => Some(*s) == marker || interner.name(*s) == "NoValue",
+            _ => marked.as_ref().is_some_and(|m| toks.iter().map(|t| t.tok).eq(m.iter().map(|t| t.tok))),
+        };
+        watch.render(|toks| toks.iter().all(typable).then(|| crate::engine::tex::detokenize(toks, interner)), no_value);
         watch
     }
 
@@ -181,7 +187,13 @@ impl<'a> Machine<'a> {
         }
         self.out.plugins.read_shell_escape(&self.cfg, &self.out.project);
         let base = self.base.clone();
+        self.resolver.develops(self.out.plugins.program.ends_with("-dev"));
         self.out.plugins.read_kernel(&self.cfg, source, &base);
+        self.out.plugins.read_class(source, |class| {
+            let path = self.resolver.resolve(class, LoadKind::Class, &base)?;
+            let text = crate::project::overlay::read_to_string(&path).ok()?;
+            Some((path, text))
+        });
         let roots = &self.resolver.distribution().roots;
         self.out.plugins.read_made(roots);
     }
@@ -610,9 +622,9 @@ impl<'a> Machine<'a> {
             // Lines read so far: the furthest line seen in every file.
             for f in &self.input {
                 if let Frame::File { mouth, .. } = f {
-                    let here = mouth.here();
-                    let seen = self.lines_seen.entry(here.file).or_default();
-                    *seen = (*seen).max(here.line);
+                    // (the line of the text: a line of the run's own `.aux` stands at a number made of what it holds)
+                    let seen = self.lines_seen.entry(mouth.file).or_default();
+                    *seen = (*seen).max(mouth.line_of_text());
                 }
             }
             // Data files read with `\read` count as read lines too.
@@ -1084,7 +1096,14 @@ impl<'a> Machine<'a> {
         self.note_raised(text, at);
         // Reported like `\errmessage` errors (`raised-error`).
         let written = if self.own_file(cause.file) { Box::from([cause]) } else { Box::default() };
-        self.occurrence_written(OccKind::Message, text.to_string(), Some("errmessage".to_string()), at, written);
+        self.occurrence_written(
+            OccKind::Message,
+            text.to_string(),
+            Some("errmessage".to_string()),
+            at,
+            written,
+            Box::default(),
+        );
         self.count_error(at);
     }
 
