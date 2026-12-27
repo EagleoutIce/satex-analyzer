@@ -75,6 +75,19 @@ pub fn wait(
     }
 }
 
+/// `watching main.tex, a.tex, b.sty and 2 more, round 1: 5.3 s`, the first round also saying how to stop.
+fn status(files: &[PathBuf], dir: &Path, rounds: u32, seconds: f64) -> String {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let there: Vec<&PathBuf> = files.iter().filter(|f| f.is_file()).collect();
+    let name = |f: &&PathBuf| crate::util::one_line(&f.strip_prefix(&dir).unwrap_or(f).display().to_string());
+    let mut names = there.iter().take(3).map(name).collect::<Vec<_>>().join(", ");
+    if there.len() > 3 {
+        names += &format!(" and {} more", there.len() - 3);
+    }
+    let stop = if rounds == 1 { " · Ctrl+C stops" } else { "" };
+    format!("watching {names}, round {rounds}: {seconds:.1} s{stop}")
+}
+
 /// Set by Ctrl+C: the watch ends with the last round's exit code.
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -344,8 +357,7 @@ pub fn lint(
                             .filter(|l| !crate::linter::suppressed(l) && !records.iter().any(|r| key(r) == key(l)))
                             .collect::<Vec<_>>(),
                     );
-                    let count = crate::util::plural(files.iter().filter(|f| f.is_file()).count(), "file");
-                    let status = format!("watching {count}, round {rounds}: {seconds:.1} s");
+                    let status = status(&files, &dir, rounds, seconds);
                     let body = document(args.format, &records, &analysis, args.group, args.links);
                     match (args.format, tty) {
                         (Format::Text, true) => {
@@ -392,5 +404,24 @@ pub fn lint(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+
+    /// Bug pinned: the line named no file and did not say how to stop.
+    #[test]
+    fn the_status_names_three_files_and_says_once_how_to_stop() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+        let files: Vec<PathBuf> =
+            ["Cargo.toml", "src/lib.rs", "src/cli/watch.rs", "src/cli/render.rs"].map(|f| dir.join(f)).into();
+        let first = status(&files, &dir, 1, 5.3);
+        assert_eq!(
+            first,
+            "watching Cargo.toml, src/lib.rs, src/cli/watch.rs and 1 more, round 1: 5.3 s · Ctrl+C stops"
+        );
+        assert!(!status(&files, &dir, 2, 0.1).contains("Ctrl+C"));
     }
 }

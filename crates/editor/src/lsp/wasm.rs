@@ -16,9 +16,14 @@ struct Local {
 
 thread_local! { static LOCAL: RefCell<Option<Local>> = const { RefCell::new(None) }; }
 
-// SAFETY: Emscripten's runtime and wasm-status.js define these with these signatures
-unsafe extern "C" {
+// SAFETY: Emscripten's runtime defines it. It leaves by a JavaScript exception: called as one that never unwinds, it ran
+// whatever cleanup the compiler had put around it, and freed what the page still uses
+unsafe extern "C-unwind" {
     fn emscripten_exit_with_live_runtime() -> !;
+}
+
+// SAFETY: wasm-status.js and the C library define these with these signatures
+unsafe extern "C" {
     fn satex_status(json: *const c_char);
     fn satex_note(json: *const c_char);
     fn satex_cancelled() -> i32;

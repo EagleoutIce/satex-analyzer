@@ -173,19 +173,27 @@ impl<'d> Alone<'d> {
         if names.is_empty() || class {
             return best;
         }
-        let mut before: Vec<String> = under.iter().map(|c| of(c)).collect();
-        before.extend(Machine::expected_first(&best.0, &names).into_iter().map(|name| {
-            match is(&name, LoadKind::Class) {
-                true => of(&name),
-                false => format!("{}\\RequirePackage{{{name}}}\n", of(around)),
-            }
-        }));
-        for text in before {
+        for text in under.iter().map(|c| of(c)) {
             let second = run(&text);
             let left = missing(&second.0);
             if left.len() < names.len() {
                 (best, names) = (second, left);
             }
+        }
+        if names.is_empty() {
+            return best;
+        }
+        let own = |a: &Analysis| a.facts.loads.iter().find(|l| stem(&l.name) == root).and_then(|l| l.file);
+        let mut source = String::new();
+        let met = Machine::expecting(&best.0, own, class, |files| {
+            let first = files.first().filter(|f| is(f, LoadKind::Class));
+            let packages = files.iter().skip(first.is_some().into()).map(|p| format!("\\RequirePackage{{{p}}}\n"));
+            let (second, text) = run(&(of(first.unwrap_or(around)) + &packages.collect::<String>()));
+            source = text;
+            second
+        });
+        if let Some((second, _)) = met.filter(|(second, _)| missing(second).len() < names.len()) {
+            best = (second, source);
         }
         best
     }

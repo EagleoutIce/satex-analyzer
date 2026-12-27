@@ -49,6 +49,11 @@ impl Fix {
     pub fn new(description: impl Into<String>, applicability: Applicability, edits: Option<Vec<Edit>>) -> Fix {
         Fix { description: description.into(), applicability, edits: edits.unwrap_or_default() }
     }
+
+    /// What to do where no edit can be made.
+    pub fn advice(description: impl Into<String>) -> Fix {
+        Fix::new(description, Applicability::Unsafe, None)
+    }
 }
 
 /// An answer and what it stands on.

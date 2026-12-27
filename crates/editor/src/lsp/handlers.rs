@@ -143,7 +143,17 @@ impl ClientView {
 /// The reverse of [`path_uri`]: the local path a `file://` URI names, or
 /// `None` for any other scheme.
 pub fn uri_to_path(uri: &Uri) -> Option<std::path::PathBuf> {
-    crate::project::paths::from_file_url(uri.as_str())
+    match uri.as_str().strip_prefix("untitled:") {
+        Some(name) => untitled(name),
+        None => crate::project::paths::from_file_url(uri.as_str()),
+    }
+}
+
+/// Where a document never saved is read as standing: beside what the server's folder holds, under a name no file
+/// there has. Its text is the open buffer's, and [`path_uri`] gives back the client's `untitled:` URI.
+fn untitled(name: &str) -> Option<PathBuf> {
+    let plain: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '-' }).collect();
+    Some(std::env::current_dir().ok()?.join(format!("satex-untitled-{plain}.tex")))
 }
 
 /// A `place`d record (`path`/`line`/`col`) as an LSP [`Location`]: the span of the `word` (a name, whether it is a
@@ -685,6 +695,11 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
                 code(package.unwrap_or_default())
             ));
         }
+        let same = record.get("same_counter").and_then(Json::as_array);
+        let same: Vec<&str> = same.into_iter().flatten().filter_map(Json::as_str).collect();
+        if !same.is_empty() {
+            markdown.push_str(&format!("This is {}: a step of one steps the other.\n\n", same_counter(&same)));
+        }
         // The manual's usage line, else the run's, its arguments named by role.
         if let Some(usage) = found.usage.as_deref() {
             markdown.push_str(&format!("{}\n\n", code(usage)));
@@ -714,16 +729,21 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let doc = documented(analysis, record);
         let said = |n: &str| doc.as_ref()?.params.iter().find(|(k, _)| format!("⟨arg{k}⟩") == n).map(|(_, t)| t);
         let types = arg_types(record);
-        for (arg, ty) in &types {
-            match said(arg) {
-                Some(text) => markdown.push_str(&format!("- {} {ty}: {}\n", code(arg), prose(text))),
-                None => markdown.push_str(&format!("- {} {ty}\n", code(arg))),
+        let absent = left_out(record);
+        for n in 1..=9 {
+            let arg = &format!("⟨arg{n}⟩");
+            let find = |list: &[(String, String)]| list.iter().find(|(a, _)| a == arg).map(|(_, t)| t.clone());
+            let facts: Vec<String> = find(&types).into_iter().chain(find(&absent)).collect();
+            if facts.is_empty() {
+                continue;
             }
+            let comment = said(arg).map(|t| format!(": {}", prose(t))).unwrap_or_default();
+            markdown.push_str(&format!("- {} {}{comment}\n", code(arg), facts.join(", ")));
         }
         let untyped: Vec<_> = doc
             .iter()
             .flat_map(|d| &d.params)
-            .filter(|(n, _)| !types.iter().any(|(a, _)| *a == format!("⟨arg{n}⟩")))
+            .filter(|(n, _)| !types.iter().chain(&absent).any(|(a, _)| *a == format!("⟨arg{n}⟩")))
             .collect();
         for (n, text) in &untyped {
             markdown.push_str(&format!("- `⟨arg{n}⟩` {}\n", prose(text)));
@@ -731,7 +751,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if let Some(ty) = text("yields") {
             markdown.push_str(&format!("- yields {ty}\n"));
         }
-        if !types.is_empty() || !untyped.is_empty() || text("yields").is_some() {
+        if !types.is_empty() || !absent.is_empty() || !untyped.is_empty() || text("yields").is_some() {
             markdown.push('\n');
         }
         if let Some(doc) = &doc {
@@ -852,7 +872,37 @@ fn topics(analysis: &Analysis, name: &str, records: &[Record]) -> Vec<String> {
 /// The types a record gives its arguments ([`crate::analysis::roles::Ty`]), each by
 /// its `⟨argN⟩` in the usage line.
 fn arg_types(record: &Record) -> Vec<(String, String)> {
-    let types = record.get("types").and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str);
+    numbered(record, "types")
+}
+
+/// What each argument that may be left out holds then, as a card writes it after the argument's type.
+fn left_out(record: &Record) -> Vec<(String, String)> {
+    let say = |holds: String| {
+        // how it is read ends in brackets: `{} (={cap})`, `no value (!)`
+        let read = holds.strip_suffix(')').and_then(|h| h.rsplit_once(" ("));
+        match read.filter(|(_, how)| *how == "!" || how.starts_with("={")) {
+            Some((holds, "!")) => format!("{}, no space before it", without(holds)),
+            Some((holds, key)) => format!("{}, read as {}", without(holds), code(key)),
+            None => without(&holds),
+        }
+    };
+    numbered(record, "left_out").into_iter().map(|(arg, holds)| (arg, say(holds))).collect()
+}
+
+fn without(holds: &str) -> String {
+    match holds {
+        "no value" => "no value when left out, which `\\IfNoValueTF` tells from an empty one".to_string(),
+        "{}" => "empty when left out".to_string(),
+        text => {
+            let text = text.strip_prefix('{').and_then(|t| t.strip_suffix('}')).unwrap_or(text);
+            format!("{} when left out", code(text))
+        }
+    }
+}
+
+/// The entries `#n text` of a record's `field`, by the argument's name.
+fn numbered(record: &Record, field: &str) -> Vec<(String, String)> {
+    let types = record.get(field).and_then(Json::as_array).into_iter().flatten().filter_map(Json::as_str);
     types
         .filter_map(|t| t.strip_prefix('#')?.split_once(' '))
         .map(|(n, ty)| (format!("⟨arg{n}⟩"), ty.to_string()))
@@ -992,6 +1042,7 @@ pub fn signature_help(analysis: &Analysis, doc: &Text, position: Position) -> Op
     let label = format!("\\{name}{}", usage(record.get("signature").and_then(Json::as_str)?));
     let comment = documented(analysis, record);
     let types = arg_types(record);
+    let absent = left_out(record);
     let mut parameters = Vec::new();
     for n in 1..=9u8 {
         let arg = format!("⟨arg{n}⟩");
@@ -1004,6 +1055,8 @@ pub fn signature_help(analysis: &Analysis, doc: &Text, position: Position) -> Op
             (Some(ty), Some(text)) => Some(format!("{ty}: {text}")),
             (ty, text) => ty.or(text),
         };
+        let holds = absent.iter().find(|(a, _)| *a == arg).map(|(_, t)| t.clone());
+        let text = text.into_iter().chain(holds).reduce(|a, b| format!("{a}, {b}"));
         parameters.push(lsp_types::ParameterInformation {
             label: lsp_types::ParameterLabel::Simple(arg),
             documentation: text.map(lsp_types::Documentation::String),
@@ -1085,8 +1138,15 @@ pub fn usage(sig: &str) -> String {
                 out.push_str(&arg("", &delimiter));
                 i = end;
             }
-            'e' => i = group(i),
-            'E' => i = group(group(i)),
+            'e' | 'E' => {
+                let end = group(i);
+                chars[i..end]
+                    .iter()
+                    .filter(|c| !"{}".contains(**c))
+                    .for_each(|c| out.push_str(&arg(&format!("{c}{{"), "}")));
+                i = if c == 'E' { group(end) } else { end };
+            }
+            '=' if chars.get(i) == Some(&'{') => i = group(i),
             '+' | '!' | '>' => {
                 if c == '>' {
                     i = group(i);
@@ -1496,6 +1556,29 @@ fn bound_sites(
     all.filter(|r| at_cursor.is_none_or(|id| binding(r) == Some(id))).collect()
 }
 
+/// Where the other names of the counter `name` stand, when the cursor is where a call takes or declares it as a key.
+fn alias_sites(
+    analysis: &Analysis,
+    path: &str,
+    position: Position,
+    name: &str,
+    own: &[Record],
+    sources: &Sources,
+) -> Vec<Record> {
+    let key = |r: &Record| matches!(r.get("kind").and_then(Json::as_str), Some("key" | "key-use"));
+    let on = |r: &&Record| {
+        site_range(r, sources, name, false).is_some_and(|(p, range)| {
+            p == path && range.start.line == position.line && range.start <= position && position <= range.end
+        })
+    };
+    if !own.iter().filter(on).any(key) {
+        return Vec::new();
+    }
+    let counters = crate::analysis::machine::Counters::of(analysis);
+    let others = counters.others(name);
+    others.iter().flat_map(|n| query::occurrences_with(analysis, n)).filter(key).collect()
+}
+
 /// `textDocument/references`: every expansion of a control sequence, or
 /// every occurrence of a label/citation/environment key, under the cursor.
 pub fn references(
@@ -1508,10 +1591,13 @@ pub fn references(
     let pos = to_pos(doc, position);
     let (name, is_command) = code_word(analysis, doc, path, pos)?;
     let sources = Sources::default();
-    let locations: Vec<Location> = bound_sites(analysis, path, position, &name, is_command, declarations)
-        .iter()
-        .filter_map(|r| record_location(r, &sources, Some((&name, is_command))))
-        .collect();
+    let mut sites = bound_sites(analysis, path, position, &name, is_command, declarations);
+    if !is_command {
+        sites.extend(alias_sites(analysis, path, position, &name, &sites, &sources));
+    }
+    let word = |r: &Record| r.get("key").and_then(Json::as_str).filter(|_| !is_command).unwrap_or(&name).to_string();
+    let locations: Vec<Location> =
+        sites.iter().filter_map(|r| record_location(r, &sources, Some((&word(r), is_command)))).collect();
     (!locations.is_empty()).then_some(locations)
 }
 
@@ -1956,6 +2042,11 @@ fn before_word(doc: &Text, pos: Pos) -> u32 {
     before.chars().rev().take_while(|c| c.is_alphanumeric() || *c == '*').count() as u32
 }
 
+/// That a counter has other names.
+fn same_counter(names: &[&str]) -> String {
+    format!("the same counter as {}", names.iter().map(|n| code(n)).collect::<Vec<_>>().join(", "))
+}
+
 /// Appends the `items` whose labels `out` does not list yet.
 fn extend_new(out: &mut Vec<CompletionItem>, items: impl IntoIterator<Item = CompletionItem>) {
     let new: Vec<_> = items.into_iter().filter(|i| !out.iter().any(|o| o.label == i.label)).collect();
@@ -2032,6 +2123,18 @@ fn typed_items(
                 super::search::found(cite_items(analysis, typed), typed, shown, |it| {
                     it.filter_text.clone().unwrap_or_default()
                 })
+            }
+            (Ty::Named(crate::engine::tex::RegKind::Count), _) => {
+                let counters = crate::analysis::machine::Counters::of(analysis);
+                let names = counters.names().filter(|n| n.starts_with(typed.trim()));
+                let shown = names.filter(|n| !analysis.settings.conventions.is_internal(n));
+                shown
+                    .map(|n| {
+                        let same = counters.others(n);
+                        let what = if same.is_empty() { "counter".into() } else { same_counter(&same) };
+                        item(n.to_string(), CompletionItemKind::VARIABLE, Some(what), 0)
+                    })
+                    .collect()
             }
             (Ty::Key(KeyKind::Environment), Some(arg)) => environment_items(analysis, doc, path, arg, after, pos),
             (Ty::File(kind), _) if hit.file && !(hit.prefix.is_empty() && hit.suffix.is_empty()) => {
@@ -2691,11 +2794,11 @@ fn optional_default(analysis: &Analysis, name: &str, nth: usize) -> Option<Strin
     analysis.env.meaning(sym).as_macro()?;
     let spec = query::signature(analysis, sym)?;
     let optional = spec.items.iter().filter_map(|a| match a {
-        crate::engine::tex::ArgType::Optional(d) => Some(d.clone()),
-        crate::engine::tex::ArgType::Delimited { open: '[', default, .. } => Some(default.clone()),
+        crate::engine::tex::ArgType::Optional(o) => Some(o),
+        crate::engine::tex::ArgType::Delimited { open: '[', optional, .. } => Some(optional),
         _ => None,
     });
-    optional.into_iter().nth(nth).flatten()
+    optional.into_iter().nth(nth)?.left_out.text().map(str::to_string)
 }
 
 fn option_items(analysis: &Analysis, name: &str) -> Vec<CompletionItem> {
@@ -3077,14 +3180,15 @@ pub fn linked_environment(text: &str, position: Position) -> Option<lsp_types::L
 pub(super) use crate::engine::tex::uncommented;
 
 /// Environments defined at `pos`: the run's `\X`/`\endX` pairs, less those the document defines
-/// only later, each with whether its code reaches `\item` (a list).
+/// only later, each with whether the author writes its `\item`s (a list).
 pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)> {
     let later = |sym| {
         let (defs, places) = (&analysis.facts.defs, analysis.defs_of(sym));
         let seen = |&i: &usize| analysis.visible_in(defs[i].span, analysis.main_file, pos.line, pos.col);
         !places.is_empty() && !places.iter().any(seen)
     };
-    // A list environment is made with `\list`, whose items are `\item`s.
+    // A list environment is made with `\list`, whose items are `\item`s, or defines `\item` itself. One that
+    // runs `\item` on its own (`quotation`, and `abstract` through it) leaves none to write.
     let list = analysis.interner.lookup("list");
     let mut out = Vec::new();
     for i in 0..analysis.interner.len() as u32 {
@@ -3098,11 +3202,36 @@ pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)>
         if !user(begin) || !user(end) || later(begin) {
             continue;
         }
-        let items = list.is_some_and(|l| body_reach(analysis, base, REACH, true).contains(&l));
+        let listed = list.is_some_and(|l| body_reach(analysis, base, REACH, true).contains(&l));
+        let (runs, defines) = own_items(analysis, base);
+        let items = listed && !runs || defines;
         out.push((base.to_string(), items));
     }
     out.sort();
     out
+}
+
+/// Whether `name`'s code runs `\item`, and whether it defines one: what `\list` and `\item` themselves hold aside,
+/// and only as deep as an environment's own code goes, not the error reports below it.
+fn own_items(analysis: &Analysis, name: &str) -> (bool, bool) {
+    use crate::engine::builtins::Primitive::{Def, Let};
+    let [item, list] = ["item", "list"].map(|n| analysis.interner.lookup(n));
+    let mut queue: std::collections::VecDeque<_> = analysis.interner.lookup(name).into_iter().collect();
+    let mut seen = BTreeSet::new();
+    let (mut runs, mut defines) = (false, false);
+    while let Some(sym) = queue.pop_front() {
+        let Some(mac) = analysis.env.meaning(sym).as_macro().cloned() else { continue };
+        let mut assigns = false;
+        for cs in mac.replacement_text.iter().filter_map(|t| t.cs()) {
+            if Some(cs) == item {
+                (runs, defines) = (runs || !assigns, defines || assigns);
+            } else if !assigns && Some(cs) != list && seen.len() < 40 && seen.insert(cs) {
+                queue.push_back(cs);
+            }
+            assigns = matches!(analysis.env.meaning(cs).prim(), Some(Def { .. } | Let { .. }));
+        }
+    }
+    (runs, defines)
 }
 
 /// How many macros [`body_reach`] expands to see what code calls.
@@ -3857,7 +3986,7 @@ fn signature_snippet(
         stop += 1;
         format!("${{{stop}:{}}}", name.replace(['$', '}', '\\'], ""))
     };
-    for item in read {
+    for (i, item) in read.iter().enumerate() {
         match item {
             ArgType::Star => signature.push('*'),
             ArgType::TokenFlag(c) => signature.push(*c),
@@ -3875,15 +4004,20 @@ fn signature_snippet(
                     snippet.push_str(&format!("{open}{}{close}", field("arg")));
                 }
             }
-            ArgType::Embellishment(e) => e.chars().for_each(|c| signature.push_str(&format!("{c}{{⟨arg⟩}}"))),
+            ArgType::Embellishment(marks) => {
+                marks.iter().for_each(|(c, _)| signature.push_str(&format!("{c}{{⟨arg⟩}}")))
+            }
             ArgType::Literal(text) => {
                 signature.push_str(text);
                 snippet.push_str(text);
             }
-            // `#{`: the `{` stays, what follows reads it
+            // `#{`: the `{` stays, what follows reads it. What stands before the brace may be left out where braced
+            // arguments follow (`\textcolor`'s model): a field there would take the caret out of the first brace
             ArgType::Until(d) if d == "{" => {
                 signature.push_str("⟨arg⟩");
-                snippet.push_str(&field("arg"));
+                if !read[i + 1..].iter().any(|a| matches!(a, ArgType::Mandatory)) {
+                    snippet.push_str(&field("arg"));
+                }
             }
             ArgType::Until(d) => {
                 signature.push_str(&format!("⟨arg⟩{d}"));

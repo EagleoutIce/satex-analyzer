@@ -57,6 +57,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         call: None,
         site: None,
         written: Box::default(),
+        typed: Box::default(),
         package: None,
         node: crate::engine::env::NodeId(0),
         section: None,
@@ -96,6 +97,8 @@ struct Guess {
     graphics_path: Vec<String>,
     /// `\input`s no file of the document's folder answers: looked up in the installation next.
     inputs: Vec<(Span, String)>,
+    /// Classes and packages beside the document: their text alone, as their commands run on conditions.
+    local: Vec<(PathBuf, String)>,
 }
 
 impl Guess {
@@ -145,8 +148,11 @@ impl Guess {
                     for key in keys().filter(|_| !one).chain(one.then_some(arg.trim())) {
                         self.occurrences.push(occurrence(*kind, key, None, span));
                     }
+                } else if name == "documentclass" {
+                    self.local(dir, arg.trim(), "cls");
                 } else if early.packages.iter().any(|n| n == name) {
                     for key in keys() {
+                        self.local(dir, key, "sty");
                         self.loads.push(load(key, LoadKind::Package, options, span, LoadStatus::Read));
                     }
                 } else if early.graphics.iter().any(|n| n == name) {
@@ -175,6 +181,16 @@ impl Guess {
                 }
             }
             i = next;
+        }
+    }
+
+    /// Takes the class or package `name` of the document's folder, if it is there.
+    fn local(&mut self, dir: &Path, name: &str, extension: &str) {
+        let path = dir.join(format!("{name}.{extension}"));
+        if self.local.iter().all(|(p, _)| *p != path)
+            && let Ok(text) = crate::project::overlay::read_to_string(&path)
+        {
+            self.local.push((path, text));
         }
     }
 
@@ -237,6 +253,8 @@ pub fn sketch(source: &str, main: &Path, cfg: &Config) -> Analysis {
     }
     guess.missing_graphics(&dir, early, cfg);
     guess.missing_inputs(&dir, cfg);
+    // after the last scan: they take the next file numbers and are not scanned
+    guess.files.append(&mut guess.local);
     let paths: Vec<PathBuf> = guess.files.iter().map(|(p, _)| p.clone()).collect();
     let mut analysis = Analysis::sketch(source, &paths, cfg, guess.loads);
     *analysis.facts.occurrences = guess.occurrences.into();

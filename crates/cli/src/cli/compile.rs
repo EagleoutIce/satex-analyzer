@@ -588,7 +588,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
     let latex = analysis.plugins.kernel == crate::plugins::Kernel::Latex;
     let plain = analysis.plugins.kernel.is_plain_family();
+    let develops = format!("{}-dev", engine.program());
     let program = match latex || analysis.plugins.program.is_empty() {
+        // `% !TeX program = pdflatex-dev`: the next LaTeX's format
+        true if analysis.plugins.program.ends_with("-dev") => develops.as_str(),
         true => engine.program(),
         false => analysis.plugins.program.as_str(),
     };
@@ -685,6 +688,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     }
     // these two have a line per step: the others keep the engine's output, and `-v` latexmk's
     QUIET.set(chosen == "satex" || (chosen == "latexmk" && analysis.settings.verbose == 0));
+    VERBOSE.set(analysis.settings.verbose);
     super::board::set(|v| {
         (v.doc, v.engine, v.system) = (file.to_string(), program.to_string(), chosen.to_string());
         if chosen != "satex" {
@@ -709,14 +713,21 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let mut args: Vec<&str> = rcs.iter().chain(&at).map(String::as_str).collect();
             args.extend(["-interaction=nonstopmode", "-file-line-error", "-synctex=1", "-f", "-pv-", "-pvc-"]);
             let setting = |key: &str| project.setting(key).filter(|_| trusted);
+            let runs;
             if !["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex"].iter().any(|k| setting(k).is_some()) {
                 if engine.has_ptex() {
                     // Their formats write DVI, which dvipdfmx turns into a PDF.
                     args.extend(["-e", "$dvipdf=q(dvipdfmx %O -o %D %S)", "-e"]);
-                    args.push(match engine.has_uptex() {
-                        true => "$latex=q(uplatex %O %S)",
-                        false => "$latex=q(platex %O %S)",
-                    });
+                }
+                if engine.has_ptex() || program.ends_with("-dev") {
+                    let set = match engine {
+                        _ if engine.has_ptex() => "latex",
+                        crate::project::config::Engine::PdfTeX => "pdflatex",
+                        _ => engine.program(),
+                    };
+                    runs = format!("${set}=q({program} %O %S)");
+                    args.extend((!engine.has_ptex()).then_some("-e"));
+                    args.push(&runs);
                 }
                 args.push(match engine {
                     crate::project::config::Engine::LuaTeX => "-lualatex",
@@ -853,7 +864,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 }
                 status = build(program, &args, file, &dir)?;
             }
-            status
+            // an `.xdv` here is an older build's: `xelatex` drove its own pages
+            let dvi = crate::project::config::Engine::writes_dvi(program);
+            let driven = if dvi { drive(program, &log_path, &dir)? } else { None };
+            driven.filter(|_| status.success()).unwrap_or(status)
         }
     };
     if view {
@@ -1005,6 +1019,7 @@ pub fn is_build_output(file: &Path) -> bool {
                 "fmt",
                 "bcf",
                 "xdv",
+                "dvi",
                 "idx",
                 "ilg",
                 "blg",
@@ -1060,6 +1075,21 @@ fn seed() -> &'static str {
 /// edit's build: a build that finds an `.aux` asks only whether it is one of them.
 const SEEDS: [&str; 2] = ["\\relax \n\\gdef \\@abspage@last{1}\n", "\\relax \n"];
 
+/// The PDF of the pages a `program` that writes none left beside `log`: XeTeX's `.xdv`, a DVI of pTeX's formats.
+fn drive(program: &str, log: &Path, dir: &Path) -> Result<Option<std::process::ExitStatus>, String> {
+    let (driver, pages) = match program {
+        "xelatex" | "xetex" => ("xdvipdfmx", log.with_extension("xdv")),
+        _ if crate::project::config::Engine::writes_dvi(program) => ("dvipdfmx", log.with_extension("dvi")),
+        _ => return Ok(None),
+    };
+    if !pages.is_file() {
+        return Ok(None);
+    }
+    let pdf = log.with_extension("pdf").display().to_string();
+    let args: &[&str] = if driver == "xdvipdfmx" { &["-q", "-E", "-o", &pdf] } else { &["-q", "-o", &pdf] };
+    build(driver, args, &pages.display().to_string(), dir).map(Some)
+}
+
 /// satex's own build in `at`: engine passes until the build files rest (at most `passes`), with
 /// BibTeX, Biber and makeindex where their inputs changed. The preamble is read from a format
 /// dumped once per preamble. An `.aux`-less build starts from [`seed`]. SyncTeX is compressed
@@ -1090,8 +1120,7 @@ fn own(
     args.push("-recorder".into());
     // XeTeX hands pages to xdvipdfmx, which waits for none while a pass runs (a third to half of
     // it). Passes keep the pages; the driver runs once after the last, as latexmk does.
-    let paged = matches!(program, "xelatex" | "xetex");
-    if paged {
+    if matches!(program, "xelatex" | "xetex") {
         args.push("-no-pdf".into());
     }
     if at != dir {
@@ -1187,7 +1216,15 @@ fn own(
     let way = format!("{:016x}", format_way());
     let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock), &way].join("\t"));
     #[cfg(unix)]
-    if let Some(raw) = current(&done, &head) {
+    let kept = current(&done, &head);
+    #[cfg(unix)]
+    if let Err(why) = &kept
+        && VERBOSE.get() >= 3
+    {
+        eprintln!("satex: built again: {why}");
+    }
+    #[cfg(unix)]
+    if let Ok(raw) = kept {
         let secs = started.elapsed().as_secs_f64();
         board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
         let read = crate::util::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
@@ -1353,13 +1390,8 @@ fn own(
         untrusted("xindy");
     }
     let mut status = status.ok_or("no pass ran")?;
-    let pages = at.join(format!("{job}.xdv"));
-    if paged && pages.is_file() {
-        let pdf = at.join(format!("{job}.pdf")).display().to_string();
-        let driven = build("xdvipdfmx", &["-q", "-E", "-o", &pdf], &pages.display().to_string(), dir)?;
-        if status.success() {
-            status = driven;
-        }
+    if let Some(driven) = drive(program, &at.join(format!("{job}.log")), dir)?.filter(|_| status.success()) {
+        status = driven;
     }
     // the next build's passes read the format when it is there by now: its warm engine too
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
@@ -1607,12 +1639,36 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
 }
 
 /// The status of the build whose key in `done` still holds: head `head`, every stamp unchanged.
+/// Else what parts this build from it.
 #[cfg(unix)]
-fn current(done: &Path, head: &str) -> Option<i32> {
-    let key = crate::util::read_to_string(done).ok()?;
-    let (raw, rest) = key.strip_prefix(head)?.split_once('\n')?;
+fn current(done: &Path, head: &str) -> Result<i32, String> {
+    let none = || "no settled build is recorded".to_string();
+    let key = crate::util::read_to_string(done).map_err(|_| none())?;
+    let (was, rest) = key.split_once('\n').ok_or_else(none)?;
+    if was != head.trim_end_matches('\n') {
+        return Err(format!("{} changed", parted(was, head.trim_end_matches('\n'))));
+    }
+    let (raw, rest) = rest.split_once('\n').ok_or_else(none)?;
     let written = std::fs::metadata(done).and_then(|m| m.modified()).ok();
-    holds(rest, written).then(|| raw.parse().ok()).flatten()
+    match changed(rest, written) {
+        Some(path) => Err(format!("{path} changed")),
+        None => raw.parse().ok().filter(|_| !rest.is_empty()).ok_or_else(none),
+    }
+}
+
+/// The first field by which the heads `was` and `now` of two keys differ.
+#[cfg(unix)]
+fn parted(was: &str, now: &str) -> &'static str {
+    const FIELDS: [&str; 5] =
+        ["the engine", "the engine's options", "the main file", "the environment TeX reads", "the engine or satex"];
+    // the clock field is `GRAIN ENVIRONMENT`
+    let grain = |f: &str| f.rsplit_once(' ').map(|(g, _)| g.to_string());
+    let mut fields = was.split('\t').zip(now.split('\t')).enumerate();
+    match fields.find(|(_, (w, n))| w != n) {
+        Some((3, (w, n))) if grain(w) != grain(n) => "the clock the document may read (compile.clock)",
+        Some((i, _)) => FIELDS.get(i).unwrap_or(&"the build"),
+        None => "the build",
+    }
 }
 
 /// A file's identity and change marks: device, inode, size, modification and change times in
@@ -1627,29 +1683,39 @@ fn meta(m: &std::fs::Metadata) -> String {
 /// Whether every line of a key (`stamp`) stamps as it did, `written` when the key was.
 #[cfg(unix)]
 fn holds(key: &str, written: Option<std::time::SystemTime>) -> bool {
-    !key.is_empty()
-        && key.lines().all(|l| {
-            let path = l.split('\t').next().unwrap_or_default();
-            // unchanged metadata holds, unless the file may have changed within the clock's grain
-            // after the stamp (git's racy rule): then its hash decides
-            if let [_, sum, was] = l.split('\t').collect::<Vec<_>>()[..] {
-                let now = std::fs::metadata(path);
-                let racy = |m: &std::fs::Metadata| {
-                    let at = m.modified().ok().zip(written);
-                    at.is_none_or(|(at, written)| at + std::time::Duration::from_secs(2) > written)
-                };
-                if now.as_ref().is_ok_and(|m| m.is_file() && meta(m) == was && !racy(m)) {
-                    return true;
-                }
-                let again = stamp(Path::new(path), false);
-                return again.split('\t').nth(1).map(|h| h.trim_end()) == Some(sum);
-            }
-            let (path, deep) = match path.strip_suffix("//") {
-                Some(d) => (d, true),
-                None => (path.strip_suffix('/').unwrap_or(path), false),
-            };
-            stamp(Path::new(path), deep) == format!("{l}\n")
-        })
+    !key.is_empty() && changed(key, written).is_none()
+}
+
+/// The path of the first line of `key` that no longer stamps as it did.
+#[cfg(unix)]
+fn changed(key: &str, written: Option<std::time::SystemTime>) -> Option<&str> {
+    let gone = key.lines().find(|l| !stamps_so(l, written));
+    gone.map(|l| l.split('\t').next().unwrap_or_default())
+}
+
+/// Whether the line `l` of a key written at `written` stamps as it did.
+#[cfg(unix)]
+fn stamps_so(l: &str, written: Option<std::time::SystemTime>) -> bool {
+    let path = l.split('\t').next().unwrap_or_default();
+    // unchanged metadata holds, unless the file may have changed within the clock's grain
+    // after the stamp (git's racy rule): then its hash decides
+    if let [_, sum, was] = l.split('\t').collect::<Vec<_>>()[..] {
+        let now = std::fs::metadata(path);
+        let racy = |m: &std::fs::Metadata| {
+            let at = m.modified().ok().zip(written);
+            at.is_none_or(|(at, written)| at + std::time::Duration::from_secs(2) > written)
+        };
+        if now.as_ref().is_ok_and(|m| m.is_file() && meta(m) == was && !racy(m)) {
+            return true;
+        }
+        let again = stamp(Path::new(path), false);
+        return again.split('\t').nth(1).map(|h| h.trim_end()) == Some(sum);
+    }
+    let (path, deep) = match path.strip_suffix("//") {
+        Some(d) => (d, true),
+        None => (path.strip_suffix('/').unwrap_or(path), false),
+    };
+    stamp(Path::new(path), deep) == format!("{l}\n")
 }
 
 /// The pass `command` by the warm engine (`warm.rs`), named on stderr as a run is.
@@ -1700,6 +1766,8 @@ fn warmed(
 thread_local! {
     /// Whether this build's steps have their own lines, so the engine's output stays in its log.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The `-v`s of this build.
+    static VERBOSE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 /// The search paths this build gives its engines and tools ([`crate::project::paths::VARIABLES`]).
@@ -3424,6 +3492,24 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 
 #[cfg(test)]
 mod tests {
+    /// A build that runs again says why: the minute a document may read, else the first changed file.
+    #[cfg(unix)]
+    #[test]
+    fn a_build_run_again_says_what_parted_it() {
+        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-built-again")).unwrap();
+        let (done, read) = (dir.join("doc.done"), dir.join("doc.tex"));
+        std::fs::write(&read, "a").unwrap();
+        let head = |minute: u32| format!("pdflatex\t-recorder\tdoc.tex\tminute {minute} 0f\t1\n");
+        std::fs::write(&done, format!("{}0\n{}", head(1), super::stamp(&read, false))).unwrap();
+        assert_eq!(super::current(&done, &head(1)), Ok(0));
+        let why = super::current(&done, &head(2)).unwrap_err();
+        assert!(why.contains("compile.clock"), "{why}");
+        std::fs::write(&read, "b").unwrap();
+        let why = super::current(&done, &head(1)).unwrap_err();
+        assert!(why.starts_with(&read.display().to_string()), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The options of a resource are a key list: `src` in any place, braced or not, else the resource's name.
     #[test]
     fn bib2gls_databases_of_a_resource_line() {

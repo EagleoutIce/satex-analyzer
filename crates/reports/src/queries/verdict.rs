@@ -54,7 +54,7 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
     let unread =
         || analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, "file-not-read" | "unresolved-input"));
     // the first by name: a file library code asks for has no finding that names it
-    let first = unread().find_map(|d| unread_name(&d.message));
+    let first = unread().find_map(|d| unread_name(&d.message)).map(crate::linter::shared::readable);
     let unread = unread().count();
     let lacking = || match (first, unread) {
         (Some(name), 1) => format!("1 file not read ({name})"),

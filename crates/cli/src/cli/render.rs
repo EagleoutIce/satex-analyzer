@@ -67,10 +67,10 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 62] = [
+const COLUMNS: [&str; 64] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "char", "letter", "subject", "part_of", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error", "installed", "newest", "note",
-    "signature", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
+    "tag", "name", "callee", "key", "char", "letter", "subject", "same_counter", "part_of", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error", "installed", "newest", "note",
+    "signature", "left_out", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "body", "reference", "root",
     "file", "state",
 ];
@@ -731,38 +731,41 @@ fn tally(parts: &[(usize, &str, Style)]) -> String {
     let parts: Vec<String> = parts
         .iter()
         .filter(|(n, ..)| *n > 0)
-        .map(|(n, word, style)| format!("{style}{}{style:#}", plural(*n, word)))
+        // the severity JSON calls `info` has no plural
+        .map(|(n, word, style)| match *word {
+            "info" => format!("{style}{n} {word}{style:#}"),
+            _ => format!("{style}{}{style:#}", plural(*n, word)),
+        })
         .collect();
     parts.join(&label(", "))
 }
 
 /// The rows that stand for `records` while the run goes on, on a terminal: the [`EARLY_SHOWN`] worst, and all of
-/// them while the listing is open. `waiting` are those the pass `next.0` of at most `next.1` may still change.
-pub fn early_head(records: &[Record], waiting: &[Record], next: (u32, u32)) -> crate::util::progress::Headline {
-    let mut short = early_line(records, EARLY_SHOWN, "list");
-    let mut full = early_line(records, usize::MAX, "close");
+/// them while the listing is open. `waiting` are those the pass `pass` may still change.
+pub fn early_head(records: &[Record], waiting: &[Record], pass: u32) -> crate::util::progress::Headline {
+    let short = early_line(records, waiting.len(), EARLY_SHOWN, "list");
+    let mut full = early_line(records, waiting.len(), usize::MAX, "close");
     if !waiting.is_empty() {
-        let (n, (pass, most)) = (waiting.len(), next);
-        let said = label(&format!(" · {n} more may change in pass {pass} of at most {most}"));
-        for text in [&mut short, &mut full] {
-            let at = text.find('\n').unwrap_or(text.len());
-            text.insert_str(at, &said);
-        }
         // the same rows, under their own heading
-        let rows = early_line(waiting, usize::MAX, "close");
+        let rows = early_line(waiting, 0, usize::MAX, "close");
         let rows = rows.split_once('\n').map_or("", |r| r.1);
         let _ = write!(full, "\n  {}\n{rows}", label(&format!("waiting for pass {pass}:")));
     }
     crate::util::progress::Headline { short, full }
 }
 
-/// `  3 early findings: 1 error, 2 warnings · press l to list` and the `most` worst, one line each.
-fn early_line(records: &[Record], most: usize, key: &str) -> String {
+/// `  3 early findings: 1 error, 2 warnings · press l to list` and the `most` worst, one line each. With `waiting`
+/// ones the counts make room for theirs: the line fits 60 columns.
+fn early_line(records: &[Record], waiting: usize, most: usize, key: &str) -> String {
     let count = |level: &str| records.iter().filter(|r| r.get("severity").map(plain).as_deref() == Some(level)).count();
     let counts = tally(&[(count("error"), "error", ERROR), (count("warning"), "warning", WARNING)]);
     let counts = if counts.is_empty() { String::new() } else { format!(": {counts}") };
-    let found = plural(records.len(), "early finding");
-    let mut out = format!("  {found}{counts}{}", label(&format!(" · press {STRONG}l{STRONG:#}{SECONDARY} to {key}")));
+    let found = match (records.len(), waiting) {
+        (n, 0) => format!("{}{counts}", plural(n, "early finding")),
+        (0, m) => format!("{}, not final yet", plural(m, "early finding")),
+        (n, m) => format!("{}, {m} may change", plural(n, "early finding")),
+    };
+    let mut out = format!("  {found}{}", label(&format!(" · press {STRONG}l{STRONG:#}{SECONDARY} to {key}")));
     let rank = |r: &&Record| ["error", "warning"].iter().position(|s| *s == field(r, "severity")).unwrap_or(2);
     let mut worst: Vec<&Record> = records.iter().collect();
     worst.sort_by_key(rank);
@@ -856,7 +859,7 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let counts = tally(&[
         (errors, "error", ERROR),
         (warnings, "warning", WARNING),
-        (suggestions, "suggestion", INFO),
+        (suggestions, "info", INFO),
         (performance.len(), "performance note", Style::new()),
         (if on_terminal() { 0 } else { precision.len() }, "precision note", IMPRECISION),
     ]);
@@ -1802,6 +1805,21 @@ mod tests {
     use super::*;
     use crate::queries::published::fix_all;
 
+    /// Bug pinned: at 60 columns the headline of a run going on was cut inside a word.
+    #[test]
+    fn the_early_headline_fits_60_columns() {
+        let finding = |severity: &str| {
+            let record = serde_json::json!({ "code": "S001", "severity": severity, "message": "m" });
+            record.as_object().cloned().unwrap().into_iter().collect::<Record>()
+        };
+        let some: Vec<Record> = (0..100).map(|i| finding(if i < 2 { "warning" } else { "info" })).collect();
+        for (records, waiting) in [(&some[..], &[][..]), (&[], &some), (&some, &some)] {
+            let head = early_head(records, waiting, 2).short;
+            let first = anstream::adapter::strip_str(head.lines().next().unwrap()).to_string();
+            assert!(first.chars().count() < 60 && !first.contains("at most"), "{first}");
+        }
+    }
+
     /// A name or a file keeps room to be read when the row is too wide: only free text shrinks to a
     /// stub. Pins `\c_sys_…` for a long name beside a wide body.
     #[test]
@@ -2021,7 +2039,7 @@ mod tests {
         assert!(
             anstream::adapter::strip_str(&out)
                 .to_string()
-                .contains("1 error, 1 warning, 1 suggestion, 1 performance note, 1 precision note")
+                .contains("1 error, 1 warning, 1 info, 1 performance note, 1 precision note")
         );
     }
 

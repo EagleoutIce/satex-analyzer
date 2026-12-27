@@ -61,7 +61,7 @@ impl TypePlugin for Color {
     }
 
     fn complete(&self, cx: &Cx, _hit: &Hit) -> Option<Vec<CompletionItem>> {
-        Some(items(cx.analysis, cx.path, cx.pos))
+        Some(if valued(cx.doc, cx.pos) { Vec::new() } else { items(cx.analysis, cx.path, cx.pos) })
     }
 
     fn view(&self, cx: &Cx, hit: &Hit) -> Option<Json> {
@@ -95,6 +95,16 @@ impl TypePlugin for Color {
         }
         document_colors(analysis, doc, path)
     }
+}
+
+/// Whether the argument at `pos` stands behind a model (`\textcolor[HTML]{`): it is a value of that model then, no
+/// color's name. `named` is the drivers' model whose values are names (color.sty, `\c@lor@@named`).
+fn valued(doc: &Text, pos: Pos) -> bool {
+    let line = doc.line(pos.line);
+    let before = &line[..crate::engine::source::byte_of_col(line, pos.col).min(line.len())];
+    let arg = crate::lsp::handlers::argument_at(before).filter(|a| a.open == '{');
+    let model = arg.and_then(|a| a.groups.trim_start().strip_prefix('[')?.split(']').next());
+    model.is_some_and(|m| !matches!(m.trim(), "" | "named"))
 }
 
 /// Whether `name` is defined on the cursor's line.

@@ -170,6 +170,55 @@ pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> 
             == Some(crate::engine::builtins::Primitive::Message { error: true })
 }
 
+/// The parts of a message the document types itself (`\typeout{…}`, a file's name): they say nothing of the document.
+/// A project's own class or package is library code.
+fn typed_by_document<'a>(analysis: &'a Analysis, o: &'a Occurrence) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let library = |s: Span| analysis.facts.loads.iter().any(|l| l.file == Some(s.file) && l.kind.is_package());
+    o.typed.iter().filter(move |(.., s)| !library(*s)).map(|&(from, to, _)| (from as usize, to as usize))
+}
+
+/// Where library code writes `phrase` in the message.
+fn phrase_at(analysis: &Analysis, o: &Occurrence, phrase: &str) -> Option<usize> {
+    let typed = |at: usize| typed_by_document(analysis, o).any(|(from, to)| from < at + phrase.len() && at < to);
+    o.key.match_indices(phrase).map(|(at, _)| at).find(|&at| !typed(at))
+}
+
+/// What `parse` reads in each message, with its place in run order, where the library's own words make it a message of
+/// that kind: `parse` takes it also with other letters in the parts the document types.
+pub fn messages<'a, T>(
+    analysis: &'a Analysis,
+    parse: impl Fn(&str) -> Option<T> + 'a,
+) -> impl Iterator<Item = (usize, &'a Occurrence, T)> + 'a {
+    let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
+    messages.filter_map(move |(i, o)| {
+        let read = parse(&o.key)?;
+        let mut masked = o.key.clone();
+        for (from, to) in typed_by_document(analysis, o).collect::<Vec<_>>().into_iter().rev() {
+            let other = |c: char| match c {
+                c if c.is_numeric() => '0',
+                c if c.is_alphabetic() => 'x',
+                c => c,
+            };
+            let part: String = masked.get(from..to)?.chars().map(other).collect();
+            masked.replace_range(from..to, &part);
+        }
+        (masked == o.key || parse(&masked).is_some()).then_some((i, o, read))
+    })
+}
+
+/// The messages in which library code says `phrase`, with what follows it and what makes the message unsure.
+pub fn said<'a>(
+    analysis: &'a Analysis,
+    phrase: &'a str,
+) -> impl Iterator<Item = (&'a Occurrence, &'a str, Option<Unsure>)> + 'a {
+    let says = move |o: &'a Occurrence| Some(&o.key[phrase_at(analysis, o, phrase)? + phrase.len()..]);
+    let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
+    messages.filter_map(move |(i, o)| {
+        let rest = says(o)?;
+        Some((o, rest, doubt(analysis, i).or((!o.certain).then_some(Unsure::Undecided))))
+    })
+}
+
 /// Where the document asked for what stands at `span`, and the file it reads there that led to it: up the loads
 /// from a library file to the document's request. A load no file's text asks for (a hook's code runs it) stands
 /// in library code: the document's call it ran under is where its errors are the author's.
@@ -195,6 +244,8 @@ pub fn requested_at<'a>(analysis: &'a Analysis, view: &super::text::View, at: Sp
 pub enum Unsure {
     /// On a path the run could not decide.
     Undecided,
+    /// Only where a fact holds that the run could not decide, which this names.
+    If(&'static str),
     /// After a row the run rests on ([`Diagnostic::rest`]), which this names.
     After(Rest, String),
 }
@@ -213,6 +264,7 @@ impl Unsure {
     pub fn note(&self) -> String {
         match self {
             Unsure::Undecided => " (on a path the run could not decide: TeX may raise it)".into(),
+            Unsure::If(fact) => format!(" (only if {fact}, which the run could not decide)"),
             Unsure::After(Rest::Assumed, cause) => format!(" (holds if {cause} holds)"),
             Unsure::After(Rest::Gap, cause) => format!(" (may follow from {cause}: check that first)"),
         }
@@ -224,20 +276,6 @@ impl Unsure {
 /// An error after it may be its echo, not TeX's.
 pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
-}
-
-/// Where, among the uses in run order, the command stands that raised the row `d`, or before it: what was met before
-/// that does not rest on the row. The first use at the document's place, the first at the row's own (a file of the run,
-/// `.aux`, is read more than once) and the first behind the last occurrence recorded before the row are none of them
-/// after the command, so the last of the three is as near as is known.
-pub fn asked(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> usize {
-    let uses = &analysis.facts.expansions;
-    let first = |at: Span| uses.iter().position(|e| e.span == at);
-    let behind = || {
-        let last = analysis.facts.occurrences.get(d.after.checked_sub(1)?)?.node;
-        Some(uses.iter().position(|e| e.node.is_some_and(|n| n > last)).unwrap_or(uses.len()))
-    };
-    [d.origin.and_then(first), first(d.span), behind()].into_iter().flatten().max().unwrap_or(0)
 }
 
 /// Whether code the run did not follow (an undecided conditional whose arms were skipped, a call
@@ -729,7 +767,7 @@ impl<'a> Index<'a> {
                 let rows = a.facts.diagnostics.iter().filter(|d| d.rest() == Some(rest));
                 let d = rows.min_by_key(|d| d.after)?;
                 let row = a.facts.diagnostics.iter().position(|r| std::ptr::eq(r, d))?;
-                Some(((d.after, row, asked(a, d)), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
+                Some(((d.after, row, d.uses), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
             };
             let firsts = [first(Rest::Gap), first(Rest::Assumed)];
             // a file that is not there is missing whatever an earlier gap hid
@@ -1575,9 +1613,9 @@ pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> [Ve
     [packages.collect(), classes.collect()]
 }
 
-/// `names` with their packages, those left out that the tagging status calls incompatible while tagging is active.
+/// `names` with their packages, those left out that the tagging status calls incompatible while tagging is active or may be.
 pub fn compatible(analysis: &Analysis, names: Vec<(String, String)>) -> Vec<(String, String)> {
-    if !crate::analysis::tagging::of(analysis).is_some_and(|t| t.active()) {
+    if !crate::analysis::tagging::of(analysis).is_some_and(|t| t.active() != Some(false)) {
         return names;
     }
     let files: Vec<String> = names.iter().map(|(_, p)| format!("{p}.sty")).collect();

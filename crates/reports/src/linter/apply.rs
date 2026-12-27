@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use serde_json::Value as Json;
 
-use crate::analysis::machine::{Analysis, Machine};
+use crate::analysis::machine::{Analysis, BuildPending, Checkpoints, Machine};
 use crate::linter::fix::{Applicability, Edit, Pos, Text};
 use crate::project::config::Config;
 use crate::queries::query::Record;
@@ -186,10 +186,17 @@ pub struct Reading {
     pub page: String,
     /// TeX reaches the document's end.
     pub ends: bool,
+    /// The files its build left: where the next build starts.
+    pub left: BuildPending,
 }
 
 /// The [`Reading`] of `analysis`.
 pub fn read(analysis: &Analysis) -> Reading {
+    reading(analysis, crate::linter::lint(analysis))
+}
+
+/// [`read`] with the findings `found` of `analysis`.
+pub fn reading(analysis: &Analysis, found: Vec<Record>) -> Reading {
     let text = &analysis.facts.text;
     let (taken, mut pars) = (text.taken(), text.pars.iter().peekable());
     let taken: crate::fixed::HashSet<u32> = taken.into_iter().collect();
@@ -205,21 +212,36 @@ pub fn read(analysis: &Analysis) -> Reading {
     }
     page.truncate(page.trim_end().len());
     let ends = analysis.coverage().ended() && !analysis.facts.diagnostics.iter().any(|d| d.code == "missing-end");
-    Reading { found: crate::linter::lint(analysis), page, ends }
+    let (files, runs) = (analysis.build_files.clone(), (*analysis.written_runs).clone());
+    Reading { found, page, ends, left: BuildPending { files, runs, ..Default::default() } }
 }
 
-/// [`read`] of the document with `texts` in place of the files. The runs since `started` share one `limits.seconds`:
-/// `None` once it is spent.
-fn analyze(main: &str, cfg: &Config, texts: &BTreeMap<String, String>, started: Instant) -> Option<Reading> {
-    let mut cfg = cfg.clone();
-    if cfg.limits.seconds > 0 {
-        cfg.limits.seconds = cfg.limits.seconds.checked_sub(started.elapsed().as_secs()).filter(|&s| s > 0)?;
+/// [`read`] of the document with `texts` in place of the files, on from the last round's states. The runs since
+/// `started` share one `limits.seconds`: `None` once it is spent.
+fn analyze(
+    main: &str,
+    states: &mut Checkpoints<'_>,
+    texts: &BTreeMap<String, String>,
+    started: Instant,
+) -> Option<Reading> {
+    let cfg = states.cfg();
+    let seconds = cfg.limits.seconds;
+    let spent = move || seconds > 0 && started.elapsed().as_secs() >= seconds;
+    if spent() {
+        return None;
     }
     for (path, text) in texts {
         crate::project::overlay::set(Path::new(path), text.clone());
     }
-    let source = crate::project::overlay::read_to_string(Path::new(main)).ok()?;
-    Some(read(&Machine::analyze(&source, Some(Path::new(main)), &cfg)))
+    let main = Path::new(main);
+    let source = crate::project::overlay::read_to_string(main).ok()?;
+    let (found, cut) = crate::analysis::probe::cancellable(Box::new(spent), || {
+        read(&match crate::plugins::discovery::is_document(&source) {
+            true => Machine::build(states, &source, main, cfg, false),
+            false => Machine::analyze(&source, Some(main), cfg),
+        })
+    });
+    (!cut).then_some(found)
 }
 
 /// Whether `after` holds an error or warning, by rule and message, that `before` lacks.
@@ -409,7 +431,7 @@ impl Trial {
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
-    Reading { found, page, ends }: Reading,
+    Reading { found, page, ends, left }: Reading,
     select: &dyn Fn(&Record) -> bool,
     unsafe_fixes: bool,
 ) -> Outcome {
@@ -424,6 +446,9 @@ pub fn fixpoint(
         refused: Default::default(),
     };
     let mut originals: BTreeMap<String, String> = BTreeMap::new();
+    let mut states = Checkpoints::new(cfg);
+    let pending = |left: BuildPending| Some((None, left)).filter(|(_, left)| !left.files.is_empty());
+    states.pending = pending(left);
     let (mut undone, started) = (0, Instant::now());
     let mut trial: Option<Trial> = None;
     let open =
@@ -458,10 +483,12 @@ pub fn fixpoint(
             if done.is_empty() || now.texts == before {
                 break 'rounds;
             }
-            let Some(Reading { found: next, page, ends }) = analyze(main, cfg, &now.texts, started) else {
+            let Some(Reading { found: next, page, ends, left }) = analyze(main, &mut states, &now.texts, started)
+            else {
                 now.texts = before;
                 break 'rounds;
             };
+            states.pending = pending(left);
             let stays = outlived(&next, &done, [&before, &now.texts]);
             let more = errors(&next).saturating_sub(errors(&now.found));
             let alone = done.len() == 1;
@@ -696,7 +723,10 @@ mod tests {
         let mut cfg = Config::default();
         cfg.limits.seconds = 5;
         let spent = Instant::now().checked_sub(std::time::Duration::from_secs(5)).unwrap();
-        assert!(analyze("none.tex", &cfg, &BTreeMap::from([("none.tex".into(), "x".into())]), spent).is_none());
+        assert!(
+            analyze("none.tex", &mut Checkpoints::new(&cfg), &BTreeMap::from([("none.tex".into(), "x".into())]), spent)
+                .is_none()
+        );
         crate::project::overlay::clear();
     }
 

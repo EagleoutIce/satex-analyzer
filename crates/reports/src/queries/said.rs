@@ -67,6 +67,10 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         )
         .then(|| format!("The printed value of counter {c}."))
     });
+    let counter = counter.or_else(|| {
+        let own = super::query::counter_of(analysis, name)?;
+        Some(format!("The register of counter {own}."))
+    });
     let satex = super::query::describe_meaning(analysis, name, &meaning).map(str::to_string);
     out.text = satex.map(|t| (t, Source::Satex));
     // A package's manual explains code built on a primitive. A format macro in a

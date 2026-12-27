@@ -148,13 +148,7 @@ pub fn run(
         return Err("`--fix` and `--diff` change files: name the document with -f".into());
     }
     let outcome = timings.around(crate::util::timing::Phase::Fix, || {
-        apply::fixpoint(
-            &main,
-            &analysis.settings,
-            apply::Reading { found, ..apply::read(analysis) },
-            &select,
-            fixing.unsafe_fixes,
-        )
+        apply::fixpoint(&main, &analysis.settings, apply::reading(analysis, found), &select, fixing.unsafe_fixes)
     });
     let summary = summary(&outcome, fixing);
     if fixing.diff {

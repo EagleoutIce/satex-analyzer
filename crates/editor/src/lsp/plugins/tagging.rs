@@ -39,7 +39,7 @@ impl TypePlugin for Tagged {
         let t = tagging::of(cx.analysis);
         let mut items = vec![document(cx, t, class.0)];
         items.extend(title(cx, t));
-        let on = t.is_some_and(Tagging::active);
+        let on = t.is_some_and(|t| t.active() != Some(false));
         // `alt` is latex-lab's: ConTeXt's pictures take other keys ([`super::super::context`])
         if on && !cx.analysis.plugins.kernel.is_experimental() {
             let described = crate::linter::tagging::descriptions(cx.analysis);
@@ -76,10 +76,17 @@ pub(super) fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
     };
     // the keys as written: a key the call writes through a macro is not offered
     let written = |k: &str| node.as_ref().and_then(|n| snapshot::list(n).iter().find(|x| x.key == k)?.value.clone());
-    let on = t.is_some_and(Tagging::active);
+    let on = t.is_some_and(|t| t.active() != Some(false));
     let standards = t.map(|t| t.standards.join(", ")).unwrap_or_default();
     let lang = t.and_then(|t| t.lang.text()).unwrap_or_default().to_string();
-    let mut detail = vec![if on { "tagged" } else { "not tagged" }.to_string()];
+    let mut detail = vec![
+        match t.map(Tagging::active) {
+            Some(Some(true)) => "tagged",
+            Some(None) => "perhaps tagged",
+            _ => "not tagged",
+        }
+        .to_string(),
+    ];
     detail.extend((!standards.is_empty()).then(|| format!("PDF/{standards}")));
     detail.extend((!lang.is_empty()).then(|| lang.clone()));
     let mut badge = None;
@@ -176,7 +183,7 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     };
     Some(json!({
         "title": "Title",
-        "detail": match &t.title { Val::Text(v) => v.clone(), Val::Empty => "none: viewers show the file name".into(), Val::Unknown => "not known: the run did not reach the end".into() },
+        "detail": match &t.title { Val::Text(v) => v.clone(), Val::Empty => "none: viewers show the file name".into(), Val::OneOf(_) => "one of several titles, by the path the run takes".into(), Val::Unknown => "not known: the run did not reach the end".into() },
         "badge": (missing && t.ua().is_some()).then_some("no title"),
         "search": "title pdftitle metadata",
         "facets": { "kind": "metadata" },

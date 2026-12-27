@@ -864,7 +864,17 @@ impl Command {
             Command::Trace { .. } => (generic || format == Format::Compact, "text, json, csv, markdown or compact"),
             _ => (generic, "text, json, csv or markdown"),
         };
-        if ok { Ok(()) } else { Err(format!("`--format {}` does not apply here. Try {hint}", format.as_str())) }
+        // `--help` lists every format: said which command takes one of a single command
+        let elsewhere = match format {
+            Format::Dot => " (dot is what `satex query dependency-graph` and `satex query feature-model` write)",
+            Format::Uvl => " (uvl is what `satex query feature-model` writes)",
+            _ => "",
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(format!("`--format {}` does not apply here{elsewhere}. Try {hint}", format.as_str()))
+        }
     }
 
     /// The name an empty answer of this command is reported under (`query` names its own).

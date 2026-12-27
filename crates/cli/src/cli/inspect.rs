@@ -6,7 +6,7 @@ use crate::queries::query;
 
 pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: bool) -> Result<Output, String> {
     let filter = parse_filter(filter)?;
-    let mut records = query::scope_asked(context.analysis, context.source, at, all)?;
+    let mut records = query::scope_asked(context.analysis, context.source, at, all, &filter)?;
     super::known_fields(&filter, &records, "record")?;
     records.retain(|record| filter.accepts(record));
     Ok(Output::Records(records))

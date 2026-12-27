@@ -12,6 +12,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Span, Sym, Tok};
 use crate::linter::fix::{Lexeme, Scan, Sources, editable};
+use crate::linter::verbatim;
 use crate::text::{Edit, Pos, Text};
 
 /// A stretch of source that spells the key.
@@ -320,16 +321,22 @@ fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys 
         let Some(call) = scan.advance() else { continue };
         let Some(reader) = scan.name(&call).map(str::to_string) else { continue };
         let before = out.len();
-        // `\newtheorem{thm}[x]{T}`: optionals around the key.
+        // `\newtheorem{thm}[x]{T}`: optionals around the key, or the key in one (`\newcounter{sub}[main]`).
+        let mut optional = Vec::new();
         for _ in 0..3 {
             scan.star();
-            scan.optional();
+            if let Some(group) = scan.optional() {
+                optional.extend(items(&text, group.inner_start, group.inner_end, key));
+            }
             let Some(group) = scan.argument() else { break };
             let found = items(&text, group.inner_start, group.inner_end, key);
             out.extend(found.into_iter().map(|at| site(&path, at, key)));
             if out.len() > before {
                 break;
             }
+        }
+        if out.len() == before {
+            out.extend(optional.into_iter().map(|at| site(&path, at, key)));
         }
         match out.len() > before {
             true => _ = readers.insert(reader),
@@ -464,6 +471,55 @@ fn bodies(
     out
 }
 
+/// Every place a file of the project writes a family member's name. The run records a macro it expands, not a name a
+/// primitive reads (`\let\x\greet`, `\advance\c@step`). Verbatim text and comments stay.
+fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key: &str) -> Vec<Site> {
+    let names: BTreeSet<&str> = members.iter().map(|d| analysis.interner.name(d.name)).collect();
+    let files = verbatim::files(analysis, sources);
+    let verbatim = verbatim::Bodies::of(&verbatim::verbatims(analysis, &files));
+    let mut out = Vec::new();
+    for file in &files {
+        let Some(path) = writable(analysis, file.id) else { continue };
+        let package = cats(analysis, file.id);
+        for n in 1..=file.text.line_count() as u32 {
+            let code = crate::engine::tex::uncommented(file.text.line(n));
+            if !names.iter().any(|name| code.contains(name)) {
+                continue;
+            }
+            let chars: Vec<char> = code.chars().collect();
+            let letter = |i: usize| {
+                let at = site(&path, Pos::new(n, i as u32 + 1), "");
+                chars.get(i).is_some_and(|&c| package.get(c) == Catcode::Letter || letter_at(analysis, &at, c))
+            };
+            let mut i = 0;
+            while i < chars.len() {
+                if chars[i] != '\\' {
+                    i += 1;
+                    continue;
+                }
+                let end = (i + 1..).find(|&k| !letter(k)).unwrap_or(i + 1);
+                let name: String = chars[i + 1..end].iter().collect();
+                if names.contains(name.as_str()) && !verbatim.holds(file.id, n, i as u32 + 1) {
+                    out.push(site(&path, Pos::new(n, i as u32 + 2 + offset(&name, key).unwrap_or(0)), key));
+                }
+                // a control symbol is one character long
+                i = end.max(i + 2);
+            }
+        }
+    }
+    out
+}
+
+/// Whether each name of the family has this one definition in the project, so every place that writes it means it.
+fn only_binding(analysis: &Analysis, members: &[&Definition], spans: &HashSet<Span>) -> bool {
+    members.iter().all(|m| {
+        let all = analysis.defs_of(m.name);
+        let mut ours =
+            all.iter().map(|&i| &analysis.facts.defs[i]).filter(|d| writable(analysis, d.span.file).is_some());
+        ours.all(|d| spans.contains(&d.span))
+    })
+}
+
 /// What a rename at `at` renames, without its sites ([`plan`] finds those): the key of a name
 /// the project declares, or of a key it spells (a label, a citation).
 pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: bool) -> Result<String, String> {
@@ -532,6 +588,10 @@ fn sites_of(
         sites.extend(database(analysis, sources, &key)?);
     }
     sites.extend(bodies(analysis, sources, members, &key, keyed, &readers, &mut unspelled));
+    // a keyed name set again (`\renewcommand\thestep`) is still the counter's
+    if !members.is_empty() && (keyed || only_binding(analysis, members, &spans)) {
+        sites.extend(written(analysis, sources, members, &key));
+    }
     if let Some((command, at)) = unspelled.first_key_value() {
         return Err(format!(
             "`{key}` is built by `\\{command}` at {}:{}, where a rename cannot reach it",

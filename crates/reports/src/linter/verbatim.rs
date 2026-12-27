@@ -304,9 +304,8 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> [Bodies; 3] {
     let commands = (analysis.facts.expansions.iter())
         .filter(|e| e.meaning.undefined() || quiet.iter().any(|q| analysis.interner.name(e.name) == q))
         .map(|e| (e.span, None, e.meaning.undefined()));
-    let environments = (analysis.facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::Message)
-        .filter_map(|o| Some((o.span, Some(undefined_environment(&o.key)?), true)));
+    let environments = crate::linter::shared::messages(analysis, |text| undefined_environment(text).map(drop))
+        .map(|(_, o, ())| (o.span, undefined_environment(&o.key), true));
     // A command LaTeX or a package refused (`\usepackage` in the body) leaves its arguments to be set as text.
     let refused = (analysis.facts.occurrences.iter())
         .filter(|o| ["LaTeX Error", "Package ", "Class "].iter().any(|by| o.key.starts_with(by)))

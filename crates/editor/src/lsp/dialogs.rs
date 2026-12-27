@@ -471,7 +471,7 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
         ctx["decode"] = json!(crate::linter::shared::macro_text(analysis, "Gin@decode").is_some());
         // graphicx's `alt` key, where the run defines it (latex-lab, recent graphicx), and whether tagging reads it
         ctx["alt"] = json!(analysis.defined("KV@Gin@alt"));
-        ctx["tagging"] = json!(crate::analysis::tagging::of(analysis).is_some_and(|t| t.active()));
+        ctx["tagging"] = json!(crate::analysis::tagging::of(analysis).is_some_and(|t| t.active() != Some(false)));
     }
     if t.kind == Kind::Float {
         let env = t.detail.as_deref().unwrap_or_default();

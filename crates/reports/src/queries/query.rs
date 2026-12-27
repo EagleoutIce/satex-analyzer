@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json, json};
 use super::interface::stem;
 use crate::analysis::facts::{Definition, LineEnd, Load, LoadStatus, Rule, Wrote};
 use crate::analysis::graph::{EdgeKind, View};
-use crate::analysis::machine::Analysis;
+use crate::analysis::machine::{Analysis, Counters};
 use crate::analysis::probe::{is_if_setter, is_key};
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::commands::UNKNOWN_FONT;
@@ -1271,6 +1271,14 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     // runs of plain text and of alternatives, each alternative's arms by the arm taken
     let mut runs: Vec<(Option<crate::engine::env::NodeId>, BTreeMap<u32, String>)> = Vec::new();
     let mut shown = 0;
+    // `\accent` and the letter under it read as the letter TeX sets (OT1's `ü`)
+    let mine = |a: &&(u32, u16)| (start..end).contains(&(a.0 as usize));
+    let slots = if text.accents.iter().any(|a| mine(&a)) { encoding_slots(analysis) } else { Default::default() };
+    let accented = |i: usize, c: char| {
+        let &(at, accent) = text.accents.iter().filter(mine).find(|a| a.0 as usize == i)?;
+        let state = analysis.font_states.get(usize::from(text.at.get(at as usize)?.font_state))?;
+        slots.get(&*state.encoding)?.accented(accent, &public(c))
+    };
     for (i, c) in text.chars.chars().enumerate().take(end).skip(start) {
         if shown == PREVIEW {
             break;
@@ -1278,7 +1286,11 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
         if boxed(i) || here(i) && pos(&text.site[i]) != own {
             continue;
         }
-        let c = if crate::engine::tex::is_unknown_char(c) { text.unknown_at(i as u32) } else { public(c) };
+        let c = if crate::engine::tex::is_unknown_char(c) {
+            text.unknown_at(i as u32)
+        } else {
+            accented(i, c).unwrap_or_else(|| public(c))
+        };
         // a new paragraph (each line of a table of contents) reads apart from the last
         let c = if i > start && text.pars.binary_search(&(i as u32)).is_ok() { format!(" {c}") } else { c };
         shown += c.chars().count();
@@ -2821,7 +2833,10 @@ pub fn origin(analysis: &Analysis, file: crate::engine::tex::FileId) -> &'static
 }
 
 fn definitions(analysis: &Analysis) -> Vec<Record> {
-    definitions_among(analysis, |_| true)
+    // the document's own macros are tried here, a library's never
+    let rows = crate::analysis::probe::showing([], || definitions_among(analysis, |_| true));
+    crate::analysis::answers::save(analysis, true);
+    rows
 }
 
 /// Per part among `defs` (by index): the main name of the call that made it. Where the call wrote control
@@ -2851,6 +2866,7 @@ fn parts(analysis: &Analysis, calls: &HashSet<Span>) -> HashMap<usize, Sym> {
 
 fn definitions_among(analysis: &Analysis, keep: impl Fn(&Definition) -> bool) -> Vec<Record> {
     let kept = || analysis.facts.defs.iter().enumerate().filter(|(_, def)| keep(def));
+    let counters = std::cell::OnceCell::new();
     let part_of = parts(analysis, &kept().filter_map(|(_, def)| def.call).collect());
     kept()
         .map(|(i, def)| {
@@ -2860,6 +2876,14 @@ fn definitions_among(analysis: &Analysis, keep: impl Fn(&Definition) -> bool) ->
             record.insert("by".into(), json!(analysis.interner.cs(def.by)));
             insert_comment(&mut record, analysis, def.span);
             record.insert("subject".into(), symbol(analysis, def.subject));
+            if def.tag == "counter" {
+                let counters = counters.get_or_init(|| Counters::of(analysis));
+                put_nonempty(
+                    &mut record,
+                    "same_counter",
+                    counters.others_of_register(analysis.interner.name(def.name)),
+                );
+            }
             record.insert("part_of".into(), json!(part_of.get(&i).map(|&main| analysis.interner.cs(main))));
             // The package whose file it stands in. A kernel command run while one loads defines in the kernel.
             let loading = def.package.map(|p| analysis.interner.name(p));
@@ -2880,7 +2904,11 @@ fn definitions_among(analysis: &Analysis, keep: impl Fn(&Definition) -> bool) ->
             // the document's own are worked out for the listing, a library's as far as they are kept
             let view = analysis.project_file(def.span.file).then_some(crate::analysis::probe::State::End);
             record.insert("takes".into(), takes_of(analysis, def.name, mac, view));
-            record.insert("signature".into(), json!(mac.and_then(|m| m.arg_spec.as_ref()).map(|s| &s.raw)));
+            let probe = view.and_then(|_| probed(analysis, def.name, mac, view));
+            let read = probe.as_ref().filter(|p| p.complete).map(|p| &p.spec);
+            let spec = read.or(mac.and_then(|m| m.arg_spec.as_ref()));
+            record.insert("signature".into(), json!(spec.map(|s| &s.raw)));
+            put_nonempty(&mut record, "left_out", read.map_or_else(Vec::new, |s| left_out(&s.items)));
             record.insert("parameters".into(), json!(mac.map(|m| m.parameter_text.render(&analysis.interner))));
             record.insert("global".into(), json!(def.global));
             record.insert("certain".into(), json!(def.certain));
@@ -3224,11 +3252,14 @@ fn tagging(analysis: &Analysis) -> Vec<Record> {
         return crate::analysis::tagging::loaded(analysis).iter().map(status).collect();
     };
     use crate::analysis::tagging::Val;
-    let val = |v: &Val| match v {
-        Val::Empty => Json::Null,
-        Val::Text(text) => json!(text),
-        Val::Unknown => json!("⟨?⟩"),
-    };
+    fn val(v: &Val) -> Json {
+        match v {
+            Val::Empty => Json::Null,
+            Val::Text(text) => json!(text),
+            Val::OneOf(vals) => vals.iter().map(val).collect(),
+            Val::Unknown => json!("⟨?⟩"),
+        }
+    }
     let mut out = vec![
         row("tagging", val(&t.tagging), json!(analysis.plugins.engine.as_str())),
         row("running", val(&t.running), Json::Null),
@@ -5695,16 +5726,33 @@ pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId)
 /// tens of thousands the kernel allocates for its own bookkeeping).
 /// `does` is the one-line description of a documented kernel command.
 pub fn scope(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool) -> Vec<Record> {
+    scope_kept(analysis, before, all, &Filter::Always)
+}
+
+/// [`scope`] without the rows `filter` refuses by what [`ScopeRow::FIXED`] names.
+fn scope_kept(analysis: &Analysis, before: Option<(FileId, u32, u32)>, all: bool, filter: &Filter) -> Vec<Record> {
+    let named = |sym: &Sym| {
+        let known = Record::from_iter([("name".to_string(), json!(analysis.interner.cs(*sym)))]);
+        filter.decided(&known) != Some(false)
+    };
     // the most typed names are worked out for a listing: all of them take minutes with some packages
-    probe_offered(analysis, false);
-    let rows: Vec<_> =
-        scope_named(analysis, before, all, |_| true).into_iter().map(|row| (late(analysis, row), row)).collect();
-    let full = rows.into_iter().map(|(known, row)| {
-        let mut record = row.full(analysis);
-        record.extend(known);
-        record
-    });
-    full.collect()
+    let tried: Vec<Sym> = typed_most(analysis).into_iter().filter(named).collect();
+    try_names(analysis, &tried);
+    crate::analysis::answers::save(analysis, true);
+    crate::analysis::probe::showing(tried, || {
+        let kept = |row: &&ScopeRow| {
+            let fixed = row.record.iter().filter(|(field, _)| ScopeRow::FIXED.contains(&field.as_str()));
+            filter.decided(&fixed.map(|(field, value)| (field.clone(), value.clone())).collect()) != Some(false)
+        };
+        let rows = scope_named(analysis, before, all, |_| true).into_iter().filter(kept);
+        let rows: Vec<_> = rows.map(|row| (late(analysis, row), row)).collect();
+        let full = rows.into_iter().map(|(known, row)| {
+            let mut record = row.full(analysis);
+            record.extend(known);
+            record
+        });
+        full.collect()
+    })
 }
 
 /// What is worked out of a row's name by now ([`completion_fields`]): a row is made once, maybe before its name was
@@ -5931,6 +5979,9 @@ enum RowOf {
 }
 
 impl ScopeRow {
+    /// What every row has from the start, and nothing found later changes.
+    const FIXED: [&str; 3] = ["name", "tag", "package"];
+
     /// The lean record: name, tag, shape and package.
     pub fn lean(&self) -> &Record {
         &self.record
@@ -6184,12 +6235,17 @@ fn completion_fields(analysis: &Analysis, sym: Sym, record: &mut Record) {
     }
 }
 
+/// The names authors type most (`completion.common`, `completion.pick`) that the run knows.
+fn typed_most(analysis: &Analysis) -> Vec<Sym> {
+    let cfg = &analysis.settings.conventions.completion;
+    cfg.common.iter().chain(&cfg.pick).filter_map(|n| analysis.interner.lookup(n)).collect()
+}
+
 /// Works out what the names a list offers take, those authors type most first (`completion.common`,
 /// `completion.pick`), with `all` every name [`scope_lean`] lists: so the list writes them as a hover does. A run of
 /// the engine each ([`crate::analysis::probe::work_out`]): for a listing or an idle server, never for an answer.
 pub fn probe_offered(analysis: &Analysis, all: bool) {
-    let cfg = &analysis.settings.conventions.completion;
-    let first: Vec<Sym> = cfg.common.iter().chain(&cfg.pick).filter_map(|n| analysis.interner.lookup(n)).collect();
+    let first = typed_most(analysis);
     let rest = match all {
         true => scope_named(analysis, None, false, |_| true),
         false => Vec::new(),
@@ -6197,15 +6253,21 @@ pub fn probe_offered(analysis: &Analysis, all: bool) {
     // of thousands of names only those an author types: `\msg text > …` and `\c_…` are in no list of the document's text
     let typed = |row: &&&ScopeRow| row.plain && crate::linter::shared::writable(row.name.trim_start_matches('\\'));
     let rest = rest.iter().filter(typed).filter_map(|row| analysis.interner.lookup(&row.name));
+    try_names(analysis, &first);
+    // of the others a list asks for math what it shows
     let defined = |sym: &Sym| !matches!(analysis.env.meaning(*sym), Meaning::Undefined);
-    let first = || first.iter().copied().filter(defined);
-    crate::analysis::probe::work_out(analysis, first());
-    // of the others a list asks it for what it shows
-    for sym in first() {
+    crate::analysis::probe::work_out(analysis, rest.filter(defined));
+}
+
+/// What `syms` take and whether they need math.
+fn try_names(analysis: &Analysis, syms: &[Sym]) {
+    let defined = |sym: &Sym| !matches!(analysis.env.meaning(*sym), Meaning::Undefined);
+    let syms = || syms.iter().copied().filter(defined);
+    crate::analysis::probe::work_out(analysis, syms());
+    for sym in syms() {
         crate::analysis::probe::needs_math(analysis, sym);
         crate::util::progress::pause();
     }
-    crate::analysis::probe::work_out(analysis, rest.filter(defined));
 }
 
 /// What an idle server works out unasked: what the commands the project's own text calls take, those nearest `near`
@@ -6367,7 +6429,10 @@ fn probed(
         }
         _ if mac.is_some_and(|m| !current.as_macro().is_some_and(|c| c.same_as(m))) => None,
         None => probe::taken(analysis, sym).flatten(),
-        Some(_) => probe::probe(analysis, sym, State::End),
+        Some(_) => {
+            probe::show(sym);
+            probe::probe(analysis, sym, State::End)
+        }
     };
     found.or_else(own)
 }
@@ -6401,6 +6466,8 @@ fn takes_of(
             let arguments = p.spec.items.iter().filter(|i| !matches!(i, A::Literal(_) | A::Star | A::TokenFlag(_)));
             let needed =
                 |i: &&A| matches!(i, A::Mandatory | A::Until(_) | A::Quantity(_) | A::Delimited { required: true, .. });
+            // a text up to a `{` may be empty
+            let needed = |i: &&A| needed(i) && !matches!(i, A::Until(d) if d == "{");
             low = arguments.clone().filter(needed).count() as u8;
             // an environment's body grab ends what `\begin` reads: its end is seen
             let seen = p.body || p.complete && !p.refused();
@@ -6566,11 +6633,12 @@ fn shape_of(
                     }
                     // its default shows, and it takes its parameter number all the same:
                     // `#1` of the types is the optional argument
-                    A::Optional(Some(default)) => {
+                    A::Optional(optional) => {
                         n += 1;
-                        let _ = match named {
-                            Some(_) => write!(body, "[{} = {default}]", slot(n, '[')),
-                            None => write!(body, "[{default}]"),
+                        let _ = match (optional.left_out.text(), named) {
+                            (Some(default), Some(_)) => write!(body, "[{} = {default}]", slot(n, '[')),
+                            (Some(default), None) => write!(body, "[{default}]"),
+                            (None, _) => write!(body, "[{}]", slot(n, '[')),
                         };
                     }
                     A::TokenFlag(c) => {
@@ -6587,29 +6655,28 @@ fn shape_of(
                     A::Quantity(value) => {
                         let _ = write!(body, "⟨{value}⟩");
                     }
-                    A::Delimited { open, close, required, default } => {
+                    A::Delimited { open, close, required, optional } => {
                         n += 1;
                         let mark = if *required { "" } else { "?" };
-                        let _ = match default {
+                        let _ = match optional.left_out.text() {
                             Some(d) if named.is_some() => write!(body, "{open}{} = {d}{close}{mark}", slot(n, *open)),
                             Some(d) => write!(body, "{open}{d}{close}{mark}"),
                             None => write!(body, "{open}{}{close}{mark}", slot(n, *open)),
                         };
                     }
-                    A::Embellishment(e) => {
-                        for c in e.chars() {
+                    A::Embellishment(marks) => {
+                        for (c, _) in marks {
                             n += 1;
                             let _ = write!(body, "{c}{{{}}}?", slot(n, '{'));
                         }
                     }
-                    A::Optional(None) => {
+                    // `#{`: a text of its own, no group, and the `{` stays for what follows to read
+                    A::Until(delimiter) if delimiter == "{" => {
                         n += 1;
-                        let _ = write!(body, "[{}]", slot(n, '['));
+                        body.push_str(&slot(n, '{'));
                     }
-                    // `#{`: the `{` stays, for what follows to read.
                     A::Until(delimiter) => {
                         n += 1;
-                        let delimiter = if delimiter == "{" { "" } else { delimiter };
                         let _ = write!(body, "{{{}}}{delimiter}", slot(n, '{'));
                     }
                     // A control word's name ends before the text, which
@@ -6787,6 +6854,22 @@ fn insert_creates(record: &mut Record, analysis: &Analysis, sym: Sym) {
 }
 
 /// `list` under `key`, unless it is empty.
+/// The counter whose register the command `name` is.
+pub fn counter_of<'a>(analysis: &Analysis, name: &'a str) -> Option<&'a str> {
+    let count = |m: Meaning| matches!(m, Meaning::Register(crate::engine::tex::RegKind::Count, _));
+    analysis.interner.lookup(name).filter(|s| count(analysis.env.meaning(*s)))?;
+    let prefix = crate::analysis::machine::counter_prefix(&analysis.interner, &analysis.env)?;
+    name.strip_prefix(prefix.as_str()).filter(|n| !n.is_empty() && !prefix.is_empty())
+}
+
+/// The other names of the counter whose register `sym` is.
+fn insert_same_counter(record: &mut Record, analysis: &Analysis, sym: Sym, meaning: &Meaning) {
+    if matches!(meaning, Meaning::Register(crate::engine::tex::RegKind::Count, _)) {
+        let names = Counters::of(analysis);
+        put_nonempty(record, "same_counter", names.others_of_register(analysis.interner.name(sym)));
+    }
+}
+
 fn put_nonempty<T: serde::Serialize>(record: &mut Record, key: &str, list: Vec<T>) {
     if !list.is_empty() {
         record.insert(key.into(), json!(list));
@@ -7187,6 +7270,7 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     record.insert("name".into(), json!(analysis.interner.cs(def.name)));
     record.insert("tag".into(), json!(def.tag));
     record.insert("by".into(), json!(analysis.interner.cs(def.by)));
+    insert_same_counter(&mut record, analysis, def.name, &analysis.env.meaning(def.name));
     insert_comment(&mut record, analysis, def.span);
     for (key, names) in ["together", "together_internal"].into_iter().zip(defined_together(analysis, def)) {
         put_nonempty(&mut record, key, names);
@@ -7296,7 +7380,37 @@ fn argument_slots(items: &[crate::engine::tex::ArgType]) -> Vec<(usize, &crate::
                 n += 1;
                 out.push((n, item));
             }
-            A::Embellishment(e) => n += e.chars().count(),
+            A::Embellishment(marks) => n += marks.len(),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What each argument a call may leave out holds then, where that was seen: `#1 no value`, `#1 {}`, `#1 {default}`.
+fn left_out(items: &[crate::engine::tex::ArgType]) -> Vec<String> {
+    use crate::engine::tex::{ArgType as A, LeftOut};
+    let holds = |left_out: &LeftOut| match left_out {
+        LeftOut::Unknown => None,
+        LeftOut::NoValue => Some("no value".to_string()),
+        LeftOut::Default(d) => Some(format!("{{{d}}}")),
+    };
+    let (mut n, mut out) = (0, Vec::new());
+    for item in items {
+        match item {
+            A::Mandatory | A::Until(_) => n += 1,
+            A::Optional(o) | A::Delimited { optional: o, .. } => {
+                n += 1;
+                // a required one that is missing is an error
+                let error = matches!((item, &o.left_out), (A::Delimited { required: true, .. }, LeftOut::NoValue));
+                let key = o.key.as_ref().map(|key| format!(" (={{{key}}})"));
+                let read = key.or(o.tight.then(|| " (!)".to_string())).unwrap_or_default();
+                out.extend(holds(&o.left_out).filter(|_| !error).map(|holds| format!("#{n} {holds}{read}")));
+            }
+            A::Embellishment(marks) => marks.iter().for_each(|(_, left_out)| {
+                n += 1;
+                out.extend(holds(left_out).map(|holds| format!("#{n} {holds}")));
+            }),
             _ => {}
         }
     }
@@ -7334,6 +7448,7 @@ fn insert_call_shape(
     if let Some(p) = probe.as_ref().filter(|p| forms && !p.forms.is_empty()) {
         record.insert("forms".into(), json!(p.forms.iter().map(|f| f.raw.clone()).collect::<Vec<_>>()));
     }
+    put_nonempty(record, "left_out", probe.as_ref().map_or_else(Vec::new, |p| left_out(&p.spec.items)));
     let (named, types) = slot_types(analysis, sym, probe.as_ref());
     put_nonempty(record, "roles", named);
     put_nonempty(record, "types", types.iter().map(|(arg, t)| format!("#{arg} {t}")).collect());
@@ -7380,6 +7495,8 @@ fn slot_types(
         .filter_map(|item| {
             use crate::engine::tex::ArgType as A;
             match item {
+                // the text up to a `{` has no braces of its own (xcolor's `[model]`)
+                A::Until(delimiter) if delimiter == "{" => None,
                 A::Mandatory | A::Until(_) => slots.iter().find(|(_, i)| std::ptr::eq(*i, item)).map(|(n, _)| Some(*n)),
                 A::Quantity(k) if k == "cs" => Some(None),
                 _ => None,
@@ -7436,7 +7553,7 @@ fn slot_types(
         match item {
             A::Quantity(k) if k == crate::analysis::probe::SWITCH => types.push((place_of + 1, Ty::Switch)),
             A::Mandatory | A::Optional(_) | A::Delimited { .. } | A::Until(_) => place_of += 1,
-            A::Embellishment(e) => place_of += e.chars().count(),
+            A::Embellishment(marks) => place_of += marks.len(),
             _ => {}
         }
     }
@@ -7468,6 +7585,7 @@ fn record_for_meaning(analysis: &Analysis, sym: Sym, window: Window, meaning: Me
     let mut record = Map::new();
     record.insert("name".into(), json!(analysis.interner.cs(sym)));
     record.insert("tag".into(), json!(meaning.kind()));
+    insert_same_counter(&mut record, analysis, sym, &meaning);
     record.insert("package".into(), json!("kernel"));
     // Where the kernel defined it, when the format remembers; otherwise the
     // format's own source, which is all satex knows for a name it models
@@ -7586,11 +7704,22 @@ pub fn explain_asked(
     if names.is_empty() {
         return Err("`explain` needs a name, such as `\\par`".into());
     }
-    explain_at(analysis, names, all, at.as_ref())
+    let asked = names.iter().filter_map(|n| analysis.interner.lookup(crate::engine::tex::bare_name(n)));
+    let found = crate::analysis::probe::showing(asked, || explain_at(analysis, names, all, at.as_ref()));
+    crate::analysis::answers::save(analysis, true);
+    found
 }
 
 /// [`scope`] at the place `at` names, as `satex query scope` and a request's `scope` entry ask.
-pub fn scope_asked(analysis: &Analysis, source: &str, at: Option<&str>, all: bool) -> Result<Vec<Record>, String> {
+///
+/// Rows whose name, tag or package `filter` refuses are left out: nothing is tried or looked up for them.
+pub fn scope_asked(
+    analysis: &Analysis,
+    source: &str,
+    at: Option<&str>,
+    all: bool,
+    filter: &Filter,
+) -> Result<Vec<Record>, String> {
     let at = at.map(|text| asked_at(analysis, source, text)).transpose()?;
     let main = analysis.main_file;
     let here = |span: crate::engine::tex::Span| (span.file, span.line, span.col);
@@ -7614,7 +7743,10 @@ pub fn scope_asked(analysis: &Analysis, source: &str, at: Option<&str>, all: boo
             calls.filter(|e| e.node > boundary).min_by_key(|e| e.node).map(|e| here(e.span))
         }
     };
-    Ok(scope(analysis, before, all))
+    let found = scope_kept(analysis, before, all, filter);
+    // whether a field no row left has is one at all, the others say
+    let told = |field: &str| ScopeRow::FIXED.contains(&field) || found.iter().any(|r| r.contains_key(field));
+    Ok(if filter.fields().into_iter().all(told) { found } else { scope(analysis, before, all) })
 }
 
 /// The graph node a location names: every definition at or before it is in

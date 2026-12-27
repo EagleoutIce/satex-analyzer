@@ -514,7 +514,7 @@ fn tagging(a: &Analysis) -> Json {
         .enumerate()
         .map(|(i, n)| (n.to_string(), json!(word(codes.as_ref().and_then(|c| c.get(i).copied().flatten())))))
         .collect();
-    json!({ "active": t.is_some_and(|t| t.active()), "status": status })
+    json!({ "active": t.is_some_and(|t| t.active() != Some(false)), "status": status })
 }
 
 /// What the page style in force at the run's end prints: `\@oddhead`, `\@evenhead`, `\@oddfoot` and

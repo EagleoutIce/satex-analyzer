@@ -226,7 +226,7 @@ fn answered(
             crate::analysis::answers::save(analysis, true);
             query::scope_lean(analysis, flag("all"))
         }
-        "scope" => query::scope_asked(analysis, source, string("at"), flag("all"))?,
+        "scope" => query::scope_asked(analysis, source, string("at"), flag("all"), &query::Filter::Always)?,
         "slice" => {
             let at = string("at").map(parse_place).transpose()?;
             if let Some(at) = &at {
