@@ -313,6 +313,23 @@ async function warnPeers(context: vscode.ExtensionContext, others: string[]): Pr
     await offer('info', 'SaTeX: reload the window to stop the removed copy.', 'reload');
 }
 
+/** The arguments of environment `name`, taken from a list before a run said them (the item's command): a field each
+ * after its `\begin{name}`, `pkg` the package the server loads where the document lacks it. */
+async function fillEnvironment(name: string, pkg: string | null): Promise<void> {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || !client) { return; }
+    const document = editor.document, opened = `\\begin{${name}}`;
+    let line = editor.selection.active.line;
+    while (line >= 0 && !document.lineAt(line).text.includes(opened)) { line--; }
+    if (line < 0) { return; }
+    const data = { fill: true, uri: client.code2ProtocolConverter.asUri(document.uri), package: pkg };
+    const item = await client.sendRequest<{ data?: { insert?: string } }>('completionItem/resolve', { label: name, kind: 9, data });
+    const insert = item.data?.insert, text = document.lineAt(line).text;
+    const end = text.lastIndexOf(opened) + opened.length;
+    // arguments written meanwhile stay as they are
+    if (insert && text.slice(end).trim() === '') { await editor.insertSnippet(new vscode.SnippetString(insert), new vscode.Position(line, end)); }
+}
+
 /** The commands and the Actions view, there from the start: a window without a server still restarts, opens settings and says why. */
 function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[] {
     return [
@@ -324,6 +341,7 @@ function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[]
         command('satex.traceClose', () => steps.clear()),
         command('satex.traceAtCursor', traceAtCursor),
         command('satex.compile', compile),
+        command('satex.fillEnvironment', fillEnvironment),
         command('satex.focus', () => vscode.commands.executeCommand('workbench.actions.view.problems')),
         command('satex.caches', showCaches),
         // the table and image dialogs (crates/editor/src/lsp/dialogs.rs): `satex/dialog` in a webview
@@ -380,6 +398,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     const hover = await next(document, position, token);
                     trust(document, hover);
                     return hover;
+                },
+                // an environment whose arguments no run has said yet: taken, it asks for them
+                provideCompletionItem: async (document, position, context, token, next) => {
+                    const list = await next(document, position, context, token);
+                    for (const item of (Array.isArray(list) ? list : list?.items ?? []) as (vscode.CompletionItem & { data?: { known?: boolean; package?: string } })[]) {
+                        if (item.data?.known !== false) { continue; }
+                        const name = typeof item.label === 'string' ? item.label : item.label.label;
+                        item.command = { title: 'arguments', command: 'satex.fillEnvironment', arguments: [name, item.data.package ?? null] };
+                    }
+                    return list;
                 },
                 provideCodeActions: (document, range, about, token, next) => lightBulb(client, document, range.start, next(document, range, about, token), token, about.only),
             },

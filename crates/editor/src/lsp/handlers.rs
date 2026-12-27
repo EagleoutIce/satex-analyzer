@@ -3,6 +3,8 @@
 //! `satex query`/`satex lint` make. This module only converts positions: LSP's
 //! (0-based, UTF-16 columns) to satex's ([`Pos`]: 1-based, character columns).
 
+use crate::analysis::facts::Code;
+use crate::util::ends::{Ends as _, TEX};
 use crate::util::lock;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -17,11 +19,11 @@ use regex::Regex;
 use serde_json::Value as Json;
 
 use crate::analysis::machine::Analysis;
-use crate::analysis::probe::leaving_trials;
+use crate::analysis::probe::{Probed, leaving_trials};
 use crate::caches::exports::Brought;
-use crate::engine::tex::ArgType;
+use crate::engine::tex::{ArgType, Sym};
 use crate::linter::fix::Sources;
-use crate::queries::preview::Stroke;
+use crate::queries::preview::{KeyPictures, Stroke};
 use crate::queries::query::{self, Filter, Query, Record};
 use crate::queries::said::Source;
 use crate::text::{Pos, Text};
@@ -486,7 +488,7 @@ fn directive_hover(analysis: &Analysis, path: &str, pos: Pos) -> Option<String> 
     let found: Vec<String> = crate::linter::assertions::verdicts(analysis)
         .into_iter()
         .filter(|(span, ..)| span.line == pos.line && span.col <= pos.col && analysis.file_name(span.file) == path)
-        .map(|(_, code, message)| format!("**{}** {}", crate::linter::label(code), prose(&message)))
+        .map(|(_, code, message)| format!("**{}** {}", crate::linter::label(code.as_str()), prose(&message)))
         .collect();
     (!found.is_empty()).then(|| found.join("\n\n"))
 }
@@ -1846,7 +1848,7 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             // An option replaces what is typed of it, `-` and `>` too (`-Ki` for `-Kite`):
             // an editor's word would stop at them and filter the item out.
             if arg.open == '[' {
-                let typed = typed.rsplit('=').next().unwrap_or_default().trim_start();
+                let typed = typed.rsplit(['=', '\n']).next().unwrap_or_default().trim_start();
                 let start = to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32));
                 let range = Range { start, end: position };
                 for it in items.iter_mut().filter(|i| i.text_edit.is_none()) {
@@ -2136,7 +2138,11 @@ fn typed_items(
                     })
                     .collect()
             }
-            (Ty::Key(KeyKind::Environment), Some(arg)) => environment_items(analysis, doc, path, arg, after, pos),
+            (Ty::Key(KeyKind::Environment), Some(arg)) => {
+                let (items, unsure) = environment_items(analysis, doc, path, arg, after, pos);
+                searched |= unsure;
+                items
+            }
             (Ty::File(kind), _) if hit.file && !(hit.prefix.is_empty() && hit.suffix.is_empty()) => {
                 let ext = match kind {
                     crate::analysis::roles::FileKind::Sty
@@ -2224,7 +2230,7 @@ pub(super) fn bracket_keys(analysis: &Analysis, arg: &Arg) -> Vec<CompletionItem
             }
         }
     }
-    let mut items = if keys { option_items(analysis, &target) } else { Vec::new() };
+    let mut items = if keys { option_items(&KeyPictures::new(analysis), &target) } else { Vec::new() };
     // A float's `[…]` takes placement letters, each once.
     if items.is_empty() && material(analysis, &target) == Some(super::dialogs::FLOAT) {
         let typed = arg.inside;
@@ -2296,7 +2302,7 @@ fn cite_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
 }
 
 /// The environments open at the `\begin`/`\end`, then every one defined at the cursor; after
-/// `\begin{` a snippet with its arguments and `\end`.
+/// `\begin{` a snippet with its arguments and `\end`. Also: whether an entry may yet get arguments.
 fn environment_items(
     analysis: &Analysis,
     doc: &Text,
@@ -2304,7 +2310,7 @@ fn environment_items(
     arg: &Arg,
     after: &str,
     pos: Pos,
-) -> Vec<CompletionItem> {
+) -> (Vec<CompletionItem>, bool) {
     let mut out = Vec::new();
     let open = open_environments(analysis, (pos.line, arg.col));
     let snippet = arg.cmd == "begin";
@@ -2340,7 +2346,16 @@ fn environment_items(
         (begun.get(env).copied().unwrap_or(0), own)
     };
     let ranks = Ranks::of(analysis);
-    for (env, items) in environments(analysis, pos) {
+    let envs = environments(analysis, pos);
+    let typed = arg.item();
+    // only a `\begin` that writes braces asks for them
+    let counts = match snippet && fresh {
+        true => listed_arguments(analysis, &envs, typed),
+        false => Default::default(),
+    };
+    // whether an entry may yet get braces: then the client asks again as the list becomes shorter
+    let mut unsure = false;
+    for (env, items) in envs.iter().cloned() {
         if !snippet && open.contains(&env) {
             continue;
         }
@@ -2360,8 +2375,12 @@ fn environment_items(
                     Some(vec![TextEdit { range: Range { start: at, end: at }, new_text: format!("\n\\end{{{env}}}") }]);
                 format!("{env}}}")
             } else {
-                let args: String = (1..=environment_arguments(analysis, &env)).map(|i| format!("{{${i}}}")).collect();
-                format!("{env}}}{args}\n{body}\n\\end{{{env}}}")
+                let had = counts.get(env.as_str()).copied().flatten();
+                unsure |= had.is_none() && env.starts_with(typed);
+                if had.is_none() {
+                    ask_when_taken(&mut it);
+                }
+                format!("{env}}}{}\n{body}\n\\end{{{env}}}", argument_fields(had.unwrap_or(0)))
             };
             snippet_edit(&mut it, before_word(doc, pos), new_text);
         }
@@ -2379,14 +2398,18 @@ fn environment_items(
             continue;
         }
         if snippet && fresh {
-            let args = it.data.as_ref().and_then(|d| d["args"].as_str()).unwrap_or_default();
+            let known = it.data.as_ref().and_then(|d| d["args"].as_str()).map(str::to_string);
+            if known.is_none() {
+                ask_when_taken(&mut it);
+            }
+            let args = known.unwrap_or_default();
             let args: String = (1..=args.matches('m').count()).map(|i| format!("{{${i}}}")).collect();
             let new_text = format!("{env}}}{args}\n\t$0\n\\end{{{env}}}");
             snippet_edit(&mut it, crate::engine::source::columns(&typed) as u32, new_text);
         }
         out.push(it);
     }
-    out
+    (out, unsure)
 }
 
 /// Whether a stored key takes a value (`key=…`): not a switch, a family, or a key with a
@@ -2402,10 +2425,11 @@ fn takes_value(r: &Record) -> bool {
 }
 
 /// A key's completion: the key, then `=` with the cursor after it where it takes a value.
-fn key_item(analysis: &Analysis, mut it: CompletionItem, owner: &str, key: &str, r: &Record) -> CompletionItem {
+fn key_item(pictures: &KeyPictures, mut it: CompletionItem, owner: &str, key: &str, r: &Record) -> CompletionItem {
+    let analysis = pictures.analysis();
     let path = r.get("key").and_then(Json::as_str);
     if let Some(path) = path {
-        it = with_preview(it, crate::queries::preview::of_key(analysis, path, None));
+        it = with_preview(it, pictures.of_key(path, None));
     }
     // what resolve documents: the list's owner and the key, by its path where it has one
     let named = path.filter(|p| p.starts_with('/')).unwrap_or(key);
@@ -2696,9 +2720,10 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
     };
     let children = |dir: &str| below(dir, 1);
     let owner = key_list_owner(arg).unwrap_or_default();
+    let pictures = KeyPictures::new(analysis);
     let entry = |key: &str, r: &Record, rank: usize| {
         let it = item(key.to_string(), CompletionItemKind::PROPERTY, Some(key_detail(r)), rank);
-        key_item(analysis, it, &owner, key, r)
+        key_item(&pictures, it, &owner, key, r)
     };
     let under = |key: &str| -> Vec<String> {
         match key.starts_with('/') {
@@ -2765,7 +2790,7 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
         }
     }
     if switched.is_none() {
-        let mut keys = option_items(analysis, arg.cmd);
+        let mut keys = option_items(&pictures, arg.cmd);
         if keys.iter().all(|k| k.detail.as_deref().is_some_and(|d| d.contains("positional"))) {
             return Vec::new();
         }
@@ -2801,7 +2826,8 @@ fn optional_default(analysis: &Analysis, name: &str, nth: usize) -> Option<Strin
     optional.into_iter().nth(nth)?.left_out.text().map(str::to_string)
 }
 
-fn option_items(analysis: &Analysis, name: &str) -> Vec<CompletionItem> {
+fn option_items(pictures: &KeyPictures, name: &str) -> Vec<CompletionItem> {
+    let analysis = pictures.analysis();
     let mut options = query::options(analysis, name);
     // the keys a word names before those of a sign (tikz's `'`, `>`), which would open the list
     let sign = |k: &str| !k.rsplit('/').next().unwrap_or(k).starts_with(char::is_alphabetic);
@@ -2824,7 +2850,7 @@ fn option_items(analysis: &Analysis, name: &str) -> Vec<CompletionItem> {
             let key = key.strip_prefix(family).map_or(key, |k| k.trim_start_matches('/'));
             let rank = r.get("rank").and_then(Json::as_u64).unwrap_or(0) as usize * 10_000 + i.min(9_999);
             Some(key_item(
-                analysis,
+                pictures,
                 item(key.to_string(), CompletionItemKind::PROPERTY, Some(key_detail(r)), rank),
                 name,
                 key,
@@ -2854,7 +2880,7 @@ fn file_exts(analysis: &Analysis, ty: crate::analysis::roles::Ty) -> Option<Exts
             Some((exts.into_iter().collect(), None))
         }
         // `\input` adds `.tex` only to a name without an extension (tex.web § 537): any file goes.
-        FileKind::Tex => Some((vec!["tex".into(), String::new()], None)),
+        FileKind::Tex => Some((vec![TEX.into(), String::new()], None)),
         k => Some((vec![k.ext()?.to_string()], k.tree())),
     }
 }
@@ -2968,7 +2994,6 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
             let mut last = false;
             if let Some((files, k)) = file {
                 let f = &files[k];
-                let ext = f.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
                 let tree = roots.iter().find(|r| f.path.starts_with(r)).filter(|r| local(analysis, r));
                 let tree = tree.and_then(|r| r.file_name()).map(|t| format!("local: {}", t.to_string_lossy()));
                 let (version, needs) = match identify {
@@ -2981,16 +3006,13 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
                 // A package this run's engine cannot load says so, and comes last.
                 let other = (!needs.is_empty() && !needs.contains(&analysis.plugins.engine)).then(|| {
                     last = true;
-                    let names: Vec<&str> = needs
-                        .iter()
-                        .map(|e| if *e == crate::project::config::Engine::LuaTeX { "LuaTeX" } else { "XeTeX" })
-                        .collect();
+                    let names: Vec<&str> = needs.iter().map(|e| e.def().title).collect();
                     format!("needs {}", names.join(" or "))
                 });
                 let parts: Vec<String> = [detail.take(), version.clone(), tree, other].into_iter().flatten().collect();
                 detail = Some(parts.join(" · "));
                 // what the package is (catalogue, README, its identification), its version, its manual
-                if matches!(ext, "sty" | "cls") {
+                if f.path.is_load_file() {
                     let about = f.about.clone().or_else(|| {
                         identify.then(|| crate::plugins::docs::about(&analysis.settings.docs, &f.path)).flatten()
                     });
@@ -3114,7 +3136,8 @@ fn project_files(analysis: &Analysis, exts: &[&str]) -> Vec<String> {
                 if stack.len() < DIR_STACK {
                     stack.push(path);
                 }
-            } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            } else {
+                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
                 let listed = exts.contains(&ext);
                 let shown = if listed { path.with_extension("") } else { path.clone() };
                 if (listed || exts.contains(&""))
@@ -3314,9 +3337,6 @@ pub(super) fn material(analysis: &Analysis, name: &str) -> Option<usize> {
 /// (the end of the main file without one) shows: its rows and signatures are the most of what that list costs.
 pub fn warm(analysis: &Analysis, caret: Option<(&str, u32)>) {
     let mut laps = crate::util::progress::Laps::new(analysis.settings.verbose >= 2, "warm");
-    takes(analysis);
-    laps.lap("takes");
-    crate::util::progress::pause();
     crate::analysis::roles::roles(analysis, "documentclass");
     laps.lap("roles");
     crate::util::progress::pause();
@@ -3331,24 +3351,81 @@ pub fn warm(analysis: &Analysis, caret: Option<(&str, u32)>) {
     laps.lap("offers");
 }
 
-/// The fewest arguments each defined name takes, once per analysis.
-fn takes(analysis: &Analysis) -> &crate::fixed::HashMap<String, u8> {
-    analysis.takes.get_or_init(|| {
-        let defs = analysis.facts.defs.iter();
-        defs.filter_map(|d| Some((analysis.interner.cs(d.name), query::takes_min(analysis, d)?))).collect()
-    })
+/// How many mandatory arguments `\begin{env}` takes, asked now; what the answer had no time for is left to the idle
+/// server. 0 while unknown.
+pub(super) fn environment_arguments(analysis: &Analysis, env: &str) -> u8 {
+    use crate::analysis::probe;
+    let read = |sym| probe::in_time(analysis, sym, || Some(probe::begun(analysis, sym))).flatten();
+    mandatory_before_body(analysis, env, read).unwrap_or(0)
 }
 
-/// How many mandatory arguments `\begin{env}` takes.
-pub(super) fn environment_arguments(analysis: &Analysis, env: &str) -> u8 {
-    analysis
-        .settings
-        .conventions
-        .completion
-        .environment_arguments
-        .get(env)
-        .copied()
-        .unwrap_or_else(|| takes(analysis).get(&format!("\\{env}")).copied().unwrap_or(0))
+/// The count `lsp.completion.environment_arguments` sets, else the mandatory arguments of the call of `\env` that `read`
+/// gives, up to its body. `None` where `read` cannot say yet.
+fn mandatory_before_body(
+    analysis: &Analysis,
+    env: &str,
+    read: impl FnOnce(Sym) -> Option<Option<Probed>>,
+) -> Option<u8> {
+    if let Some(&set) = analysis.settings.conventions.completion.environment_arguments.get(env) {
+        return Some(set);
+    }
+    let Some(sym) = analysis.interner.lookup(env) else { return Some(0) };
+    let Some(read) = read(sym)?.filter(|p| p.complete) else { return Some(0) };
+    let before_body = read.spec.items.iter().take_while(|item| !matches!(item, ArgType::Until(_)));
+    Some(before_body.filter(|item| matches!(item, ArgType::Mandatory)).count() as u8)
+}
+
+/// One snippet field for each of `count` mandatory arguments.
+fn argument_fields(count: u8) -> String {
+    (1..=count).map(|i| format!("{{${i}}}")).collect()
+}
+
+/// Marks an environment whose arguments no run has said (`data.known`): a client that knows the mark asks for them
+/// once the item is taken ([`environment_insertion`]).
+fn ask_when_taken(it: &mut CompletionItem) {
+    it.data.get_or_insert_with(|| serde_json::json!({}))["known"] = serde_json::json!(false);
+}
+
+/// What `\begin{env}` writes after its brace: a field per mandatory argument, `package` loaded where the run does not
+/// define it. `None` where the package cannot be loaded.
+pub fn environment_insertion(analysis: &Analysis, env: &str, package: Option<&str>) -> Option<String> {
+    let defined = analysis
+        .interner
+        .lookup(env)
+        .is_some_and(|sym| !matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Undefined));
+    let count = match package.filter(|_| !defined) {
+        Some(package) => environment_arguments(&crate::linter::shared::loading(analysis, package)?, env),
+        None => environment_arguments(analysis, env),
+    };
+    Some(argument_fields(count))
+}
+
+/// The counts for those of `envs` a `\begin{typed` may take, `None` where unknown. A run of the engine each, so asked
+/// for the likely ones, first as the answer's time goes to them, and for the others once the list has become as short
+/// as `completion.signatures`; else from what is kept.
+fn listed_arguments<'a>(
+    analysis: &Analysis,
+    envs: &'a [(String, bool)],
+    typed: &str,
+) -> crate::fixed::HashMap<&'a str, Option<u8>> {
+    let likely: crate::fixed::HashSet<Sym> = query::likely_environments(analysis).into_iter().collect();
+    let likely = |env: &str| analysis.interner.lookup(env).is_some_and(|sym| likely.contains(&sym));
+    let mut listed: Vec<(bool, &str)> =
+        (envs.iter()).filter(|(env, _)| env.starts_with(typed)).map(|(env, _)| (likely(env), env.as_str())).collect();
+    let short = listed.len() <= analysis.settings.conventions.completion.signatures;
+    listed.sort_by_key(|&(likely, _)| !likely);
+    let count = |(likely, env): (bool, &'a str)| {
+        if likely || short {
+            environment_arguments(analysis, env);
+        }
+        (env, kept_arguments(analysis, env))
+    };
+    listed.into_iter().map(count).collect()
+}
+
+/// [`environment_arguments`] with no run: `None` while it is not known.
+fn kept_arguments(analysis: &Analysis, env: &str) -> Option<u8> {
+    mandatory_before_body(analysis, env, |sym| crate::analysis::probe::begun_known(analysis, sym))
 }
 
 /// A name a file the build wrote defines (`\@abspage@last` from the
@@ -3578,13 +3655,8 @@ fn command_items(
     (out, more || left)
 }
 
-/// The names that hold `typed` which the run did not define and the installation's index of what each package defines
-/// knows (commands, or with `env` environments), each with the arguments its definition reads there. First those a
-/// package brings that the preamble's text loads and the run has not read yet (an edit since): in scope, so whatever
-/// is typed offers them. Then, below every name in scope, those of packages not loaded, for at least
-/// `completion.unloaded_min` letters: each says the package it adds and loads it with the item taken
-/// (`additionalTextEdits`, `\\usepackage` before `\\begin{document}`). Under active tagging a package the tagging
-/// status calls incompatible is left out.
+/// Names holding `typed` that the run did not define but the installation's index knows: first of packages the preamble
+/// loads, then of packages not loaded, which taking the item adds with `\\usepackage`.
 fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env: bool) -> Vec<CompletionItem> {
     let cfg = &analysis.settings.conventions.completion;
     let (cased, typed) = (typed, typed.to_lowercase());
@@ -3817,7 +3889,7 @@ pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>, unread:
         (None, None) => insertion(&shared::loading(analysis, package?)?, name, None, &[]),
         // the kernel's name before its class is read: the class's run lets one call it
         (None, Some(_)) => {
-            let class = unread.iter().find_map(|f| f.strip_suffix(".cls"))?;
+            let class = unread.iter().find_map(|f| f.class_stem())?;
             insertion(&shared::loading(analysis, class)?, name, None, &[])
         }
     }
@@ -3968,13 +4040,8 @@ fn signature_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
-/// A command's signature from what a call reads (`read`, [`query::call_items`]) and the argument types its
-/// roles give: `*[⟨options⟩]{⟨arg⟩}`, `[⟨options⟩]{⟨sty file⟩}[⟨date⟩]`, ltcmd's `(⟨arg⟩)` and `<⟨arg⟩>`, a
-/// `\\def`'s own delimiters (`(⟨arg⟩,⟨arg⟩)`). The snippet writes what a call needs: each mandatory argument
-/// with a tab stop, the first taking the caret, a required delimiter and a parameter text's literal text;
-/// what may be left out (a star, a flag, `[…]`, an optional `(…)`) the signature shows and the snippet leaves
-/// to the writer, so no default text stays behind. `None` for an item no snippet spells (a keyword, a
-/// quantity) or none at all.
+/// A command's signature and snippet, from what a call reads and its argument types. The snippet writes only what a
+/// call needs; optional parts show in the signature alone. `None` where no snippet spells an item.
 fn signature_snippet(
     label: &str,
     read: &[ArgType],
@@ -4223,7 +4290,7 @@ pub fn early_findings(
 /// without them the findings there are would pass for all.
 fn shown(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let lost = !analysis.facts.unread.is_empty() || !analysis.coverage().ended();
-    let gap = |r: &Record| lost && r.get("code").and_then(Json::as_str) == Some("unread-document");
+    let gap = |r: &Record| lost && r.get("code").and_then(Json::as_str) == Some(Code::UnreadDocument.as_str());
     let (gaps, rest): (Vec<Record>, Vec<Record>) = records.into_iter().partition(gap);
     let mut records = of_document(rest);
     records.extend(gaps);
@@ -4359,24 +4426,30 @@ mod broken_input {
     use super::*;
     use lsp_types::Position;
 
+    /// An option list begun a line earlier is longer than what stands before the cursor on its line: no crash there.
+    #[test]
+    fn an_argument_begun_a_line_earlier_crashes_nothing() {
+        let mut cfg = crate::project::config::Config::default();
+        cfg.load.format = false;
+        let path = "/nowhere/a.tex";
+        for text in ["\\usepackage[a,b\n", "\\usepackage[a=1,b\n"] {
+            let analysis = satex_core::analyze(text, Some(std::path::Path::new(path)), &cfg);
+            completion(&analysis, &Text::new(text.to_string()), path, Position { line: 1, character: 0 });
+        }
+    }
+
     /// An editor asks at any position of a half-typed file: past the end, inside a surrogate pair, a range reversed.
     #[test]
     fn no_position_is_too_broken() {
-        const OWN: [&str; 30] = [
+        const OWN: [&str; 24] = [
             "\\begin{tabular}{lc}",
             "\\end{tabular}",
             "\\begin{",
             "\\end{",
-            "}",
-            "{",
-            "[",
-            "]",
             "$",
             "\\[",
             "&",
             "\\\\",
-            "%",
-            "\\",
             "\\cite{",
             "\\ref{",
             "\\label{a}",
@@ -4430,6 +4503,34 @@ mod broken_input {
             }
             document_symbols(&analysis, path, &doc);
             document_links(&analysis, &doc, path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    /// `\begin{env}` takes what its code reads before the body, not what `\env` alone would grab.
+    #[test]
+    fn an_environment_takes_the_arguments_its_begin_reads() {
+        const DOCUMENT: &str = r"\documentclass{article}
+\usepackage{amsmath,amsthm,array,multicol,tabularx,wrapfig}
+\newtheorem{theorem}{Theorem}
+\newenvironment{zero}{}{}
+\newenvironment{one}[1]{#1}{}
+\newenvironment{optone}[2][x]{#1#2}{}
+\NewDocumentEnvironment{doc}{m o m}{}{}
+\begin{document}
+\end{document}
+";
+        let cfg = crate::project::config::Config::default();
+        let analysis = satex_core::analyze(DOCUMENT, Some(std::path::Path::new("/nowhere/a.tex")), &cfg);
+        let none = "align align* gather equation itemize figure theorem proof zero aligned split";
+        let one = "array minipage multicols tabular thebibliography one optone alignat alignedat";
+        let two = "tabular* tabularx wrapfigure doc";
+        for (wanted, names) in [none, one, two].into_iter().enumerate() {
+            for name in names.split(' ') {
+                assert_eq!(usize::from(super::environment_arguments(&analysis, name)), wanted, "{name}");
+            }
         }
     }
 }

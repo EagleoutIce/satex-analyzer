@@ -52,7 +52,9 @@ impl Around {
         let mut hasher = std::hash::DefaultHasher::new();
         names.hash(&mut hasher);
         format!("{:?}", crate::project::build_files::Project::discover_with(dir, &cfg.l3build)).hash(&mut hasher);
-        format!("{:?}", discovery::scan_with(dir, cfg.limits.walkers(), cfg)).hash(&mut hasher);
+        // Its other files are in `names`, which leaves out what a build or SaTeX writes.
+        let found = discovery::scan_with(dir, cfg.limits.walkers(), cfg);
+        format!("{:?}", discovery::Discovery { others: Vec::new(), ..found }).hash(&mut hasher);
         Around { marks, key: hasher.finish() }
     }
 }
@@ -220,5 +222,26 @@ impl Engine {
                 checkpoints.outside_changed();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file the build writes leaves the folder as it was, so the runs stand; a new graphic does not.
+    #[test]
+    fn a_file_the_build_writes_changes_nothing_a_run_stands_on() {
+        let name = format!("../../target/scratch/around-{}", std::process::id());
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("main.tex"), "x\n").unwrap();
+        let cfg = Config::default();
+        let before = Around::of(&dir, &cfg).key;
+        std::fs::write(dir.join("main.log"), "x\n").unwrap();
+        assert_eq!(Around::of(&dir, &cfg).key, before);
+        std::fs::write(dir.join("plot.png"), "x\n").unwrap();
+        assert_ne!(Around::of(&dir, &cfg).key, before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

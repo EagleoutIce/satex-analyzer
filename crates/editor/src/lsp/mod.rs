@@ -9,6 +9,7 @@
 // Uri's interior mutability is a cache, not part of Eq/Hash: safe as a map key.
 #![allow(clippy::mutable_key_type)]
 
+use crate::analysis::facts::Code;
 mod argument_hover;
 mod batch;
 mod bib;
@@ -22,7 +23,7 @@ mod frames;
 mod graphic;
 mod handlers;
 pub use disk::Configure;
-pub use handlers::{completion, insertion, names_offered};
+pub use handlers::{completion, environment_insertion, insertion, names_offered};
 mod labels;
 mod offers;
 pub mod plugins;
@@ -31,6 +32,8 @@ mod search;
 pub(crate) mod snapshot;
 pub mod templates;
 pub use plugins::{INTEGRATIONS, list as type_plugins, plugin_features, works_in};
+mod missing;
+pub mod store;
 mod stream;
 mod tabular;
 mod tblr;
@@ -44,6 +47,7 @@ mod writing;
 use crate::fixed::HashMap;
 use crate::plugins::discovery;
 use crate::queries::{published, request};
+use crate::util::ends::Ends as _;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -341,6 +345,15 @@ fn main_loop(
     let mut prompts: HashMap<lsp_server::RequestId, Json> = HashMap::default();
     let mut findings: Findings = HashMap::default();
     let mut refreshed = 0u64;
+    let mut missing = missing::Missing::new(setup);
+    let then = || {
+        let out = client.out.clone();
+        let say = move |text: &str| {
+            let params = serde_json::json!({ "type": 3, "message": format!("satex: {text}") });
+            let _ = out.send(Message::Notification(Notification::new("window/showMessage".into(), params)).into());
+        };
+        missing::Then { say: Box::new(say), arrived: engine_tx.clone() }
+    };
     loop {
         select! {
             recv(client.incoming) -> msg => {
@@ -424,6 +437,9 @@ fn main_loop(
                     Message::Response(answer) if answer.id == SETUP_ID.to_string().into() => {
                         setup_answered(setup, answer_title(&answer));
                     }
+                    Message::Response(answer) if answer.id == missing::ID.to_string().into() => {
+                        missing.answered(answer_title(&answer), then());
+                    }
                     Message::Response(answer) => {
                         if let Some(candidate) = prompts.remove(&answer.id) {
                             if answer_title(&answer) == Some(SHOW_FIRST) {
@@ -453,6 +469,11 @@ fn main_loop(
                         say(Message::Request(Request::new(id, method.to_string(), Json::Null)));
                     }
                 }
+                Ok(note) if note.method == missing::NOTE => {
+                    if let Some(ask) = missing.lacked(&note, then()) {
+                        say(Message::Request(ask));
+                    }
+                }
                 Ok(note) if note.method == STYLE_NOTIFICATION => {
                     for candidate in note.params["candidates"].as_array().into_iter().flatten() {
                         let id = lsp_server::RequestId::from(format!("satex-style-{}", prompts.len()));
@@ -475,6 +496,13 @@ fn main_loop(
     }
 }
 
+/// A question with a button for each of `answers`.
+fn question(id: &str, message: &str, answers: &[&str]) -> Request {
+    let actions: Vec<Json> = answers.iter().map(|title| serde_json::json!({ "title": title })).collect();
+    let params = serde_json::json!({ "type": 3, "message": message, "actions": actions });
+    Request::new(id.to_string().into(), "window/showMessageRequest".into(), params)
+}
+
 /// The id of the background build question.
 const SETUP_ID: &str = "satex-setup";
 
@@ -482,41 +510,40 @@ const SETUP_ID: &str = "satex-setup";
 /// instead.
 fn setup_prompt(cfg: &Config) -> Option<Request> {
     use crate::caches::background;
-    use crate::project::config::Background;
+    use crate::project::config::Consent;
     if background::opted_out(|name| std::env::var_os(name)) {
         return None;
     }
     let dir = crate::caches::format::enabled_cache_dir(cfg)?;
     match cfg.cache.background {
-        Background::Ask => {
-            let actions = ["Yes", "No"].map(|title| serde_json::json!({ "title": title }));
-            let params = serde_json::json!({ "type": 3, "message": background::question(cfg, &dir, crate::project::config::global_config_file().as_deref()), "actions": actions });
-            Some(Request::new(SETUP_ID.to_string().into(), "window/showMessageRequest".into(), params))
+        Consent::Ask => {
+            let global = crate::project::config::global_config_file();
+            Some(question(SETUP_ID, &background::question(cfg, &dir, global.as_deref()), &["Yes", "No"]))
         }
-        Background::Yes => {
+        Consent::Yes => {
             setup_answered(cfg, Some("Yes"));
             None
         }
-        Background::No => None,
+        Consent::No => None,
     }
 }
 
 /// Records the answer to [`setup_prompt`] and starts the builder on yes. A dismissed question records nothing and is
 /// asked again.
 fn setup_answered(cfg: &Config, title: Option<&str>) {
-    use crate::project::config::Background;
+    use crate::project::config::Consent;
     let choice = match title {
-        Some("Yes") => Background::Yes,
-        Some("No") => Background::No,
+        Some("Yes") => Consent::Yes,
+        Some("No") => Consent::No,
         _ => return,
     };
-    if cfg.cache.background == Background::Ask
+    if cfg.cache.background == Consent::Ask
         && let Some(file) = crate::project::config::global_config_file()
         && let Err(why) = crate::caches::background::record(&file, choice)
     {
         crate::util::progress::note!("satex: {why}");
     }
-    if choice == Background::Yes
+    if choice == Consent::Yes
         && let (Some(dir), Ok(exe)) = (crate::caches::format::enabled_cache_dir(cfg), std::env::current_exe())
     {
         let _ = crate::caches::background::start(cfg, &dir, &exe);
@@ -530,9 +557,10 @@ const SHOW_FIRST: &str = "Show first";
 const REFRESH: &str = "satex/refresh";
 
 /// The names in force at a run's end (`file`: its root; `records`: [`crate::queries::query::scope_lean`]; `loaded`:
-/// the packages it loaded; `verbatim`: [`crate::linter::verbatim::called`]), sent when they changed; before a document's first run those of no document (`file` null), and those the class and packages its
-/// text names bring (`unread`, [`names_offered`]). A record with `load` true is not in force: its package is loaded with
-/// it. The page offers them after a `\\` itself: an offer never waits for this thread.
+/// the packages it loaded; `verbatim`: [`crate::linter::verbatim::called`]; `config`: the environments the settings
+/// name), sent when they changed; before a document's first run those of no document (`file` null), and those the
+/// class and packages its text names bring (`unread`, [`names_offered`]). A record with `load` true is not in force:
+/// its package is loaded with it. The page offers them after a `\\` itself: an offer never waits for this thread.
 const NAMES: &str = "satex/names";
 
 /// The refresh requests the client takes (`workspace/{codeLens,inlayHint}/refresh`).
@@ -559,9 +587,19 @@ fn watch_files() -> Request {
     Request::new("satex-files".to_string().into(), "client/registerCapability".into(), params)
 }
 
-/// Findings of an unfinished run that no later run changes: `{uri, diagnostics, version}`. `publishDiagnostics` stays
-/// for complete results, so old clients keep those.
+/// Findings of an unfinished run that no later run changes: `{uri, diagnostics, version, actions}`, the actions as
+/// `textDocument/codeAction` gives them, which answers for no run before its end. `publishDiagnostics` stays for
+/// complete results, so old clients keep those.
 const SETTLED_NOTIFICATION: &str = "satex/settled";
+
+/// The parameters of [`SETTLED_NOTIFICATION`] with what each finding can be answered with. A fix of a whole scope waits
+/// for the run's end: it would miss the findings still to come.
+fn settled_params(p: &PublishDiagnosticsParams, fixes: &HashMap<Uri, Fixes>) -> Json {
+    let mut params = serde_json::to_value(p).unwrap_or_default();
+    let actions = fixes.get(&p.uri).map(Fixes::actions).unwrap_or_default();
+    params["actions"] = actions.iter().filter(|a| a["data"]["scope"].is_null()).cloned().collect();
+    params
+}
 
 /// The engine's notification naming the rules that may be the project's style.
 const STYLE_NOTIFICATION: &str = "satex/styleCandidates";
@@ -1340,6 +1378,8 @@ struct Engine {
     unreached: HashMap<PathBuf, PathBuf>,
     /// Where the engine's notifications go: diagnostics, style candidates.
     outbox: Sender<Notification>,
+    /// The files a run lacked and said so ([`Self::tell_missing`]).
+    lacked: HashSet<String>,
     /// The rules a style prompt was sent for, asked once per session.
     asked: HashSet<String>,
     /// The rules turned off by a style prompt in this session.
@@ -1470,6 +1510,7 @@ impl Engine {
             unreached: HashMap::default(),
             outbox,
             asked: HashSet::new(),
+            lacked: HashSet::new(),
             silenced: Vec::new(),
             hovers: Hovers::default(),
             prefill: Default::default(),
@@ -1716,9 +1757,11 @@ impl Engine {
         let records = names_offered(analysis, None, root.is_some());
         let loaded: std::collections::BTreeSet<&str> =
             (analysis.facts.loads.iter()).filter(|l| l.kind.is_package()).map(|l| l.name.as_str()).collect();
-        let (envs, commands) = crate::linter::verbatim::called(analysis);
+        let settings = &analysis.settings;
         let params = serde_json::json!({ "file": root, "records": records, "loaded": loaded,
-            "verbatim": { "envs": envs, "commands": commands } });
+            "verbatim": crate::linter::verbatim::called(analysis),
+            "config": { "math_environments": settings.conventions.completion.math_environments,
+                "verbatim": settings.lints.early.verbatim } });
         let mut hash = std::hash::DefaultHasher::new();
         params.to_string().hash(&mut hash);
         if self.named.insert(root.map(Path::to_path_buf).unwrap_or_default(), hash.finish()) != Some(hash.finish()) {
@@ -1845,7 +1888,7 @@ impl Engine {
     fn roots_of(&self, path: &Path, text: &str) -> (bool, Vec<PathBuf>) {
         // A file that is no document (an input, a package part) is read through the document that reads it. Literate
         // sources are their own.
-        let literate = path.extension().is_some_and(|e| matches!(e.to_str(), Some("dtx" | "ins" | "fdd")));
+        let literate = crate::project::literate::Literate::of(path).is_some();
         let input = !literate && !discovery::is_document(text);
         let mut roots: Vec<PathBuf> = match (discovery::declared_root(path, text), input) {
             (Some(root), _) => vec![root],
@@ -1973,27 +2016,27 @@ impl Engine {
         let own = handlers::path_uri(&path.display().to_string());
         // Which files a document reads, and what it does, is not known without its kernel (ConTeXt).
         // Nor what a file without a document rests on.
-        let unread = analysis.facts.diagnostics.iter().find(|d| d.code == "context-kernel");
+        let unread = analysis.facts.diagnostics.iter().find(|d| d.code == Code::ContextKernel);
         let unread = unread.or(analysis.preamble_unknown());
         let note = match unread {
             Some(d) => Some((d.code, d.message.to_string())),
             None => orphan.then(|| match self.unreached.get(&canonical(path)) {
                 Some(root) => {
                     let root = root.file_name().unwrap_or_default().to_string_lossy();
-                    ("unread-document", format!("{root} names this file, but its analysis never came to it."))
+                    (Code::UnreadDocument, format!("{root} names this file, but its analysis never came to it."))
                 }
-                None => ("unreachable-file", "No root document reads this file.".to_string()),
+                None => (Code::UnreachableFile, "No root document reads this file.".to_string()),
             }),
         };
         if let Some((own, (code, message))) = published.iter_mut().find(|p| p.uri == own).zip(note) {
             // read apart from its root, it lacks what comes before it there: nothing found so is said
-            if code == "unread-document" {
+            if code == Code::UnreadDocument {
                 own.diagnostics.clear();
                 self.actions.remove(&own.uri);
             }
             own.diagnostics.push(lsp_types::Diagnostic {
                 severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
-                code: Some(lsp_types::NumberOrString::String(code.into())),
+                code: Some(lsp_types::NumberOrString::String(code.to_string())),
                 source: Some("satex".into()),
                 message,
                 ..Default::default()
@@ -2017,6 +2060,9 @@ impl Engine {
             !last.is_some_and(|(run, last)| last == *p && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, analysis)))
         });
         self.send_diagnostics(published);
+        if !analysis.stopped() {
+            self.tell_missing(analysis);
+        }
         // the project's style is asked of its root's run, not of another document in the folder
         let named = self.main.clone().or_else(|| self.cfg.project.root.as_ref().map(|r| self.root.join(r)));
         if !analysis.stopped() && named.is_none_or(|main| canonical(&main) == root) {
@@ -2131,7 +2177,11 @@ impl Engine {
             let records = if all {
                 let mut records = handlers::run_findings(analysis);
                 for r in records.iter_mut() {
-                    if !r.get("code").and_then(Json::as_str).is_some_and(crate::linter::settled) {
+                    if !r
+                        .get("code")
+                        .and_then(Json::as_str)
+                        .is_some_and(|c| c.parse().is_ok_and(crate::linter::settled))
+                    {
                         r.insert("provisional".into(), Json::Bool(true));
                     }
                 }
@@ -2141,7 +2191,8 @@ impl Engine {
             };
             let records = unsilenced(&silenced, records);
             let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
-            for mut params in publish(&mut HashMap::default(), analysis, records, &root, &open) {
+            let mut fixes = HashMap::default();
+            for mut params in publish(&mut fixes, analysis, records, &root, &open) {
                 params.version = version_of(&versions, &params.uri);
                 // what the file shows while the next run reads on ([`stream`])
                 if all && let Some(shown) = shows.borrow_mut().get_mut(&params.uri) {
@@ -2149,7 +2200,7 @@ impl Engine {
                 } else if all {
                     shows.borrow_mut().insert(params.uri.clone(), (true, params.diagnostics.clone()));
                 }
-                let mut params = serde_json::to_value(params).unwrap_or_default();
+                let mut params = settled_params(&params, &fixes);
                 if all {
                     params["run"] = analysis.build_runs.into();
                     params["runs"] = runs.into();
@@ -2175,13 +2226,14 @@ impl Engine {
         let (sketch, records) = handlers::early_findings(text, path, cfg);
         let records = unsilenced(&self.silenced, records);
         let open: Vec<&Path> = self.docs.values().map(|d| d.path.as_path()).collect();
-        for params in publish(&mut HashMap::default(), &sketch, records, path, &open) {
+        let mut fixes = HashMap::default();
+        for params in publish(&mut fixes, &sketch, records, path, &open) {
             if !params.diagnostics.is_empty() && !self.published.contains_key(&params.uri) {
                 let _ = self.outbox.send(Notification::new("textDocument/publishDiagnostics".into(), params.clone()));
                 // what a budget-stopped run keeps ([`keep_unfinished`]): it cannot retract them
                 self.published.insert(params.uri.clone(), (std::rc::Weak::new(), params.clone()));
             }
-            let _ = self.outbox.send(Notification::new(SETTLED_NOTIFICATION.into(), params));
+            let _ = self.outbox.send(Notification::new(SETTLED_NOTIFICATION.into(), settled_params(&params, &fixes)));
         }
     }
 
@@ -2221,6 +2273,19 @@ impl Engine {
     fn send_diagnostics(&self, published: Vec<PublishDiagnosticsParams>) {
         for params in published {
             let _ = self.outbox.send(Notification::new("textDocument/publishDiagnostics".into(), params));
+        }
+    }
+
+    /// Says which files a run lacked, each once a session.
+    fn tell_missing(&mut self, analysis: &Analysis) {
+        // a page has no folder of its own to download into
+        if cfg!(target_os = "emscripten") {
+            return;
+        }
+        let files = crate::plugins::packages::lacking(analysis).into_iter();
+        let new: Vec<String> = files.filter(|f| self.lacked.insert(f.clone())).collect();
+        if !new.is_empty() {
+            let _ = self.outbox.send(Notification::new(missing::NOTE.into(), serde_json::json!({ "files": new })));
         }
     }
 
@@ -2327,7 +2392,7 @@ impl Engine {
         if input && let Some(owner) = discovery::scan(&crate::project::paths::dir_of(path)).package_owners(path).first()
         {
             let stem = owner.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
-            let (load, class) = match owner.extension().is_some_and(|e| e == "cls") {
+            let (load, class) = match owner.is_class_file() {
                 true => (String::new(), stem.to_string()),
                 false => (format!("\\usepackage{{{stem}}}"), "article".to_string()),
             };
@@ -3390,7 +3455,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             // An item whose arguments its list did not know (no `args`), asked as it is taken: `data.insert` is what
             // it writes, absent where nothing says.
             if item.data.as_ref().is_some_and(|d| d["fill"] == true) {
-                let package = field("package");
+                let (package, kind) = (field("package"), item.kind);
                 let loads = item.data.as_ref().is_some_and(|d| d["load"] == true);
                 let (insert, load) = uri
                     .and_then(|uri| {
@@ -3402,7 +3467,13 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                                 let sources = crate::linter::fix::Sources::default();
                                 sources.open(&path, text.body());
                                 let unread = crate::linter::shared::unread(analysis, &sources);
-                                (handlers::insertion(analysis, bare, package.as_deref(), &unread), load)
+                                let insert = match kind {
+                                    Some(Kind::MODULE) => {
+                                        handlers::environment_insertion(analysis, bare, package.as_deref())
+                                    }
+                                    _ => handlers::insertion(analysis, bare, package.as_deref(), &unread),
+                                };
+                                (insert, load)
                             })
                         })
                     })

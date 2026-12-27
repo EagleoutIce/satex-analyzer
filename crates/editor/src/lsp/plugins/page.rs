@@ -13,6 +13,7 @@ use crate::engine::tex::Meaning;
 use crate::engine::value::{UNIT, UNITS};
 pub use crate::linter::shared::{loaded, macro_text};
 use crate::text::{Pos, Text};
+use crate::util::ends::{Ends as _, package_file};
 use lsp_types::CodeLens;
 use serde_json::{Value as Json, json};
 
@@ -490,7 +491,7 @@ fn other_header_system(a: &Analysis) -> Option<String> {
     names.iter().filter_map(|n| a.interner.lookup(n)).find_map(|sym| {
         let by = a.facts.defs.iter().rev().find(|d| d.name == sym)?.package?;
         let by = a.interner.name(by);
-        let by = by.strip_suffix(".sty").unwrap_or(by);
+        let by = by.package_stem().unwrap_or(by);
         loaded.contains(by).then(|| refuse(by))?
     })
 }
@@ -502,7 +503,7 @@ fn tagging(a: &Analysis) -> Json {
     use crate::analysis::tagging;
     let t = tagging::of(a);
     let names: Vec<&str> = ["geometry", "typearea"].into_iter().chain(HEADERS.iter().map(|(p, _)| *p)).collect();
-    let codes = t.map(|_| tagging::statuses(a, &names.iter().map(|n| format!("{n}.sty")).collect::<Vec<_>>()));
+    let codes = t.map(|_| tagging::statuses(a, &names.iter().map(package_file).collect::<Vec<_>>()));
     let word = |code: Option<u8>| match code {
         Some(4) => "compatible",
         Some(3) => "partial",

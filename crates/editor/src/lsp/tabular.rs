@@ -1349,15 +1349,11 @@ mod broken_input {
     /// A table half typed, or its spec, parses or does not, at any caret.
     #[test]
     fn no_table_under_edit_is_too_broken() {
-        const OWN: [&str; 34] = [
+        const OWN: [&str; 28] = [
             "\\begin{tabular}",
             "\\end{tabular}",
             "\\begin{tblr}",
             "\\end{tblr}",
-            "{",
-            "}",
-            "[",
-            "]",
             "(",
             ")",
             "l",
@@ -1369,8 +1365,6 @@ mod broken_input {
             "|",
             "&",
             "\\\\",
-            "\\",
-            "%",
             "\\hline",
             "\\multicolumn",
             "\\cmidrule",

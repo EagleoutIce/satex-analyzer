@@ -8,8 +8,8 @@ use super::styles::macro_text;
 use super::{Cx, Hit, TypePlugin, rewrite, span};
 use crate::analysis::machine::Analysis;
 pub use crate::linter::shared::{installed_package, loaded};
-use crate::project::config::Engine;
 use crate::text::Text;
+use crate::util::ends::Ends as _;
 use lsp_types::{CodeAction, CodeLens, TextEdit};
 use serde_json::{Value as Json, json};
 
@@ -74,7 +74,7 @@ struct State {
 
 impl State {
     fn of(a: &Analysis, fonts: &[(String, Vec<String>)]) -> State {
-        let unicode = matches!(a.plugins.engine, Engine::LuaTeX | Engine::XeTeX);
+        let unicode = a.plugins.engine.has_unicode_math();
         let size = macro_text(a, "f@size").and_then(|s| s.trim().parse().ok());
         // `\familydefault` names one of the three families, or a family itself
         let family = macro_text(a, "familydefault").map(|f| {
@@ -216,7 +216,7 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
         set.and_then(|c| c.1.iter().rfind(|g| g.open == '{').map(|g| doc.body()[g.inner.clone()].trim().to_string()));
     for (name, files) in &math {
         let Some(file) = files.first() else { continue };
-        let (detail, on, nodes) = match (state.unicode, file.strip_suffix(".sty")) {
+        let (detail, on, nodes) = match (state.unicode, file.package_stem()) {
             (false, Some(package)) => {
                 // Added, the loads kept: many of these packages set the text font too (lmodern, kpfonts).
                 let nodes = font_nodes(cx, &parts, &state, &[], &[package.to_string()], Set::Math);

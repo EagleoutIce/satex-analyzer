@@ -6,7 +6,7 @@
 //! document may still change. The run's own publish replaces all of them and
 //! says which it took back.
 
-use super::{Engine, SETTLED_NOTIFICATION, handlers, notify_to, publish, unsilenced, version_of};
+use super::{Engine, SETTLED_NOTIFICATION, handlers, notify_to, publish, settled_params, unsilenced, version_of};
 use crate::analysis::machine::{Analysis, Stream};
 use crate::fixed::HashMap;
 use lsp_server::Notification;
@@ -67,7 +67,8 @@ impl Engine {
                         || crate::linter::explanation(rule).is_some_and(|r| !crate::linter::prefix_reads(&prefix, r))
                 };
                 let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
-                for mut p in publish(&mut HashMap::default(), &prefix, records, &root, &open) {
+                let mut fixes = HashMap::default();
+                for mut p in publish(&mut fixes, &prefix, records, &root, &open) {
                     p.diagnostics =
                         std::mem::take(&mut p.diagnostics).into_iter().map(|d| provisional(d, false)).collect();
                     p.version = version_of(&versions, &p.uri);
@@ -103,7 +104,7 @@ impl Engine {
                         all.diagnostics = all.diagnostics.into_iter().map(|d| provisional(d, true)).collect();
                         notify_to(&outbox, Notification::new("textDocument/publishDiagnostics".into(), all));
                     }
-                    let mut params = serde_json::to_value(p).unwrap_or_default();
+                    let mut params = settled_params(&p, &fixes);
                     params["run"] = crate::util::progress::run().into();
                     params["runs"] = runs.into();
                     params["partial"] = true.into();

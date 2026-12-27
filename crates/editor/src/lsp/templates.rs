@@ -7,6 +7,7 @@
 //! inside the project, sizes are capped, links are skipped, and nothing in it runs.
 
 use crate::project::config::TemplatesConfig;
+use crate::util::ends::{class_file, package_file};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -180,9 +181,8 @@ impl Template {
     /// says so), else the fetched or cached ones with their year.
     fn provider_files(&self, cfg: &TemplatesConfig) -> Result<Provided, String> {
         let (call, name) = self.load();
-        let ext = if call == "documentclass" { "cls" } else { "sty" };
         let Some(fetch) = &self.fetch else {
-            let file = format!("{name}.{ext}");
+            let file = if call == "documentclass" { class_file(name) } else { package_file(name) };
             let source = installed(&file).ok_or_else(|| {
                 format!("{file} is not in this TeX installation: install it (`satex install` names the package)")
             })?;
@@ -692,11 +692,10 @@ mod tests {
     /// Bug: a plain folder was called an archive.
     #[test]
     fn a_folder_is_no_archive() {
-        let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-import-folder")).unwrap();
+        let dir = crate::util::TestDir::new("import-folder");
         std::fs::write(dir.join("main.tex"), "\\documentclass{article}\n\\begin{document}\n\\end{document}\n").unwrap();
         let project = import(dir.to_str().unwrap(), &TemplatesConfig::default()).unwrap();
         assert_eq!(project.sources[0].origin, "folder");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The catalog parses, ids are unique, and every main file names its load.
