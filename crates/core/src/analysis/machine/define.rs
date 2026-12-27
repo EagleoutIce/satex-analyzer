@@ -64,9 +64,10 @@ impl<'a> Machine<'a> {
 
         let certain = self.def_certain(mac.as_deref());
         let environment = (&*spelled == "@currenvir").then(|| {
-            let outer = crate::analysis::observe::current_environment(self);
             let group = self.env.group_kind() == Some(GroupKind::SemiSimple);
-            (outer, group && !crate::analysis::observe::environment_set(self))
+            let fresh = group && !crate::analysis::observe::environment_set(self);
+            // Where the group had none yet, the one around says nothing: no read of it.
+            (if fresh { None } else { crate::analysis::observe::current_environment(self) }, fresh)
         });
         // One of several names was defined: each may now mean it, as may each name typed text lists.
         let token = Token::new(Tok::Cs(name), span);
@@ -192,24 +193,34 @@ impl<'a> Machine<'a> {
         self.record_with(Step::Define, name, span, || shown);
         // The fact's site is the defining command's, even where shown at the name, so one command
         // defining names handed from many places stays one site, as the joins of its texts expect.
-        let site = match self.def_command.take() {
-            Some((place, command)) if place == span => command,
-            _ => span,
-        };
+        let command = self.def_command.take().filter(|&(place, _)| place == span).map(|(_, command)| command);
+        let site = command.unwrap_or(span);
         let def_site = (site, name, self.package(), self.nest());
         let existing = self.definition_sites.get(&def_site).copied();
         self.note_use(calls::Use::Definition(def_site), 1);
         // A package being cached records its fact even where this run has one for the site: a replay may not.
         if existing.is_none() || self.package_capture.is_some() {
             {
+                let name_token = name_token.filter(|t| match t.tok {
+                    Tok::Cs(sym) => sym == name,
+                    Tok::Chr(c, Catcode::Active) => self.active_sym(c) == name,
+                    _ => false,
+                });
+                let written = |at| crate::analysis::machine::written_by(self.file_call, at);
+                // A defining command the call wrote is the document's own definition, however its name is built.
+                let own_command = command.is_some_and(written);
+                let wrote = match name_token {
+                    Some(t) if written(t.span) => {
+                        if own_command || self.stands_at(t.span, name) {
+                            Wrote::Name
+                        } else {
+                            Wrote::Text
+                        }
+                    }
+                    _ => Wrote::Nothing,
+                };
                 let own_name = name_token.is_some_and(|t| {
-                    let named = match t.tok {
-                        Tok::Cs(sym) => sym == name,
-                        Tok::Chr(c, Catcode::Active) => self.active_sym(c) == name,
-                        _ => false,
-                    };
-                    named
-                        && self.own_file(t.span.file)
+                    self.own_file(t.span.file)
                         && !self.carried.foreign_names.contains(&(name, t.span))
                         && self.written_since(t.span, name)
                 });
@@ -246,6 +257,8 @@ impl<'a> Machine<'a> {
                 };
                 let fact = Definition {
                     key: site,
+                    call: self.file_call.map(|(_, at)| at),
+                    wrote,
                     name,
                     by,
                     tag,

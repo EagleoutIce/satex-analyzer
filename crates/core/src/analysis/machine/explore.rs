@@ -577,6 +577,7 @@ impl Machine<'_> {
         if let Some(c) = self.choices.last_mut() {
             c.joined = true;
         }
+        self.on_joined = true;
     }
 
     /// Whether the run may be one of several paths, so its effects need not occur in every run.
@@ -646,7 +647,7 @@ impl Machine<'_> {
             }
             self.lone = paths.fork.is_none();
             if self.lone && paths.top {
-                (self.approximated, self.blind, self.arm) = (false, false, false);
+                (self.approximated, self.blind, self.on_joined, self.arm) = (false, false, false, false);
             }
             let (live_before, steps_before) = (paths.parked.len(), self.out.steps);
             let next = if finished { None } else { Some(self.explore(&mut paths, true)) };
@@ -743,10 +744,14 @@ impl Machine<'_> {
                         if self.scans.last().is_some_and(|a| a.hole)
                             && matches!(self.unit, Unit::Expand | Unit::Body { .. })
                         {
-                            (paths.parked, paths.arrived, paths.done) = Default::default();
+                            let others = [&mut paths.parked, &mut paths.arrived, &mut paths.done].map(std::mem::take);
+                            let fork = paths.fork.clone().expect("checked above");
+                            let own = self.save_config(&fork, ended);
+                            paths.done.push(self.cover_paths(&fork, own, others.iter().flatten()));
+                        } else {
+                            let fork = paths.fork.as_ref().expect("checked above");
+                            paths.done.push(self.save_config(fork, ended));
                         }
-                        let fork = paths.fork.as_ref().expect("checked above");
-                        paths.done.push(self.save_config(fork, ended));
                     }
                     false
                 }
@@ -809,7 +814,22 @@ impl Machine<'_> {
                     self.env.unfork(fork);
                     break;
                 }
-                let joined = self.join_done(&fork, &configs, true);
+                // A path cut in the scan leaves unknown text, which stands for what the others made too. No choice then,
+                // but a replayed one is taken.
+                let given_up = configs.iter().position(|c| c.state.guard_seen.cut);
+                let mut refused = false;
+                let joined = match given_up {
+                    Some(k) => {
+                        if outer.0.len() > outer.1.len() {
+                            self.swap_choices(&mut outer);
+                            let _ = self.branch_at(self.unknown, configs.len(), self.position_span(), true);
+                            self.swap_choices(&mut outer);
+                        }
+                        let others = configs.iter().enumerate().filter(|&(i, _)| i != k).map(|(_, c)| c);
+                        Some(self.cover_paths(&fork, configs[k].clone_config(), others))
+                    }
+                    None => self.join_done(&fork, &configs, true),
+                };
                 // Paths that cannot join (other open conditionals, unmergeable input) become a choice of the enclosing command.
                 // Once it may make none, they are joined anyway, with the deepest conditional and group stacks standing for all.
                 let joined = match joined {
@@ -819,6 +839,8 @@ impl Machine<'_> {
                         self.swap_choices(&mut outer);
                         let arm = self.branch_at(self.unknown, configs.len(), span, true);
                         self.swap_choices(&mut outer);
+                        // The choice was one too many for the number around it: the path that goes on is cut below.
+                        refused = self.cutting();
                         // A replay names an arm by its place among the paths of the run it repeats. A rerun that ended with another count (a
                         // shared count refused a choice or summarized a loop) names no fixed path, so it follows the join of all paths. It runs
                         // the same state, at most coarser, so the join covers the arms the index meant.
@@ -826,9 +848,13 @@ impl Machine<'_> {
                         let stale = arm.is_some() && replayed.is_some_and(|s| s.arms != configs.len());
                         let forced = match arm {
                             Some(_) if !stale => None,
+                            _ if refused => {
+                                Some(self.cover_paths(&fork, configs[0].clone_config(), configs[1..].iter()))
+                            }
                             _ => self.join_done(&fork, &configs, false),
                         };
                         match forced {
+                            Some(joined) if refused => joined,
                             Some(joined) => {
                                 self.diagnose(
                                     Severity::Assumption,
@@ -839,8 +865,7 @@ impl Machine<'_> {
                                 joined
                             }
                             None => {
-                                // During a cut the region is summarized whichever path it follows.
-                                if (arm.is_none() || stale) && !self.cutting() {
+                                if arm.is_none() || stale {
                                     self.diagnose(
                                         Severity::Unsupported,
                                         "unjoined-lookahead",
@@ -856,6 +881,9 @@ impl Machine<'_> {
                 };
                 ended = false;
                 self.resume_config(&fork, joined);
+                if refused {
+                    self.cut();
+                }
             }
             // Ended paths wait for the end of the run, so their fork stays.
             if paths.waiting().next().is_none() {
@@ -1236,6 +1264,20 @@ impl Machine<'_> {
         std::mem::swap(&mut self.replayable, &mut outer.3);
     }
 
+    /// `path`, whose text a cut left unknown, with what holds on it or on one of `others`: values, names, boxes, codes.
+    /// Its place, its scans and their conditionals stay its own, as the unknown text is read there.
+    fn cover_paths<'a>(&mut self, fork: &Fork, path: Config, others: impl Iterator<Item = &'a Config>) -> Config {
+        others.fold(path, |path, other| {
+            let (joined, _) = self.join_passes(fork, &path, other, None, false);
+            let PathState { mut scans, scan_starts, conds, cds, halted, .. } = path.state;
+            for (own, met) in scans.iter_mut().zip(&joined.state.scans) {
+                own.paired.retain(|l| met.paired.contains(l));
+            }
+            let state = PathState { scans, scan_starts, conds, cds, halted, ..joined.state };
+            Config::new(state, joined.env, path.ended)
+        })
+    }
+
     /// Joins the paths that finished the drive's command. Their inputs join as one text ([`Machine::widen_input`]), so
     /// a path that stopped elsewhere still reads its rest. A number scan ([`Unit::Number`]) and a definition body also
     /// need equal conditionals, groups and scans. `None` if they cannot join.
@@ -1337,7 +1379,7 @@ impl Machine<'_> {
         self.env.kind_touched.tick(self.out.steps);
         self.undo.clear();
         self.undo_kept = 0;
-        (self.approximated, self.blind, self.arm) = (false, false, false);
+        (self.approximated, self.blind, self.on_joined, self.arm) = (false, false, false, false);
         true
     }
 
@@ -1470,7 +1512,8 @@ impl Machine<'_> {
             };
             // An error that may be an approximation artifact drops its path only if another path is certainly feasible
             // (exact since the fork). Otherwise the path continues as TeX recovers, unless the recovery would break
-            // library brackets: then the fault is contained.
+            // library brackets: then the fault is contained. Unsound where values of the document take the dropped path:
+            // `\FPround\x\x{1}` on texts of which only `5` is exact ends near 5.
             let error = match error {
                 Some(e) if self.dropping_possible && !Self::exact_other(paths, &outcomes) => {
                     if going && self.dropping_breaks && !self.dropping_nested {
@@ -3823,7 +3866,7 @@ impl Machine<'_> {
         let PathState {
             // Joined below.
             mode: _, list: _, cds: _, conds: _, parted_by: _, material: _, call_recs: _, learn_forks: _,
-            approximated: _, blind: _, arm: _, read_outside: _, ran_off: _, dropping: _, scan_starts: _,
+            approximated: _, blind: _, on_joined: _, arm: _, read_outside: _, ran_off: _, dropping: _, scan_starts: _,
             loop_bounds: _, cut_taint: _, page_touched: _, page_grew: _, outputs: _, pending: _, natural: _,
             main_tail: _, main_depth: _, wild: _, scans: _, catcodes: _, end_line: _, streams: _,
             after_assignment: _, script_pending: _, math_operand: _, halted: _, align_state: _, cell_base: _,
@@ -3858,6 +3901,7 @@ impl Machine<'_> {
         x.learn_forks = x.learn_forks.max(y.learn_forks);
         x.approximated |= y.approximated;
         x.blind |= y.blind;
+        x.on_joined |= y.on_joined;
         x.arm |= y.arm;
         x.read_outside |= y.read_outside;
         x.ran_off = x.ran_off.or(y.ran_off);
@@ -4711,9 +4755,6 @@ mod order_tests {
     use super::natural_order;
     use std::cmp::Ordering;
 
-    /// Intuition: a number's name counts steps (`#6.99.0`), and one step more
-    /// must not reorder two names: runs of digits compare as numbers, not as
-    /// text (`99` before `100`), so a shift of both keeps their order.
     #[test]
     fn names_order_by_their_numbers() {
         assert_eq!(natural_order("0..9#6.99.0", "0..9#6.100.0"), Ordering::Less);
@@ -4730,8 +4771,6 @@ mod place_tests {
     use crate::engine::env::{TYPED_NAMES, Typed, unknown_runs};
     use crate::engine::tex::{Catcode, Interner, Span, Sym, Tok, Token};
 
-    /// Intuition: two token lists are the same place when their texts agree once each run of unknown text is one typed
-    /// token. Shortcuts that tell apart known tokens or equal texts must give the same answer as the runs.
     #[test]
     fn places_compare_as_their_runs() {
         let mut interner = Interner::default();
@@ -4760,9 +4799,6 @@ mod place_tests {
 
 #[cfg(test)]
 mod loop_table_tests {
-    /// Intuition: a drive keeps its newest `limits.loop_heads` loops, and forgetting the oldest must not move the
-    /// others: a loop entry holds whole path states, and shifting 511 of them per head made a fork per line quadratic
-    /// in practice.
     #[test]
     fn forgetting_the_oldest_loop_moves_no_other() {
         let mut table: std::collections::VecDeque<[u64; 64]> = (0..4).map(|i| [i; 64]).collect();
@@ -4772,11 +4808,6 @@ mod loop_table_tests {
         assert!(std::ptr::eq(table.back().expect("three"), newest), "the others stay where they are");
     }
 
-    /// Intuition: the main loop refuses a head for the fast path by its meaning alone, before copying any token.
-    /// Macros, count and dimen registers, and choice-free primitives (`\relax`, prefixes, `\def`, `\let`, arithmetic)
-    /// may be certain. Conditionals, `\expandafter`, `\fi`, `\begingroup`, other registers and unknown names are
-    /// refused. A filter too narrow drops certain commands to the slow path, one too wide hands choices to a check that
-    /// assumes a fixed shape.
     #[test]
     fn a_head_is_refused_by_its_meaning_unless_a_certain_command_may_have_it() {
         use crate::engine::builtins::{Arith, Cond, Prefix, Primitive as P};
@@ -5168,7 +5199,7 @@ impl Machine<'_> {
     /// Whether `\def` reads a name, a parameter text and a balanced text that lie whole and
     /// concrete in `rest` (tex.web § 473); `expand` (`\edef`) whose expansion makes no choice.
     fn certain_def(&self, rest: &[Token], expand: bool) -> bool {
-        if rest.first().is_none_or(|n| n.cs().is_none()) {
+        if rest.first().is_none_or(|n| n.cs().is_none_or(|s| self.is_one_of_names(s))) {
             return false;
         }
         if expand {

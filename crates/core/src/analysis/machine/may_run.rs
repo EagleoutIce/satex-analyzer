@@ -1127,7 +1127,7 @@ impl<'a> Machine<'a> {
             self.env.set_value(param, Value::Unknown, global);
         }
         for &(table, (ch, value)) in &fx.codes {
-            let cats = value.filter(|v| (0..16).contains(v)).map_or(u16::MAX, |v| 1 << v);
+            let cats = value.filter(|v| (0..16).contains(v)).map_or(crate::engine::tex::ANY_CAT, |v| 1 << v);
             let value = value.map_or(Value::Unknown, Value::Int);
             match (table, ch) {
                 (None, Some(ch)) => self.set_catcode_may(ch, self.catcodes.cats(ch) | cats, None),

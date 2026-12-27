@@ -37,6 +37,8 @@ impl RoleKind {
             RoleKind::Occ(OccKind::Entry) => Ty::Key(KeyKind::Entry),
             // What a tool's input line or a message carries says nothing of the argument's kind.
             RoleKind::Occ(OccKind::Write | OccKind::Message) => Ty::Bottom,
+            // A title moved to the contents and headers is text, not a name.
+            RoleKind::Occ(OccKind::Section | OccKind::Contents) => Ty::Text,
             RoleKind::Occ(_) => Ty::Key(KeyKind::Any),
             RoleKind::Load(LoadKind::Class) => Ty::File(F::Cls),
             RoleKind::Load(LoadKind::Package) => Ty::File(F::Sty),
@@ -346,7 +348,10 @@ pub fn value_key(text: &str, at: usize) -> Option<&str> {
             b'{' | b'[' if text[..i].trim_end().ends_with('=') => {}
             b'=' if depth == 0 => {
                 let lead = text[..i].trim_end();
-                let start = lead.rfind(|c: char| !(c.is_alphanumeric() || " -_".contains(c))).map_or(0, |k| k + 1);
+                let start = lead
+                    .char_indices()
+                    .rfind(|(_, c)| !(c.is_alphanumeric() || " -_".contains(*c)))
+                    .map_or(0, |(k, c)| k + c.len_utf8());
                 let key = lead[start..].trim();
                 let opens = lead[..start].is_empty() || lead[..start].ends_with([',', '[', '{']);
                 return (opens && !key.is_empty()).then_some(key);
@@ -1052,7 +1057,14 @@ fn call_args<'a>(bodies: &Bodies<'_>, toks: &[&'a Token], callee: &MacroDef, n: 
 mod tests {
     use super::*;
 
-    /// Intuition: what a command's arguments are is found by its name, not by a look through the whole run: a
+    /// Bug pinned: the key was cut one byte after a character of several, within it, and the run stopped.
+    #[test]
+    fn a_key_after_a_character_of_several_bytes() {
+        assert_eq!(value_key("∅,a∅ key=v", 14), None);
+        assert_eq!(value_key("∅,key=v", 8), Some("key"));
+    }
+
+    /// What a command's arguments are is found by its name, not by a look through the whole run: a
     /// completion list asks it of 300 names, each several times. Bug pinned: each asked name read every definition,
     /// every typed token and every call of the run. The look by name says what the look through all says, for each name
     /// the run knows, names with characters that are no letters too.

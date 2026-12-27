@@ -1484,6 +1484,7 @@ impl Machine<'_> {
                     if let Some(by) = by {
                         self.note_conditional(by, t.span, Some(Some(0)));
                     }
+                    self.note_test_gaps(t.span);
                     Rc::make_mut(&mut self.conds).push(frame(CondLimit::Else));
                     self.fast_commit(lists, after, pre);
                     return true;
@@ -1501,6 +1502,7 @@ impl Machine<'_> {
                     self.note_cond_mark(t.span, mark, fi);
                 }
                 if found == Found::Else {
+                    self.note_test_gaps(t.span);
                     Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi));
                 } else {
                     self.close_conditional(t.span);
@@ -2231,12 +2233,12 @@ impl Machine<'_> {
                 let code = match c.tok {
                     // § 442: a brace here leaves `align_state` as it was (read, then compensated)
                     // any character token gives its code, an active one too (§ 442)
-                    Tok::Chr(ch, _) if !crate::engine::tex::is_unknown_char(ch) => ch,
+                    Tok::Chr(ch, cat) if !cat.is_kanji() && !crate::engine::tex::is_unknown_char(ch) => ch,
                     Tok::Cs(s) if !self.out.interner.own(s) => {
                         let name = crate::engine::tex::printed_name(self.out.interner.name(s));
                         let mut chars = name.chars();
                         match (chars.next(), chars.next()) {
-                            (Some(ch), None) => ch,
+                            (Some(ch), None) if ch <= '\u{FF}' || !crate::engine::source::reads_kanji() => ch,
                             _ => return None,
                         }
                     }
@@ -2520,6 +2522,9 @@ impl Machine<'_> {
         lists.align += align;
         let site = CondSite(self.stood_at(t.span));
         let frame = |limit| CondFrame { limit, dep: false, at: t.span, kind: Some(17), many: false, site };
+        if found != Found::Fi {
+            self.note_test_gaps(t.span);
+        }
         match found {
             Found::Or => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Or)),
             Found::Else => Rc::make_mut(&mut self.conds).push(frame(CondLimit::Fi)),
@@ -2536,9 +2541,8 @@ mod tests {
     use super::super::Config;
     use super::Machine;
 
-    /// Intuition: the same macro called line after line is no loop. Bug pinned: the tier counted a body
-    /// met again, with no argument or assignment, as a loop round after the source was read on, so past
-    /// `limits.site_expansions` it left every later call to the full machine.
+    /// Bug: the tier counted a body met again, with no argument or assignment, as a loop round after the source was
+    /// read on, so past `limits.site_expansions` it left every later call to the full machine.
     #[test]
     fn calls_the_source_reads_on_between_stay_the_tiers() {
         let mut cfg = Config::default();
@@ -2554,7 +2558,7 @@ mod tests {
         assert!(read > of / 10 * 8, "the tier read {read} of the {of} calls in the bodies");
     }
 
-    /// Intuition: a call typed in a file pays for its records only when no memo or lesson wants them. Pins that the recorder's short way takes them.
+    /// Pins that the recorder's short way takes them.
     #[test]
     fn calls_typed_in_a_file_are_the_tiers() {
         let mut cfg = Config::default();

@@ -168,6 +168,9 @@ impl<'a> Machine<'a> {
                 }
                 break;
             };
+            if self.split_names_in(t, Some(delimiter)) {
+                continue;
+            }
             // A placeholder stands where it was made: no text the document wrote.
             let placed = t.cs().is_some_and(|sym| self.is_unknown_marker(sym));
             if begun_in_library && source_at.is_none() && self.own_file(t.span.file) && !placed {
@@ -720,13 +723,38 @@ impl<'a> Machine<'a> {
     /// The most unknown tokens of `text` that one delimiter may lie over: one that ends in `text`,
     /// and one that `text` ends in.
     fn delimiter_over(&self, text: &[Token], delimiter: &[Tok]) -> (u8, u8) {
+        let mut over = Over { open: Vec::new(), whole: 0 };
+        self.lie_over(text, delimiter, &mut over, false);
+        (over.whole, over.open.iter().map(|o| o.1).max().unwrap_or(0))
+    }
+
+    /// `over` past `text`, which is a member of a one-of token where `inside`: such a token is unknown too, but only
+    /// each of its texts, token by token, says what the delimiter finds in it.
+    fn lie_over(&self, text: &[Token], delimiter: &[Tok], over: &mut Over, inside: bool) {
         let n = delimiter.len();
-        // Delimiter tokens matched so far, and how many unknown tokens it lies over.
-        let mut open: Vec<(usize, u8)> = Vec::new();
-        let (mut depth, mut whole) = (0usize, 0u8);
+        let mut depth = 0usize;
+        // One more unknown token, if the delimiter did not lie over this one yet.
+        let more = |u: u8, met: bool| if met { u } else { u.saturating_add(1) };
         for &x in text {
-            let mut next: Vec<(usize, u8)> = Vec::new();
-            let starts = open.iter().copied().chain([(0, 0)]);
+            let nested = match depth {
+                0 => self.one_of_nested(x),
+                _ => explore::Nested::No,
+            };
+            if let explore::Nested::Open(inner) = nested {
+                let before = std::mem::take(&mut over.open);
+                let mut next = Vec::new();
+                for member in &inner.texts {
+                    let open = before.iter().map(|&(j, u, met)| (j, u, inside && met)).collect();
+                    let mut one = Over { open, whole: over.whole };
+                    self.lie_over(member, delimiter, &mut one, true);
+                    over.whole = one.whole;
+                    next.extend(one.open.into_iter().map(|(j, u, met)| (j, u, inside && met)));
+                }
+                over.set(next);
+                continue;
+            }
+            let mut next: Vec<(usize, u8, bool)> = Vec::new();
+            let starts = over.open.iter().copied().chain([(0, 0, false)]);
             match self.hole(x) {
                 None => {
                     match x.tok {
@@ -734,18 +762,19 @@ impl<'a> Machine<'a> {
                         Tok::Chr(_, Catcode::End) => depth = depth.saturating_sub(1),
                         _ => {}
                     }
-                    for (j, u) in starts.filter(|&(j, _)| depth == 0 && x.tok == delimiter[j]) {
+                    for (j, u, met) in starts.filter(|&(j, ..)| depth == 0 && x.tok == delimiter[j]) {
+                        let u = if inside { more(u, met) } else { u };
                         match j + 1 == n {
-                            true => whole = whole.max(u),
-                            false => next.push((j + 1, u)),
+                            true => over.whole = over.whole.max(u),
+                            false => next.push((j + 1, u, inside)),
                         }
                     }
                 }
                 Some(_) if depth > 0 => {}
                 Some((class, len, one)) => {
                     let passes = self.digits_pass(x, delimiter);
-                    for (j, u) in starts.filter(|&(j, _)| !passes || j > 0) {
-                        let u = u.saturating_add(1);
+                    for (j, u, met) in starts.filter(|&(j, ..)| !passes || j > 0) {
+                        let u = more(u, met);
                         // `q` delimiter tokens from the text of `x`.
                         for q in 0..=n - j {
                             if q > 0 && !class.may_be(delimiter[j + q - 1]) || len.is_some_and(|l| q > l) {
@@ -753,22 +782,19 @@ impl<'a> Machine<'a> {
                             }
                             match (j, j + q == n) {
                                 // It holds it all, or its start ends it.
-                                (_, true) if q > 0 => whole = whole.max(u),
+                                (_, true) if q > 0 => over.whole = over.whole.max(u),
                                 // Its end begins it.
-                                (0, false) if q > 0 => next.push((q, u)),
+                                (0, false) if q > 0 => next.push((q, u, inside)),
                                 // Wholly inside it.
-                                (1.., false) if q > 0 || !one => next.push((j + q, u)),
+                                (1.., false) if q > 0 || !one => next.push((j + q, u, inside)),
                                 _ => {}
                             }
                         }
                     }
                 }
             }
-            next.sort_unstable();
-            next.dedup();
-            open = next;
+            over.set(next);
         }
-        (whole, open.iter().map(|o| o.1).max().unwrap_or(0))
     }
 
     /// The texts of unknown `t` that may end in `need` (be it, where
@@ -1393,4 +1419,19 @@ fn split_tail(out: &mut Vec<Token>, at: usize) -> smallvec::SmallVec<[Token; 8]>
     let tail = out[at..].iter().copied().collect();
     out.truncate(at);
     tail
+}
+
+/// The delimiters begun in a text and not over at its end: tokens matched, unknown tokens it lies over, whether the one-of
+/// token now read is among them. And the most unknown tokens one that ended lies over.
+struct Over {
+    open: Vec<(usize, u8, bool)>,
+    whole: u8,
+}
+
+impl Over {
+    fn set(&mut self, mut open: Vec<(usize, u8, bool)>) {
+        open.sort_unstable();
+        open.dedup();
+        self.open = open;
+    }
 }

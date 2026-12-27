@@ -298,6 +298,18 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
+            // ptex-base.ch, `main_loop_j`: a kanji is horizontal material in a font of its own.
+            Some(cat) if cat.is_kanji() => {
+                if !self.horizontal_material(token) {
+                    match self.typeset_code(token).and_then(char::from_u32) {
+                        Some(c) => {
+                            self.note_token(c.into(), token);
+                            self.append_kanji(c);
+                        }
+                        None => self.append_item(crate::engine::mode::Item::Unknown),
+                    }
+                }
+            }
             // tex.web § 1090: a letter or other character is horizontal
             // material.
             Some(Catcode::Letter | Catcode::Other) => {
@@ -552,7 +564,7 @@ impl<'a> Machine<'a> {
         }
         let facts = &self.out.facts;
         let used = facts.defs.len() + facts.expansions.len() + facts.occurrences.len();
-        let max_steps = self.budget.unwrap_or(self.cfg.limits.steps);
+        let max_steps = self.budget.unwrap_or(self.cfg.limits.steps).min(self.probe_cap);
         let (reason, key) = if self.out.steps >= max_steps {
             ("token budget", if self.budget.is_some() { "format_steps" } else { "steps" })
         } else if used >= self.cfg.limits.facts {
@@ -591,7 +603,9 @@ impl<'a> Machine<'a> {
     /// conditionals closed.
     pub(super) fn give_up_lists(&mut self, own: bool, called: bool, whole: bool) -> (usize, usize) {
         let (mut at, mut dropped) = (None, std::mem::take(&mut self.scratch.cut_calls));
-        // The list the cut command read from is cut mid-command, so it always goes.
+        // The list the cut command read from is cut mid-command, so it always goes. So does all a cut scan read from:
+        // left, its rest would run as text TeX never makes.
+        let scan = self.guard_seen.scan.map_or(usize::MAX, |(from, _)| from);
         let mut reading = true;
         loop {
             let pending = match self.input.last() {
@@ -612,7 +626,7 @@ impl<'a> Machine<'a> {
             // continues, and the command around it still runs its closers (a tagged graphic's structure end).
             let entered = matches!(self.input.last(), Some(Frame::Tokens { at, .. }) if at.2 < self.doc_mark);
             let holds = !whole && mine > 0 && mine < pending.len();
-            if called && !reading && (entered || holds) {
+            if called && !reading && self.input.len() <= scan && (entered || holds) {
                 break;
             }
             reading &= self.input.last().is_some_and(read_out);
@@ -831,15 +845,50 @@ impl<'a> Machine<'a> {
     /// The number of expansions left to read. A list that is part of a
     /// multi-list expansion ([`Frame::Tokens`] `upper`) counts with it.
     pub(super) fn text_levels(&self) -> usize {
-        let (mut n, mut live) = (0, false);
-        for f in self.input.iter() {
+        self.levels_to(usize::MAX).0
+    }
+
+    /// Counts [`Machine::text_levels`] up to `most`: how many there are, and the input frames below the last.
+    fn levels_to(&self, most: usize) -> (usize, usize) {
+        let (mut n, mut live, mut from) = (0, false, 0);
+        for (i, f) in self.input.iter().enumerate() {
             if !matches!(f, Frame::Tokens { upper: true, .. }) {
                 n += usize::from(live);
-                live = false;
+                (live, from) = (false, i);
             }
             live |= !read_out(f);
+            if live && n + 1 == most {
+                return (most, from);
+            }
         }
-        n + usize::from(live)
+        (n + usize::from(live), self.input.len())
+    }
+
+    /// Ends a scan cut short with what TeX may give it from behind its text: groups that follow at once may be arguments
+    /// of the code dropped (`\romannumeral0\add{#1}` takes the next `{…}`), so the unknown token stands for them too.
+    fn drop_scan_arguments(&mut self) {
+        // As the main loop does before it reads on ([`Machine::take_token`]). These reads are the scan's.
+        self.scan_cut = false;
+        self.scan_starts.clear();
+        let cut = std::mem::take(&mut self.guard_seen.cut);
+        let main = std::mem::take(&mut self.reading_command);
+        // To the group's own `}`: a `\par` in it ends the call in TeX, and the text is unknown either way.
+        let (long, runaway) = (std::mem::replace(&mut self.long_argument, true), self.runaway);
+        let mut dropped = Vec::new();
+        while let Some(open) = self.peek().filter(|t| t.is_cat(Catcode::Begin)) {
+            if self.next_token().is_none() {
+                break;
+            }
+            let body = self.read_group_body();
+            dropped.push(open);
+            dropped.extend(body);
+            dropped.push(Token::new(Tok::Chr('}', Catcode::End), open.span));
+        }
+        (self.guard_seen.cut, self.reading_command) = (cut, main);
+        (self.long_argument, self.runaway) = (long, runaway);
+        if !dropped.is_empty() {
+            self.may_run_dropped(&dropped, 0, &[], self.position_span());
+        }
     }
 
     /// Called when a scan ends: whether a cut dropped the text it began in.
@@ -1178,6 +1227,21 @@ impl<'a> Machine<'a> {
     /// Unwinds to the main loop, which continues after an unknown token
     /// ([`Machine::resync`]). If called again before that, it resyncs right there.
     pub(super) fn cut(&mut self) {
+        // The scans in flight end with it, the outermost one's text too.
+        if self.guard_seen.scan.is_none() {
+            self.guard_seen.scan = self.scans.first().map(|a| {
+                let from = self.levels_to(a.base).1;
+                // A number or a name is read on past the list it began in, so the lists below that it took a token of are
+                // its too. A number's code may also take what follows, wherever the number stands.
+                match a.text {
+                    true => (from, false),
+                    false => (
+                        from.min(self.input.read_since(a.epoch)),
+                        self.scans.iter().any(|a| a.name.is_none() && !a.text),
+                    ),
+                }
+            });
+        }
         if std::mem::replace(&mut self.guard_seen.cut, true) {
             self.resync();
         }
@@ -1212,6 +1276,12 @@ impl<'a> Machine<'a> {
         }
         let whole = std::mem::take(&mut self.guard_seen.budget);
         self.give_up_lists(false, true, whole);
+        if let Some((_, true)) = self.guard_seen.scan.take()
+            && self.reading_command
+            && self.step_depth == 1
+        {
+            self.drop_scan_arguments();
+        }
         // An output routine's text goes nowhere, so it gets no unknown token.
         if std::mem::take(&mut self.guard_seen.cut) && !(output && !self.output_active()) {
             let at = self.position_span();

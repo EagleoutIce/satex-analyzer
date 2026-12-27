@@ -64,6 +64,7 @@ impl<'a> Machine<'a> {
         copy mode_split: mode_split;
         copy approximated: approximated;
         copy blind: blind;
+        copy on_joined: on_joined;
         copy arm: arm;
         copy read_outside: read_outside;
         copy cut_taint: cut_taint;
@@ -141,6 +142,7 @@ impl<'a> Machine<'a> {
         self.mode_split = state.mode_split;
         self.approximated = state.approximated;
         self.blind = state.blind;
+        self.on_joined = state.on_joined;
         self.arm = state.arm;
         self.read_outside = state.read_outside;
         (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = state.dropping;
@@ -558,6 +560,31 @@ impl<'a> Machine<'a> {
                 .collect()
         };
         texts.iter().map(|x| chars(x)).collect()
+    }
+
+    /// The path goes on with what the paths that built a name took.
+    pub(crate) fn take_again(&mut self, took: &Took) {
+        for (sym, kept) in took {
+            match kept {
+                Narrowed::Texts(kept) => self.refine_may(*sym, kept),
+                Narrowed::Number(num) => {
+                    self.refine_value(*sym, Value::from_num(crate::engine::value::Quantity::Int, *num));
+                }
+            }
+        }
+    }
+
+    /// A path per name of `t`, one of several names a `\csname` spelled, that reads it again: where TeX defines the
+    /// name (`toks` `None`), or compares it (tex.web § 392) with `toks` and one of them is among those.
+    pub(crate) fn split_names_in(&mut self, t: Token, toks: Option<&[Tok]>) -> bool {
+        let Some(sym) = t.cs().filter(|&s| self.out.interner.own(s)) else { return false };
+        let Some(names) = self.names_of_one(sym) else { return false };
+        let names: Vec<Sym> = names.iter().map(|n| self.intern(n)).collect();
+        toks.is_none_or(|toks| names.iter().any(|&s| toks.contains(&Tok::Cs(s))))
+            && self.split(sym, t.span, names.len(), |m, arm| {
+                m.unread(Token::new(Tok::Cs(names[arm]), t.span));
+                true
+            })
     }
 
     /// The undelimited argument of each text of one-of token `t`, and the rest

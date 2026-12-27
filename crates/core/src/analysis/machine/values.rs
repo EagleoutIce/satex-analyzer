@@ -148,6 +148,9 @@ impl<'a> Machine<'a> {
                 t = Token { span: t.span, ..*arm.and_then(|i| names.get(i))? };
             }
         }
+        if self.split_names_in(t, None) {
+            t = self.next_token()?;
+        }
         self.name_token = Some(t);
         match t.tok {
             Tok::Cs(sym) => {
@@ -354,6 +357,16 @@ impl<'a> Machine<'a> {
         self.scan_end(id);
         (self.scanner, self.scratch.skipping) = (scanner, skipping);
         found
+    }
+
+    /// The approximations made before the test of the conditional at `span`, whose frame comes next: a skip of its text
+    /// is TeX's own while none follows ([`Machine::skip_unsure`]). The fast tier's; `conditional` does the same.
+    pub(crate) fn note_test_gaps(&mut self, span: Span) {
+        let now = (self.gaps_raised, self.scratch.approximations);
+        let gaps = self.scratch.cond_gaps.entry((self.conds.len(), span)).or_insert(now);
+        if *gaps != now {
+            *gaps = crate::analysis::machine::UNSURE;
+        }
     }
 
     /// Whether satex approximated since the test of the conditional at `at` on `level` was read: its skipped text may

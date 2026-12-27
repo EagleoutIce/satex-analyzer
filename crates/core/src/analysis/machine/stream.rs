@@ -37,6 +37,34 @@ pub fn streaming<T>(then: Stream, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// What gets each pass of a build that another follows.
+pub type Passed = Box<dyn FnMut(&Analysis)>;
+
+thread_local! {
+    static PASSED: RefCell<Option<Passed>> = const { RefCell::new(None) };
+}
+
+/// `f`, whose builds hand every pass that another follows to `then`.
+pub fn passing<T>(then: Passed, f: impl FnOnce() -> T) -> T {
+    struct Outer(Option<Passed>);
+    impl Drop for Outer {
+        fn drop(&mut self) {
+            PASSED.set(self.0.take());
+        }
+    }
+    let _outer = Outer(PASSED.replace(Some(then)));
+    f()
+}
+
+/// A pass of the build ended, and another follows.
+pub(super) fn passed(analysis: &Analysis) {
+    // taken while it runs: a build the reader starts itself hands on nothing
+    if let Some(mut then) = PASSED.take() {
+        then(analysis);
+        PASSED.set(Some(then));
+    }
+}
+
 /// A run handing on prefixes: its main file and text, when the next is due, the last prefix's line,
 /// the step the clock was last read at before it was due, the step the run began or resumed at, the lines
 /// edited since the last run, whether the next is due for an error on one ([`Analysis::prefix_for_error`]), and
@@ -149,7 +177,7 @@ impl Machine<'_> {
         let Some(mut then) = STREAM.take() else { return };
         let clock = Instant::now();
         self.settle_sites();
-        let mut prefix = self.clone();
+        let mut prefix = self.kept();
         prefix.stop_run();
         let value = u64::from(std::mem::take(&mut stream.7));
         prefix.out.limits.push(LimitHit { key: PREFIX, value, at: self.position_span(), count: 1 });

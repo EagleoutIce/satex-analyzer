@@ -24,7 +24,8 @@ pub(crate) enum Asked {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) enum Said {
-    Takes(Option<Probed>),
+    /// With the tokens its runs read.
+    Takes(Option<Probed>, u64),
     Math(bool),
     /// The error, and the tokens the run read.
     Bare(Option<String>, u64),

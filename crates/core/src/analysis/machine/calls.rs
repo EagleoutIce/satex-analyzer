@@ -1424,6 +1424,11 @@ impl CallRec {
         CallRec { natural, ..self }
     }
 
+    /// Whether it began between paragraphs.
+    pub(super) fn began_between(&self) -> bool {
+        self.mode == crate::engine::mode::Modes::VERTICAL
+    }
+
     pub(crate) fn memo_mark(&self) -> Option<crate::engine::env::MemoMark> {
         self.memo.as_ref().map(|m| m.mark)
     }
@@ -1454,6 +1459,21 @@ pub(crate) struct MemoCode {
     dry: u32,
     /// A recorded run met an undecided choice.
     forked: bool,
+}
+
+/// Where [`Machine::sides`] stands in a row of tokens: the tokens taken, the last one's file and whether it is
+/// the user's, and the sides so far.
+struct Side {
+    at: usize,
+    file: crate::engine::tex::FileId,
+    own: bool,
+    out: u64,
+}
+
+impl Default for Side {
+    fn default() -> Self {
+        Self { at: 0, file: crate::engine::tex::FileId::MAX, own: false, out: 0 }
+    }
 }
 
 /// The places of the tokens `b` holds ([`carries_where`]), in order.
@@ -2445,7 +2465,9 @@ impl Machine<'_> {
 
     /// Called before an undecided choice. Finds the outermost running call
     /// that forked `limits.call_learn_forks` times and whose definition has a
-    /// learned effect. Returns `true` if there is one: the run then unwinds to
+    /// learned effect. Where that effect loses a text the call adds to ([`Self::loses_text`]), the
+    /// outermost learned call in it that loses none ends instead, or none does: the rest of the call runs.
+    /// Returns `true` if there is one: the run then unwinds to
     /// the main loop, which applies the effect ([`Machine::end_learned_call`]).
     pub(crate) fn learned_cut(&mut self) -> bool {
         if self.call_recs.is_empty() || !self.learns() {
@@ -2454,13 +2476,19 @@ impl Machine<'_> {
         self.learn_forks += 1;
         let k = usize::from(self.limits.call_learn_after);
         let after = self.limits.call_learn_forks;
-        let at = self.call_recs.iter().position(|rec| {
-            let learned =
-                self.call_runs.get(&learned_key(&rec.code, &self.out.files)).filter(|r| !r.leaky && r.runs.len() >= k);
-            !rec.leaky
-                && self.learn_forks - rec.forks_at >= u64::from(after)
-                && learned.is_some()
-                && !self.input.iter().skip(rec.base).any(|f| matches!(f, super::Frame::Boundary))
+        let runs = |rec: &CallRec| {
+            let learned = self.call_runs.get(&learned_key(&rec.code, &self.out.files))?;
+            (!rec.leaky
+                && !learned.leaky
+                && learned.runs.len() >= k
+                && !self.input.iter().skip(rec.base).any(|f| matches!(f, super::Frame::Boundary)))
+            .then_some(&learned.runs)
+        };
+        let recs = &self.call_recs;
+        let forked = |rec: &CallRec| self.learn_forks - rec.forks_at >= u64::from(after);
+        let at = recs.iter().position(|rec| forked(rec) && runs(rec).is_some()).and_then(|at| {
+            let whole = |i: &usize| runs(&recs[*i]).is_some_and(|r| !self.loses_text(r));
+            (at..recs.len()).find(whole)
         });
         self.guard_seen.call_cut = at;
         self.guard_seen.cut |= at.is_some();
@@ -2476,7 +2504,7 @@ impl Machine<'_> {
         if !self.call_runs.get(&key).is_some_and(|r| !r.runs.is_empty()) {
             return false;
         }
-        self.guard_seen.cut = false;
+        (self.guard_seen.cut, self.guard_seen.scan) = (false, None);
         let span = self.position_span();
         Rc::make_mut(&mut self.call_recs).truncate(at);
         // The token a pending `\afterassignment` holds comes with the assignment dropped.
@@ -2542,7 +2570,12 @@ impl Machine<'_> {
         };
         if all(&|b| self.holds_number(b)) {
             Some(Written::Number)
-        } else if all(&|b| matches!(b.value, crate::engine::value::Value::Num { .. })) {
+        } else if all(&|b| b.value.num().is_some())
+            && runs
+                .iter()
+                .any(|r| of(r, sym).is_some_and(|b| matches!(b.value, crate::engine::value::Value::Num { .. })))
+        {
+            // Exact in some run: an arm of a test pins what it compares.
             Some(Written::Register)
         } else if runs.windows(2).all(|w| crate::engine::env::same_binding(of(&w[0], sym), of(&w[1], sym))) {
             Some(Written::Same)
@@ -2557,6 +2590,28 @@ impl Machine<'_> {
             let partial = runs.iter().any(|r| of(r, sym).is_none());
             ((vague || output || partial) && runs.iter().any(|r| r.loose)).then_some(Written::Any)
         }
+    }
+
+    /// Whether the learned effect of `runs` makes a text any text because the call adds to what it
+    /// holds (pgf's path buffers): it holds something else here than after a run.
+    fn loses_text(&self, runs: &[Run]) -> bool {
+        Self::learned_names(runs).into_iter().any(|sym| {
+            let text = |r: &Run| {
+                let left = r.writes.iter().find(|w| w.0 == sym).and_then(|w| w.1.as_ref());
+                left.is_some_and(|b| b.may.is_some() || matches!(b.meaning, Meaning::Macro(_)))
+            };
+            runs.iter().any(text)
+                && matches!(self.written_type(runs, sym), Some(Written::Same | Written::Any))
+                && !runs.iter().all(|r| self.run_at_rest(r, sym))
+        })
+    }
+
+    /// Whether `sym`, if `r` updated it from its own value, holds what `r` left it with.
+    fn run_at_rest(&self, r: &Run, sym: Sym) -> bool {
+        let left = r.writes.iter().find(|w| w.0 == sym).map(|w| &w.1);
+        r.updated.as_ref().is_some_and(|u| {
+            !u.contains(&sym) || left.is_none_or(|l| crate::engine::env::same_slot(&self.env.slot_at(sym.0), l))
+        })
     }
 
     /// The names any of `runs` wrote, each once.
@@ -2654,15 +2709,9 @@ impl Machine<'_> {
                 _ => first,
             };
             // Updated from its own value, it is a run's only where it holds that value already.
-            let now = self.env.slot_at(sym.0);
-            let at_rest = |r: &Run| {
-                let left = r.writes.iter().find(|w| w.0 == sym).map(|w| &w.1);
-                r.updated
-                    .as_ref()
-                    .is_some_and(|u| !u.contains(&sym) || left.is_none_or(|l| crate::engine::env::same_slot(&now, l)))
-            };
             let sampled = matches!(kind, Some(Written::Same | Written::Any));
-            let kept = !matches!(kind, Some(Written::Register)) && (!sampled || constant && runs.iter().all(at_rest));
+            let kept = !matches!(kind, Some(Written::Register))
+                && (!sampled || constant && runs.iter().all(|r| self.run_at_rest(r, sym)));
             b.certain = false;
             self.mint();
             let b = self.made_here(sym, b);
@@ -3597,25 +3646,40 @@ impl Machine<'_> {
     /// Which of the tokens at `spans` are the user's, and which the file's call wrote: what TeX read each as and the
     /// name it is part of are noted at those alone. 0 where none is either.
     fn sides(&self, spans: impl IntoIterator<Item = Span>) -> u64 {
+        let mut side = Side::default();
+        spans.into_iter().for_each(|s| self.side(&mut side, s));
+        side.out
+    }
+
+    /// [`Self::sides`] of the tokens `b` holds ([`carries_where`]), listed nowhere.
+    fn sides_of(&self, b: &Binding) -> u64 {
+        let mut side = Side::default();
+        carries_where(b, &mut |s| {
+            self.side(&mut side, s);
+            false
+        });
+        side.out
+    }
+
+    /// Takes the next token's place into `side`.
+    fn side(&self, side: &mut Side, s: Span) {
         use std::hash::BuildHasher;
-        let mut last = (crate::engine::tex::FileId::MAX, false);
-        let mut out = 0;
-        for (i, s) in spans.into_iter().enumerate().filter(|(_, s)| s.line > 0) {
-            if s.file != last.0 {
-                last = (
-                    s.file,
-                    match self.own_files.get(usize::from(s.file)) {
-                        Some(&known @ 1..) => known == 2,
-                        _ => self.project_file(s.file),
-                    },
-                );
-            }
-            let written = crate::analysis::machine::written_by(self.file_call, s);
-            if last.1 || written {
-                out = crate::engine::tex::NameHash.hash_one((out, i, last.1, written)) | 1;
-            }
+        let i = side.at;
+        side.at += 1;
+        if s.line == 0 {
+            return;
         }
-        out
+        if side.file != s.file {
+            side.file = s.file;
+            side.own = match self.own_files.get(usize::from(s.file)) {
+                Some(&known @ 1..) => known == 2,
+                _ => self.project_file(s.file),
+            };
+        }
+        let written = crate::analysis::machine::written_by(self.file_call, s);
+        if side.own || written {
+            side.out = crate::engine::tex::NameHash.hash_one((side.out, i, side.own, written)) | 1;
+        }
     }
 
     /// Whether a call of `code` on `args` has the tokens `m`'s run had count as they did there ([`Self::sides`]).
@@ -3628,7 +3692,7 @@ impl Machine<'_> {
             let had = sides.next_if(|s| s.0 == i).map_or(0, |s| s.1);
             let (Some(was), Some(now)) = (was.as_deref(), self.env.peek(*sym)) else { return true };
             // One text the call did not write is not written by a later one.
-            had == 0 && one_text(was, now) || had == self.sides(spans_of(now))
+            had == 0 && one_text(was, now) || had == self.sides_of(now)
         })
     }
 
@@ -4059,7 +4123,7 @@ impl Machine<'_> {
             .collect();
         let sides = (self.sides(rec.args.iter().flatten().chain(rec.code.replacement_text.iter()).map(|t| t.span)), {
             let read = (0..).zip(&reads).filter_map(|(i, r)| Some((i, r.2.as_deref()?)));
-            read.map(|(i, b)| (i, self.sides(spans_of(b)))).filter(|r| r.1 != 0).collect()
+            read.map(|(i, b)| (i, self.sides_of(b))).filter(|r| r.1 != 0).collect()
         });
         // The user's tokens it wrote: a replay writes them where they stand there ([`Memo::places`]),
         // so each came from an argument, its own text, which its key names ([`memo_key`]), or

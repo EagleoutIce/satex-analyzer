@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::{Carried, CarriedDelta, Frame, LimitHit, Machine, Metadata, RECENT_FILE_SPANS, Site};
 use crate::analysis::facts::{
     ColorDef, ColorStack, ColorUse, CsnameRole, Definition, Diagnostic, Expansion, ListItem, Literal, Load, LoadStatus,
-    MeaningKind, Occurrence, RaisedError, StackOp,
+    MeaningKind, Occurrence, RaisedError, StackOp, Wrote,
 };
 use crate::analysis::graph::{CallEvent, ControlDep, EdgeKind, Vertex, VertexTag};
 use crate::caches::format::{Digest, SEVERITIES, leak};
@@ -156,14 +156,14 @@ fn fits(stored: &[(String, u64)], root: &[(String, u64)]) -> bool {
     stored.len() == root.len() && stored.iter().zip(root).all(|(s, r)| s.0 == r.0 && (s.1 == r.1 || s.1 == ANY))
 }
 
-/// The tree a load in state `root` reads or appends to: among those that fit, the
-/// exactly keyed one first. A chain to continue takes the tree still holding its node.
+/// The tree a load in state `root` reads or appends to: among those that fit, the one keyed
+/// by most parts, which holds what was read in this state beside what any state is served.
+/// A chain to continue takes the tree still holding its node.
 fn tree_for(file: &CacheFile, root: &[(String, u64)], parent: Option<u32>, parent_id: Option<u64>) -> Option<usize> {
     let holds = |t: &Tree| parent.is_none_or(|k| t.nodes.get(k as usize).map(node_id) == parent_id);
-    let fitting = |exact: bool| {
-        file.trees.iter().position(|t| (if exact { t.root == root } else { fits(&t.root, root) }) && holds(t))
-    };
-    fitting(true).or_else(|| fitting(false))
+    let open = |t: &Tree| t.root.iter().filter(|part| part.1 == ANY).count();
+    let fitting = file.trees.iter().enumerate().filter(|(_, t)| fits(&t.root, root) && holds(t));
+    fitting.min_by_key(|(_, t)| open(t)).map(|(i, _)| i)
 }
 
 /// Where a recording may be appended, and the node its chain hangs from. `open`
@@ -182,18 +182,13 @@ fn append_target(
     let keyed: Vec<(String, u64)> =
         root.iter().map(|(n, v)| (n.clone(), if open.contains(&n.as_str()) { ANY } else { *v })).collect();
     let found = tree_for(file, root, parent, parent_id);
-    // A chain from the root starts in the tree keyed as it depended.
-    if parent.is_none()
-        && let Some(t) = file.trees.iter().position(|t| t.root == keyed)
-    {
-        return Some((t, None));
-    }
     // Whether the chain read a part the tree leaves open.
     let reads_open = |t: usize| file.trees[t].root.iter().zip(&keyed).any(|(s, k)| s.1 == ANY && k.1 != ANY);
     let (nodes, root) = match found {
         None if parent.is_some() => return None,
-        // The tree leaves open only what the chain did not read: it goes on there.
-        Some(t) if parent.is_some() && !reads_open(t) => return Some((t, parent)),
+        // The tree a load in this state reads leaves open only what the chain did not read: the
+        // chain goes there, from the root too. In a tree of its own it would hide that one's chains.
+        Some(t) if !reads_open(t) => return Some((t, parent)),
         // A keyed tree with the open one's nodes copied (they serve any value), so the
         // branches beside the chain stay served where the keyed tree is found first.
         Some(t) if reads_open(t) => {
@@ -431,6 +426,9 @@ struct CachedDefinition {
     span: Span,
     /// [`Definition::key`], relative as `span`.
     key: Span,
+    /// [`Definition::call`], relative as `span`, and [`Definition::wrote`].
+    call: Option<Span>,
+    wrote: Wrote,
     package: Option<Sym>,
     node: VRef,
     mac: Option<Rc<MacroDef>>,
@@ -563,6 +561,9 @@ struct Scalars {
     /// The modes and lists at the load's start and segment's end: a replay holds only
     /// where the lists it looked at start alike, and leaves the others as they are.
     builder: (super::ListsState, super::ListsState),
+    /// The items recorded of the page there, which `builder` names by the run's arena ([`Machine::page_apart`]). `None`,
+    /// not an unknown value, where there are none: no unknown value equals another.
+    pages: (Option<Value>, Option<Value>),
     /// The counters names are made of ([`Machine::digits_in`]) where the load changed them.
     names: NameCounters,
     /// tex.web § 82 `error_count` at the segment's end: the hundredth error ends the job,
@@ -583,7 +584,7 @@ type NameCounters = (Option<(u64, Span, u64)>, Option<(u64, u32)>);
 /// since the load began (`None`: removed), so a replay keeps what the run had before.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 struct Lists {
-    catcodes: Vec<(char, u16)>,
+    catcodes: Vec<(char, crate::engine::tex::Cats)>,
     end_line: i32,
     /// The packages read: every one in a snapshot, those added since the load began in a change.
     loaded: Vec<String>,
@@ -653,10 +654,11 @@ fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>
     (now.len() == from.len() && rests.all(|rest| rest == Some(first))).then(|| first.to_vec())
 }
 
-/// One cached diagnostic: severity, code, message, span, gap if any, count, and
-/// whether it is reported. A row only refuted paths raised still counts, but is not
-/// ([`Machine::retract`]).
-type CachedDiagnostic = (u8, String, String, Span, Option<(String, Sym)>, u32, bool);
+/// One cached diagnostic: severity, code, message, span, gap if any, count,
+/// whether it is reported, and how many of the segment's occurrences it was raised
+/// after ([`crate::analysis::facts::Diagnostic::after`]). A row only refuted paths
+/// raised still counts, but is not reported ([`Machine::retract`]).
+type CachedDiagnostic = (u8, String, String, Span, Option<(String, Sym)>, u32, bool, u32);
 
 /// A color definition: name, value, model, where defined and via which command.
 #[derive(Serialize, Deserialize)]
@@ -1266,7 +1268,7 @@ struct Rest {
     /// In a group, the category codes and `\endlinechar`. A replay sets them without the
     /// save stack, so a checkpoint needs them as at the load's start (local or global:
     /// the group's end must not see a change).
-    local: Option<(Vec<(char, u16)>, i32)>,
+    local: Option<(Vec<(char, crate::engine::tex::Cats)>, i32)>,
     /// A document's own file: what it leaves for `observe::relate` is part of its effect
     /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
     own: bool,
@@ -1673,7 +1675,7 @@ impl super::Analysis {
         let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
         let limits = &self.settings.limits;
         let mut hash = Digest::new();
-        hash.put(&(self.plugins.engine.as_str(), self.distribution.year, limits.probe_steps, limits.probe_contexts));
+        hash.put(&(self.plugins.format_engine(), self.distribution.year, limits.probe_steps, limits.probe_contexts));
         let settings = cfg.interpretation(&local, self.plugins.shell_escape());
         hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
         Some(hash.0)
@@ -1682,7 +1684,7 @@ impl super::Analysis {
     fn answers_at(&self, key: u64) -> Option<PathBuf> {
         let name = format!(
             "answers-{}-{}-{key:016x}.postcard",
-            self.plugins.engine.as_str(),
+            self.plugins.format_engine(),
             crate::caches::format::cache_key()
         );
         Some(crate::caches::format::enabled_cache_dir(&self.settings)?.join(name))
@@ -1902,7 +1904,10 @@ impl Machine<'_> {
     /// The file written as `name` was asked for: the segment holds where the run wrote the same there.
     pub(crate) fn note_written(&self, name: &str) {
         if let Some(rec) = &self.package_capture {
-            rec.log.written.borrow_mut().insert(name.to_string());
+            let mut written = rec.log.written.borrow_mut();
+            if !written.contains(name) {
+                written.insert(name.to_string());
+            }
         }
     }
 
@@ -1982,7 +1987,7 @@ impl Machine<'_> {
         let (digest, _) = codec::with(hash_mode(self, false), || {
             let mut parts: Vec<(String, u64)> = Vec::new();
             let mut hash = Digest::new();
-            hash.put(&(crate::caches::format::cache_key(), self.out.plugins.engine.as_str()));
+            hash.put(&(crate::caches::format::cache_key(), self.out.plugins.format_engine()));
             parts.push(("engine".into(), std::mem::replace(&mut hash, Digest::new()).0));
             let roots = self.cache_roots();
             let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
@@ -2497,6 +2502,7 @@ impl Machine<'_> {
             approximated: _,
             stack_cut: _,
             blind: _,
+            on_joined: _,
             arm: _,
             enclosing_unknown_arm: _,
             read_outside: _,
@@ -2636,6 +2642,7 @@ impl Machine<'_> {
             call_in_library: _,
             ending_output: _,
             probe: _,
+            probe_cap: _,
             command_text: _,
             // Used at next step, never across load.
             cacheable_load: _,
@@ -2975,14 +2982,24 @@ impl Machine<'_> {
         now == *rest || (rest.reader && Rest { reader: true, ..now } == *rest)
     }
 
-    /// Whether the segment under way holds a recorded list, a paragraph's or the page's: named by this run's arena, it
-    /// says nothing in another run. One the segment never looked at is no part of it ([`Machine::list_looks`]).
+    /// Whether the segment under way holds a recorded list only this run can read ([`Machine::page_apart`]). One the segment never looked at is no part of it ([`Machine::list_looks`]).
     fn holds_list(&self, rec: &Recorder) -> bool {
-        let named = |n: &Option<crate::engine::mode::Natural>| {
-            n.as_ref().is_some_and(|n| n.para.items.is_some_and(|list| list > 0))
-        };
-        let began = rec.before.builder.1.as_ref().is_some_and(|(_, n)| named(n));
-        self.list_looks()[0] != rec.seg_looks[0] && (began || named(self.natural.peek()))
+        self.list_looks()[0] != rec.seg_looks[0]
+            && [rec.before.builder, self.lists_state()].iter().any(|state| self.page_apart(*state).is_none())
+    }
+
+    /// `state` with the page's recorded items as a list of their own, which another run can read. `None` where a
+    /// paragraph is open, whose items stand for places in this run's text, or an adjust keeps a list of the arena.
+    fn page_apart(&self, (modes, mut list, tail): super::ListsState) -> Option<(super::ListsState, Option<Value>)> {
+        use crate::engine::linebreak::{Kp, list_value};
+        let items = (list.as_mut()).and_then(|(_, n)| n.as_mut()?.para.items.as_mut()).filter(|items| **items > 0);
+        let Some(items) = items else { return Some(((modes, list, tail), None)) };
+        let held = self.kp_held(*items).filter(|_| modes.0 == crate::engine::mode::Modes::VERTICAL)?;
+        if held.iter().any(|k| matches!(k, Kp::Moved(Some(_)))) {
+            return None;
+        }
+        *items = 0;
+        Some(((modes, list, tail), Some(list_value(Some(self.vlist(held))))))
     }
 
     /// A suspended load's file at the start of a line, at rest: replay
@@ -3253,6 +3270,10 @@ impl Machine<'_> {
         // one was recorded in another state: the line is recorded again, and the chain resumes
         // where it does ([`Recorder::until`]). Neither means the load is stale.
         if gap.is_some() && reason.is_none() {
+            if self.cfg.verbose >= 2 {
+                let line = end.map_or(from as u32, |(mark, _)| mark.line).max(1);
+                crate::util::progress::note!("satex: {name}: no part of its cache is over line {line}, which is read");
+            }
             let (file, name, site) = (id, name.to_string(), span);
             self.suspended.push(Suspended {
                 file,
@@ -3661,8 +3682,12 @@ impl Machine<'_> {
             texts.into_iter().for_each(|sym| self.env.note_read(sym, ReadKind::Meaning));
             self.env.pause_reads(paused);
         }
-        let ((modes, list, tail), now) = (st.scalars.builder.0, before.builder);
-        if modes != now.0 || list.is_some() && list != now.1 || tail.is_some() && tail != now.2 {
+        let (modes, list, tail) = st.scalars.builder.0;
+        let (now, page) = self.page_apart(before.builder).unwrap_or((before.builder, None));
+        if modes != now.0
+            || list.is_some() && (list, &st.scalars.pages.0) != (now.1, &page)
+            || tail.is_some() && tail != now.2
+        {
             return Err(("the lists differ", false));
         }
         // Texts the segment copied, as this run has them at segment start.
@@ -3947,6 +3972,8 @@ impl Machine<'_> {
             // As the read makes it, for a recording around the load, whatever the site held before.
             let fact = Definition {
                 key,
+                call: d.call.map(|at| span_in(at, site)),
+                wrote: d.wrote,
                 name: d.name,
                 by: d.by,
                 tag: leak(&d.tag),
@@ -4069,10 +4096,11 @@ impl Machine<'_> {
                 self.note_identification(i, provided.clone());
             }
         }
-        // The cache keeps no order between occurrences and diagnostics:
-        // a replayed diagnostic counts as raised before the load's occurrences.
         let replayed_from = self.out.facts.occurrences.len();
+        // where each occurrence comes to stand, for the diagnostics raised after it: one may be left out
+        let mut placed = Vec::with_capacity(st.occurrences.len());
         for o in &st.occurrences {
+            placed.push(self.out.facts.occurrences.len());
             let Some(node_id) = self.resolve_one(&st, &mut ids, &reached, before, site, o.node) else {
                 continue;
             };
@@ -4129,7 +4157,7 @@ impl Machine<'_> {
                 certain: *certain && self.exact(),
             });
         }
-        for (severity, code, message, span, gap, count, live) in &st.diagnostics {
+        for (severity, code, message, span, gap, count, live, raised) in &st.diagnostics {
             // A gap is reported once per run: not again if this run already has.
             if let Some((gap_code, sym)) = gap
                 && self.gaps.iter().any(|(c, s)| c == gap_code && s == sym)
@@ -4153,7 +4181,8 @@ impl Machine<'_> {
                     i
                 }
                 None => {
-                    let (count, opened, after) = (*count, None, replayed_from);
+                    let after = placed.get(*raised as usize).copied().unwrap_or(self.out.facts.occurrences.len());
+                    let (count, opened) = (*count, None);
                     let row = Diagnostic { severity, code, message, span, count, origin, opened, after };
                     self.push_row(key, row);
                     if !live {
@@ -4278,6 +4307,12 @@ impl Machine<'_> {
         }
         self.last_named_cs = s.last_named_cs;
         self.set_lists_state(s.builder.1);
+        if let Some(Value::List(items, texts)) = &s.pages.1 {
+            let list = self.kp_listed(items, texts);
+            if let Some(n) = &mut *self.natural {
+                n.para.items = list;
+            }
+        }
         let mut recent = before.recent_file_spans.clone();
         recent.extend(s.recent_file_spans.iter().map(|span| span_in(*span, site)));
         let excess = recent.len().saturating_sub(RECENT_FILE_SPANS);
@@ -5360,6 +5395,8 @@ impl Machine<'_> {
                 mode: d.mode,
                 span: span_out(d.span, site),
                 key: span_out(d.key, site),
+                call: d.call.map(|at| span_out(at, site)),
+                wrote: d.wrote,
                 package: d.package,
                 node: vref(d.node),
                 mac: match (spliced, edited) {
@@ -5499,6 +5536,7 @@ impl Machine<'_> {
                         gap_of.get(&i).map(|(code, sym)| (code.to_string(), *sym)),
                         d.count - then,
                         self.diag_live.get(i).is_none_or(|&n| n > 0),
+                        d.after.saturating_sub(m.occurrences) as u32,
                     )
                 })
             })
@@ -5547,6 +5585,14 @@ impl Machine<'_> {
         }
         let lists = (rec.lists.as_ref() != Some(&lists)).then_some(lists);
         let identifying = self.identifying.map(|i| i as i64 - before.loads as i64);
+        let looks = self.list_looks();
+        let looked = |(modes, list, tail): super::ListsState| {
+            let [of_list, of_tail] = [0, 1].map(|i| looks[i] != rec.seg_looks[i]);
+            let state = (modes, list.filter(|_| of_list), tail.filter(|_| of_tail));
+            self.page_apart(state).unwrap_or((state, None))
+        };
+        let (began, ends) = (looked(rec.before.builder), looked(self.lists_state()));
+        let (builder, pages) = ((began.0, ends.0), (began.1, ends.1));
         let scalars = Scalars {
             steps: self.out.steps - before.steps,
             forks: self.out.forks - before.forks,
@@ -5582,14 +5628,8 @@ impl Machine<'_> {
                 })
                 .collect(),
             last_named_cs: self.last_named_cs,
-            builder: {
-                let looks = self.list_looks();
-                let looked = |(modes, list, tail): super::ListsState| {
-                    let [of_list, of_tail] = [0, 1].map(|i| looks[i] != rec.seg_looks[i]);
-                    (modes, list.filter(|_| of_list), tail.filter(|_| of_tail))
-                };
-                (looked(rec.before.builder), looked(self.lists_state()))
-            },
+            builder,
+            pages,
             names: self.names_out(&rec.before, site),
             errors: self.tex_errors,
             page: (
@@ -6166,6 +6206,24 @@ mod tests {
         assert_eq!(file.trees[1].root, streams_root(ANY));
     }
 
+    /// One load stores several chains from its root: the one over a nested load, by a copy of the
+    /// run, and those read after it. Pins: one that read no stream got a tree of its own in front
+    /// of the tree keyed by the streams, so no later load found the chain over the nested load.
+    #[test]
+    fn a_chain_that_read_no_stream_joins_the_tree_its_load_reads() {
+        let mut file = CacheFile { trees: Vec::new() };
+        assert_eq!(append_target(&mut file, &streams_root(5), &[], None, None), Some((0, None)));
+        file.trees[0].nodes.push(node(1));
+        assert_eq!(append_target(&mut file, &streams_root(5), &[STREAMS], None, None), Some((0, None)));
+        assert_eq!(file.trees.len(), 1, "one tree holds both chains");
+        // In another stream state nothing fits: that chain is stored for every state.
+        assert_eq!(append_target(&mut file, &streams_root(7), &[STREAMS], None, None), Some((0, None)));
+        assert_eq!(file.trees.iter().map(|t| t.root.clone()).collect::<Vec<_>>(), [streams_root(ANY), streams_root(5)]);
+        // Read first for the streams it is keyed by, though the open one stands in front.
+        assert_eq!(tree_for(&file, &streams_root(5), None, None), Some(1));
+        assert_eq!(tree_for(&file, &streams_root(7), None, None), Some(0));
+    }
+
     /// scrbook logs every edge each time it is drawn: 2.6M, 10 times more than distinct.
     /// Copies a replay adds to no effect are dropped, except reads after a definition maker
     /// (their charge may differ). Makers all stay: each counts a definition.
@@ -6207,9 +6265,8 @@ mod tests {
         Hooked
     }
 
-    /// Intuition: building a package's cache is one-time work, so a cold start is not cut by `limits.seconds`. But the
-    /// limit holds: a build is left out for as long as the limit and no longer. Bug pinned: a load that never ended
-    /// (libertinus under LuaTeX, on an unknown font loader) ran 11 minutes at a limit of 10 and was never asked.
+    /// Bug: a load that never ended (libertinus under LuaTeX, on an unknown font loader) ran 11 minutes at a limit of
+    /// 10 and was never asked.
     #[test]
     fn a_cache_build_is_outside_the_clock_for_the_length_of_the_limit() {
         let s = std::time::Duration::from_secs;

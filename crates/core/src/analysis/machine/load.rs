@@ -30,7 +30,11 @@ impl<'a> Machine<'a> {
     /// looks for it, there or not. The run that finds a first `.aux` then numbers every later file as
     /// the run before, which did not, and its states compare with that run's ([`Machine::rejoin`]).
     pub(crate) fn number_sought(&mut self, path: &std::path::Path) {
-        if !super::IN_BUILD.get() || !self.cfg.load.is_build_file(path) {
+        // Also one no list names, where the document's own lines look for it and it is named after a source of the
+        // build: the run may write it. Not from a package's file: its load misses names by the hundred, and replayed
+        // from its cache it looks for none, so a cold and a warm run would number apart and the cache be built again.
+        let own = self.package().is_none() && self.cfg.load.named_after_source(path);
+        if !super::IN_BUILD.get() || !(self.cfg.load.is_build_file(path) || own) {
             return;
         }
         let known = self.out.files.len();
@@ -426,6 +430,11 @@ impl<'a> Machine<'a> {
             self.watch_load(id);
         }
         let mut mouth = Mouth::file(&source, id);
+        // A build file's lines come and go between the runs: each is named by what it sets, so the ones that stay
+        // give the same tokens ([`Mouth::kept_lines`]).
+        if self.out.build_file(Path::new(&self.out.files[usize::from(id)].path)) {
+            mouth = mouth.kept_lines();
+        }
         for (how, by) in self.opened_as() {
             if mouth.read_as(how) {
                 let by = self.intern(by);
@@ -725,6 +734,22 @@ impl<'a> Machine<'a> {
                 _ => None,
             })
             .unwrap_or(true)
+    }
+
+    /// Whether the source at `at` holds the control sequence or active character `name` itself.
+    pub(super) fn stands_at(&self, at: Span, name: Sym) -> bool {
+        let cs = self.out.interner.cs(name);
+        self.input
+            .iter()
+            .rev()
+            .find_map(|frame| match frame {
+                Frame::File { mouth, .. } if mouth.file == at.file => {
+                    // A name ending in a blank (`\foo `) is never read as one word.
+                    Some(mouth.read_at(at.line, at.col, &cs) && !(cs.len() > 2 && cs.ends_with(' ')))
+                }
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 
     /// A load request for a file the kernel already loaded: `\@onefilewithoptions` compares the

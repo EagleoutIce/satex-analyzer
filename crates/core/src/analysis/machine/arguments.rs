@@ -101,11 +101,18 @@ impl<'a> Machine<'a> {
     /// so the run of the text knows it read past its end. Never an empty argument, with which a
     /// recursion that walks to a delimiter would call itself for ever.
     pub(super) fn list_ended(&mut self) {
-        let unread = |f: &&Frame| !matches!(f, Frame::Tokens { toks, pos, .. } if *pos >= toks.len());
-        if matches!(self.input.iter().rev().find(unread), Some(Frame::Boundary)) && self.runaway == Runaway::No {
+        if self.runaway == Runaway::No && self.at_text_end() {
             self.runaway = Runaway::Ended;
-            self.scratch.lists_ended += 1;
         }
+    }
+
+    /// Whether a text run on its own is read out. The scan that finds it so goes on in what is not there: counted, for
+    /// the run of the text.
+    pub(crate) fn at_text_end(&mut self) -> bool {
+        let unread = |f: &&Frame| !matches!(f, Frame::Tokens { toks, pos, .. } if *pos >= toks.len());
+        let ended = matches!(self.input.iter().rev().find(unread), Some(Frame::Boundary));
+        self.scratch.lists_ended += u32::from(ended);
+        ended
     }
 
     /// tex.web § 392/396: a non-`\long` macro may not take `\par` in an argument.

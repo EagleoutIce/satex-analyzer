@@ -746,7 +746,9 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
     let rest = typeset.get(at.typeset.len()..).filter(|_| typeset.starts_with(&at.typeset)).map(str::to_string);
     *typeset = format!("{}{}", new.typeset, rest.ok_or("typeset")?);
     let checks = [
-        (joined || rows(&*n.defs, &*a.defs, &mut **defs, |r| span(&r.span)), "defs"), (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
+        // Made in a package's file by a call on an edited line: that call's place moved.
+        (joined || rows(&*n.defs, &*a.defs, &mut **defs, |r| span(&r.span) || r.call.as_ref().is_some_and(span)), "defs"),
+        (rows(&n.vars, &a.vars, vars, |r| span(&r.span)), "vars"),
         (rows(&*n.letters, &*a.letters, &mut **letters, |r| span(&r.0)), "letters"),
         (joined || rows(&*n.expansions, &*a.expansions, &mut **expansions, |r| span(&r.span)), "expansions"),
         (rows(&n.loads, &a.loads, loads, |r| span(&r.span)), "loads"),

@@ -152,7 +152,12 @@ impl<'a> Machine<'a> {
     /// The save stack cannot restore what was never one character's, so the group does not
     /// end it. Under `analysis.assume_unknown_char_catcode` a structural character (neither
     /// letter nor other) is assumed not to be the one.
-    pub fn set_catcodes_reach(&mut self, abs: Option<crate::engine::value::Num>, cats: u16, span: Span) {
+    pub fn set_catcodes_reach(
+        &mut self,
+        abs: Option<crate::engine::value::Num>,
+        cats: crate::engine::tex::Cats,
+        span: Span,
+    ) {
         let top = i64::from(char::MAX as u32);
         let (lo, hi) = abs.map_or((0, top), |n| (n.lo.clamp(0, top), n.hi.clamp(0, top)));
         self.leak_call_recs();
@@ -215,7 +220,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The character's category is one of `cats`, one bit each.
-    pub fn set_catcode_may(&mut self, character: char, cats: u16, global: Option<bool>) {
+    pub fn set_catcode_may(&mut self, character: char, cats: crate::engine::tex::Cats, global: Option<bool>) {
         if self.catcodes.cats(character) == cats && global.is_none() {
             return;
         }

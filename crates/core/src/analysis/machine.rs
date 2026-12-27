@@ -9,7 +9,7 @@
 
 use crate::analysis::facts::Placed;
 use crate::analysis::facts::{
-    Definition, Diagnostic, Expansion, Facts, Load, LoadStatus, MeaningKind, Occurrence, Severity,
+    Definition, Diagnostic, Expansion, Facts, Load, LoadStatus, MeaningKind, Occurrence, Severity, Wrote,
 };
 use crate::analysis::graph::{CallGraph, ControlDep, DependencyGraph, EdgeKind, VertexTag};
 use crate::caches::format::{self, Format};
@@ -18,6 +18,7 @@ use crate::engine::builtins::{
 };
 use crate::engine::env::{Binding, Env, GroupKind, NodeId};
 use crate::engine::loader::Resolver;
+pub use crate::engine::tex::line_key;
 use crate::engine::tex::{
     ArgSpec, Catcode, CatcodeTable, EndLineChar, FileId, Interner, MacroDef, Meaning, Mouth, Names, ParamItem,
     ParameterText, Span, Sym, TextClass, Tok, Token, text_of,
@@ -43,7 +44,7 @@ pub use satex_tex::analysis::machine::*;
 pub use start::Deferred;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-pub use stream::{PREFIX, Stream, streaming};
+pub use stream::{PREFIX, Passed, Stream, passing, streaming};
 
 pub(crate) mod classes;
 
@@ -576,6 +577,7 @@ impl Analysis {
                 rows.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
                 let at = rows.iter().take(n).map(|((f, l), c)| {
                     let file = self.file_name(*f);
+                    let l = self.shown_line(*f, *l);
                     format!("{} {}:{l}", compact_count(**c), file.rsplit('/').next().unwrap_or(file))
                 });
                 format!("  hot {name} {}", at.collect::<Vec<_>>().join("  "))
@@ -990,6 +992,22 @@ impl Analysis {
         self.settings.load.is_build_file(path) || self.written.iter().any(|(name, _)| named(dir, name, path))
     }
 
+    /// The line of `file` to show for `line`: where the file holds the line now, for one named by what it sets
+    /// ([`Mouth::kept_lines`]), as this run wrote it or as it started with it; the first line where neither does.
+    pub fn shown_line(&self, file: FileId, line: u32) -> u32 {
+        if line & Span::KEPT == 0 {
+            return line;
+        }
+        let Some(path) = self.file_path(file) else { return 1 };
+        let held = |text: &str| crate::engine::tex::kept_line(text, line);
+        let dir = self.main_dir();
+        let written = self.written.iter().filter(|(name, _)| named(&dir, name, path));
+        (written.filter_map(|(_, text)| text.as_deref()).find_map(held))
+            .or_else(|| self.build_files.iter().find(|(at, _)| at == path).and_then(|(_, text)| held(text)))
+            .or_else(|| held(&crate::project::overlay::text(path)?))
+            .unwrap_or(1)
+    }
+
     /// Whether the run left `\name` defined.
     pub fn defined(&self, name: &str) -> bool {
         self.interner.lookup(name).is_some_and(|sym| self.env.is_defined(sym))
@@ -1290,7 +1308,7 @@ impl Analysis {
     pub fn cache_report(&self) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(f) = &self.format {
-            let engine = self.plugins.engine.as_str();
+            let engine = self.plugins.format_engine();
             lines.push(match &f.rebuilt {
                 None => format!("cache kernel {engine}: reused"),
                 Some(why) => format!("cache kernel {engine}: rebuilt ({why})"),
@@ -1817,6 +1835,28 @@ impl Input {
         Input(frames, Shapes::default(), Trail::default())
     }
 
+    /// The lowest frame a list was read from since epoch `epoch` began, with the expansion it is part of: all of that
+    /// is text the epoch's command reads. The number of frames where none was, or the epoch is over.
+    pub(crate) fn read_since(&self, epoch: usize) -> usize {
+        if epoch == 0 || epoch > self.2.epochs.len() {
+            return self.0.len();
+        }
+        let was = self.at(epoch);
+        let unread = |a: &Frame, b: &Frame| match (a, b) {
+            (Frame::Tokens { toks: x, pos: i, .. }, Frame::Tokens { toks: y, pos: j, .. }) => {
+                Rc::ptr_eq(x, y) && i == j
+            }
+            (Frame::Returned(x), Frame::Returned(y)) => x.iter().map(|t| t.tok).eq(y.iter().map(|t| t.tok)),
+            (Frame::Tokens { .. } | Frame::Returned(_), _) | (_, Frame::Tokens { .. } | Frame::Returned(_)) => false,
+            _ => true,
+        };
+        let mut from = was.0.iter().zip(&self.0).take_while(|(a, b)| unread(a, b)).count();
+        while from > 0 && matches!(self.0.get(from), Some(Frame::Tokens { upper: true, .. })) {
+            from -= 1;
+        }
+        from
+    }
+
     /// The commands from epoch `depth` up are over: their entries go to the command around
     /// them where it still needs them, else away.
     pub(crate) fn end_to(&mut self, depth: usize) {
@@ -2124,22 +2164,27 @@ impl NameAccum {
 
     /// A token that is one of `texts`: each name goes on with each.
     pub(crate) fn spell(&mut self, texts: &[String]) {
-        self.spell_taking(texts.iter().map(|t| (t.clone(), None)).collect());
+        self.spell_taking(texts.iter().map(|t| (t.clone(), Took::new())).collect());
     }
 
     /// Each name goes on with each value of the typed digits `sym` that name took.
     pub(crate) fn spell_number(&mut self, sym: Sym, values: std::ops::RangeInclusive<i64>) {
-        let num = |v| Some((sym, Narrowed::Number(crate::engine::value::Num::exact(v))));
+        let num = |v| vec![(sym, Narrowed::Number(crate::engine::value::Num::exact(v)))];
         self.spell_taking(values.map(|v| (v.to_string(), num(v))).collect());
     }
 
-    fn spell_taking(&mut self, texts: Vec<(String, Option<(Sym, Narrowed)>)>) {
+    /// Each name goes on with each text its paths may still take, and has taken what stands with it.
+    fn spell_taking(&mut self, texts: Vec<(String, Took)>) {
         let (names, took) = (std::mem::take(&mut self.names), std::mem::take(&mut self.took));
         for (i, (prefix, name)) in names.into_iter().enumerate() {
             for (t, narrowed) in &texts {
-                self.names.push((prefix.clone(), format!("{name}{t}")));
                 let mut took = took.get(i).cloned().unwrap_or_default();
-                took.extend(narrowed.clone());
+                if took.iter().any(|(s, x)| narrowed.iter().any(|(sym, y)| s == sym && x.excludes(y))) {
+                    continue;
+                }
+                took.retain(|(s, _)| !narrowed.iter().any(|(sym, _)| s == sym));
+                took.extend(narrowed.iter().cloned());
+                self.names.push((prefix.clone(), format!("{name}{t}")));
                 self.took.push(took);
             }
         }
@@ -2162,6 +2207,16 @@ pub(crate) type Took = Vec<(Sym, Narrowed)>;
 pub(crate) enum Narrowed {
     Texts(Rc<[Meaning]>),
     Number(crate::engine::value::Num),
+}
+
+impl Narrowed {
+    /// Whether no run takes both.
+    fn excludes(&self, other: &Narrowed) -> bool {
+        match (self, other) {
+            (Narrowed::Texts(x), Narrowed::Texts(y)) => !x.iter().any(|m| y.contains(m)),
+            _ => false,
+        }
+    }
 }
 
 /// What two paths that built one name took: the tokens both narrowed, each to what either left.
@@ -2221,6 +2276,8 @@ pub(crate) struct Accum {
     pub(crate) paired: Vec<(usize, Sym, Tok)>,
     /// The step it began at: its name over reruns of what it encloses ([`Machine::scan_spent`]).
     born: u64,
+    /// The epoch of the input its first command opens ([`Input::begin`]).
+    epoch: usize,
 }
 
 impl Clone for Accum {
@@ -2244,7 +2301,7 @@ impl Clone for Accum {
         paired.clone_from(&o.paired);
         (self.depth, self.own, self.done, self.number) = (o.depth, o.own, o.done, o.number);
         (self.base, self.conds, self.text, self.list, self.hole) = (o.base, o.conds, o.text, o.list, o.hole);
-        self.born = o.born;
+        (self.born, self.epoch) = (o.born, o.epoch);
     }
 }
 
@@ -2315,6 +2372,7 @@ impl Accum {
             list: self.list,
             hole: self.hole,
             born: self.born,
+            epoch: self.epoch,
         }
     }
 
@@ -2680,6 +2738,9 @@ pub struct Scratch {
     /// The calls a learned cut ended while they read their arguments ([`Machine::may_run_call`]).
     #[serde(skip)]
     pub(crate) cut_calls: Vec<Token>,
+    /// The facts of the expansion sites met lately ([`Machine::site_fact`]).
+    #[serde(skip)]
+    pub(crate) sites_met: Vec<u32>,
     /// A box register's slots while `\setbox` writes them, each written once at the end.
     #[serde(skip)]
     pub(crate) box_stage: Option<Box<crate::engine::mode::BoxStage>>,
@@ -3519,8 +3580,8 @@ pub struct Machine<'a> {
     traced: Option<u32>,
     /// The token the last `get_r_token` read: the name a definition makes.
     pub(crate) name_token: Option<Token>,
-    /// A definition [`Machine::definition_site`] placed at its name: the
-    /// name's place and the defining command's, which keys its fact.
+    /// What [`Machine::definition_site`] saw of a definition: the
+    /// place it gave it and the defining command's, which keys its fact.
     pub(crate) def_command: Option<(Span, Span)>,
     /// [`Machine::project_file`] per file: 0 not asked, 1 no, 2 yes.
     own_files: Vec<u8>,
@@ -3588,6 +3649,9 @@ pub struct Machine<'a> {
     /// The running path took an arm of a box test whose box it cannot see into: a library fault
     /// on it is no run (`analysis.assume_compiles`).
     pub(crate) blind: bool,
+    /// The running path took an arm of a choice among joined texts: an engine error in library code there may stand
+    /// on texts no run has together ([`Machine::library_error`]).
+    pub(crate) on_joined: bool,
     /// The running path took an arm of a choice since the paths parted: what it does happens in
     /// some runs only ([`Machine::on_paths`]). A rerun of a command starts without it, so what
     /// the command does before its first choice is judged alike in every rerun.
@@ -3664,6 +3728,8 @@ pub struct Machine<'a> {
     /// Set in a sandbox run by [`crate::analysis::probe`]: what it watches for.
     #[serde(skip)]
     pub(crate) probe: Option<Box<crate::analysis::probe::Watch>>,
+    /// Tokens a trial call may read where its question has fewer than `limits.probe_steps` for it.
+    pub(crate) probe_cap: u64,
     /// Set in a sandbox run of `satex/commandText`: each character and box it sets.
     #[serde(skip)]
     pub(crate) command_text: Option<Box<crate::plugins::typeset::commands::Recorder>>,
@@ -3802,8 +3868,7 @@ impl Scans {
 mod project_files {
     use super::*;
 
-    /// Intuition: which of the run's files are the project's is asked per command, load and finding, and never changes:
-    /// each path is compared once. Bug pinned: 7 % of a thesis's lint compared the same paths, 196 000 times.
+    /// Bug: 7 % of a thesis's lint compared the same paths, 196 000 times.
     #[test]
     fn a_file_s_place_is_asked_once() {
         let dir = std::env::temp_dir().join(format!("satex-place-{}", std::process::id()));
@@ -4138,6 +4203,7 @@ struct PathState {
     mode_split: Option<(Span, usize)>,
     approximated: bool,
     blind: bool,
+    on_joined: bool,
     arm: bool,
     read_outside: bool,
     /// An error a nested drive's path raised: the enclosing command's run drops or contains it
@@ -4548,6 +4614,9 @@ struct GuardSeen {
     cut: bool,
     /// The cut is a line-budget overrun: it gives up the document's whole command.
     budget: bool,
+    /// The cut ends a scan: the input frames from this one on are its text. Whether a number: its code may take
+    /// arguments from behind that.
+    scan: Option<(usize, bool)>,
     /// The cut ends this running call with its learned effect.
     call_cut: Option<usize>,
 }
@@ -4560,7 +4629,7 @@ struct Region {
     span: Span,
     /// Characters whose category changed since the last source token, with
     /// the category they had then.
-    catcodes: Vec<(char, Catcode, u16)>,
+    catcodes: Vec<(char, Catcode, crate::engine::tex::Cats)>,
     /// The group depth at the last source token.
     depth: usize,
 }
@@ -6043,7 +6112,7 @@ impl Machine<'_> {
 
     /// A write that may have reached `sym`, bound as `b`: it may now mean `meaning` besides what
     /// it meant (a weak update).
-    fn may_also(&mut self, sym: Sym, mut b: Binding, meaning: &Meaning, global: bool) {
+    pub(crate) fn may_also(&mut self, sym: Sym, mut b: Binding, meaning: &Meaning, global: bool) {
         let mut may: Vec<Meaning> = b.may.as_deref().map_or_else(|| vec![b.meaning.clone()], <[Meaning]>::to_vec);
         if !may.contains(meaning) {
             may.push(meaning.clone());
@@ -6052,6 +6121,12 @@ impl Machine<'_> {
         b.may = (may.len() <= self.env.sets.meanings && !may.contains(&Meaning::Unknown)).then(|| may.into());
         b.certain = false;
         self.env.set(sym, b, global);
+    }
+
+    /// The names `sym` is one of, where a `\csname` spelled several ([`ONE_OF_NAMES`]).
+    pub(crate) fn names_of_one(&self, sym: Sym) -> Option<Vec<String>> {
+        self.is_one_of_names(sym)
+            .then(|| spelled_names(self.name(sym)).into_iter().flatten().map(str::to_string).collect())
     }
 
     /// Whether `sym` stands for one of several names a `\csname` spelled ([`ONE_OF_NAMES`]).
@@ -6324,20 +6399,11 @@ fn line_changes(old: &str, new: &str) -> HashSet<String> {
     a.difference(&b).map(|l| line_key(l)).filter(|k| added.contains(k)).map(str::to_string).collect()
 }
 
-/// What a written line sets: its command with the first braced argument
-/// (`\newlabel{x}`), or its text before the first brace.
-pub fn line_key(l: &str) -> &str {
-    let Some(open) = l.find('{') else { return l };
-    let head = l[..open].trim();
-    let close = l[open..].find('}').map(|c| open + c + 1);
-    if head.starts_with('\\') && head.matches('\\').count() == 1 && !head.contains(' ') {
-        return close.map_or(l, |c| &l[..c]);
-    }
-    // A name argument with text after it (`\global\@namedef{x}{1pt}`) is what the line sets.
-    match close {
-        Some(c) if l[c..].starts_with('{') && !l[open + 1..c].contains('{') => &l[..c],
-        _ => head,
-    }
+/// The lines of `new` that `old` lacks and that set nothing by a name ([`line_key`] is the whole line): data a run
+/// reads back as it stands, like counttexruns' count of runs. Such a line never pairs with the one it replaces.
+fn data_lines<'a>(old: &str, new: &'a str) -> impl Iterator<Item = &'a str> {
+    let had: HashSet<&str> = old.lines().collect();
+    new.lines().filter(move |l| !l.trim().is_empty() && line_key(l) == *l && !had.contains(l))
 }
 
 /// `new` widened into the texts `old` holds, each new text into its nearest ([`nearness`]),
@@ -6565,6 +6631,9 @@ thread_local! {
     /// paths that read it, so past this a choice is an unknown line (`limits.line_choices`,
     /// set per build).
     static LINE_CHOICES: std::cell::Cell<usize> = const { std::cell::Cell::new(4) };
+    /// Whether the text joined now is the one the build's last run reads (`limits.build_runs`): no run after it
+    /// can find a number moved on, so two numbers apart are any number of their sign, not their hull.
+    static LAST_JOIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether a written line holds unknown text that may be letters or code (a name, a macro): a
@@ -6867,7 +6936,8 @@ fn covers(p: &str, q: &str) -> bool {
 /// not any digits. An interval that holds the other stays. Else the numbers join to their hull
 /// where both are exact, or where `digits` (paths, or runs that cycle) and the hull spans at
 /// most [`LINE_CHOICES`] numbers; past that to any number of their sign (a widening, so the
-/// joins settle).
+/// joins settle). For the build's last run ([`LAST_JOIN`]) two exact numbers widen at once: a
+/// counter that grows each run reads as any number, which holds what every later run would write.
 fn join_numbers(p: &str, q: &str, digits: bool) -> Option<String> {
     let (x, y) = (number_parts(p, true)?, number_parts(q, true)?);
     if x.len() != y.len() {
@@ -6891,7 +6961,7 @@ fn join_numbers(p: &str, q: &str, digits: bool) -> Option<String> {
                 let (lo, hi) = match () {
                     _ if al <= bl && bh <= ah => (al, ah),
                     _ if bl <= al && ah <= bh => (bl, bh),
-                    _ if al == ah && bl == bh
+                    _ if al == ah && bl == bh && !LAST_JOIN.get()
                         || digits && al.min(bl).abs_diff(ah.max(bh)) < LINE_CHOICES.get() as u64 =>
                     {
                         (al.min(bl), ah.max(bh))

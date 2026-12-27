@@ -99,7 +99,9 @@ impl<'a> Machine<'a> {
                 // an assignment; `\newbox` makes a `\chardef` (plain.tex `\alloc@`).
                 if matches!(kind, crate::engine::tex::RegKind::Char | crate::engine::tex::RegKind::Box) {
                     if !self.horizontal_material(Token::new(Tok::Cs(sym), span)) {
-                        match self.env.value(sym).as_int().and_then(crate::engine::tex::char_of).map(u32::from) {
+                        let code = self.env.value(sym).as_int();
+                        let kanji = code.is_some_and(crate::engine::kanji::is_code);
+                        match code.and_then(crate::engine::tex::char_of).map(u32::from) {
                             Some(c) => {
                                 // A name code built around the text (`\T1\textquotedbl` from the encoding it
                                 // chose) sets a character of the code's: it is set where the name was defined.
@@ -112,7 +114,7 @@ impl<'a> Machine<'a> {
                                     false => span,
                                 };
                                 self.note_char(c, at);
-                                self.append_char(c)
+                                self.append_code(c, kanji)
                             }
                             None => self.append_item(crate::engine::mode::Item::Unknown),
                         }
@@ -222,7 +224,7 @@ impl<'a> Machine<'a> {
         arguments: Vec<Box<[Token]>>,
     ) {
         let watch = self.watch_loops(None);
-        self.count_site(name, span, meaning, node, arguments, watch, |_| ());
+        self.count_site(name, span, meaning, node, arguments, watch);
     }
 
     /// Whether the loop checks run at this call. A lone path that approximated nothing and took no arm
@@ -280,9 +282,26 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::count_expansion`], giving what `f` reads of the site as counted: no second lookup.
-    #[allow(clippy::too_many_arguments)]
-    fn count_site<R>(
+    /// The fact of the expansion site `name` at `span`, where it has one. A site met lately is found without its
+    /// table: most tokens a run expands stand in a few loops of package code.
+    fn site_fact(&mut self, span: Span, name: Sym) -> Option<usize> {
+        const MET: usize = 1 << 14;
+        self.scratch.sites_met.resize(MET, u32::MAX);
+        let at =
+            u64::from(name.0) << 32 ^ u64::from(span.line) << 12 ^ u64::from(span.col) ^ u64::from(span.file) << 48;
+        // shifted before it is narrowed: `usize` has 32 bits in the browser
+        let at = (at.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - MET.trailing_zeros())) as usize;
+        let known = self.scratch.sites_met[at] as usize;
+        if self.out.facts.expansions.get(known).is_some_and(|e| (e.span, e.name) == (span, name)) {
+            return Some(known);
+        }
+        let fact = self.expansion_sites.get(&(span, name))?.fact();
+        self.scratch.sites_met[at] = fact as u32;
+        Some(fact)
+    }
+
+    /// [`Machine::count_expansion`], giving the site as counted where the loop checks `watch`: no second lookup.
+    fn count_site(
         &mut self,
         name: Sym,
         span: Span,
@@ -290,8 +309,7 @@ impl<'a> Machine<'a> {
         node: Option<NodeId>,
         arguments: Vec<Box<[Token]>>,
         watch: bool,
-        f: impl FnOnce(&Site) -> R,
-    ) -> R {
+    ) -> Option<Site> {
         // A join left the name undefined on some arm (env.rs `join`): it runs with the meaning it has
         // elsewhere. Where it is undefined TeX stops here (tex.web § 370), as the conditionals decide.
         // A possible error, never a certain one. A site met again keeps its first fact.
@@ -336,9 +354,9 @@ impl<'a> Machine<'a> {
         if let (Some(capture), Some(earlier)) = (&mut self.package_capture, earlier) {
             capture.log.touched.insert((span, name), earlier);
         }
-        if !watch && let Some(site) = self.expansion_sites.get(&(span, name)) {
-            self.out.facts.expansions[site.fact()].again(1, self.mode, &self.cds);
-            return f(site);
+        if !watch && let Some(fact) = self.site_fact(span, name) {
+            self.out.facts.expansions[fact].again(1, self.mode, &self.cds);
+            return None;
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
         self.note_recent_site((span, name), progress);
@@ -360,7 +378,7 @@ impl<'a> Machine<'a> {
             site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
             site.source = read;
             self.out.facts.expansions[site.fact()].again(1, self.mode, &self.cds);
-            return f(site);
+            return Some(site.clone());
         }
         let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
@@ -376,7 +394,8 @@ impl<'a> Machine<'a> {
             },
             false => Site::fresh(fact),
         };
-        f(self.push_site((span, name), made, site))
+        let site = self.push_site((span, name), made, site);
+        watch.then(|| site.clone())
     }
 
     /// Adds the fact `made` of a new expansion site, `site`.
@@ -1058,7 +1077,7 @@ impl<'a> Machine<'a> {
         let resolved = MeaningKind::Macro(definition.unwrap_or(node));
         // The site as the rest of this call finds it: nothing before the round's own update
         // below writes it.
-        let last = self.count_site(sym, span, resolved, Some(node), recorded, watch, |s| watch.then(|| s.clone()));
+        let last = self.count_site(sym, span, resolved, Some(node), recorded, watch);
         self.note_repeated_load(sym, &arguments);
         // Only the main loop's calls are summarized or recorded by it ([`Machine::summary_after`]).
         let call_key = match self.step_depth == 1 {

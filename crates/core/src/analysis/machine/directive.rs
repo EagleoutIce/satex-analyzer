@@ -284,6 +284,16 @@ impl Machine<'_> {
             if let Err(e) = cfg.set(&key, value.trim()) {
                 return self.diagnose(Severity::Info, INVALID, span, e);
             }
+            if let Some(at) = cfg.raised(self.base_cfg).first()
+                && !crate::project::trust::trusted(self.base_cfg, self.out.main_path())
+            {
+                let used = before.text(at);
+                let message = format!(
+                    "`{at}` stays {used}: only a document in a folder you trust raises a limit. Trust it \
+                     (`satex compile --trust`) or set `{at}` in your own config"
+                );
+                return self.diagnose(Severity::Info, INVALID, span, message);
+            }
             // what the run itself never reads (a rule, a report) is no setting of a stretch of text
             let all = |c: &Config| serde_json::to_string(c).unwrap_or_default();
             let run =
@@ -654,5 +664,31 @@ mod tests {
     #[test]
     fn units_are_letters_outside_names() {
         assert!(has_unit("10pt") && !has_unit(r"\wd0") && !has_unit(r"\value{page}"));
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A `% satex:` directive typed half or wrong is reported, never the end of the run.
+    #[test]
+    fn no_directive_is_too_broken() {
+        const OWN: [&str; 26] = [
+            "assert", "assume", "{", "}", "[", "]", "(", ")", "\\", "<", ">", "=", "!", "!=", "<=", ",", "@", "pt",
+            "type", "\\ifx", "#1", "defined", "count", "off", "%", "&&",
+        ];
+        for text in crate::util::broken(&OWN, 10, 10_000) {
+            split_directive(&text);
+            top_level_split(&text, ',');
+            top_level_split(&text, 'é');
+            comparison(&text);
+        }
+        let mut cfg = crate::Config::default();
+        cfg.load.format = false;
+        for text in crate::util::broken(&OWN, 8, 40) {
+            let doc = format!("% satex: {text}\n% satex: assert{{{text}}}\n\\satex@assert{{{text}}}\n");
+            crate::analyze(&doc, None, &cfg);
+        }
     }
 }

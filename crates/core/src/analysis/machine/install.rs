@@ -395,7 +395,7 @@ impl<'a> Machine<'a> {
         };
         let cache_dir = self.cache_dir();
         let roots = self.cache_roots();
-        let engine = self.out.plugins.engine.as_str();
+        let engine = self.out.plugins.format_engine();
         let cache_file = |dir: &Path, key| crate::caches::format::cache_file(dir, &source, engine, key, &roots);
 
         // A missing or stale cache is rebuilt below. It is no finding about the document, only a
@@ -710,7 +710,7 @@ will look undefined",
             if let (true, true, Some(directory)) = (cacheable, built.is_none(), &cache_dir)
                 && let Some(small) = captured.compacted(named)
             {
-                let (engine, bound) = (self.out.plugins.engine.as_str(), self.cfg.eviction());
+                let (engine, bound) = (self.out.plugins.format_engine(), self.cfg.eviction());
                 match small.store(directory, &source, engine, preload_key, bound, &roots) {
                     Ok(()) => return true,
                     Err(e) if self.cfg.verbose >= 1 => {
@@ -810,7 +810,7 @@ will look undefined",
         let (roots, base) = (self.cache_roots(), self.base.clone());
         let mut miss = None;
         for key in keys {
-            let loaded = Format::load(dir, source, self.out.plugins.engine.as_str(), key, &roots);
+            let loaded = Format::load(dir, source, self.out.plugins.format_engine(), key, &roots);
             // The project's own is keyed by every setting.
             let asked = loaded.as_ref().ok().filter(|_| key == keys[0]).and_then(|f| self.unusual(f.asked()));
             if let Some(name) = asked {

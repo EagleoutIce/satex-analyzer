@@ -27,6 +27,7 @@ impl System {
 }
 
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+// SAFETY: every block comes from mimalloc and goes back to it, aligned as its layout asks
 unsafe impl GlobalAlloc for System {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -34,6 +35,7 @@ unsafe impl GlobalAlloc for System {
             // SAFETY: nonzero size (GlobalAlloc's contract); word alignment is all the layout asks.
             return unsafe { libmimalloc_sys::mi_malloc(layout.size()) }.cast();
         }
+        // SAFETY: the caller's contract, passed on
         unsafe { mimalloc::MiMalloc.alloc(layout) }
     }
 
@@ -49,6 +51,7 @@ unsafe impl GlobalAlloc for System {
             // SAFETY: `pointer` came from this allocator; the moved block is word-aligned too.
             return unsafe { libmimalloc_sys::mi_realloc(pointer.cast(), new_size) }.cast();
         }
+        // SAFETY: the caller's contract, passed on; `pointer` came from mimalloc
         unsafe { mimalloc::MiMalloc.realloc(pointer, layout, new_size) }
     }
 }
@@ -362,6 +365,7 @@ fn give(bytes: usize) {
     count(-(bytes as isize));
 }
 
+// SAFETY: hands every call to `System` unchanged and only counts beside it; a refused one returns null
 unsafe impl GlobalAlloc for Counted {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         #[cfg(feature = "alloc-sites")]
@@ -370,6 +374,7 @@ unsafe impl GlobalAlloc for Counted {
         if !take(bytes) {
             return std::ptr::null_mut();
         }
+        // SAFETY: the caller's contract, passed on
         let pointer = unsafe { System.alloc(layout) };
         if pointer.is_null() {
             give(bytes);
@@ -380,6 +385,7 @@ unsafe impl GlobalAlloc for Counted {
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         // Counted first, so the free is the last call.
         give(footprint(layout.size()));
+        // SAFETY: the caller's contract, passed on
         unsafe { System.dealloc(pointer, layout) };
     }
 
@@ -391,6 +397,7 @@ unsafe impl GlobalAlloc for Counted {
         if new > old && !take(new - old) {
             return std::ptr::null_mut();
         }
+        // SAFETY: the caller's contract, passed on
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         match (moved.is_null(), new > old) {
             (true, true) => give(new - old),
@@ -546,6 +553,7 @@ mod tests {
         let before = unsafe { libmimalloc_sys::mi_option_get(PURGE_DELAY) };
         assert!(before >= 0, "purging is on by default");
         keep_freed(true);
+        // SAFETY: as above
         assert_eq!(unsafe { libmimalloc_sys::mi_option_get(PURGE_DELAY) }, -1);
     }
 }

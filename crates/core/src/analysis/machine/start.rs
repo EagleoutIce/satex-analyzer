@@ -445,6 +445,7 @@ impl<'a> Machine<'a> {
             approximated: false,
             stack_cut: false,
             blind: false,
+            on_joined: false,
             arm: false,
             enclosing_unknown_arm: false,
             read_outside: false,
@@ -474,6 +475,7 @@ impl<'a> Machine<'a> {
             call_in_library: false,
             ending_output: false,
             probe: None,
+            probe_cap: u64::MAX,
             command_text: None,
             material: Default::default(),
             page_touched: false,
@@ -687,7 +689,8 @@ impl<'a> Machine<'a> {
         cfg: &'a Config,
         keep: bool,
     ) -> Analysis {
-        let runs = u32::from(cfg.limits.build_runs).max(1);
+        let mut runs = u32::from(cfg.limits.build_runs).max(1);
+        let mut confirms = false;
         let base = Machine::base_of(Some(path));
         let mut files = BuildOverlay::default();
         let mut widened: HashSet<PathBuf> = HashSet::default();
@@ -876,6 +879,23 @@ impl<'a> Machine<'a> {
                 analysis.files.iter().filter(|f| !f.sought).map(|f| Path::new(&f.path)).collect();
             let missing = |at: &Path| !read_files.iter().any(|p| p.components().eq(at.components()));
             let mut narrows = false;
+            // The run before the last moved no line that the one before it moved, and none is read as a join: the
+            // build is settling. So the next run reads the files as they stand, and ends the build where it leaves
+            // them so. Only where it moves a line once more does one run past the bound read the join. Bug: a
+            // document LaTeX settles in four runs read its page numbers as any number in the fourth.
+            if run + 1 == runs && run > u32::from(cfg.limits.build_widen_after) && !confirms && widened.is_empty() {
+                let moves_on = analysis.written.iter().any(|(name, text)| {
+                    let at = base.join(name);
+                    let now = crate::project::overlay::text(&at).unwrap_or_default();
+                    let again = |k: &String| moved.get(&at).is_some_and(|before| before.contains(k));
+                    // A line of data that came with the last run and is gone again moved twice too.
+                    let gone = |t: &str| data_lines(t, &now).any(|l| again(&l.to_string()));
+                    joined(&now) || text.as_ref().is_some_and(|t| line_changes(&now, t).iter().any(again) || gone(t))
+                });
+                if !moves_on {
+                    (runs, confirms) = (runs + 1, true);
+                }
+            }
             // Files this run left changed, and whether that means another run.
             let mut changed: Vec<(PathBuf, Option<String>, bool)> = analysis
                 .written
@@ -911,7 +931,27 @@ impl<'a> Machine<'a> {
                     // text it read, so it is written so from itself: one more run reads it exact.
                     let left_joined = || run == first && now.as_deref().is_some_and(joined);
                     let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
-                    let before = moved.insert(at.clone(), changes.clone().unwrap_or_default()).unwrap_or_default();
+                    // -vv: what kind of line moved, to see what keeps a build from settling.
+                    if cfg.verbose >= 2
+                        && let Some(moved) = changes.as_ref().filter(|c| !c.is_empty())
+                    {
+                        let mut kinds: std::collections::BTreeMap<&str, usize> = Default::default();
+                        for key in moved {
+                            let name = key.trim_start();
+                            let ends = |(_, c): &(usize, char)| !c.is_ascii_alphabetic() && *c != '@';
+                            let end = name.char_indices().skip(1).find(ends).map_or(name.len(), |(i, _)| i);
+                            *kinds.entry(&name[..end]).or_default() += 1;
+                        }
+                        crate::util::progress::note!(
+                            "satex: build run {run} moved {} lines of {name}: {kinds:?}",
+                            moved.len()
+                        );
+                    }
+                    let mut marks = changes.clone().unwrap_or_default();
+                    if let Some(t) = &text {
+                        marks.extend(data_lines(now.as_deref().unwrap_or_default(), t).map(str::to_string));
+                    }
+                    let before = moved.insert(at.clone(), marks).unwrap_or_default();
                     let widen = widened.contains(&at)
                         || left_joined()
                         || run > u32::from(cfg.limits.build_widen_after)
@@ -925,14 +965,23 @@ impl<'a> Machine<'a> {
                     let exact = |t: &str| widen && now.as_deref().is_some_and(joined) && !joined(t);
                     let text = match text {
                         Some(t) if run + 1 < runs && !widen => t.clone(),
-                        Some(t) if exact(t) && narrowed.insert(at.clone()) => {
+                        // Not past the bound: there the build ends on the join, which holds this text.
+                        // Nor for an edit's run: a build from nothing ends on the join too, and the key would wait
+                        // for a whole run more.
+                        Some(t)
+                            if run < runs && exact(t) && !(keep && left_joined()) && narrowed.insert(at.clone()) =>
+                        {
                             narrows = true;
                             t.clone()
                         }
                         Some(t) => {
                             let orders: HashSet<u64> = seen.iter().map(|x| line_order(x)).collect();
                             let ordered = |x: &str| orders.contains(&line_order(x));
-                            widen_text(now.as_deref().unwrap_or_default(), t, |x| seen.contains(x), ordered)
+                            let old = now.as_deref().unwrap_or_default();
+                            crate::util::slot::within(&LAST_JOIN, run + 1 >= runs, || {
+                                widen_text(old, t, |x| seen.contains(x), ordered)
+                            })
+                            .0
                         }
                         None => crate::engine::tex::UNKNOWN_ANY.to_string(),
                     };
@@ -991,17 +1040,26 @@ impl<'a> Machine<'a> {
                     now.lines().filter(|l| !new.contains(l)).for_each(|l| crate::util::progress::note!("  - {l}"));
                 }
             }
-            if !changed.iter().any(|c| c.2) {
-                break analysis;
+            // A run that read a join: the report holds for every value the join names, and says so.
+            let read_joined = |at: &&PathBuf| crate::project::overlay::text(at).is_some_and(|t| joined(&t));
+            let mut names: Vec<_> = (files.placed.iter().filter(read_joined).filter_map(|at| at.file_name()))
+                .map(|n| n.to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names.dedup();
+            let ends = !changed.iter().any(|c| c.2) || run >= runs && !narrows;
+            if ends && !names.is_empty() {
+                analysis.facts.diagnostics.push(finding(
+                    Severity::Imprecision,
+                    "build-widened",
+                    Span::default(),
+                    format!(
+                        "the last build run read {} as the join of what the runs before wrote: a number that moved is any number of its sign, a text any of its kind",
+                        names.join(", ")
+                    ),
+                ));
             }
-            // files still change at the last run: TeX would run again
-            if run >= runs && !narrows {
-                analysis.limits.push(LimitHit {
-                    key: "build_runs",
-                    value: u64::from(runs),
-                    at: Span::default(),
-                    count: 1,
-                });
+            if !changed.iter().any(|c| c.2) {
                 break analysis;
             }
             // A file read back that gained a line not known: the next run would read less than
@@ -1019,6 +1077,16 @@ impl<'a> Machine<'a> {
                     Span::default(),
                     format!("build run {run} wrote lines of {name} it did not know: the build ends at this run, which read the files of the run before"),
                 ));
+                break analysis;
+            }
+            // files still change at the last run: TeX would run again
+            if run >= runs && !narrows {
+                analysis.limits.push(LimitHit {
+                    key: "build_runs",
+                    value: u64::from(cfg.limits.build_runs.max(1)),
+                    at: Span::default(),
+                    count: 1,
+                });
                 break analysis;
             }
             // A rerun of the files this run read may rejoin its states ([`Machine::rejoin`]),
@@ -1054,6 +1122,12 @@ impl<'a> Machine<'a> {
             }
             if let Some(hear) = &checkpoints.between_runs {
                 hear(&analysis);
+            }
+            let reading = std::time::Instant::now();
+            super::stream::passed(&analysis);
+            // the reader's time is none of the build's
+            if let Some(started) = checkpoints.build_started.as_mut() {
+                *started += reading.elapsed();
             }
             run += 1;
             // Its tables would stay beside the next run's, so only its files are kept, to
@@ -1625,6 +1699,7 @@ impl<'a> Machine<'a> {
         // The engine is settled: every source read from here on, the kernel
         // and the document included, is decoded the way it reads a file.
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
+        m.catcodes.follow_engine();
         let (code, invalid) = crate::engine::source::recode_read(code, path);
         let code = code.as_ref();
         if m.cfg.plugins.preload {
@@ -1669,6 +1744,9 @@ impl<'a> Machine<'a> {
         if let Some(invalid) = invalid {
             let name = path.map_or("the document".into(), |p| p.file_name().unwrap_or_default().to_string_lossy());
             m.note_invalid(&name, invalid, Some(id), Span { file: id, line: 1, col: 1 });
+        }
+        if m.resolver.cut {
+            m.limit_reached("search_entries", Span { file: id, line: 1, col: 1 });
         }
         match &product {
             Some((name, made)) if made.assumed => m.diagnose(
@@ -1839,6 +1917,17 @@ impl<'a> Machine<'a> {
         let live = std::mem::take(&mut m.diag_live);
         let mut row = 0..;
         m.out.facts.diagnostics.retain(|_| live.get(row.next().unwrap_or_default()).is_none_or(|&n| n > 0));
+        // A place named by what its line sets ([`Mouth::kept_lines`]) is shown where the file holds that line now.
+        let shown = |at: Option<Span>| at.map_or(0, |at| m.out.shown_line(at.file, at.line));
+        let lines: Vec<[u32; 3]> =
+            m.out.facts.diagnostics.iter().map(|d| [Some(d.span), d.origin, d.opened].map(shown)).collect();
+        let hits: Vec<u32> = m.out.limits.iter().map(|hit| shown(Some(hit.at))).collect();
+        for (d, [at, origin, opened]) in m.out.facts.diagnostics.iter_mut().zip(lines) {
+            d.span.line = at;
+            d.origin.iter_mut().for_each(|o| o.line = origin);
+            d.opened.iter_mut().for_each(|o| o.line = opened);
+        }
+        m.out.limits.iter_mut().zip(hits).for_each(|(hit, line)| hit.at.line = line);
         laps.lap("diagnostics");
         drop(laps);
         m.out
@@ -2125,5 +2214,29 @@ mod tests {
         assert_eq!(keys, ["b", "c!d"]);
         assert_eq!(shown, [r"\emph{B}", "c!d"]);
         assert_eq!(format, None);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// Index entries, however their special characters fall, make an index or none.
+    #[test]
+    fn no_index_entry_is_too_broken() {
+        const OWN: [&str; 12] = ["\\indexentry{", "}{", "}", "{", "!", "@", "|", "\"", "|(", "|)", "\\", "="];
+        for text in crate::util::broken(&OWN, 14, 10_000) {
+            for marks in [IndexMarks::DEFAULT, IndexMarks::GIND] {
+                Machine::index_entry(&text, marks);
+            }
+        }
+        let mut cfg = crate::Config::default();
+        cfg.load.format = false;
+        let mut analysis = crate::analyze("", None, &cfg);
+        for text in crate::util::broken(&OWN, 14, 5000) {
+            let written = format!("\\indexentry{{{text}}}{{1}}\n{text}\n\\indexentry{{a!{text}}}{{{text}}}\n");
+            analysis.written = vec![("a.idx".into(), Some(written))];
+            Machine::virtual_ind(&analysis, std::path::Path::new("a.tex"));
+        }
     }
 }

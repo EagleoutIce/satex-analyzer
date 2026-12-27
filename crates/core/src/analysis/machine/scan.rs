@@ -482,7 +482,15 @@ impl<'a> Machine<'a> {
         let text = matches!(unit, Unit::Expand | Unit::Body { .. });
         let born = self.out.steps;
         let list = matches!(unit, Unit::Expand);
-        let acc = Accum { base: self.text_levels(), conds: self.conds.len(), text, list, born, ..acc };
+        let acc = Accum {
+            base: self.text_levels(),
+            conds: self.conds.len(),
+            text,
+            list,
+            born,
+            epoch: self.input.depth() + 1,
+            ..acc
+        };
         self.scans.push(acc);
         self.drive(unit, |m| m.scans.get(depth).is_none_or(|a| a.done));
         if self.scan_stop.is_some_and(|j| j >= depth) {
@@ -980,7 +988,7 @@ impl<'a> Machine<'a> {
     }
 
     /// Whether each meaning a join left `sym` expands to a text of its own in an expanding scan.
-    fn texts_in_scan(&self, sym: Sym) -> bool {
+    pub(crate) fn texts_in_scan(&self, sym: Sym) -> bool {
         let expands = |m: &Meaning| m.as_macro().is_some_and(|d| !d.protected || self.pdf_string);
         self.joined_texts(sym).is_some()
             && self.env.slot(sym).and_then(|b| b.may.as_deref()).is_some_and(|may| may.iter().all(expands))

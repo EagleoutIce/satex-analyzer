@@ -32,6 +32,7 @@ pub fn note(size: usize) {
     let first = SEEN.fetch_add(1, Ordering::Relaxed) == 0;
     #[cfg(unix)]
     if first && std::env::var_os("SATEX_ALLOC_COUNT").is_some() {
+        // SAFETY: `report` is a plain `extern "C"` function that lives as long as the program
         unsafe { libc::atexit(report) };
     }
     #[cfg(not(unix))]
@@ -54,7 +55,7 @@ pub fn note(size: usize) {
         for w in frames.windows(2).filter(|w| own(w[1]) && !skip(w[1])).take(12) {
             line.push_str(&format!(" | {} | {}", w[0], w[1]));
         }
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut f) = crate::util::append(path.as_ref()) {
             let _ = writeln!(f, "{line}");
         }
     }

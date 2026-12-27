@@ -182,6 +182,8 @@ impl<'a> Machine<'a> {
         self.out.plugins.read_shell_escape(&self.cfg, &self.out.project);
         let base = self.base.clone();
         self.out.plugins.read_kernel(&self.cfg, source, &base);
+        let roots = &self.resolver.distribution().roots;
+        self.out.plugins.read_made(roots);
     }
 
     pub fn run(&mut self) {
@@ -732,8 +734,13 @@ impl<'a> Machine<'a> {
         }
         let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
         let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
-        self.note_outputs();
-        !path.is_some_and(|p| self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), p)))
+        let Some(path) = path else { return true };
+        // Only this file is asked after: what else the run wrote leaves a package cache as it holds.
+        if self.package_capture.is_some() {
+            let name = path.strip_prefix(&dir).unwrap_or(path).to_string_lossy();
+            self.note_written(name.trim_start_matches("./"));
+        }
+        !self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), path))
     }
 
     /// Notes the lines every file being read has read to their end so far.

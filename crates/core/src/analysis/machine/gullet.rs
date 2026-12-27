@@ -223,7 +223,7 @@ mod tests {
         arguments.iter().map(text).collect()
     }
 
-    /// Intuition: the fast path binds arguments by TeX's rules (tex.web §§ 391-399): spaces before
+    /// The fast path binds arguments by TeX's rules (tex.web §§ 391-399): spaces before
     /// an undelimited argument go, a group loses its braces, a delimiter inside braces is no
     /// delimiter, a delimited argument that is one group loses its braces, one that only starts
     /// with a group keeps them, and text ending early is left to the full machine. Pins a fast

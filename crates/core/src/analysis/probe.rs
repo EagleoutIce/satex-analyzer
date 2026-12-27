@@ -213,11 +213,24 @@ pub fn whole(cfg: &Config) -> bool {
 struct Spent {
     read: Cell<u64>,
     budget: u64,
+    /// The budget is a share of a rule's ([`shares`]).
+    shared: bool,
 }
 
 impl Spent {
+    /// The tokens of one question, or the `share` it has of a rule's where that is less.
+    fn within(cfg: &Config, share: u64) -> Self {
+        let whole = Spent::of(cfg);
+        if share < whole.budget { Spent { budget: share, shared: true, ..whole } } else { whole }
+    }
+
+    /// What the next run may read, of a share: its end is as strict as the share's.
+    fn cap(&self) -> u64 {
+        if self.shared { self.budget.saturating_sub(self.read.get()) } else { u64::MAX }
+    }
+
     fn of(cfg: &Config) -> Self {
-        Spent { read: Cell::new(0), budget: QUESTION_RUNS * cfg.limits.probe_steps }
+        Spent { read: Cell::new(0), budget: QUESTION_RUNS * cfg.limits.probe_steps, shared: false }
     }
 
     /// What `run` watched, unless the question has read its tokens.
@@ -228,6 +241,7 @@ impl Spent {
             return None;
         }
         let watch = run()?;
+        crate::util::work::add("probe token", watch.steps);
         self.read.set(self.read.get() + watch.steps);
         Some(watch)
     }
@@ -500,7 +514,7 @@ fn known(analysis: &Analysis, sym: Sym, at: State) -> Option<Option<Probed>> {
     if let Some(kept) = crate::util::lock(&analysis.probes).get(&(sym, at)) {
         return Some(kept.found.clone());
     }
-    let (Said::Takes(found), kept) = recalled(analysis, Ask::Takes, sym, at)? else { return None };
+    let (Said::Takes(found, _), kept) = recalled(analysis, Ask::Takes, sym, at)? else { return None };
     crate::util::lock(&analysis.probes).insert((sym, at), kept.of(found.clone()));
     Some(found)
 }
@@ -517,7 +531,8 @@ fn recalled(analysis: &Analysis, ask: Ask, sym: Sym, at: State) -> Option<(Said,
         made: found.made.into_iter().collect(),
         searched: found.searched,
     };
-    Some((found.said, Kept { found: (), reads: Some(reads), files: found.files }))
+    let steps = if let Said::Takes(_, steps) = found.said { steps } else { 0 };
+    Some((found.said, Kept { found: (), reads: Some(reads), files: found.files, steps }))
 }
 
 /// Keeps `said` for the runs to come, unless a limit cut the work.
@@ -539,13 +554,26 @@ pub fn probe(analysis: &Analysis, sym: Sym, at: State) -> Option<Probed> {
 
 /// [`probe`] in copies of `base`.
 fn probe_on(analysis: &Analysis, sym: Sym, base: &Base) -> Option<Probed> {
+    probe_within(analysis, sym, base, u64::MAX).and_then(|kept| kept.found)
+}
+
+/// [`probe_on`] by calls that read fewer than `share` tokens together; `None` where they read as many. An answer
+/// known from before counts what it cost then, so whether it is known changes nothing.
+fn probe_within(analysis: &Analysis, sym: Sym, base: &Base, share: u64) -> Option<Found> {
+    let fits = |kept: &Found| kept.steps < share;
     if let Some(found) = known(analysis, sym, base.at) {
-        return found;
+        let kept = crate::util::lock(&analysis.probes).get(&(sym, base.at)).cloned();
+        return Some(kept.unwrap_or(Kept { found, reads: None, files: Vec::new(), steps: 0 })).filter(fits);
     }
-    let kept = crate::util::progress::because("its arguments", || Prober::new(*base, sym).answer());
+    let spent = Spent::within(base.cfg, share);
+    let prober = Prober { spent, ..Prober::new(*base, sym) };
+    let kept = crate::util::progress::because("its arguments", || prober.answer());
+    if !fits(&kept) {
+        return None;
+    }
     remember(&analysis.probes, base.cfg, (sym, base.at), kept.clone());
-    keep(base, Ask::Takes, (sym, base.at), Said::Takes(kept.found.clone()), &kept);
-    kept.found
+    keep(base, Ask::Takes, (sym, base.at), Said::Takes(kept.found.clone(), kept.steps), &kept);
+    Some(kept)
 }
 
 /// The sandboxes of a run, one a state, made when first asked and kept with it: an answer asks many commands, and
@@ -685,11 +713,13 @@ pub struct Kept<T> {
     reads: Option<Reads>,
     /// The files its runs read or looked for (`\openin`).
     files: Vec<Read>,
+    /// The tokens those runs read, for a question with a share of a rule's ([`shares`]).
+    steps: u64,
 }
 
 impl Kept<()> {
     fn of<T>(self, found: T) -> Kept<T> {
-        Kept { found, reads: self.reads, files: self.files }
+        Kept { found, reads: self.reads, files: self.files, steps: self.steps }
     }
 }
 
@@ -846,8 +876,92 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     // nowhere to call it: the refusal is the answer
     let found = found.or(bare);
     // which environment answers is the document's to say, not the names'
-    remember(&analysis.probes, base.cfg, (sym, State::Inside), Kept { found: found.clone(), reads: None, files });
+    remember(
+        &analysis.probes,
+        base.cfg,
+        (sym, State::Inside),
+        Kept { found: found.clone(), reads: None, files, steps: 0 },
+    );
     found
+}
+
+/// What one of `n` commands a lint rule calls may read, of the rule's `limits.rule_steps`. An even part, not what the
+/// others left: so an answer hangs on nothing asked before it.
+fn shares(cfg: &Config, n: usize) -> u64 {
+    cfg.limits.rule_steps / n.max(1) as u64
+}
+
+const SHARED: &str = "limits.rule_steps, shared by all such commands, stopped its trial calls";
+
+/// How deep [`told`] follows the commands a text calls.
+const TOLD_DEPTH: u8 = 8;
+/// How many tokens it looks at, over all of them.
+const TOLD_TOKENS: u32 = 4096;
+
+/// How many arguments a call of `sym` reads as its definition tells: those of its parameter text, and what the last
+/// command of its text still lacks there. `None` where a command on the way may read otherwise, which only a call
+/// shows. An expl3 function of a library reads what its name says (interface3, "Naming conventions").
+pub fn told(analysis: &Analysis, sym: Sym) -> Option<u8> {
+    told_to(analysis, sym, TOLD_DEPTH, &Cell::new(TOLD_TOKENS))
+}
+
+fn told_to(analysis: &Analysis, sym: Sym, depth: u8, left: &Cell<u32>) -> Option<u8> {
+    let depth = depth.checked_sub(1)?;
+    let meaning = analysis.env.meaning(sym);
+    let mac = meaning.as_macro()?;
+    Some(mac.undelimited()? + lacks(analysis, &mac.replacement_text, depth, left)?)
+}
+
+/// How many arguments the last command of `text` lacks in it.
+fn lacks(analysis: &Analysis, text: &[Token], depth: u8, left: &Cell<u32>) -> Option<u8> {
+    use crate::engine::tex::{Catcode, Meaning, Tok, expl3_arity};
+    let own =
+        |sym| analysis.defs_of(sym).last().is_some_and(|&i| analysis.project_file(analysis.facts.defs[i].span.file));
+    let named = |sym| expl3_arity(analysis.interner.name(sym));
+    let reads = |sym: Sym| match (named(sym), analysis.env.meaning(sym)) {
+        (_, Meaning::Char(_, Catcode::Letter | Catcode::Other | Catcode::Space)) => Some(0),
+        // no command yet, or any: its name tells nothing
+        (_, Meaning::Undefined | Meaning::Unknown) => None,
+        // a name built of an argument may be any command (`\use:c`)
+        (Some(_), _) if analysis.interner.name(sym).rsplit(':').next()?.contains('c') => None,
+        (Some(n), _) if !own(sym) => Some(n),
+        (_, Meaning::Macro(_)) => told_to(analysis, sym, depth, left),
+        _ => None,
+    };
+    let (mut lacking, mut at) = (0u8, 0);
+    while let Some(token) = text.get(at) {
+        at += 1;
+        left.set(left.get().checked_sub(1)?);
+        let reads = match token.tok {
+            Tok::Chr(_, Catcode::Space) => continue,
+            Tok::Chr(_, Catcode::Begin) => {
+                let from = at;
+                let mut open = 1;
+                while open > 0 {
+                    open += match text.get(at)?.tok {
+                        Tok::Chr(_, Catcode::Begin) => 1,
+                        Tok::Chr(_, Catcode::End) => -1,
+                        _ => 0,
+                    };
+                    at += 1;
+                }
+                // an argument may be run last, where what it lacks is read from behind the call
+                lacks(analysis, &text[from..at - 1], depth.checked_sub(1)?, left).filter(|&n| n == 0)
+            }
+            Tok::Param(_) | Tok::Chr(_, Catcode::Letter | Catcode::Other) => Some(0),
+            // a variable given to a command is no call
+            Tok::Cs(sym) if lacking > 0 && named(sym).is_none() => match analysis.env.meaning(sym) {
+                Meaning::Macro(mac) => mac.undelimited().filter(|&n| n == 0),
+                Meaning::Primitive(_) | Meaning::Unknown => None,
+                _ => Some(0),
+            },
+            Tok::Cs(sym) if lacking > 0 => reads(sym).filter(|&n| n == 0),
+            Tok::Cs(sym) => reads(sym),
+            _ => None,
+        }?;
+        lacking = if lacking > 0 { lacking - 1 } else { reads };
+    }
+    Some(lacking)
 }
 
 /// [`takes`] as far as it is worked out, with no run: `None` while it is not known yet, which is never "takes
@@ -1132,7 +1246,7 @@ fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) 
     let watch = watch?;
     reads.syms.extend([Some(sym), context].into_iter().flatten().map(|s| s.0));
     let error = watch.error.filter(|_| !watch.exhausted);
-    let kept = Kept { found: (error.clone(), watch.steps), reads: Some(reads), files };
+    let kept = Kept { found: (error.clone(), watch.steps), reads: Some(reads), files, steps: 0 };
     keep(base, Ask::Bare, (sym, at), Said::Bare(error.clone(), watch.steps), &kept);
     remember(&base.analysis.sandboxes.bare, base.cfg, (sym, context), kept);
     error
@@ -1143,23 +1257,30 @@ fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) 
 /// the arguments are counts. A name whose call ran clean, ran out of budget, or has an item no call text spells
 /// (a `\def`'s parameter text) gives none: no guess.
 pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
-    let kept = |sym| Some(crate::util::lock(&analysis.faults).get(&sym)?.found.clone());
+    let kept = |sym| crate::util::lock(&analysis.faults).get(&sym).cloned();
     let base = Base::of(analysis, State::End);
+    let share = shares(base.cfg, syms.len());
     // the document's body, where each call starts, and what getting there read
     let body = std::cell::LazyCell::new(|| base.body(""));
     let mut out = Vec::new();
     for &(sym, at) in syms {
-        if let Some(found) = kept(sym) {
-            out.extend(found.map(|error| (sym, error)));
+        if let Some(kept) = kept(sym) {
+            match kept.steps < share {
+                true => out.extend(kept.found.map(|error| (sym, error))),
+                false => unchecked_call(analysis, base.cfg, sym, at, SHARED, true),
+            }
             continue;
         }
         let Some((machine, read, looked)) = &*body else { return out };
         let (mut reads, mut files) = (read.clone(), looked.clone());
-        let (found, looked) = logged(|| call_fault(&base, machine, sym, &mut reads, &mut files));
+        let left = Cell::new(share);
+        let (found, looked) = logged(|| call_fault(&base, machine, sym, &left, &mut reads, &mut files));
         match found {
             Ok(found) => {
                 files.extend(looked);
-                remember(&analysis.faults, base.cfg, sym, Kept { found: found.clone(), reads: Some(reads), files });
+                let steps = share - left.get();
+                let kept = Kept { found: found.clone(), reads: Some(reads), files, steps };
+                remember(&analysis.faults, base.cfg, sym, kept);
                 out.extend(found.map(|error| (sym, error)));
             }
             Err((why, cut)) => unchecked_call(analysis, base.cfg, sym, at, why, cut),
@@ -1206,12 +1327,12 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
         let (machine, read, looked) = base.inside(math)?;
         reads.join(read);
         files.extend(looked.iter().cloned());
-        let (found, looked) = logged(|| call_fault(&base, machine, sym, &mut reads, &mut files));
+        let (found, looked) = logged(|| call_fault(&base, machine, sym, &Cell::new(u64::MAX), &mut reads, &mut files));
         files.extend(looked);
         Some(found.ok()?.is_some())
     };
     let found = fails(false).and_then(|text| Some(text && !fails(true)?));
-    let kept = Kept { found, reads: Some(reads), files };
+    let kept = Kept { found, reads: Some(reads), files, steps: 0 };
     if let Some(found) = found {
         keep(&base, Ask::Math, (sym, State::End), Said::Math(found), &kept);
     }
@@ -1220,11 +1341,12 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
 }
 
 /// The error a call of `sym` from `body` raises, with what the runs that say so read. `Err`: why none could say,
-/// and whether a limit stopped them.
+/// and whether a limit stopped them. They read what is `left`, which ends above 0 where they read fewer tokens.
 fn call_fault(
     base: &Base,
     body: &Machine,
     sym: Sym,
+    left: &Cell<u64>,
     reads: &mut Reads,
     files: &mut Vec<Read>,
 ) -> Result<Option<String>, (&'static str, bool)> {
@@ -1233,15 +1355,20 @@ fn call_fault(
         let mut machine = body.beside();
         let mut args = spelled(&mut machine, items)?;
         args.extend(then.map(|sym| Token::new(crate::engine::tex::Tok::Cs(sym), Default::default())));
+        machine.probe_cap = left.get();
         let watch = machine.run_call(sym, &args, ".");
+        crate::util::work::add("probe token", watch.steps);
+        left.set(left.get().saturating_sub(watch.steps));
         reads.add(base.analysis, &machine);
         Some(watch)
     };
     if plain_items(body, sym).and_then(|items| call(sym, &items, None)).is_some_and(|w| runs_clean(&w)) {
-        return Ok(None);
+        return if left.get() > 0 { Ok(None) } else { Err((SHARED, true)) };
     }
     let mut takes = |sym| {
-        let shape = probe_on(base.analysis, sym, base).filter(|p| p.complete);
+        let kept = probe_within(base.analysis, sym, base, left.get()).ok_or((SHARED, true))?;
+        left.set(left.get().saturating_sub(kept.steps));
+        let shape = kept.found.filter(|p| p.complete);
         // the shape's own reads: it may have been known before
         if let Some(kept) = crate::util::lock(&base.analysis.probes).get(&(sym, base.at))
             && let Some(read) = &kept.reads
@@ -1262,6 +1389,9 @@ fn call_fault(
         }
     };
     reads.join(&shaped);
+    if left.get() == 0 {
+        return Err((SHARED, true));
+    }
     if watch.exhausted || after.as_ref().is_some_and(|w| w.exhausted) {
         return Err(STOPPED);
     }
@@ -1470,7 +1600,7 @@ impl<'b> Prober<'b> {
             Some(end) => _ = reads.syms.insert(end.0),
             None => _ = reads.made.insert(end),
         }
-        Kept { found, reads: Some(reads), files }
+        Kept { found, reads: Some(reads), files, steps: self.spent.read.get() }
     }
 
     /// Characters of `prefix` + `extra` + the `X`s the command consumed beyond `prefix`, and what the run bound; `None` if it could not say.
@@ -1497,6 +1627,8 @@ impl<'b> Prober<'b> {
                     .run(|| {
                         crate::util::work::did("probe");
                         let mut machine = self.base.copy()?;
+                        // a run reads no more than its question may
+                        machine.probe_cap = self.spent.cap();
                         let watch = run_in(&mut machine, self.context, self.sym, &text);
                         self.reads.borrow_mut().add(self.analysis, &machine);
                         Some(watch)
@@ -2053,8 +2185,8 @@ pub fn is_if_setter(analysis: &Analysis, store: &str, name: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Intuition: a question about an older text gives way to the newer text at its next pause, whole: nothing it built is kept.
-    /// Pins [`abandonable`]: before, a stale hover or completion held the page's single worker up to 0.3 s while the next keystroke's run waited.
+    /// Pins [`abandonable`]: before, a stale hover or completion held the page's single worker up to 0.3 s while the
+    /// next keystroke's run waited.
     #[test]
     fn a_question_a_newer_text_made_stale_unwinds_whole() {
         let cell = std::sync::OnceLock::<u32>::new();
@@ -2075,8 +2207,7 @@ mod tests {
         assert!(!CONTEXT.with_borrow(|c| c.abandon));
     }
 
-    /// Intuition: an answer that looked a file up in the installation's index stands while the index does, and so does
-    /// one made of it. Bug pinned: an answer taken from the store no longer said so, and one kept on it outlived the index.
+    /// Bug: an answer taken from the store no longer said so, and one kept on it outlived the index.
     #[test]
     fn an_answer_taken_from_the_store_still_stands_on_the_index() {
         let dir = std::env::temp_dir().join(format!("satex-recalled-{}", std::process::id()));
@@ -2087,7 +2218,7 @@ mod tests {
         for (name, searched) in [("looks", true), ("plain", false)] {
             let sym = analysis.interner.lookup(name).expect("a name of the run");
             let reads = Some(Reads { syms: [sym.0].into_iter().collect(), searched, ..Default::default() });
-            let kept = Kept { found: (), reads, files: Vec::new() };
+            let kept = Kept { found: (), reads, files: Vec::new(), steps: 0 };
             keep(&Base::of(&analysis, State::End), Ask::Math, (sym, State::End), Said::Math(false), &kept);
             let (_, back) = recalled(&analysis, Ask::Math, sym, State::End).expect("kept");
             assert_eq!(back.reads.expect("its names").searched, searched, "\\{name}");

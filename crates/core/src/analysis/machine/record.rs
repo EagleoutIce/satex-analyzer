@@ -99,6 +99,9 @@ impl<'a> Machine<'a> {
             return;
         }
         self.text_broken = true;
+        if let Some(c) = char::from_u32(c).filter(|_| !self.in_nullfont()) {
+            crate::analysis::observe::quantity(self, c, span);
+        }
         // The character's own place, or the document's command that asked for it, maybe in a macro's text.
         let asked = self.project_site;
         let site = if self.own_file(span.file) { span } else { asked.unwrap_or_else(|| self.call_site(span)) };
@@ -310,6 +313,21 @@ impl<'a> Machine<'a> {
         self.gap_depth = Some(self.gap_depth.map_or(depth, |at| at.min(depth)));
     }
 
+    /// An engine error at `span`. On an arm over unknown or joined text it is refuted as a runaway there is
+    /// ([`Machine::library_runaway`]): a join keeps no tie between two names, so the arm's text may never stand beside
+    /// what the path read before. A possible one that leaves library code open is contained instead
+    /// ([`Machine::contain_fault`]), which follows no more code. Returns whether the arm may be no run at all.
+    fn library_error(&mut self, text: &str, code: &'static str, span: Span) -> bool {
+        let joined = self.blind || self.on_joined || self.took_unknown_arm();
+        let contained = self.approximated && BREAKING.contains(&code);
+        if self.refute_if(joined && !contained, text, span) {
+            return true;
+        }
+        self.certain_error(text, false, span);
+        self.dropping_breaks |= self.dropping_possible && BREAKING.contains(&code);
+        joined && self.dropping.is_some()
+    }
+
     pub fn diagnose(&mut self, mut severity: Severity, code: &'static str, span: Span, message: String) {
         // Text a refused choice gave up ([`Machine::scan_stop`]) is not read.
         if self.scan_stop.is_some() {
@@ -354,14 +372,15 @@ impl<'a> Machine<'a> {
                     || self.behind_cut()
                     || self.approximated =>
             {
-                severity = Severity::Unsupported;
                 let text = text.map_or_else(|| message.clone(), str::to_string);
-                self.certain_error(&text, false, span);
-                self.dropping_breaks |= self.dropping_possible && BREAKING.contains(&code);
+                severity = match self.library_error(&text, code, span) {
+                    true => Severity::Imprecision,
+                    false => Severity::Unsupported,
+                };
             }
             Some((_, text)) => {
                 let text = text.map_or_else(|| message.clone(), str::to_string);
-                self.certain_error(&text, false, span);
+                self.library_error(&text, code, span);
                 self.tex_error(&text, span);
             }
             // The engine's other errors, on a path TeX takes: raised as TeX prints them.
@@ -938,9 +957,7 @@ fn capitalized(message: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// Intuition: an engine error reaches the user only when its kind is registered, as TeX's own
-    /// or as satex's. A kind in no list is raised and never shown. Pins "Bad register code",
-    /// "Missing ) inserted" and a missing font, all found by the run and all dropped.
+    /// Pins "Bad register code", "Missing ) inserted" and a missing font, all found by the run and all dropped.
     #[test]
     fn every_warning_the_run_raises_has_a_registered_kind() {
         use crate::analysis::machine::{ENGINE_ERRORS, ENGINE_WARNINGS, TEX_ERRORS};

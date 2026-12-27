@@ -49,8 +49,8 @@ impl<'a> Machine<'a> {
     /// (tex.web § 362).
     pub fn input_line(&self) -> Option<u32> {
         self.input.iter().rev().find_map(|frame| match frame {
-            Frame::File { mouth, .. } => Some(mouth.tex_here().line),
-            Frame::Pseudo { mouth, .. } => Some(mouth.tex_here().line),
+            Frame::File { mouth, .. } => Some(mouth.tex_line()),
+            Frame::Pseudo { mouth, .. } => Some(mouth.tex_line()),
             _ => None,
         })
     }
@@ -104,6 +104,11 @@ impl<'a> Machine<'a> {
             self.ambient_read(token);
         }
         self.count_brace(&token, 1);
+        if let Tok::Cs(sym) = token.tok
+            && self.out.interner.own(sym)
+        {
+            self.names_read(sym);
+        }
         // Both checks start with a cheap test: they are hot.
         if self.cell_base == Some(self.align_state) && self.template_end_read(token) {
             return self.read(across_files);
@@ -847,7 +852,8 @@ impl<'a> Machine<'a> {
                 self.pass_directives_on(&mut mouth);
                 self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
                 self.out.timings.leave_file();
-                self.out.lines += u64::from(mouth.here().line);
+                // counted in the file: a build file names its lines by their text
+                self.out.lines += u64::from(mouth.tex_line());
                 // tex.web § 362: the end of an `\input` file closes no group.
                 if package.is_some() || mouth.file == self.out.main_file {
                     self.balance_file(mouth.file, depth);
@@ -1489,8 +1495,9 @@ impl<'a> Machine<'a> {
         }
         // tex.web § 800 `fin_align`: the entry group goes first.
         self.close_entry();
-        let inner = crate::analysis::observe::current_environment(self);
-        let set = crate::analysis::observe::environment_set(self);
+        let ended = crate::analysis::observe::environment_set(self)
+            .then(|| crate::analysis::observe::current_environment(self))
+            .flatten();
         let nest = self.env.nest();
         if nest.is_some_and(|n| n.level && self.par_ends_group(n, token)) {
             return;
@@ -1512,8 +1519,8 @@ impl<'a> Machine<'a> {
             self.unread_all(&after);
             self.group_closed(nest, span);
         }
-        if closer == GroupKind::SemiSimple {
-            crate::analysis::observe::environment_closed(self, inner, set, span);
+        if let Some(inner) = ended {
+            crate::analysis::observe::environment_closed(self, inner, span);
         }
         if !self.call_recs.is_empty() {
             self.note_group_closed(level, token, plain);

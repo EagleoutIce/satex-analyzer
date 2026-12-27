@@ -552,12 +552,41 @@ pub struct WrittenLine {
     /// The braced texts of a command the document wrote to another file through this line, each
     /// where that command stands (`\label{k}` of a margin note), if the call's own text has it.
     carried: Vec<(String, Option<Span>)>,
-    defined: Vec<String>,
+    defined: Defined,
     span: Span,
     context: OccContext,
     /// The line is the writing call's own source, as far as it was read (memoize's `.memo` of
     /// `\begin{x}…`): a copy TeX reads back, naming no key for another program.
     copies: bool,
+}
+
+/// The names a written line defines, once asked for: a line that carries no key of the document's is run only when
+/// one after it is, whose meaning may hang on it ([`run_waiting`]).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+enum Defined {
+    Names(Vec<String>),
+    Waits(String),
+}
+
+/// Two runs that wrote the same lines may have come to ask about one of them only in the longer.
+impl PartialEq for Defined {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Defined::Names(a), Defined::Names(b)) => a == b,
+            (Defined::Waits(a), Defined::Waits(b)) => a == b,
+            _ => true,
+        }
+    }
+}
+
+impl std::ops::Deref for Defined {
+    type Target = [String];
+    fn deref(&self) -> &[String] {
+        match self {
+            Defined::Names(names) => names,
+            Defined::Waits(_) => &[],
+        }
+    }
 }
 
 impl WrittenLine {
@@ -692,6 +721,7 @@ impl Left {
     /// The run goes on as one that read the stretch.
     pub(crate) fn give(self, m: &mut Machine) {
         self.reads.into_iter().for_each(|read| m.name_reads.push(read));
+        run_waiting(m, None);
         m.written_lines.extend(self.lines);
         m.key_names.extend(self.keys);
     }
@@ -724,7 +754,8 @@ pub(crate) fn key_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     }
     let context = call_context(m, span);
     let name = m.name(sym).to_string();
-    let Some((key, _, _)) = within(&name, &context.parts).filter(|(_, p, s)| !p.is_empty() || !s.is_empty()) else {
+    let Some((key, _, _)) = within(&name, context.parts.iter()).filter(|(_, p, s)| !p.is_empty() || !s.is_empty())
+    else {
         return;
     };
     m.key_names.push((name, key, call, span, context));
@@ -798,16 +829,17 @@ fn argument_parts(text: &str, call: Span) -> Vec<Part> {
 
 /// The argument a name is made of, whole and bounded by what is not a
 /// letter or digit, and the shape around it: the one that leaves least.
-fn within<S: AsRef<str>>(name: &str, args: &[S]) -> Option<(String, String, String)> {
-    let starts = || {
-        let after = name.char_indices().filter(|(_, c)| !c.is_alphanumeric()).map(|(at, c)| at + c.len_utf8());
-        std::iter::once(0).chain(after)
-    };
+fn within<'a, S: AsRef<str> + ?Sized + 'a>(
+    name: &str,
+    args: impl IntoIterator<Item = &'a S>,
+) -> Option<(String, String, String)> {
+    let after = name.char_indices().filter(|(_, c)| !c.is_alphanumeric()).map(|(at, c)| at + c.len_utf8());
+    let starts: Vec<usize> = std::iter::once(0).chain(after).collect();
     let ends = |rest: &&str| !rest.starts_with(|c: char| c.is_alphanumeric());
-    args.iter()
+    args.into_iter()
         .map(AsRef::as_ref)
         .filter(|a: &&str| !a.is_empty() && a.len() < name.len())
-        .filter_map(|a| starts().find_map(|at| Some((a, &name[..at], name[at..].strip_prefix(a).filter(ends)?))))
+        .filter_map(|a| starts.iter().find_map(|&at| Some((a, &name[..at], name[at..].strip_prefix(a).filter(ends)?))))
         .min_by_key(|(_, p, s)| p.len() + s.len())
         .map(|(a, p, s)| (a.to_string(), p.to_string(), s.to_string()))
 }
@@ -865,11 +897,7 @@ pub fn warned(m: &mut Machine, text: &str, span: Span) {
 /// The environment the kernel is in: `\begin{x}` sets `\@currenvir` to `x`
 /// inside the group it opens (latex.ltx).
 pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
-    let sym = match m.currenvir.0.filter(|&s| m.name(s) == "@currenvir") {
-        Some(sym) => sym,
-        None => m.out.interner.lookup("@currenvir")?,
-    };
-    m.currenvir.0 = Some(sym);
+    let sym = environment_name(m)?;
     let crate::engine::tex::Meaning::Macro(mac) = m.env.observed_meaning(sym) else { return None };
     // Same definition, same text: cached with it.
     if let Some((had, text)) = &m.currenvir.1
@@ -880,6 +908,13 @@ pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
     let text: Rc<str> = m.text_of(&mac.replacement_text).into();
     m.currenvir.1 = Some((mac, text.clone()));
     Some(text)
+}
+
+fn environment_name(m: &mut Machine) -> Option<Sym> {
+    if !m.currenvir.0.is_some_and(|s| m.name(s) == "@currenvir") {
+        m.currenvir.0 = m.out.interner.lookup("@currenvir");
+    }
+    m.currenvir.0
 }
 
 /// `\begin{x}` sets `\@currenvir` to `x` in the group it opens (latex.ltx):
@@ -916,20 +951,20 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, fresh: bool, 
     }
 }
 
-/// Whether the innermost group is a `\begingroup` that set `\@currenvir` itself, as `\begin`'s does. Asked after
-/// [`current_environment`], which knows the name.
-pub fn environment_set(m: &Machine) -> bool {
+/// Whether the innermost group is a `\begingroup` that set `\@currenvir` itself, as `\begin`'s does. No read of the name:
+/// a kept call that closes groups of its own holds in every environment.
+pub fn environment_set(m: &mut Machine) -> bool {
     m.env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple)
-        && m.currenvir.0.is_some_and(|s| m.env.level_of(s.0) as usize == m.env.depth())
+        && environment_name(m).is_some_and(|s| m.env.level_of(s.0) as usize == m.env.depth())
 }
 
-/// A group closed: when it `set` `\@currenvir` ([`environment_set`]), or that differs outside it, the group was an
-/// environment's, and the environment ended here.
-pub fn environment_closed(m: &mut Machine, inner: Option<Rc<str>>, set: bool, span: Span) {
-    let Some(inner) = inner.filter(|name| !name.is_empty()) else { return };
+/// The group of the environment `inner` closed ([`environment_set`]): it ended here.
+pub fn environment_closed(m: &mut Machine, inner: Rc<str>, span: Span) {
+    if inner.is_empty() {
+        return;
+    }
     // the kernel names `document` before any `\begin`
-    let own = set && &*inner != "document";
-    if !own && current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
+    if &*inner == "document" && current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
         return;
     }
     let inner = inner.to_string();
@@ -1105,7 +1140,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             args,
             keys: Vec::new(),
             carried: Vec::new(),
-            defined: Vec::new(),
+            defined: Defined::Waits(String::new()),
             span,
             context,
             copies: false,
@@ -1124,7 +1159,7 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
     // A probe's arguments stand in for the document's ([`crate::analysis::probe`]).
     let document = m.own_file(span.file) || m.probe.as_ref().is_some_and(|w| w.file == span.file);
     while let Some((group, end)) = group_span(tokens, at) {
-        onward(m, &group, span, &list);
+        onward(m, &group, span, &list, &head);
         let text = characters(&group).trim().to_string();
         list.clone_from(&text);
         // A line written onward carries its own keys.
@@ -1154,13 +1189,6 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         let (line, source) = (squash(&text), squash(source));
         source.starts_with(&line) || line.starts_with(&source)
     });
-    let defined = sandbox_run(m, &text);
-    if m.out.timings.is_enabled()
-        && let Some(Some(sandbox)) = &m.line_sandbox
-    {
-        let steps = sandbox.out.steps;
-        m.out.timings.written_line((span.file, span.line), steps, &text);
-    }
     if head == "newlabel"
         && let Some(key) = args.first()
         && m.out.facts.label_counters.len() < m.cfg.limits.facts
@@ -1181,6 +1209,9 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
             m.out.facts.label_counters.push((key.clone(), counter, restyled));
         }
     }
+    // Before `\begin{document}` the state a line is read in still changes: now is its only time.
+    let asked = !keys.is_empty() || m.out.preamble.is_none();
+    let defined = Defined::Waits(text);
     m.written_lines.push(WrittenLine {
         head,
         elements: Vec::new(),
@@ -1192,6 +1223,29 @@ fn line(m: &mut Machine, tokens: &[Token], span: Span) {
         context,
         copies,
     });
+    if asked {
+        run_waiting(m, None);
+    }
+}
+
+/// Runs the lines that wait, in the order written: each finds what those before it defined. Those are the last, but
+/// where the lines of two runs were put together. `until`: all up to that one.
+fn run_waiting(m: &mut Machine, until: Option<usize>) {
+    let waits = |l: &WrittenLine| matches!(l.defined, Defined::Waits(_));
+    let last = m.written_lines.iter().rposition(|l| !waits(l)).filter(|_| until.is_none());
+    for i in last.map_or(0, |i| i + 1)..until.map_or(m.written_lines.len(), |i| i + 1) {
+        let Defined::Waits(text) = &m.written_lines[i].defined else { continue };
+        let (text, at) = (text.clone(), m.written_lines[i].span);
+        // text of an XML file defines nothing
+        let names = if text.is_empty() { Vec::new() } else { sandbox_run(m, &text) };
+        m.written_lines[i].defined = Defined::Names(names);
+        if m.out.timings.is_enabled()
+            && let Some(Some(sandbox)) = &m.line_sandbox
+        {
+            let steps = sandbox.out.steps;
+            m.out.timings.written_line((at.file, at.line), steps, &text);
+        }
+    }
 }
 
 /// Where the writing call's own text ends: at the next control sequence
@@ -1271,18 +1325,37 @@ fn carrying(line: &str, call: Span, source: &str) -> Vec<(String, Option<Span>)>
 /// A line written onward to a list file, `\contentsline{⟨level⟩}{⟨title⟩}…`
 /// (ltsect, `\addcontentsline`): one for the table of contents (`list` is
 /// `toc`), or of a level with a running head of its own (`\sectionmark`),
-/// is a sectioning unit.
-fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str) {
-    let Some((_, at)) = head(m, tokens) else { return };
+/// is a sectioning unit. The other lines a list file gets (`by` is the kernel's `\@writefile`) are
+/// [`OccKind::Contents`]: captions, and what the document writes there itself.
+fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str, by: &str) {
+    let Some((name, at)) = head(m, tokens) else { return };
+    // a probe asks what an argument is, and a title or caption is only text
+    let listed = by == "@writefile" && !list.is_empty() && m.probe.is_none() && m.own_file(span.file);
+    // `\chapter` writes spacing into the lists too: the document's own line starts with a command it wrote itself
+    let first = tokens.iter().find(|t| !t.is_cat(Catcode::Space)).map(|t| t.span.file);
+    if listed && name != "contentsline" && first.is_some_and(|f| m.own_file(f)) {
+        let text = crate::engine::tex::text_with_groups(tokens, &m.out.interner);
+        m.occurrence(OccKind::Contents, text.trim().to_string(), Some(format!(".{list}")), span);
+        return;
+    }
     let Some((level, end)) = group_span(tokens, at) else { return };
-    let Some((title, _)) = group_span(tokens, end) else { return };
+    let Some((mut title, mut end)) = group_span(tokens, end) else { return };
+    // `\beamer@subsectionintoc{1}{2}{⟨title⟩}…` puts more numbers before the title
+    while name != "contentsline"
+        && title.iter().all(|t| matches!(t.tok, Tok::Chr(c, _) if c.is_ascii_digit()))
+        && let Some(more) = group_span(tokens, end)
+    {
+        (title, end) = more;
+    }
     let level = characters(&level).trim().to_string();
     // an empty level would ask for the primitive `\mark`: an index or glossary line is no heading
     let heads =
         !level.is_empty() && m.out.interner.lookup(&format!("{level}mark")).is_some_and(|s| m.env.is_defined(s));
-    if !heads && list != "toc" {
-        return;
-    }
+    let kind = match heads || list == "toc" {
+        true => OccKind::Section,
+        false if listed => OccKind::Contents,
+        false => return,
+    };
     // The title follows the number, set as a command's argument
     // (`\numberline{1}`) or as text before a command (`I\hspace{1em}`, a
     // part's). A leading command's argument with text after it is part of
@@ -1305,11 +1378,20 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str) {
     }
     // `\&` and its like are the characters they set
     let spelled: Vec<Token> = (title[start.min(title.len())..].iter())
-        .map(|t| escaped(m, t).map_or(*t, |c| Token { tok: Tok::Chr(c, Catcode::Other), ..*t }))
+        .map(|t| {
+            // an active character stands for itself (the bytes of `ü`), a tie for a space
+            let active = match t.tok {
+                Tok::Chr('~', Catcode::Active) => Some(' '),
+                Tok::Chr(c, Catcode::Active) => Some(c),
+                _ => None,
+            };
+            let c = escaped(m, t).or(active);
+            c.map_or(*t, |c| Token { tok: Tok::Chr(c, Catcode::Other), ..*t })
+        })
         .collect();
     let key = characters(&spelled).trim().to_string();
     if !key.is_empty() {
-        m.occurrence(OccKind::Section, key, Some(level), span);
+        m.occurrence(kind, key, Some(level), span);
     }
 }
 
@@ -1468,8 +1550,14 @@ fn families(
     for (at, key, i) in declared.iter().chain(named).filter(|d| own.contains(&d.1)) {
         touch(lines[*i].span, key, (shapes[*at].0.clone(), shapes[*at].1.clone()));
     }
+    // the reads of one call share its parts
+    let mut last: Option<(&std::rc::Rc<[Part]>, Vec<&Part>)> = None;
     for read in reads {
-        for part in read.context.parts.iter().filter(|part| own.contains(part.text.as_str())) {
+        let parts = &read.context.parts;
+        if !last.as_ref().is_some_and(|(of, _)| std::rc::Rc::ptr_eq(of, parts)) {
+            last = Some((parts, parts.iter().filter(|part| own.contains(part.text.as_str())).collect()));
+        }
+        for &part in last.iter().flat_map(|(_, mine)| mine) {
             let hit = within(m.name(read.name), std::slice::from_ref(part)).map(|(_, p, s)| (p, s));
             if let Some(shape) = hit.filter(|shape| known.contains(shape)) {
                 touch(read.span, &part.text, shape);
@@ -1498,6 +1586,14 @@ fn families(
 /// `\citation{k}` and reads `\b@k`) is a citation, and declarations of that
 /// shape are bibliography entries. What is left names files: the databases.
 pub fn relate(m: &mut Machine) {
+    // The names of a line that holds a key another line carried are asked for ([`trace_back`]).
+    let carried: crate::fixed::HashSet<&String> =
+        m.written_lines.iter().flat_map(|l| &l.carried).map(|(key, _)| key).collect();
+    let waits = |l: &WrittenLine| matches!(l.defined, Defined::Waits(_));
+    let asked = |l: &WrittenLine| waits(l) && l.args.iter().any(|a| carried.contains(a));
+    if let Some(last) = m.written_lines.iter().rposition(asked) {
+        run_waiting(m, Some(last));
+    }
     let mut lines = std::mem::take(&mut m.written_lines);
     let reads = std::mem::take(&mut m.name_reads).list;
     trace_back(m, &mut lines, &reads);
@@ -1505,8 +1601,7 @@ pub fn relate(m: &mut Machine) {
     // not the keys the package's own code sets on the way (a theme's colour boxes).
     let given = |m: &Machine, r: &NameRead| {
         let items = r.context.parts.iter().flat_map(|p| p.text.split(','));
-        let keys: Vec<&str> = items.filter_map(|i| Some(i.split('=').next()?.trim())).collect();
-        within(m.name(r.name), &keys).is_some()
+        within(m.name(r.name), items.filter_map(|i| Some(i.split('=').next()?.trim()))).is_some()
     };
     let taking = |m: &Machine, s| m.env.meaning(s).as_macro().is_some_and(|d| d.arity() > 0);
     let mut kept: Vec<_> =
@@ -1518,7 +1613,7 @@ pub fn relate(m: &mut Machine) {
     for (i, line) in lines.iter().enumerate() {
         let mut found: Vec<(String, String, String)> = Vec::new();
         let keys = line.keys();
-        for name in &line.defined {
+        for name in line.defined.iter() {
             if let Some(hit) = within(name, &keys).map(with_blanks) {
                 match found.iter_mut().find(|f| f.0 == hit.0) {
                     Some(f) if f.1.len() + f.2.len() <= hit.1.len() + hit.2.len() => {}
@@ -1629,18 +1724,23 @@ pub fn relate(m: &mut Machine) {
     // file the call loads (`\include`) is no key.
     let heads: crate::fixed::HashSet<&str> = shapes.iter().filter_map(|s| s.2.as_deref()).collect();
     let declarers: crate::fixed::HashSet<Span> = declaring.iter().map(|&i| lines[i].span).collect();
+    let open: Vec<usize> = (0..shapes.len())
+        .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none() && !shapes[at].0.is_empty())
+        .collect();
+    // Few names are asked for: the reads of any other are not looked at.
+    let whole = |d: &(usize, String, usize)| format!("{}{}{}", shapes[d.0].0, d.1, shapes[d.0].1);
+    let asked: crate::fixed::HashSet<String> = declared.iter().filter(|d| open.contains(&d.0)).map(whole).collect();
     let used: crate::fixed::HashSet<&str> = reads
         .iter()
+        .filter(|r| asked.contains(m.name(r.name)))
         .filter(|r| !heads.contains(m.name(r.call)) && !declarers.contains(&r.span) && given(m, r))
         .map(|r| m.name(r.name))
         .collect();
-    let cited: Vec<usize> = (0..shapes.len())
-        .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none() && !shapes[at].0.is_empty())
+    let cited: Vec<usize> = (open.into_iter())
         .filter(|&at| {
-            let (prefix, suffix, ..) = &shapes[at];
-            !declared.iter().any(|d| d.0 == at && used.contains(format!("{prefix}{}{suffix}", d.1).as_str()))
+            !declared.iter().any(|d| d.0 == at && used.contains(whole(d).as_str()))
                 && !declared.iter().any(|d| d.0 == at && loads(&lines[d.2], &d.1))
-                && cited_by_macros(m, prefix)
+                && cited_by_macros(m, &shapes[at].0)
         })
         .collect();
     for at in cited {
@@ -2107,6 +2207,8 @@ fn characters(tokens: &[Token]) -> String {
         .iter()
         .filter_map(|t| match t.tok {
             Tok::Chr(c, cat) if !matches!(cat, Catcode::Begin | Catcode::End | Catcode::Active) => Some(c),
+            // a letter past ASCII that inputenc makes active prints itself (`ü` in OT1)
+            Tok::Chr(c, Catcode::Active) if !c.is_ascii() && c.is_alphabetic() => Some(c),
             _ => None,
         })
         .collect()
@@ -2423,6 +2525,12 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
         return;
     }
     set(m, c, None, span);
+    quantity(m, c, span);
+}
+
+/// The part of [`typeset`] that reads quantities. Also for a character the font lacks: TeX prints nothing for the
+/// Greek mu of `5\u{3bc}m`, but the document's unit has it.
+pub fn quantity(m: &mut Machine, c: char, span: Span) {
     // A space after `\nobreak` (a tie, `~`) is no breakpoint (tex.web
     // § 831): the number and the unit stay together on the line, spaced
     // by hand, and the run goes on.
@@ -2461,7 +2569,7 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
                 flush(m, run.take());
             }
         }
-    } else if (c.is_alphabetic() || c == '%' || c == '\u{b0}') && run.is_some() {
+    } else if run.as_ref().is_some_and(|q| unit_char(c, !q.unit.is_empty())) {
         // A separator with no digit after it ends the number: `$N_1,N_2$`
         // lists, it sets no `1,` newton.
         if run.as_ref().is_some_and(|q| q.unit.is_empty() && q.number.ends_with(['.', ','])) {
@@ -2473,7 +2581,7 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
         if let Some(q) = run.as_mut() {
             q.certain &= exact;
             if q.unit.is_empty() {
-                q.unit_span = span;
+                q.unit_span = unit_at(m, c, span, q.number_end);
                 q.via = via;
             }
             q.unit.push(c);
@@ -2482,6 +2590,21 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
         flush(m, run.take());
     }
     m.quantity.run = run;
+}
+
+/// A letter or unit sign, and after the unit's first one what joins and raises its factors (`m/s\u{b2}`).
+fn unit_char(c: char, begun: bool) -> bool {
+    c.is_alphabetic()
+        || "%\u{b0}\u{2030}\u{2103}\u{2109}\u{2032}\u{2033}".contains(c)
+        || begun && "/\u{b7}\u{22c5}\u{b2}\u{b3}\u{207b}\u{b9}".contains(c)
+}
+
+/// Where the unit's first character stands. A sign that a command or active character typed after the number printed from
+/// a package's file (`\textdegree`, `\u00b0` in pdfTeX) stands where that was typed.
+fn unit_at(m: &mut Machine, c: char, span: Span, number_end: Span) -> Span {
+    let after = |at: Span| at.file == number_end.file && (at.line, at.col) > (number_end.line, number_end.col);
+    let call = m.file_call.map(|(_, at)| at);
+    call.filter(|&at| !c.is_ascii() && !m.own_file(span.file) && m.own_file(at.file) && after(at)).unwrap_or(span)
 }
 
 /// An `\unskip` took the glue last on a horizontal list, which the text holds as a space.

@@ -255,6 +255,10 @@ pub(super) fn own_vertices<T: serde::Serialize + serde::de::DeserializeOwned>(m:
 /// seeded one after the made ones: such a vertex is a site of the last run's, never lost.
 pub(super) fn compacted(a: &mut crate::analysis::machine::Analysis) {
     let Some(mut map) = a.graph.compaction() else { return };
+    // A word typed in a paragraph makes no vertex and moves none.
+    if map.iter().enumerate().all(|(i, &at)| at as usize == i) {
+        return a.graph.unseeded();
+    }
     let graph = std::mem::take(&mut a.graph);
     // no vertex number, and no encoding carries where they came from (`settings.user`)
     let settings = std::mem::take(&mut a.settings);
