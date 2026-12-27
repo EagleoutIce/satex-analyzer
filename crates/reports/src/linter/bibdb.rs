@@ -171,7 +171,7 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
         let before = body[..from.part.start].matches('\n').count() as u32;
         let mut constants = constants(&body[from.part.clone()]);
         constants.iter_mut().for_each(|c| c.line += before);
-        let bib::Source { path: file, text, part, own } = from;
+        let bib::Source { path: file, text, part, own, .. } = from;
         dbs.push(Db { path: file, load: path.clone(), at: l.span, text, part, own, entries, constants });
     }
     (loads, dbs)

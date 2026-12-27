@@ -88,9 +88,9 @@ The finding names the command and both packages, as the run saw them.  A
 command the document defines itself, or one the later package gives the same
 meaning again, is none.
 
-Where the earlier package defines the command without checking that it is
-new, loading the later package first keeps the earlier version.  The fix
-then moves the later `\\usepackage` above the earlier one.  The rule stays
+Where a run of the document's packages in the other order leaves the earlier
+version in force, with no new error or warning, the finding says so.  The
+fix then moves the later `\\usepackage` above the earlier one.  The rule stays
 quiet where the later package names the earlier one in its own file: it
 adapts it on purpose, often after `\\@ifpackageloaded`.",
         references: &[Ref { source: Source::Source2e, at: "ltclass.dtx" }],
@@ -359,6 +359,13 @@ pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
     Some(Fix::new(fix, Applicability::Safe, Some(edits)))
 }
 
+/// The class and packages the document asks for itself, once each, in order.
+fn own_loads(loads: &[Load]) -> impl Iterator<Item = &Load> {
+    let own = |l: &&Load| l.by.is_none() && l.depth == 0 && l.kind.is_package();
+    let first = move |(i, l): (usize, &Load)| !loads[..i].iter().filter(own).any(|e| e.name == l.name);
+    loads.iter().enumerate().filter(move |(i, l)| own(l) && first((*i, l))).map(|(_, l)| l)
+}
+
 /// Whether `text` holds `name` as a word of its own.
 fn names(text: &str, name: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '@');
@@ -457,16 +464,20 @@ fn package_load_order(report: &mut Report) {
             n => format!(" and {n} more"),
         };
         let mut message = format!("`{}` redefines `\\{name}`{more}, which `{}` made", b.name, a.name);
-        // a checked definition (`\newcommand`) would refuse the name the later package made
-        if crate::linter::shared::guard(interner.name(made.by)) != crate::linter::shared::Guard::Blind {
+        let mut order: Vec<&Load> = own_loads(loads).collect();
+        let swapped = order.iter().position(|l| std::ptr::eq(*l, ra)).filter(|_| ra.kind == LoadKind::Package);
+        if let Some(first) = swapped {
+            order.retain(|l| !std::ptr::eq(*l, rb));
+            order.insert(first, rb);
+        }
+        if swapped.is_none() || !crate::linter::shared::holds_in_order(analysis, &order, &a.name, name) {
             report.add(rb.span, &b.name, message, None);
             continue;
         }
-        message.push_str(&format!(": loading `{}` before `{}` keeps `{}`'s version", b.name, a.name, a.name));
-        let movable =
-            ra.by.is_none() && ra.kind == LoadKind::Package && ra.span != rb.span && ra.span.file == rb.span.file;
+        message.push_str(&format!(": loading `{}` before `{}` keeps `{}`'s version", rb.name, ra.name, a.name));
+        let movable = ra.span != rb.span && ra.span.file == rb.span.file;
         let edits = movable.then(|| report.edits().move_before(rb, ra.span)).flatten();
-        let fix = Fix::new(format!("load `{}` before `{}`", b.name, a.name), Applicability::Unsafe, edits);
+        let fix = Fix::new(format!("load `{}` before `{}`", rb.name, ra.name), Applicability::Unsafe, edits);
         report.add_fix(rb.span, &b.name, message, fix);
     }
 }

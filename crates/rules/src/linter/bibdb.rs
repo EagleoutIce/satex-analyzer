@@ -119,7 +119,8 @@ An entry is `@type{key, name = value, …}`. A value is a number, a constant,
 breaks this (a missing comma, a brace or quote that never closes, a `}` too
 many inside quotes), BibTeX says `I was expecting a `,' or a `}'` and skips the
 rest of the entry: the fields after the break are lost, and an unclosed brace
-swallows the entries that follow. biber stops with a syntax error. biber also
+swallows the entries that follow. biber stops with a syntax error. A `%` before a
+field is a comment to biber and breaks the entry for BibTeX. biber also
 wants the comma after the key: `@misc{key}` is an error to it, not to BibTeX.
 
 Every entry of a loaded database is checked, cited or not. The message names

@@ -643,11 +643,13 @@ impl<'a> Index<'a> {
     /// Each package load after that package's first, with the options the
     /// first load gave, where it stands, and that load itself. Not one whose options the package acted on
     /// again (xcolor's `table` loads colortbl then): that is neither a repetition nor a clash, unless they are the
-    /// first load's.
+    /// first load's. Nor one whose file was read again: LaTeX loads anew what forgot its load, as fontenc does.
     pub fn reloads(&'a self) -> impl Iterator<Item = (&'a Load, &'a [String], Span, Option<&'a Load>)> {
         let loads = &self.analysis.facts.loads;
-        let acted = |l: &&Load| l.status == crate::analysis::facts::LoadStatus::Reconfigured && !l.options.is_empty();
-        loads.iter().filter(|load| load.kind.is_package()).filter_map(move |load| {
+        use crate::analysis::facts::LoadStatus;
+        let acted = |l: &&Load| l.status == LoadStatus::Reconfigured && !l.options.is_empty();
+        let again = |l: &&Load| l.kind.is_package() && l.status != LoadStatus::Read;
+        loads.iter().filter(again).filter_map(move |load| {
             let (options, at) = self.first_loads().get(load.name.as_str()).filter(|(_, at)| *at != load.span)?;
             if acted(&load) && load.options != *options {
                 return None;
@@ -1261,24 +1263,89 @@ fn trial_once(
     probed
 }
 
-/// The definitions the files of `package` make in this run. A file is the package's own when the nearest package or
-/// class up its chain of loads is it.
+/// The package or class `file` belongs to: the nearest up its chain of loads.
+fn owner(run: &Analysis, mut file: FileId) -> Option<&str> {
+    for _ in 0..run.files.len() {
+        let path = &run.files.get(usize::from(file))?.path;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if name.is_load_file() {
+            return Some(name);
+        }
+        file = run.facts.loads.iter().find(|l| l.file == Some(file))?.span.file;
+    }
+    None
+}
+
+/// The definitions the files of `package` make in this run.
 fn defs_from<'r>(run: &'r Analysis, package: &str) -> impl Iterator<Item = &'r Definition> {
     let own = package_file(package);
-    let mine = |mut file: FileId| {
-        for _ in 0..run.files.len() {
-            let name = run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path));
-            if name.is_load_file() {
-                return name == own;
-            }
-            let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
-            file = load.span.file;
-        }
-        false
-    };
-    let files: HashSet<FileId> =
-        (0..run.files.len()).filter_map(|f| FileId::try_from(f).ok()).filter(|&f| mine(f)).collect();
+    let files: HashSet<FileId> = (0..run.files.len())
+        .filter_map(|f| FileId::try_from(f).ok())
+        .filter(|&f| owner(run, f) == Some(own.as_str()))
+        .collect();
     run.facts.defs.iter().filter(move |d| files.contains(&d.span.file))
+}
+
+/// The errors a run may raise and the warnings its classes and packages print.
+fn complaints(run: &Analysis) -> std::collections::BTreeSet<String> {
+    let warns = |o: &&Occurrence| o.kind == OccKind::Message && o.key.contains(" Warning: ");
+    let warnings = run.facts.occurrences.iter().filter(warns).map(|o| o.key.clone());
+    run.facts.raised.iter().map(|e| e.text.clone()).chain(warnings).collect()
+}
+
+/// What the document's loads leave in some order of them, run without the rest of the document.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Ordered {
+    complaints: std::collections::BTreeSet<String>,
+    /// The names several files define, each with the file whose definition holds at the end.
+    holds: std::collections::BTreeMap<String, String>,
+    /// The run reached its end.
+    whole: bool,
+}
+
+impl Ordered {
+    fn of(run: &Analysis) -> Ordered {
+        let mut makers: crate::fixed::HashMap<Sym, Vec<&str>> = Default::default();
+        let mut lasting: Vec<&Definition> = run.facts.defs.iter().filter(|d| d.global || d.depth == 0).collect();
+        lasting.sort_by_key(|d| d.node);
+        for definition in lasting {
+            let maker = owner(run, definition.span.file).filter(|_| definition.certain).unwrap_or_default();
+            makers.entry(definition.name).or_default().push(maker);
+        }
+        let shared = makers.into_iter().filter(|(_, by)| by.iter().any(|maker| *maker != by[0]));
+        let held = |(name, by): (Sym, Vec<&str>)| Some((run.interner.name(name).to_string(), by.last()?.to_string()));
+        Ordered { complaints: complaints(run), holds: shared.filter_map(held).collect(), whole: !run.stopped() }
+    }
+}
+
+/// Whether `package`'s definition of `name` holds once the document's class and packages are loaded as `loads`
+/// orders them, with no error or warning the document lacks. `false` where the run of them does not tell.
+pub fn holds_in_order(analysis: &Analysis, loads: &[&Load], package: &str, name: &str) -> bool {
+    use crate::caches::document::{known, once, probing};
+    let request = |l: &&Load| {
+        let command = if l.kind == crate::engine::builtins::LoadKind::Package { "usepackage" } else { "documentclass" };
+        let date = l.required.as_ref().map_or_else(String::new, |date| format!("[{date}]"));
+        format!("\\{command}[{}]{{{}}}{date}\n", l.options.join(","), l.name)
+    };
+    let preamble: String = loads.iter().map(request).collect();
+    let text = format!("{preamble}\\begin{{document}}\n\\end{{document}}\n");
+    let mut settings = probing(&analysis.settings);
+    // the project's own packages stand beside the document
+    settings.search_paths.extend(analysis.main_path().parent().map(std::path::Path::to_path_buf));
+    let roots = &analysis.distribution.roots;
+    let ordered = if crate::analysis::probe::leaves_trials() {
+        known(&text, roots, &settings).unwrap_or_else(|| {
+            LEFT.set(LEFT.get() + 1);
+            Ordered::default()
+        })
+    } else {
+        let run = || crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
+        let timed = |run: &Analysis| run.limits.iter().any(|l| l.key == "seconds");
+        once(&text, roots, &settings, run, |run| (Ordered::of(run), !timed(run) && !crate::analysis::probe::unwanted()))
+    };
+    ordered.whole
+        && ordered.complaints.is_subset(&complaints(analysis))
+        && ordered.holds.get(name).is_some_and(|file| *file == package_file(package))
 }
 
 /// What the run of a [`trial`] of `loads` says, and whether another may take its word. The names are the last load's.

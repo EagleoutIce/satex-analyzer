@@ -198,7 +198,10 @@ impl Sources {
                     found.read_by_other(file, main, texts)
                 };
                 folders.iter().any(|dir| {
-                    match crate::project::paths::same_file(dir, &own) && analysis.settings.plugins.discovery {
+                    // the run looked at the folder alone where that is no project
+                    let settings = &analysis.settings;
+                    let whole = crate::plugins::discovery::depth_around(dir, settings) == settings.project.depth;
+                    match whole && crate::project::paths::same_file(dir, &own) && settings.plugins.discovery {
                         true => read_by_other(dir, &analysis.plugins.discovery),
                         false => {
                             let mut scans = self.scans.borrow_mut();
