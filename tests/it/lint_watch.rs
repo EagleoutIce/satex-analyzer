@@ -352,3 +352,15 @@ fn an_input_edited_during_the_first_round_is_a_round() {
     assert!(!told(&rounds[0]), "round 1 is of the text it read: {rounds:?}");
     assert!(told(&rounds[1]), "{rounds:?}");
 }
+
+/// A file the run looked for and did not find starts a round once it is there.
+#[test]
+fn a_file_created_later_is_a_change() {
+    let dir = project("created", &doc("\\input{sub/later}"));
+    let watch = Watch::start(&dir, &["--format", "json"]);
+    let first = watch.wait_rounds(true, 1);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/later.tex"), "$$x$$\n").unwrap();
+    let second = watch.wait_rounds(true, 2);
+    assert_ne!(first[0], second[1]);
+}

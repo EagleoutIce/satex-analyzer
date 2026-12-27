@@ -422,7 +422,7 @@ fn a_name_starts_no_line_of_the_model() {
     assert!(uvl.contains("evil") && !uvl.lines().any(|l| l.trim().starts_with("evil")), "{uvl}");
 }
 
-/// Intuition: what a package offers is read off the run that loads it alone, so asking again reads it back, and
+/// What a package offers is read off the run that loads it alone, so asking again reads it back, and
 /// editing the package asks its runs anew. Bug pinned: every query made all trial runs again (geometry 7 s twice).
 #[test]
 fn a_model_asked_again_runs_no_package_and_an_edit_runs_it() {

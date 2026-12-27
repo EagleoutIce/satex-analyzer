@@ -680,7 +680,7 @@ fn an_unprintable_escape_character_prints_as_a_hat_pair() {
     }
 }
 
-/// Intuition: satex keeps some characters and names for itself (an unknown digit, the mark between two texts, the names
+/// Satex keeps some characters and names for itself (an unknown digit, the mark between two texts, the names
 /// of unknown text), and no document may spell one. Bugs pinned: a name beginning with `^^B` was read as satex's own, a
 /// character in the last places of plane 16 as an unknown digit or as the end of a line of choices.
 #[test]
@@ -922,7 +922,7 @@ fn a_run_degrades_its_precision_once_past_the_soft_limit() {
 /// Worked time of a walk that hangs: far above one that counts each text once.
 const HANG_SECONDS: u64 = 30;
 
-/// Intuition: a cut recursion drops the text its open calls hold, counting the groups and conditionals
+/// A cut recursion drops the text its open calls hold, counting the groups and conditionals
 /// that text would close, through parameterless macros. Each macro is counted once: a tower whose every
 /// level names the one below twice was walked 2^40 times. Pins a hang past `limits.seconds` on a cut
 /// acmart title (`\@currentaffiliation` grows per `\and`).
@@ -945,7 +945,7 @@ fn a_cut_call_counts_each_macro_of_the_dropped_text_once() {
     assert!(took.as_secs() < HANG_SECONDS, "took {took:?}");
 }
 
-/// Intuition: a walk into one-of tokens follows the texts each stands for, and a text may name the
+/// A walk into one-of tokens follows the texts each stands for, and a text may name the
 /// one-of of the pass before many times. Such a tower is a small graph but a huge tree: each level names
 /// the one below twenty times, so following each name visits 20^8 texts in one step, where no budget
 /// check runs. Pins walks that count each one-of against a per-step walk budget, past which it reads as

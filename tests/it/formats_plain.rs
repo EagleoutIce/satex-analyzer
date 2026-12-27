@@ -57,7 +57,7 @@ const ROWS: &[Row] = &[
     Row { file: "pdftex-primitives.tex", engine: "pdftex", errors: &[], text: &["Helloworld"] },
 ];
 
-/// Intuition: plain TeX, e-TeX and pdfTeX documents are not LaTeX, and satex must treat them as the engine
+/// Plain TeX, e-TeX and pdfTeX documents are not LaTeX, and satex must treat them as the engine
 /// does: reach the end, raise exactly the errors the engine raises, and typeset the same text. One run per
 /// document through the detected profile; a row that differs names the document and the property.
 #[test]
@@ -230,7 +230,7 @@ const MODE_ERRORS: &[(&str, Option<&str>)] = &[
     (r"\patterns{ab1c}", Some("Patterns can be loaded only by INITEX")),
 ];
 
-/// Intuition: most of TeX's commands work in some modes only, and TeX says so and goes on. A silent run
+/// Most of TeX's commands work in some modes only, and TeX says so and goes on. A silent run
 /// hides an error the build prints, and an error at a legal use sends the reader after nothing. Each row is
 /// what pdfTeX prints first.
 #[test]

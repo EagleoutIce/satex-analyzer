@@ -5,9 +5,8 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::lint_products;
 use satex::queries::query::{Filter, Record};
 
-/// Intuition: `--filter code=unused-label` can only show findings of that rule, so another rule runs only where it
-/// decides on them (a display's finding covers its label's, any rule may explain a raised error). Bug pinned: every
-/// rule ran, and the trial documents of an undefined command took most of a lint that asked for something else.
+/// Bug: every rule ran, and the trial documents of an undefined command took most of a lint that asked for something
+/// else.
 #[test]
 fn a_filtered_lint_runs_the_rules_that_matter_and_finds_the_same() {
     const DOCUMENTS: [&str; 3] = [
@@ -47,9 +46,7 @@ fn a_filtered_lint_runs_the_rules_that_matter_and_finds_the_same() {
     assert_eq!(ran, ["raised-error", "unreferenced-numbered-display", "unused-label"]);
 }
 
-/// Intuition: a call that got what its parameter text takes, raised nothing and looked at nothing after it took all its
-/// arguments, so the runs that find a command's shape would add none. One that reads on, looks ahead or raises is
-/// still probed whole. Bug pinned: a package's lint ran several trial calls for each one-line macro, nearly all its time.
+/// Bug: a package's lint ran several trial calls for each one-line macro, nearly all its time.
 #[test]
 fn a_package_command_that_runs_clean_is_called_once() {
     use satex::analysis::probe;
@@ -68,8 +65,8 @@ fn a_package_command_that_runs_clean_is_called_once() {
     assert_eq!(probed, ["bad", "late", "more", "peeks", "until"]);
 }
 
-/// Intuition: `satex trace` shows the document's own steps, so only those may fill `limits.trace`. Bug pinned: the
-/// kernel's steps behind each command were kept, counted and hidden at the end, and the trace stopped mid-document.
+/// Bug: the kernel's steps behind each command were kept, counted and hidden at the end, and the trace stopped
+/// mid-document.
 #[test]
 fn a_document_trace_holds_only_the_documents_steps() {
     if !crate::support::installed() {
@@ -98,9 +95,8 @@ fn a_document_trace_holds_only_the_documents_steps() {
     assert!(small.trace.iter().any(|e| e.span.line > 80), "to the last paragraph");
 }
 
-/// Intuition: a pass of `\foreach` costs what the last one did. An undecided `\if` around `\draw` joins its arms within
-/// the pass, so 24 passes part about four times as many paths as 6. Bug pinned: from the 7th pass on the loop was
-/// summarized, and the summary parted 30 times as many paths on unknown coordinates as the 6 passes before it.
+/// Bug: from the 7th pass on the loop was summarized, and the summary parted 30 times as many paths on unknown
+/// coordinates as the 6 passes before it.
 #[test]
 fn a_foreach_around_an_undecided_draw_costs_the_same_per_pass() {
     if !crate::support::installed() {
@@ -119,8 +115,7 @@ fn a_foreach_around_an_undecided_draw_costs_the_same_per_pass() {
     assert!(many.joined_slots <= 6 * few.joined_slots, "{} slots, then {}", few.joined_slots, many.joined_slots);
 }
 
-/// Intuition: what the server builds after every key's run asks no trial call. Bug pinned: the names completion
-/// offers first were each called on trial there, more than a second a key.
+/// Bug: the names completion offers first were each called on trial there, more than a second a key.
 #[test]
 fn what_follows_every_run_calls_nothing_on_trial() {
     if !crate::support::installed() {
@@ -136,9 +131,8 @@ fn what_follows_every_run_calls_nothing_on_trial() {
     assert!(asked(&analysis) > before, "a listing asks them");
 }
 
-/// Intuition: whether a package can be loaded is asked once per lint, however many findings plan its load.
-/// Bug pinned: each `prefer-cleveref` finding asked for the trial of cleveref again, a check of every file that trial
-/// read: half the time of all rules on a document of sixty references.
+/// Bug: each `prefer-cleveref` finding asked for the trial of cleveref again, a check of every file that trial read:
+/// half the time of all rules on a document of sixty references.
 #[test]
 fn a_package_s_trial_is_asked_for_once_per_lint() {
     let named = "See Section~\\ref{sec:a} there.\n\n".repeat(4);
@@ -158,9 +152,7 @@ fn a_package_s_trial_is_asked_for_once_per_lint() {
     assert!((1..planned).contains(&asked), "{asked} of {planned} findings: {makes:?}");
 }
 
-/// Intuition: four rules read the document's tables and three its references by number, so the first that asks
-/// reads them and the others take what it read ([`satex::linter::shared::Index::derived`]). Bug pinned: each rule
-/// read them from the whole document again, a multiple of the lint's time on every key.
+/// Bug: each rule read them from the whole document again, a multiple of the lint's time on every key.
 #[test]
 fn what_rules_share_is_read_once_per_lint() {
     let table = "\\begin{tabular}{|l|c|}\\hline\na & 1.5\\,kg\\\\\\hline\nb & 12.25\\,kg\\\\\\hline\nc & 3\\,kg\\\\\\hline\n\\end{tabular}\n";
@@ -190,9 +182,7 @@ fn what_rules_share_is_read_once_per_lint() {
     assert!((1..=3).contains(&made("kin")), "{makes:?}");
 }
 
-/// Intuition: a macro grown entry by entry holds one text that got longer, and TeX frees each former one. satex keeps
-/// every definition with its text, so the texts share their tokens and an entry costs what it adds, however long the
-/// macro is by then. Bug pinned: `\edef\acc{\acc…}` kept every text whole, 3 GB at 4000 entries.
+/// Bug: `\edef\acc{\acc…}` kept every text whole, 3 GB at 4000 entries.
 #[test]
 fn a_macro_grown_entry_by_entry_holds_what_each_entry_adds() {
     type Grow = fn(usize) -> String;
@@ -224,11 +214,8 @@ fn a_macro_grown_entry_by_entry_holds_what_each_entry_adds() {
     }
 }
 
-/// Intuition: a call cut because it nested to `limits.expansion_depth` nests without end, so the next cut of the same
-/// call comes at half the depth, down to `limits.widen_after`. `\r` calls itself before it ends and writes a longer
-/// `\a` each round, so no round is in the state of the last (TeX's stacks overflow on that arm). Bug pinned: every
-/// use nested to `limits.recursion_depth` or `limits.expansion_depth` again (9238 times to the latter in one thesis,
-/// past `limits.seconds`). Now a hundred later uses cost less than five times the first.
+/// Bug: every use nested to `limits.recursion_depth` or `limits.expansion_depth` again (9238 times to the latter in one
+/// thesis, past `limits.seconds`). Now a hundred later uses cost less than five times the first.
 #[test]
 fn a_call_cut_at_its_nesting_bound_is_cut_sooner_the_next_time() {
     let run = |uses: usize| {
@@ -246,11 +233,9 @@ fn a_call_cut_at_its_nesting_bound_is_cut_sooner_the_next_time() {
     assert!(later < 5 * first, "{first} steps for the first use, {later} for uses 121 to 220");
 }
 
-/// Intuition: a picture costs what its drawing takes, whatever the engine. Under LuaTeX pgf reads positions satex
-/// does not know, and the cut calls of its number parser drop kernel and pgf text that holds
-/// `\xdef…{\def\noexpand…}`. Bug pinned: `\noexpand` lost its meaning there, the caption's `\protect` expanded
-/// itself to `limits.expansion_depth` at every later use, and the playground's thesis ran past `limits.seconds`.
-/// lualatex writes the caption's `\TeX` to the `.aux` file unexpanded.
+/// Bug: `\noexpand` lost its meaning there, the caption's `\protect` expanded itself to `limits.expansion_depth` at
+/// every later use, and the playground's thesis ran past `limits.seconds`. lualatex writes the caption's `\TeX` to the
+/// `.aux` file unexpanded.
 #[test]
 fn a_picture_under_luatex_leaves_protect_to_the_kernel() {
     if !crate::support::installed() {
@@ -292,8 +277,6 @@ fn a_picture_under_luatex_leaves_protect_to_the_kernel() {
     assert!(2 * round.steps <= 3 * plain.steps, "{} steps without rounded corners, {} with", plain.steps, round.steps);
 }
 
-/// Intuition: trials of two keys go side by side where there are cores, and say what they say one after another,
-/// the steps ending them at the same pair. A hundred keys that write one switch give thousands of pairs.
 #[test]
 fn trials_side_by_side_say_what_one_after_another_says() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cost-side"));
@@ -319,4 +302,92 @@ fn trials_side_by_side_say_what_one_after_another_says() {
     let one = asked(1);
     assert!(one.contains("fmside/k59"), "{one}");
     assert_eq!(asked(4), one);
+}
+
+/// The written lines run to learn what they define: how many, and how many of those pass on a table of contents' entry.
+fn lines_run(body: &str) -> (Analysis, u32, u32) {
+    lines_run_with("article", "", body, "\\contentsline")
+}
+
+/// [`lines_run`] after `preamble`, with how many of the lines run start with `head`.
+fn lines_run_with(class: &str, preamble: &str, body: &str, head: &str) -> (Analysis, u32, u32) {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cost-lines"));
+    let main = dir.join("main.tex");
+    let source = format!("\\documentclass{{{class}}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    std::fs::write(&main, &source).expect("main.tex");
+    let load = satex::project::config::Load { classes: true, ..Default::default() };
+    let cfg = satex::project::config::Config { timings: true, load, ..crate::support::config() };
+    let analysis = Machine::analyze(&source, Some(&main), &cfg);
+    let lines = analysis.timings.top_written(usize::MAX);
+    let runs = |of: &str| lines.iter().filter(|(_, w)| w.2.starts_with(of)).map(|(_, w)| w.1).sum();
+    let (all, entries) = (runs(""), runs(head));
+    (analysis, all, entries)
+}
+
+/// A line written to a file is run where it is read back to learn which of its keys it declares. One that holds no key
+/// of the document's has none to declare: `\end{document}` passes every entry of the contents on, each a whole
+/// typeset line. Bug pinned: all of them were run, a twentieth of a thesis' pass.
+#[test]
+fn a_written_line_without_a_key_is_not_run() {
+    if !crate::support::installed() {
+        return;
+    }
+    let run = |n: usize| {
+        let sections: String =
+            (0..n).map(|i| format!("\\section{{Part}}\\label{{s{i}}} See \\ref{{s{i}}}.\n\n")).collect();
+        lines_run(&format!("\\tableofcontents\n{sections}"))
+    };
+    let ((_, few, _), (_, many, entries)) = (run(6), run(12));
+    assert!(few >= 6, "each label is run: {few}");
+    assert_eq!(entries, 0, "of {many} lines run");
+    assert!(many <= 2 * few, "{few} lines run for a text, {many} for twice the text");
+}
+
+/// A line that waits defines what a later one is made of: `\mk` comes from a line without a key, and `\mk{alpha}`
+/// declares its key only through it. Both run then, in the order written.
+#[test]
+fn a_line_that_waits_runs_before_one_that_needs_it() {
+    use satex::engine::builtins::OccKind;
+    if !crate::support::installed() {
+        return;
+    }
+    let (analysis, all, _) = lines_run(
+        "\\makeatletter\\immediate\\write\\@auxout{\\string\\gdef\\string\\mk\\string#1{\\string\\global\\string\\@namedef{k@\\string#1}{}}}\n\
+         \\def\\declare#1{\\immediate\\write\\@auxout{\\string\\mk{#1}}}\\def\\use#1{\\csname k@#1\\endcsname}\n\
+         \\declare{alpha}\\use{alpha}\\use{beta}",
+    );
+    assert!(all >= 2, "{all} lines run");
+    let keys = |kind: OccKind| -> Vec<&str> {
+        analysis.facts.occurrences.iter().filter(|o| o.kind == kind).map(|o| &*o.key).collect()
+    };
+    assert_eq!(keys(OccKind::Label), ["alpha"]);
+    assert_eq!(keys(OccKind::Ref), ["alpha", "beta"]);
+}
+
+/// A note's label is written with the page, long after the note: the line that declares it is asked for at the end,
+/// and with it only the lines before it. Bug pinned: the notes written after the last such line, each a typeset box,
+/// were run too, 6 % of a thesis' pass.
+#[test]
+fn a_written_line_after_the_last_one_asked_for_is_not_run() {
+    use satex::engine::builtins::OccKind;
+    if !crate::support::installed_file_has("scrlayer-notecolumn.sty", "") {
+        return;
+    }
+    let run = |after: usize| {
+        let body = format!(
+            "A\\makenote*{{X\\label{{fig:a}}}} \\ref{{fig:a}}\\clearpage\n{}",
+            "B\\makenote*{Y}\\clearpage\n".repeat(after)
+        );
+        lines_run_with(
+            "scrbook",
+            "\\usepackage{scrlayer-scrpage,scrlayer-notecolumn}\\pagestyle{scrheadings}\n",
+            &body,
+            "\\@writefile{slnc}",
+        )
+    };
+    let ((analysis, _, few), (_, _, many)) = (run(1), run(8));
+    let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label && o.key == "fig:a");
+    assert_eq!(labels.count(), 1, "the note's label is declared");
+    assert!(few >= 1, "the label's own line needs what stands before it");
+    assert_eq!(few, many, "notes run for one page after the label, and for eight");
 }

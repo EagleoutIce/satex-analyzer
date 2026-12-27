@@ -264,7 +264,7 @@ fn comma_lists_document_every_package() {
     assert!(list.iter().any(|n| n == "tikzpicture") && list.iter().any(|n| n == "printindex"), "{}", list.len());
 }
 
-/// Intuition: what a package's manuals say stands until one of them changes, so an index of all packages mines again
+/// What a package's manuals say stands until one of them changes, so an index of all packages mines again
 /// only a package whose files changed: its text, a file more, or the class its headings are read from. The entries are
 /// those of an index that keeps nothing, for any number of threads. Bug pinned: `satex query library` mined every
 /// installed manual on each call, nearly all its time.

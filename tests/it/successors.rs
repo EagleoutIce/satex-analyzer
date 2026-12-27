@@ -97,7 +97,7 @@ fn old_packages_are_continued_by_their_successors() {
     }
 }
 
-/// Intuition: what l2tabu (v2.4) names as obsolete with a successor is reported, and the fix is offered only where the
+/// What l2tabu (v2.4) names as obsolete with a successor is reported, and the fix is offered only where the
 /// document still compiles with it (each pair tried with pdflatex). A command the successor lacks or reads another
 /// way blocks the fix: `\unit{1}{\metre}` and `\mathfrak` stop with "Undefined control sequence" after the switch.
 /// Pins: `times` and `subfigure` had no entry.
@@ -186,7 +186,7 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
-/// Intuition: a definition made only where the later package is absent is not made in the other order, so that order keeps
+/// A definition made only where the later package is absent is not made in the other order, so that order keeps
 /// nothing. Bug pinned: amsmath after hyperref was to be loaded first to keep hyperref's `equation`, which hyperref
 /// patches only without amsmath.
 #[test]
@@ -202,7 +202,7 @@ fn a_definition_that_asks_for_the_later_package_is_no_load_order() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: another order must have something to keep. A pkgb that saves pkga's `\greet` and runs it loses nothing, and
+/// Another order must have something to keep. A pkgb that saves pkga's `\greet` and runs it loses nothing, and
 /// a pair an error calls incompatible works in no order. Pins the truth review of 2026-12-24 (beamer's `\appendix`
 /// kept by appendixnumberbeamer, biblatex refusing natbib).
 #[test]
@@ -218,7 +218,7 @@ fn a_wrapped_or_refused_command_is_no_load_order() {
     assert!(load_order("refused", "\\def\\greet{A}", refused, "\\greet").is_empty());
 }
 
-/// Intuition: a package whose command the document ran was used, whoever defines the command later. Pins `unused-package`
+/// A package whose command the document ran was used, whoever defines the command later. Pins `unused-package`
 /// at appendixnumberbeamer, whose `\appendix` replaces itself when it runs.
 #[test]
 fn a_command_used_and_then_replaced_was_used() {
@@ -248,7 +248,7 @@ fn a_redefinition_the_use_does_not_read_is_no_load_order() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: a later package can only replace what is there. babel's `\let\[` holds inside one group and is gone when
+/// A later package can only replace what is there. babel's `\let\[` holds inside one group and is gone when
 /// amsmath makes its `\[`, which replaces the kernel's. A `\gdef` in a group stays, and is replaced. Pins: the first
 /// definition of the name anywhere counted as the one that was lost.
 #[test]
@@ -333,7 +333,7 @@ fn a_misspelled_package_names_the_installed_one() {
     assert_eq!(far.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["unresolved-file"], "{far:?}");
 }
 
-/// Intuition: LaTeX stops at a package it cannot find, whatever hint a rule has for it. Bug pinned: a name near
+/// LaTeX stops at a package it cannot find, whatever hint a rule has for it. Bug pinned: a name near
 /// an installed one (`Graphicx` on a case-sensitive disk) was only a warning, so `satex lint` passed a document
 /// pdflatex ends at with "File `Graphicx.sty' not found".
 #[test]
@@ -375,7 +375,7 @@ fn xcolor_takes_the_place_of_color() {
     assert!(found("xcolor", "\\usepackage{xcolor}\n", &[]).is_empty());
 }
 
-/// Intuition: l2tabu names a4wide, `\bf` and `\over` as obsolete. geometry sets other margins, so
+/// L2tabu names a4wide, `\bf` and `\over` as obsolete. geometry sets other margins, so
 /// the load gets no edit. article makes `\bf` with `\DeclareOldFontCommand` (article.cls),
 /// and a `\bf` of the document is another command. Fault pinned: old packages without a drop-in successor and old font
 /// commands had no finding.
@@ -423,7 +423,7 @@ fn a_successor_that_lacks_a_used_command_gets_no_fix() {
     used("lost-option", "\\usepackage{enumerate,xcolor}\n", "x");
 }
 
-/// Intuition: the kernel's `\begin{document}` hook loads `epstopdf-base` for graphicx under pdfTeX.
+/// The kernel's `\begin{document}` hook loads `epstopdf-base` for graphicx under pdfTeX.
 /// The document never named it, so it is no request of the document, and `preamble-cost` counts only
 /// the `\usepackage` lines. Pins a match of the file name against the bodies of the macros a call hands
 /// on to, which stood the load at `\begin{document}` (samples/paper.tex: "5 packages requested directly").

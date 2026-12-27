@@ -22,7 +22,7 @@ fn run(body: &str) -> Analysis {
     analyze_latex(&format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"))
 }
 
-/// Intuition: a global assignment is the value every open group returns to (tex.web §§ 279, 283),
+/// A global assignment is the value every open group returns to (tex.web §§ 279, 283),
 /// so a later local set is undone to it, not to the value before the group. Category codes follow suit.
 #[test]
 fn a_global_value_outlives_the_local_one_after_it() {
@@ -38,7 +38,7 @@ fn a_global_value_outlives_the_local_one_after_it() {
     assert_eq!(printed(&analysis), ["A=13", "B=11", "C=7", "D=8", "E=8.0pt", "F=12"]);
 }
 
-/// Intuition: TeX prints a token list as text (tex.web § 292): a name that does not expand keeps
+/// TeX prints a token list as text (tex.web § 292): a name that does not expand keeps
 /// its backslash and a space, braces stay, and `#` is doubled.
 #[test]
 fn written_text_shows_its_tokens() {
@@ -57,7 +57,7 @@ fn written_text_shows_its_tokens() {
     assert_eq!(printed(&analysis), shown);
 }
 
-/// Intuition: `\noexpand` makes the next token read as `\relax` once (tex.web § 358), also where
+/// `\noexpand` makes the next token read as `\relax` once (tex.web § 358), also where
 /// `\the` and `\csname` look for something to expand. Expanding it there again looped for ever, so
 /// `\the\c@page` without `\makeatletter` (`\c` is an accent) was reported as "never returns".
 #[test]
@@ -74,7 +74,7 @@ fn a_protected_name_is_not_expanded_by_the_or_csname() {
     assert!(raised.iter().any(|e| e.contains("Missing \\endcsname")), "{raised:?}");
 }
 
-/// Intuition: TeX goes on after each error, so a silent run hides a broken build. One line per
+/// TeX goes on after each error, so a silent run hides a broken build. One line per
 /// error, each raised by pdflatex. `\message` shows it went on: `\typeout` writes to stream 0,
 /// which the bad `\openout` opens.
 #[test]
@@ -100,7 +100,7 @@ fn rare_errors_are_raised() {
     }
 }
 
-/// Intuition: a `\write` text is expanded in no mode (tex.web § 1370), so it cannot see the current
+/// A `\write` text is expanded in no mode (tex.web § 1370), so it cannot see the current
 /// list. `\message` expands in place and does.
 #[test]
 fn a_write_sees_no_list() {
@@ -112,7 +112,7 @@ fn a_write_sees_no_list() {
     assert_eq!(printed(&analysis), ["A=0", "B=7", "C=0.0pt", "D=3.0pt"]);
 }
 
-/// Intuition: an alignment tells its own `&` from one inside braces by counting them (tex.web § 785).
+/// An alignment tells its own `&` from one inside braces by counting them (tex.web § 785).
 /// A `\write` in a cell expands between braces of its own, so the count after it is the one before.
 #[test]
 fn a_write_in_a_cell_leaves_the_alignment_its_tabs() {
@@ -125,7 +125,7 @@ fn a_write_in_a_cell_leaves_the_alignment_its_tabs() {
     assert!(errors(&analysis).is_empty(), "{:?}", errors(&analysis));
 }
 
-/// Intuition: a prefix belongs to the next command alone (tex.web § 1211). One left over after a
+/// A prefix belongs to the next command alone (tex.web § 1211). One left over after a
 /// command that has no use for it (`\pdfpageresources`) blamed the character behind it.
 #[test]
 fn a_prefix_ends_with_its_command() {
@@ -141,7 +141,7 @@ fn a_prefix_ends_with_its_command() {
     }
 }
 
-/// Intuition: TeX reads every number with one procedure and goes on with 0 past its range
+/// TeX reads every number with one procedure and goes on with 0 past its range
 /// (tex.web §§ 433-437). Commands that checked alone, or not at all, missed the error and used
 /// a register no document can name.
 #[test]
@@ -182,7 +182,7 @@ fn every_command_checks_its_number() {
     assert_eq!(errors(&analysis).iter().filter(|e| e.contains("Bad ")).count(), 9, "{:?}", errors(&analysis));
 }
 
-/// Intuition: without a relation TeX compares by `=` and says so (tex.web § 503). The branch was
+/// Without a relation TeX compares by `=` and says so (tex.web § 503). The branch was
 /// decided alike, so only the missing error gave the broken `\ifnum` away.
 #[test]
 fn a_missing_relation_is_an_error() {
@@ -197,7 +197,7 @@ fn a_missing_relation_is_an_error() {
     assert!(matches!(missing[..], [a, b] if a.contains("\\ifnum") && b.contains("\\ifdim")), "{raised:?}");
 }
 
-/// Intuition: only the font loaded last grows by a `\fontdimen` past its end (tex.web § 580). On
+/// Only the font loaded last grows by a `\fontdimen` past its end (tex.web § 580). On
 /// any other the write is lost, and both the write and a read say so.
 #[test]
 fn a_fontdimen_past_the_end_is_an_error() {
@@ -215,7 +215,7 @@ fn a_fontdimen_past_the_end_is_an_error() {
     assert_eq!(said(&lost, 7), 2, "{:?}", errors(&lost));
 }
 
-/// Intuition: a `\cr` inside braces of its cell first gets the missing `}`. Farther in, or outside
+/// A `\cr` inside braces of its cell first gets the missing `}`. Farther in, or outside
 /// any alignment, it is dropped (tex.web §§ 1127-1128). It was obeyed or ignored silently.
 #[test]
 fn a_cr_out_of_place_is_an_error() {
@@ -247,7 +247,7 @@ fn a_cr_out_of_place_is_an_error() {
     }
 }
 
-/// Intuition: a cell is a restricted horizontal list (tex.web § 787) whatever stands around its alignment, so math
+/// A cell is a restricted horizontal list (tex.web § 787) whatever stands around its alignment, so math
 /// material in it lacks a `$` unless the cell's template opened one. What a cell leaves open is closed before its end
 /// (§§ 1046, 1131 `do_endv`). No cell was checked at all, and a row after an open formula lost its templates.
 #[test]

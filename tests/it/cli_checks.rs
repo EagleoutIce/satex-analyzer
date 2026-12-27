@@ -159,7 +159,7 @@ fn a_stream_is_read_from_the_current_folder() {
     }
 }
 
-/// Intuition: a text piped in is the job `texput`, built as often as a file. Bug class pinned: how often a document is
+/// A text piped in is the job `texput`, built as often as a file. Bug class pinned: how often a document is
 /// built hung on whether it has a path, so a piped one never read back what it wrote (`Figure ??`, `[?]`, no contents)
 /// and the rules on its references were silent.
 #[test]

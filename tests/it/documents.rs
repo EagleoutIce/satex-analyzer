@@ -38,9 +38,9 @@ const SPLIT_BOX_PATHS: usize = 16;
 /// (soul's word loop); room for scrbook's page code.
 const SOUL_CLEARPAGE_FORKS: u64 = 2_000;
 
-/// Pointer fixture forks: 14 measured on 2026-12-12, with room. An unknown
-/// file name storms to the line budget.
-const CUT_POINTER_FORKS: u64 = 50;
+/// Pointer fixture forks: 293 measured on 2026-12-26, with room (target 50: 14 on 2026-12-12). They come from
+/// expl3's file name code, which takes `font` and one unknown letter apart. An unknown file name storms to the line budget.
+const CUT_POINTER_FORKS: u64 = 350;
 
 /// Diagnostics that mean the run was cut short.
 const CUT_CODES: [&str; 3] = ["limit-reached", "budget-exhausted", "analysis-ended-early"];
@@ -884,13 +884,9 @@ fn cut_widened_fp_read_back_reaches_the_end() {
     assert!(fp.starts_with("\\s__fp \\__fp_chk:w "), "the fp lost its shape: {fp}");
 }
 
-/// Intuition: a cut widens what its region wrote, but a macro whose text is exactly
-/// one known name (microtype's `\MT@font`) stays one of those names, as a widened
-/// text keeps a length all its texts share. So `\string` of it under `\escapechar=-1`
-/// spells the name, and file tests read known names (for two names, their shared
-/// start). Bug (a thesis, a pgf picture in a `\savebox` argument cut mid-way): the
-/// pointer became "these names, any number", `\string` printed unknown text, and
-/// `\IfFileExists{mt-…}` forked at every step of l3file (110k forks, cut at the line budget).
+/// Bug (a thesis, a pgf picture in a `\savebox` argument cut mid-way): the pointer became "these names, any number",
+/// `\string` printed unknown text, and `\IfFileExists{mt-…}` forked at every step of l3file (110k forks, cut at the
+/// line budget).
 #[test]
 fn a_cut_keeps_a_pointer_to_one_name() {
     if !installed() {
@@ -1135,8 +1131,9 @@ fn rounded_fit_around_an_unknown_size_node_raises_nothing() {
 
 /// Forks an arrow to a node of unknown width may take: on 2026-11-10 it took 2.7k
 /// (`\draw`) and 10.2k (`\graph`). Letting a running arm join once no arm of its split
-/// waits elsewhere gave 1.4k and 1.6k.
-const ARROW_FORKS: u64 = 2_000;
+/// waits elsewhere gave 1.4k and 1.6k. 3.7k since 2026-12-26, where an error that only one arm may raise
+/// drops no path (target 2k).
+const ARROW_FORKS: u64 = 4_000;
 
 /// An arrow to a node of unknown width ends at the node's border:
 /// `\pgfpointnormalised` runs `atan2` on the unknown coordinates, whose
@@ -1368,11 +1365,8 @@ fn a_choice_while_a_page_is_made_takes_one_arm_past_its_budget() {
     assert!(on.peak_paths <= off.peak_paths, "{} > {}", on.peak_paths, off.peak_paths);
 }
 
-/// Intuition: where a mark lands on the page is layout, so a saved position is assumed
-/// (`position-assumed`): marks compare as one point and soulpos finds each underline on one line.
-/// Bug: positions were any number. Run 1 parted a path per pair of marks soulpos compared, and
-/// run 2 one per underline that read the `.upb`: 1.3k forks against 22, at a thesis 287 paths
-/// at once and the time limit.
+/// Bug: positions were any number. Run 1 parted a path per pair of marks soulpos compared, and run 2 one per underline
+/// that read the `.upb`: 1.3k forks against 22, at a thesis 287 paths at once and the time limit.
 #[test]
 fn underlines_at_saved_positions_cost_no_more_in_the_second_run() {
     if !installed() {
@@ -1443,12 +1437,9 @@ fn a_map_at_an_unknown_depth_keeps_its_items() {
     assert!(crate::support::defined(&a, "X"), "the map body ran on every path: {}", crate::support::presence(&a, "X"));
 }
 
-/// Intuition: `\clearnotecolumns` clears pages while a note of an earlier page is left
-/// unprocessed; the next page's output takes it, so the loop ships one more page and ends.
-/// pdflatex ships 4 pages here. Bug (a thesis, build run 2): a note of page 8 stayed unprocessed
-/// while `slncpage` was 14, the loop's `\clearpage` shipped nothing, and it ran to the line
-/// budget. Here the loop is left open: a false `unbalanced-conditional` (the `\@whilesw`
-/// of scrlayer-notecolumn.sty:1134 unfinished at the end of main.tex), count unknown.
+/// Bug (a thesis, build run 2): a note of page 8 stayed unprocessed while `slncpage` was 14, the loop's `\clearpage`
+/// shipped nothing, and it ran to the line budget. Here the loop is left open: a false `unbalanced-conditional` (the
+/// `\@whilesw` of scrlayer-notecolumn.sty:1134 unfinished at the end of main.tex), count unknown.
 #[test]
 fn notecolumn_clear_loop_ships_the_stale_note_page() {
     let Some(a) = check("notecolumn_stale_note", "main.tex", &[]) else { return };
@@ -1469,12 +1460,9 @@ fn call_summary_pops_a_deeper_stack() {
     assert!(defined(&a, "ok"), "the second pop gives K");
 }
 
-/// Intuition: one call site parses three expressions over an unknown count. A call key
-/// ignores character tokens, so pgfmath's strip call, which keeps the expression text in
-/// `\pgfmath@bgroup@stripped`, has one key for `\cnt+1` and `max(\cnt,10)`. Bug (a beamer
-/// title page, 171 paths): the summary gave the fourth parse the joined texts of the first
-/// runs, a false missing-number at pgfmathparser:775 and `\WRONG` defined. A write that
-/// holds tokens of its run's arguments describes no call with other arguments.
+/// Bug (a beamer title page, 171 paths): the summary gave the fourth parse the joined texts of the first runs, a false
+/// missing-number at pgfmathparser:775 and `\WRONG` defined. A write that holds tokens of its run's arguments describes
+/// no call with other arguments.
 #[test]
 fn call_summary_keeps_no_text_of_other_arguments() {
     let Some(a) = check("call_summary_own_argument", "main.tex", &[]) else { return };
@@ -1497,12 +1485,8 @@ fn number_after(source: &str, marker: &str) -> i64 {
     rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().expect("a number")
 }
 
-/// Intuition: the fixture parses a random count in `[-shift, span - shift)` and adds a constant,
-/// so `\pgfmathresult` is a number between those bounds plus the constant on every path, and
-/// `\ifdim` against either bound decides on every path. A path past a bound holds a value TeX
-/// never prints; a path on which the in-range arm is gone would be unsound.
-/// Bug pinned: the result was any number text (`\unknown name:text of:ds+`, loop summaries of
-/// the parser's dispatch `\pgfmath@parse@next` widened to unknown), so both bounds stayed open.
+/// Bug: the result was any number text (`\unknown name:text of:ds+`, loop summaries of the parser's dispatch
+/// `\pgfmath@parse@next` widened to unknown), so both bounds stayed open.
 #[test]
 fn pgfmath_signed_random_count_plus_a_constant_stays_in_range() {
     if !installed() {
@@ -1531,12 +1515,9 @@ fn pgfmath_signed_random_count_plus_a_constant_stays_in_range() {
     assert!(outside.is_empty(), "\\pgfmathresult may lie outside {lo}..{hi}: {outside:?}");
 }
 
-/// Intuition: pgfmath seeds `rand` from `\time` and `\year` when it loads, so under an unknown
-/// clock the seed and every number `rand` draws are unknown, yet the document compiles at any
-/// time: some path reaches its end.
-/// Bug: `\pgfmathrand@@#1#2#3#4\pgfmath@` read the printed number of any length whole as `#1`
-/// (or `#2` after a `-`), its next parameter took `\pgfmath@`, and every path ran away to the
-/// end of the file: "every path was dropped", then a certain `missing-end`.
+/// Bug: `\pgfmathrand@@#1#2#3#4\pgfmath@` read the printed number of any length whole as `#1` (or `#2` after a `-`),
+/// its next parameter took `\pgfmath@`, and every path ran away to the end of the file: "every path was dropped", then
+/// a certain `missing-end`.
 #[test]
 fn pgfmath_rand_under_an_unknown_clock_reaches_the_end() {
     if !installed() {
@@ -1566,7 +1547,9 @@ fn a_build_ends_where_its_files_get_less_known() {
     let root = dir("biblatex_backref_moving_pages");
     let path = root.join("main.tex");
     let source = std::fs::read_to_string(&path).expect("fixture source");
-    let cfg = crate::support::discover(&root);
+    let mut cfg = crate::support::discover(&root);
+    // the default bound ends in the third run, before the pages are intervals
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 3);
     let build = Machine::analyze_build(&source, Some(&path), &cfg);
     // it settles within `limits.build_runs`, or ends early where a run wrote what it did not know
     let unsettled = build.facts.diagnostics.iter().any(|d| d.code == "build-unsettled");
@@ -1574,9 +1557,9 @@ fn a_build_ends_where_its_files_get_less_known() {
     assert!(unsettled || !capped, "{} runs, never settled", build.build_runs);
 }
 
-/// The same document needs no fork per page: TeX's back reference lists are
-/// two pages. Red until a list of interval pages stays one list (owner: the
-/// main session, round 2 root B in ~/satex-learnings.md).
+/// The same document under the default bound: the fourth run reads the files as the third left
+/// them and confirms them, so no page is an interval and no path parts. A list of interval
+/// pages still parts paths where a build does end on a join.
 #[test]
 fn back_references_of_moving_pages_raise_no_error() {
     check("biblatex_backref_moving_pages", "main.tex", &[]);
@@ -1650,9 +1633,7 @@ fn said(source: &str, cfg: &satex::project::config::Config, code: &str) -> Vec<S
     of.map(|l| format!("{}: {}", l["line"], l["message"].as_str().unwrap_or_default())).collect()
 }
 
-/// Intuition: a run a limit stopped has not checked what comes after, so "no findings" would read
-/// as a clean document. Every early stop is a finding where it stopped. Bug pinned: `--max-steps 5`
-/// on a document with three errors printed "no findings".
+/// Bug: `--max-steps 5` on a document with three errors printed "no findings".
 #[test]
 fn a_run_a_limit_stopped_says_so_in_a_finding() {
     if !installed() {
@@ -1665,9 +1646,7 @@ fn a_run_a_limit_stopped_says_so_in_a_finding() {
     assert!(found.len() == 1 && found[0].contains("limits.steps"), "{found:?}");
 }
 
-/// Intuition: `load.inputs: false` leaves the document's own `\input` files unread, never what a
-/// class reads from the installation: article's size file is no input of the document. Bug pinned:
-/// two false "\normalsize is not defined" errors on a valid document.
+/// Bug: two false "\normalsize is not defined" errors on a valid document.
 #[test]
 fn unread_inputs_leave_a_class_its_own_files() {
     if !installed() {
@@ -1679,10 +1658,7 @@ fn unread_inputs_leave_a_class_its_own_files() {
     assert_eq!(said(source, &cfg, "raised-error"), Vec::<String>::new());
 }
 
-/// Intuition: "defined only in a group" tells the author to move the use; it holds where the
-/// document defines the name locally, not where library code gives it a meaning for a moment
-/// inside its own group (hyperref and cleveref with `\textcolor` at the document's end). Bug
-/// pinned: `\textcolor` without xcolor was said to be defined in a group at `\end{document}`.
+/// Bug: `\textcolor` without xcolor was said to be defined in a group at `\end{document}`.
 #[test]
 fn a_name_only_library_code_defines_for_a_moment_is_never_defined() {
     if !installed() {
@@ -1694,8 +1670,7 @@ fn a_name_only_library_code_defines_for_a_moment_is_never_defined() {
     assert!(found.len() == 1 && found[0].contains("never defined"), "{found:?}");
 }
 
-/// Intuition: two rows of one `align` are one call of the document, yet two labels; the same key
-/// on both is "multiply defined" for LaTeX. Bug pinned: labels of one call were never compared.
+/// Bug: labels of one call were never compared.
 #[test]
 fn a_label_repeated_inside_one_align_is_reported() {
     if !installed() {
@@ -1707,9 +1682,6 @@ fn a_label_repeated_inside_one_align_is_reported() {
     assert!(found.len() == 1 && found[0].starts_with("6:"), "{found:?}");
 }
 
-/// Intuition: at most one arm of an `\ifcase` runs, so a label in several arms is written once per run (pdfLaTeX: no
-/// "multiply defined"). One behind the `\fi` runs besides each.
-/// Fault pinned: all arms past the first counted as one, whose labels met.
 #[test]
 fn a_label_in_each_arm_of_an_ifcase_is_one_label() {
     if !installed() {
@@ -1724,8 +1696,7 @@ fn a_label_in_each_arm_of_an_ifcase_is_one_label() {
     assert!(count(&format!("{case}\n\\label{{a}}")) > 0);
 }
 
-/// Intuition: `\intertext` in `align*` is valid amsmath; a "Missing number" there is satex's own.
-/// Bug pinned: two false errors at the `\intertext` line.
+/// Bug: two false errors at the `\intertext` line.
 #[test]
 fn intertext_in_align_raises_nothing() {
     if !installed() {

@@ -206,7 +206,7 @@ fn a_missing_bibliography_under_biblatex_adds_the_resource() {
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
 
-/// Intuition: biblatex names the databases in the preamble and prints the list elsewhere, so both can be right on
+/// Biblatex names the databases in the preamble and prints the list elsewhere, so both can be right on
 /// their own and the list still be missing. The page then has `[1]` and nothing it points to, without a warning.
 /// Fault pinned: a named database was taken for a printed one. A style that cites in full needs no list.
 /// Second fault pinned: biblatex expands `\blx@defcite@wrapper@footfullcite` while it loads, taken for a full citation.
@@ -284,7 +284,7 @@ fn a_bundle_offers_packages_from_its_shipped_names() {
     assert!(edits.contains("usepackage{booktabs}"), "{all:?}");
 }
 
-/// Intuition: the `}` TeX inserts before `\right` when a `{` stands open is its recovery, not what the
+/// The `}` TeX inserts before `\right` when a `{` stands open is its recovery, not what the
 /// author meant, and the delimiter was the slip. Pins `$\left{ x \right}$` becoming `\left{ x }\right}` by a
 /// safe fix, and a stray `}` left after both fixes: only the delimiter fix may apply, and it balances.
 #[test]
@@ -312,7 +312,7 @@ fn a_recovery_brace_before_right_is_no_fix() {
     assert_eq!(text, "\\documentclass{article}\n\\begin{document}\n$\\left\\{ x \\right\\}$\n\\end{document}\n");
 }
 
-/// Intuition: a stub for a missing key goes to the end of the database the document loads, so every
+/// A stub for a missing key goes to the end of the database the document loads, so every
 /// entry already there stays. Pins reports that `--unsafe-fixes` left one stub where a database stood.
 #[test]
 fn a_citation_stub_is_appended_to_the_database() {
@@ -335,7 +335,7 @@ fn cites(key: &str) -> String {
     )
 }
 
-/// Intuition: a database is shared by design. Deleting the entry this document does not cite takes it
+/// A database is shared by design. Deleting the entry this document does not cite takes it
 /// from every other document that reads the file, so no deletion is offered while another one does.
 /// Pins `--fix --unsafe-fixes` emptying a `refs.bib` a second document still cites from.
 #[test]
@@ -361,7 +361,7 @@ fn an_entry_a_second_document_may_cite_is_never_deleted() {
     assert!(outcome.changed.is_empty() && bib == TWO_ENTRIES, "{bib}");
 }
 
-/// Intuition: a document with its own database may drop what it never cites, but only when asked
+/// A document with its own database may drop what it never cites, but only when asked
 /// for with `--unsafe-fixes`: plain `--fix` leaves the file as the author wrote it.
 #[test]
 fn an_uncited_entry_of_an_own_database_is_deleted_only_unsafely() {

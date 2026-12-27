@@ -33,9 +33,7 @@ fn the_build_log_is_explained_where_it_arose() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: `satex compile` also lists the lint findings, such as a straight quote TeX sets
-/// without a word. `compile.lint=false` drops them. Pins: the build showed the analysis only where
-/// it explained a log message.
+/// Bug: the build showed the analysis only where it explained a log message.
 #[test]
 fn the_build_lists_the_lint_findings() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -68,8 +66,7 @@ fn the_build_lists_the_lint_findings() {
     assert!(!codes("false").iter().any(|c| c.contains("|wrong-quote-character")), "{:?}", codes("false"));
 }
 
-/// Intuition: with no TeX on the PATH the build says so, not "No such file or directory (os error
-/// 2)". Bug pinned: `satex compile` printed `cannot run pdflatex: No such file or directory`.
+/// Bug: `satex compile` printed `cannot run pdflatex: No such file or directory`.
 #[test]
 fn a_build_without_tex_on_the_path_says_so() {
     if !crate::support::installed() {
@@ -92,8 +89,7 @@ fn a_build_without_tex_on_the_path_says_so() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a read-only project folder cannot hold the build's keep, and the error says what
-/// failed. Bug pinned: it was the bare `<dir>/.satex-build: Permission denied`.
+/// Bug: it was the bare `<dir>/.satex-build: Permission denied`.
 #[cfg(unix)]
 #[test]
 fn a_read_only_folder_says_what_it_could_not_create() {
@@ -115,8 +111,7 @@ fn a_read_only_folder_says_what_it_could_not_create() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a refused command changes nothing. Bug pinned: an unknown `--system` left the build's lock and
-/// owner in the project.
+/// Bug: an unknown `--system` left the build's lock and owner in the project.
 #[test]
 fn a_refused_build_leaves_no_file() {
     let dir = crate::support::tmp_root().join(format!("satex-compile-refused-{}", std::process::id()));
@@ -340,9 +335,7 @@ fn a_build_leaves_another_documents_bibliography_alone() {
     assert!(!bbl.exists() && !said.contains("bibtex"), "{said}");
 }
 
-/// Intuition: a glossary is set from makeglossaries' file, as a bibliography from BibTeX's. Both are
-/// due after the first pass and read different files, so they run side by side. Pins: satex's own
-/// build never ran makeglossaries, so `\printglossaries` stayed empty.
+/// Bug: satex's own build never ran makeglossaries, so `\printglossaries` stayed empty.
 #[test]
 fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
     let tools = ["pdflatex", "bibtex", "pdftotext"];
@@ -364,9 +357,7 @@ fn the_satex_build_runs_the_glossary_tool_beside_bibtex() {
     assert!(text.contains("a typesetting program") && text.contains("TeXbook"), "{text}\n{said}");
 }
 
-/// Intuition: every tool a pass asks for runs on its own files: nomencl's list through makeindex
-/// with its style, each imakeidx index under its own name. Pins: satex's own build ran makeindex for
-/// the main index only, so a nomenclature and a second index stayed empty.
+/// Bug: satex's own build ran makeindex for the main index only, so a nomenclature and a second index stayed empty.
 #[test]
 fn the_satex_build_runs_nomencl_and_every_index() {
     let tools = ["pdflatex", "makeindex", "pdftotext"];
@@ -920,11 +911,9 @@ fn a_run_by_hand_never_waits_on_the_warm_engines_pipe() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a warm engine no build took ends after its minute, even when its build directory is
-/// gone, and takes the recorder's file with it. Pins the reaper giving up once the engine's record
-/// vanished with a removed `.satex-build` (test builds left pdflatex waiting on its pipe for days),
-/// and a thousand `hello⟨pid⟩.fls` of ended engines copied with every build of `satex gui`. `cat`
-/// waits in the open of the pipe, as pdfTeX does.
+/// Pins the reaper giving up once the engine's record vanished with a removed `.satex-build` (test builds left pdflatex
+/// waiting on its pipe for days), and a thousand `hello⟨pid⟩.fls` of ended engines copied with every build of `satex
+/// gui`. `cat` waits in the open of the pipe, as pdfTeX does.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
@@ -939,7 +928,7 @@ fn a_warm_engine_whose_build_directory_is_removed_still_ends() {
     let pipe = warm.join("pipe");
     assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
     let command = format!("cat\n--\n{}\n-output-directory={}", pipe.display(), out.display());
-    std::fs::write(warm.join("spec"), format!("{}\n0\n{command}", dir.display())).unwrap();
+    std::fs::write(warm.join("spec"), format!("{}\n{command}", dir.display())).unwrap();
     let mut reaper = crate::support::satex().arg("--warm-reap").arg(&keep).spawn().unwrap();
     let engine = warm_engine(&warm);
     // the recorder's first file, and a document's own, which ends in the same digits
@@ -1641,8 +1630,8 @@ fn chapters(dir: &std::path::Path, edits: [&str; 3], tail: &str) {
     }
 }
 
-/// Intuition: the snapshot library is built in wherever it can run. Pins `snap.c` failing to compile
-/// (`rename` defined twice), where build.rs left it out and the tests below went with it, unnoticed.
+/// Pins `snap.c` failing to compile (`rename` defined twice), where build.rs left it out and the tests below went with
+/// it, unnoticed.
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn the_snapshot_library_is_built_in() {
@@ -1770,12 +1759,9 @@ fn plain_pdf(dir: &std::path::Path) -> Vec<u8> {
     pdf
 }
 
-/// Intuition: most theses `\input` their chapters, so the engine pauses at each project `.tex` it
-/// opens (after tenkana), not only at `.aux` files. An edit of the second chapter resumes at the
-/// pause before it, an edit of the first at or before the first pause; each PDF is a plain build's,
-/// byte for byte. Pins: a file reopened by a resumed run and closed before a later pause never
-/// compared again, a pause at an `\input` resumed past its edit, and the recorder's `.fls` written
-/// under its old name after web2c renamed it (the skip then missed files read after the pause).
+/// Bug: a file reopened by a resumed run and closed before a later pause never compared again, a pause at an `\input`
+/// resumed past its edit, and the recorder's `.fls` written under its old name after web2c renamed it (the skip then
+/// missed files read after the pause).
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
@@ -1812,9 +1798,7 @@ fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
     }
 }
 
-/// Intuition: a long main file pauses every `compile.snapshot_lines` lines, so an edit near its
-/// end resumes in its second half, with a plain build's PDF. Pins: line pauses resumed with stale
-/// read-ahead of the main file.
+/// Bug: line pauses resumed with stale read-ahead of the main file.
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn a_long_main_file_edited_near_its_end_resumes_late() {
@@ -1839,10 +1823,8 @@ fn a_long_main_file_edited_near_its_end_resumes_late() {
     assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's");
 }
 
-/// Intuition: holders stay within `compile.snapshot_holders` and `compile.snapshot_memory`, the
-/// least useful ending first, and a build after an edit is still a plain build's. Pins: holders
-/// kept past the budget, a dropped holder resumed, one that waited on after its folder was deleted
-/// and made anew (2026-12-24).
+/// Bug: holders kept past the budget, a dropped holder resumed, one that waited on after its folder was deleted and
+/// made anew (2026-12-24).
 #[test]
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn snapshot_holders_stay_within_their_count_and_memory() {
@@ -1902,9 +1884,7 @@ fn snapshot_holders_stay_within_their_count_and_memory() {
     assert_eq!(live(), 0, "holders that outlived their folder");
 }
 
-/// Intuition: a warm engine waits in the open of a named pipe, and only its reaper ends it. The
-/// engine is the reaper's child and dies with it. Bug pinned: the reaper killed by SIGKILL (a test
-/// run's cleanup) left its engine in the open for days.
+/// Bug: the reaper killed by SIGKILL (a test run's cleanup) left its engine in the open for days.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_warm_engine_dies_with_its_reaper() {
@@ -1917,7 +1897,7 @@ fn a_warm_engine_dies_with_its_reaper() {
     let pipe = warm.join("pipe");
     assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
     // `cat` blocks in the open of the pipe, as the engine does
-    std::fs::write(warm.join("spec"), format!("{}\n0\ncat\n{}", dir.display(), pipe.display())).unwrap();
+    std::fs::write(warm.join("spec"), format!("{}\ncat\n{}", dir.display(), pipe.display())).unwrap();
     let mut reaper = crate::support::satex().arg("--warm-reap").arg(dir.join("keep")).spawn().unwrap();
     let engine = warm_engine(&warm);
     let alive = || std::fs::read_to_string(format!("/proc/{engine}/stat")).is_ok_and(|s| !s.contains(") Z "));
@@ -1931,11 +1911,9 @@ fn a_warm_engine_dies_with_its_reaper() {
     assert!(!alive(), "the engine {engine} outlived its reaper");
 }
 
-/// Intuition: a tool that fails is an error of the build, said where every output shows it, and it
-/// runs again next build: a `.bib` Biber cannot read names Biber's own error. Pins: Biber's exit
-/// status was ignored, so a broken `.bib` gave an empty bibliography and no finding (2026-12-17).
-/// The error stands at the `.bib` line Biber names, in its words: pins "biber failed" at the
-/// document with no place (2026-12-21).
+/// Bug: Biber's exit status was ignored, so a broken `.bib` gave an empty bibliography and no finding (2026-12-17). The
+/// error stands at the `.bib` line Biber names, in its words: pins "biber failed" at the document with no place
+/// (2026-12-21).
 #[test]
 fn a_failing_tool_is_an_error_of_the_build() {
     let tools = ["pdflatex", "biber"];
@@ -1955,9 +1933,8 @@ fn a_failing_tool_is_an_error_of_the_build() {
     );
 }
 
-/// Intuition: a tool's stamp speaks of the output on disk. A failed BibTeX run overwrites the `.bbl`, so the good
-/// `refs.bib`, put back, is run again. Bug pinned: the stamp of the first good run made it "unchanged", and the build
-/// kept the failed run's `.bbl`, which lacks an entry, for good.
+/// Bug: the stamp of the first good run made it "unchanged", and the build kept the failed run's `.bbl`, which lacks an
+/// entry, for good.
 #[test]
 fn a_restored_database_is_run_again_after_a_failure() {
     let tools = ["pdflatex", "bibtex"];
@@ -1987,8 +1964,7 @@ fn a_restored_database_is_run_again_after_a_failure() {
     assert!(rows.iter().all(|r| r["severity"] != "error"), "{rows:?}\n{said}");
 }
 
-/// Intuition: one missing image is one fault. graphics logs a warning and an error for it, and it is the user's file, not
-/// something to install. Bug pinned: two findings, both with the hint "file not installed".
+/// Bug: two findings, both with the hint "file not installed".
 #[test]
 fn a_missing_image_is_one_error() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -2053,10 +2029,8 @@ fn a_build_cut_off_is_made_anew() {
     assert!(!dir.join(".satex-build").join("doc.building").exists());
 }
 
-/// Intuition: a build is judged by the engine's exit status and the PDF it wrote, as `make` would
-/// judge it, not by whether satex's log parser found an error. Bug pinned: a missing package ended
-/// pdfLaTeX with "no output PDF file produced", and `satex compile` said "settled", "complete" and
-/// exited 0.
+/// Bug: a missing package ended pdfLaTeX with "no output PDF file produced", and `satex compile` said "settled",
+/// "complete" and exited 0.
 #[test]
 fn a_failed_build_says_failed_and_exits_non_zero() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -2080,9 +2054,7 @@ fn a_failed_build_says_failed_and_exits_non_zero() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a tool runs again when any file it reads changed: BibTeX's style and every database
-/// as BibTeX names it, makeindex's input even once it is empty. Bugs pinned: an edited `.bst` and
-/// an edited `smith.2019.bib` (looked up as `smith.bib`) left the `.bbl` stale, and an index
+/// Bug: an edited `.bst` and an edited `smith.2019.bib` (looked up as `smith.bib`) left the `.bbl` stale, and an index
 /// emptied of its last entry kept the old `.ind`.
 #[test]
 fn the_satex_build_reruns_a_tool_on_any_file_it_reads() {
@@ -2153,10 +2125,7 @@ fn a_build_names_the_pdf_it_wrote_and_a_failed_one_none() {
     }
 }
 
-/// Intuition: a PDF whose citations are all undefined is not a successful build, so a tool that
-/// failed fails the build, with its error once. Rerunning it on input that did not change would
-/// only fail again, so each pass after the first skips it. Pins: `satex compile` exited 0 after
-/// biber failed and ran the failing biber once per pass.
+/// Bug: `satex compile` exited 0 after biber failed and ran the failing biber once per pass.
 #[test]
 #[cfg(unix)]
 fn a_failed_tool_fails_the_build_and_is_not_rerun_on_the_same_input() {

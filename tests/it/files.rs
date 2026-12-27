@@ -330,7 +330,7 @@ fn lua_that_satex_cannot_judge_is_said_to_be_so() {
     assert!(found.len() == 1 && found[0]["message"].to_string().contains("`socket.tcp`"), "{found:?}");
 }
 
-/// Intuition: a misspelled function is an error of Lua, which LuaTeX prints as an error of the document
+/// A misspelled function is an error of Lua, which LuaTeX prints as an error of the document
 /// (`[\\directlua]:1: attempt to call a nil value (field 'flor')`, lualatex 1.24). Fault pinned: satex ran the chunk
 /// into the same error and only called the output unknown. What satex itself does not model is no error.
 #[test]
@@ -357,7 +357,7 @@ fn an_error_of_lua_is_an_error_of_the_document() {
     }
 }
 
-/// Intuition: TeX makes one line of `\\directlua`'s argument, so a `--` comment hides all that follows. lualatex sets
+/// TeX makes one line of `\\directlua`'s argument, so a `--` comment hides all that follows. lualatex sets
 /// nothing for the first row and logs nothing. The last line's comment, a long comment, two hyphens in a string and
 /// the `luacode` environment hide nothing.
 #[test]
@@ -383,7 +383,7 @@ fn a_lua_comment_that_hides_code_is_reported() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: `\newwrite` opens nothing, so the text lands in the log and the file the author looks for is not there
+/// `\newwrite` opens nothing, so the text lands in the log and the file the author looks for is not there
 /// (tex.web § 1370). pdflatex prints `the draft` on the terminal for the first row. The terminal asked for by number or
 /// `\typeout`, and a stream that is open, are right.
 #[test]

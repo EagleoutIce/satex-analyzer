@@ -244,7 +244,7 @@ fn digit_tests_inside_a_number_join_at_its_end() {
     assert!(defined.contains(&"fits".to_string()) && defined.contains(&"h".to_string()), "{defined:?}");
 }
 
-/// Intuition: TeX expands what follows `by 1` to find where the number ends, so after `\fi` the scan reads the next
+/// TeX expands what follows `by 1` to find where the number ends, so after `\fi` the scan reads the next
 /// line's `\if`, and the next. How far it reads is bounded, or every line reads the rest of the document. The count
 /// stays sound: no line and every line may have counted. Bug pinned: steps grew with the square of the lines.
 #[test]
@@ -1127,7 +1127,7 @@ fn a_word_set_on_one_path_and_ended_on_the_other_keeps_its_width() {
     assert!(names.contains(&"Same".to_string()) && !names.contains(&"Apart".to_string()), "{names:?}");
 }
 
-/// Intuition: a box around a letter satex does not know is as wide as some letter, and the letter's `\sfcode` is not
+/// A box around a letter satex does not know is as wide as some letter, and the letter's `\sfcode` is not
 /// known either. pdfTeX: a width of 7pt or more, a `\spacefactor` of 999 or 1000.
 /// Bug pinned: the letter was looked up in the font by satex's own code for it, found missing, and set as nothing.
 #[test]
@@ -1370,7 +1370,7 @@ fn a_mode_split_after_a_joined_fi_is_no_loop() {
     assert!(crate::support::defined(&a, "inbox") && crate::support::defined(&a, "after"));
 }
 
-/// Intuition: `\the` of a register gives one token of typed digits standing for one number, so two `\edef`s
+/// `\the` of a register gives one token of typed digits standing for one number, so two `\edef`s
 /// from it hold equal texts on every path.
 /// Bug: `\ifx` called them undecided, as any two texts with unknown parts; hyperref's `\HyPsd@RemoveBraces`
 /// then ran its brace arm on a page number in a loop a cut ended, with false runaway arguments.
@@ -1548,7 +1548,7 @@ Text.
     assert!(raised.iter().any(|r| r.text.starts_with("Missing number") && !r.certain), "no possible error raised");
 }
 
-/// Intuition: the texts a joined macro may hold are the arms of every read that parts them, in the run's order.
+/// The texts a joined macro may hold are the arms of every read that parts them, in the run's order.
 /// Typed digits are named by the steps of their line, so a `\relax` more renames them.
 /// Bug pinned: the texts stood in the order of a hash of those names, so the same document read its arms in
 /// another order after some `\relax`, and budgets cut elsewhere
@@ -1573,7 +1573,7 @@ fn the_texts_of_a_joined_macro_keep_their_order_after_tokens_tex_ignores() {
     }
 }
 
-/// Intuition: a definition site holds the text each path last gave it. A path every run takes (the paths before
+/// A definition site holds the text each path last gave it. A path every run takes (the paths before
 /// it joined or ended) gives the one text all of them end with.
 /// Bug pinned: a path's text stayed an alternative after the paths had joined, so a site run again held a one-of
 /// token of a stale text (a thesis: 4.7 % of a build run).
@@ -1597,7 +1597,7 @@ fn a_site_run_again_after_the_paths_joined_holds_its_last_text() {
     assert_eq!(texts("\\ifnum\\pdfuniformdeviate 2=0 \\set{b}\\fi \\relax\\set{c}"), ["c"]);
 }
 
-/// Intuition: a site several paths ran holds their texts as one token. A load's end forgets which path gave which,
+/// A site several paths ran holds their texts as one token. A load's end forgets which path gave which,
 /// and a site run again on an arm goes on from those texts.
 /// Bug pinned: it went on from the token itself, so the fact held a token of a token, bound in the run's names
 /// where another join could meet it. Now it is bound when the run ends.
@@ -1742,7 +1742,7 @@ C \ifcase\count1 @\or a\or b\else \relax\fi D
     assert_eq!(analyze_latex(doc).forks, 2);
 }
 
-/// Intuition: an `&` ends an alignment cell only where no brace of the cell is open (tex.web § 342), so two arms
+/// An `&` ends an alignment cell only where no brace of the cell is open (tex.web § 342), so two arms
 /// leaving another count read the same `&` differently.
 /// Bug pinned: the paths joined right after the `\fi` with the count of whichever came first, and only that
 /// path's reading was seen.
@@ -1785,7 +1785,7 @@ fn the_last_name_built_on_either_arm_is_not_one_arms_name() {
     assert!(a || !broken_gaps(&analysis).is_empty() || !analysis.facts.diagnostics.is_empty(), "{defined:?}");
 }
 
-/// Intuition: `\the` prints a negative dimension as `-` and its digits, or as one token of typed
+/// `\the` prints a negative dimension as `-` and its digits, or as one token of typed
 /// digits whose range holds the sign. Two paths reading such numbers are at one point and differ
 /// only in the number, so they join to the digits of the hull, which `\the` could print.
 /// Bug: the `-` was no part of the number, so the join made unknown text of signs and digits.
@@ -1809,7 +1809,7 @@ fn a_printed_sign_joins_with_the_number() {
     assert!(text.contains("digits:-14..23#") && !text.contains("digits:1..14#") && text.ends_with("pt"), "{text}");
 }
 
-/// Intuition: pgfmath reads a number one character at a time, so a typed number's arms (per sign
+/// Pgfmath reads a number one character at a time, so a typed number's arms (per sign
 /// and length) leave its digit loop at different characters. Joined there to bound the paths, the
 /// parser met text no arm holds and took it for an operator: an error TeX never raises.
 #[test]
@@ -1841,7 +1841,7 @@ struct OneArm<'a> {
     source: &'a str,
 }
 
-/// Intuition: after a test nobody can decide, whatever TeX would do on either arm must still be possible. A join leaves
+/// After a test nobody can decide, whatever TeX would do on either arm must still be possible. A join leaves
 /// a parameter as "6 or 2" and a character as "letter or active", and code that asks for *the* value gets none.
 /// Bugs: each site then took a default (no `\newlinechar`, a `\lefthyphenmin` of 1, catcode table 0, a backslash for
 /// `\escapechar`, the category last assigned for the character at a line's end), and the run went on with that one
@@ -2007,7 +2007,7 @@ fn read_as_either(rows: &[OneArm], splits: Option<u16>) {
     );
 }
 
-/// Intuition: TeX expands while it looks for a keyword, a brace, a relation or an operand, so a macro that is one of
+/// TeX expands while it looks for a keyword, a brace, a relation or an operand, so a macro that is one of
 /// two texts gives one of two readings. Bug: only number scans parted a path per meaning. The others took the name as
 /// a token that does not expand: `\skip2=1pt \u` was `1.0pt` for certain with `\u` either `plus 1fil` or `minus 2pt`,
 /// and the text of `\u` was typeset. Where no path may part the answer must be open or the gap reported.
@@ -2043,7 +2043,7 @@ fn a_joined_macro_is_expanded_by_every_scan() {
     assert!(lacks.is_none(), "{lacks:?}");
 }
 
-/// Intuition: how far a word may be cut decides whether it breaks at all, so a `\lefthyphenmin` that is 6 or 2 leaves
+/// How far a word may be cut decides whether it breaks at all, so a `\lefthyphenmin` that is 6 or 2 leaves
 /// the paragraph's height open. Bug: satex read it as 1, broke the word on every path and answered `broken`.
 #[test]
 fn joined_hyphen_minima_leave_the_lines_open() {
@@ -2064,7 +2064,7 @@ fn joined_hyphen_minima_leave_the_lines_open() {
     assert!(both.iter().all(|p| *p != "0"), "{both:?}");
 }
 
-/// Intuition: glue of infinite shrink that only one arm sets is an error on that arm, so the document may fail. Bug: the
+/// Glue of infinite shrink that only one arm sets is an error on that arm, so the document may fail. Bug: the
 /// count of such glue is open after the join, was read as none, and the run reported nothing.
 #[test]
 fn infinite_shrink_of_one_arm_is_a_possible_error() {
@@ -2088,7 +2088,7 @@ fn infinite_shrink_of_one_arm_is_a_possible_error() {
     );
 }
 
-/// Intuition: a helper called again with an unknown argument is not run but answered from its first runs, so the answer
+/// A helper called again with an unknown argument is not run but answered from its first runs, so the answer
 /// may only be used where all the helper reads is as it was. Bug: only the names it read and found set were compared.
 /// In another mode, under other categories or conditionals, after other glue, or once a name was set for the first
 /// time, `\xdef\r{#1\the\catcode`\~}` was still the old `13`, stated as the only outcome.
@@ -2115,7 +2115,7 @@ fn a_call_is_answered_only_where_it_reads_the_same() {
     read_as_either(&rows, None);
 }
 
-/// Intuition: an `\if` in a loop's body whose arms join before the body ends does not decide how often the loop runs.
+/// An `\if` in a loop's body whose arms join before the body ends does not decide how often the loop runs.
 /// The count does, and it is known: each pass is followed and only what the arms write differs. Every outcome of a TeX
 /// run lies in the result, from always the first arm to always the second. Bug pinned: the choice was taken for the
 /// loop's own, so after a few passes the count was widened and the rest ran on unknown values.
@@ -2162,7 +2162,7 @@ fn a_loop_its_undecided_test_does_not_end_is_followed_to_its_end() {
     }
 }
 
-/// Intuition: passes are followed one by one only while they get somewhere. A round that leaves every known value and
+/// Passes are followed one by one only while they get somewhere. A round that leaves every known value and
 /// the text to read as they were repeats forever, whatever its unknown text is, so the loop is summarized after a few
 /// rounds, far below `limits.loop_steps`. A loop whose count goes on is still followed to its end.
 #[test]
@@ -2202,7 +2202,7 @@ fn a_loop_that_goes_round_is_summarized_early() {
     }
 }
 
-/// Intuition: followed passes are bounded. A loop nothing ends, its arms joined each time, is followed for
+/// Followed passes are bounded. A loop nothing ends, its arms joined each time, is followed for
 /// `limits.loop_steps` steps and then summarized: the run comes to what follows it.
 #[test]
 fn an_endless_loop_whose_arms_join_ends_in_its_summary() {
@@ -2214,4 +2214,22 @@ fn an_endless_loop_whose_arms_join_ends_in_its_summary() {
     let analysis = Machine::analyze(&source, None, &cfg);
     // the summary runs the body a few times more
     assert!(analysis.steps < 5 * cfg.limits.loop_steps, "{} steps", analysis.steps);
+}
+
+/// A widened loop leaves two switches undecided on one path, and both false on the path that never entered it. Bug: a
+/// test of one found an undecided switch neither `\iftrue` nor `\iffalse`, so it dropped the widened path and with it
+/// what the other switch may be (xlop's `\opcmp` could never find two numbers equal).
+#[test]
+fn an_undecided_switch_may_be_either_when_another_is_tested() {
+    let mut cfg = Config { arm_joins: true, ..crate::support::bare() };
+    cfg.limits.site_forks = 1;
+    let source = r"\def\first{\let\ifp\iftrue\let\ifq\iffalse}\def\second{\let\ifp\iffalse\let\ifq\iftrue}
+\let\ifp\iffalse\let\ifq\iffalse \count2=\pdfelapsedtime
+\def\go{\ifnum\count2>0 \ifnum\count2=5 \first\else\ifnum\count2=7 \second\fi\fi
+\advance\count2 -1 \expandafter\go\fi}\go
+\ifp\def\P{}\else\ifq\def\Q{}\else\def\N{}\fi\fi \ifx\ifq\iftrue\def\X{}\fi";
+    let analysis = Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg);
+    for name in ["P", "Q", "N", "X"] {
+        assert!(crate::support::maybe_defined(&analysis, name), "\\{name} after a loop of unknown length");
+    }
 }

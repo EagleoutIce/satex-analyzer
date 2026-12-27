@@ -95,7 +95,7 @@ fn both(file: &str) -> Option<(Option<String>, Vec<String>, bool)> {
     Some((truth, codes, analysis.coverage().ended()))
 }
 
-/// Intuition: the Unicode engines add primitives, Lua and fontspec on top of TeX. satex must not stop
+/// The Unicode engines add primitives, Lua and fontspec on top of TeX. satex must not stop
 /// early on them, must not invent errors, and must raise the one the engine raises. Pins: the real
 /// engine's verdict is the truth for the end reached and for the error set. Typeset text is not
 /// compared: the analysis does not expose it.
@@ -114,7 +114,7 @@ fn unicode_engine_documents_agree_with_the_real_engine() {
     }
 }
 
-/// Intuition: OpTeX is a format of its own (`\fontfam`, `\chap`, `\maketoc` come from `optex.fmt`),
+/// OpTeX is a format of its own (`\fontfam`, `\chap`, `\maketoc` come from `optex.fmt`),
 /// so satex must read it or say it cannot. Pins: the engine runs the document clean while satex
 /// reports its macros undefined (known red: the OpTeX format is not loaded).
 #[test]

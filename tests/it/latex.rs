@@ -240,8 +240,7 @@ fn an_unknown_arrow_tip_names_its_library() {
     assert_eq!(found, ["add `\\usetikzlibrary{arrows.meta}`, which declares it"]);
 }
 
-/// Intuition: a TikZ key may be several words, and the library that declares it is found the same way. Bug pinned: only
-/// one-word keys got their library.
+/// Bug: only one-word keys got their library.
 #[test]
 fn an_unknown_key_of_several_words_names_its_library() {
     if !installed() {
@@ -339,9 +338,7 @@ a \tikzmarknode{n-1-left}{x} b \tikzmarknode{n-1-left}{y}
     assert!(found[0].1.contains("sec:a"), "{found:?}");
 }
 
-/// Intuition: a label under a condition the run cannot decide is there in some runs only. Two in opposite arms are never
-/// both there, and a reference outside the one arm that sets its label is undefined in the others (pdflatex: "Label
-/// `three' multiply defined", "Reference `one' undefined" on some seeds, nothing else). Pins labels compared by key alone.
+/// Pins labels compared by key alone.
 #[test]
 fn labels_in_opposite_arms_never_meet() {
     if !installed() {
@@ -780,9 +777,7 @@ fn an_overflow_on_some_members_of_an_interval_is_a_possible_error() {
     }
 }
 
-/// Intuition: an error only some runs meet is a possible error, whether an interval, a set of modes or a path ending
-/// makes it one. Each line errs on some seeds of pdflatex as said, the last two on none. Pins operands read
-/// as unknown (or clamped) with nothing said of TeX's erring case.
+/// Pins operands read as unknown (or clamped) with nothing said of TeX's erring case.
 #[test]
 fn an_error_some_runs_meet_is_said() {
     if !installed() {
@@ -3339,12 +3334,8 @@ fn replays_within_replays_type_an_argument_once() {
     assert!(run('t', 5).1[1] > 20);
 }
 
-/// Intuition: `\selectfont` sets `\strutbox` to a box with no text, over a box
-/// that had none. That is an assignment like any other, so its effect is
-/// kept. Where the register holds text by the time of a replay, the replay
-/// empties it, as the run would. Bug: every `\setbox` counted as more
-/// than an assignment, so no size change was ever kept and each ran its
-/// hundreds of steps again.
+/// Bug: every `\setbox` counted as more than an assignment, so no size change was ever kept and each ran its hundreds
+/// of steps again.
 #[test]
 fn a_kept_call_may_set_a_box_without_text() {
     if !installed() {
@@ -4359,8 +4350,8 @@ fn a_loop_with_a_test_that_never_ends_is_an_error() {
     for body in [
         r"\def\a{\ifnum1=1 \expandafter\a\fi}\a",
         r"\newcount\n \loop\ifnum\n<5 \repeat",
-        // Intuition: what a round typesets does not change what its test reads. Bug: a group that closed counted as a
-        // change of state, so a body with math, a box or a group ran to the line budget (a minute, no finding).
+        // Bug: a group that closed counted as a change of state, so a body with math, a box or a group ran to the line
+        // budget (a minute, no finding).
         r"\newcount\n x\loop\ifnum\n<5 $x$\repeat",
         r"\newcount\n \loop\ifnum\n<5 \setbox0\hbox{x}\repeat",
         r"\newcount\n x\loop\ifnum\n<5 {\catcode`\~=12 \def\a{b}x}\repeat",
@@ -4378,9 +4369,6 @@ fn a_loop_with_a_test_that_never_ends_is_an_error() {
     }
 }
 
-/// Intuition: each round adds a line to the page, a full page runs the output routine, and that counts the pages the
-/// test reads. pdflatex ends after two pages. satex breaks no page by itself, so the same state met again is only a
-/// possible endless loop there. Pinned with the paragraph loops of [`a_loop_with_a_test_that_never_ends_is_an_error`].
 #[test]
 fn a_loop_that_fills_pages_is_no_sure_endless_loop() {
     if !installed() {
@@ -5134,6 +5122,8 @@ fn the_build_reruns_only_for_what_it_read() {
     std::fs::create_dir_all(&dir).unwrap();
     // the lines as they are: a document made around them writes an `.aux` of its own
     let mut cfg = crate::support::config();
+    // Up to five runs, widened where a line changes again after the third.
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 3);
     cfg.load.alone.clear();
     let run = |name: &str, source: &str| {
         let path = dir.join(name);
@@ -5199,10 +5189,13 @@ fn a_build_file_read_by_lines_reruns_for_those_lines() {
     }
     let dir = crate::support::tmp_root().join(format!("satex-build-lines-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    // Runs enough to see each text settle, none joined.
+    let mut cfg = crate::support::config();
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 4);
     let run = |name: &str, source: &str| {
         let path = dir.join(name);
         std::fs::write(&path, source).unwrap();
-        Machine::analyze(source, Some(&path), &crate::support::config())
+        Machine::analyze(source, Some(&path), &cfg)
     };
     // Each run writes `head` and a second line that tells the first run from the later ones.
     let wrote = "\\closein2 \\immediate\\openout1=\\jobname.lof \\immediate\\write1{head}\\immediate\\write1{\\ifdefined\\Head later\\else first\\fi}\\immediate\\closeout1 \\edef\\Line{\\ifdefined\\Tail\\Tail\\fi}\n";
@@ -5278,7 +5271,10 @@ fn varioref_labels_per_run_are_those_tex_writes() {
 \\end{document}\n";
     let path = dir.join("vref.tex");
     std::fs::write(&path, source).unwrap();
-    let analysis = Machine::analyze(source, Some(&path), &crate::support::config());
+    // Four exact runs: by default the third is the last and reads the labels the second moved as joins.
+    let mut cfg = crate::support::config();
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 3);
+    let analysis = Machine::analyze(source, Some(&path), &cfg);
     let labels: Vec<usize> = (analysis.written_runs.iter())
         .map(|run| run.iter().filter_map(|(_, t)| t.as_deref()).map(|t| t.matches("@xvr}").count()).sum())
         .collect();
@@ -5308,7 +5304,8 @@ fn a_number_two_runs_wrote_is_read_back_as_their_interval() {
         );
         std::fs::write(&path, &source).unwrap();
         let mut cfg = crate::support::config();
-        cfg.limits.build_widen_after = 1;
+        // The interval is what a run before the last reads: the last one reads any number (`budgets`).
+        (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 1);
         Machine::analyze(&source, Some(&path), &cfg)
     };
     let (moves, settles) = (run("moves.tex", "81-\\pg"), run("settles.tex", "41"));
@@ -5711,10 +5708,9 @@ fn implicit_braces_keep_a_formula_width() {
     assert!(body(&a, "C").ends_with("pt") && !body(&a, "C").contains('\u{2}'), "{}", body(&a, "C"));
 }
 
-/// Intuition: TeX says that a `#`, or an `&` outside an alignment, cannot stand in a formula, and goes on as if it did
-/// not (tex.web §§ 1045, 1128). So the formula is as wide as without it.
-/// Bug pinned: either one lost the size of the whole formula. In a diagram's cell every coordinate was then unknown,
-/// and one label on an arrow had pgfmath parse unknown numbers for minutes.
+/// TeX says that a `#`, or an `&` outside an alignment, cannot stand in a formula, and goes on as if it did not
+/// (tex.web §§ 1045, 1128). Bug: either one lost the size of the whole formula. In a diagram's cell every coordinate
+/// was then unknown, and one label on an arrow had pgfmath parse unknown numbers for minutes.
 #[test]
 fn a_character_no_formula_takes_keeps_its_width() {
     if !installed() {
@@ -5735,9 +5731,7 @@ fn a_character_no_formula_takes_keeps_its_width() {
     }
 }
 
-/// Intuition: a diagram whose cells still hold the `#1` of a macro taken apart is typeset like one with letters there,
-/// so it takes about the same work, wherever it stands.
-/// Bug pinned: before `\begin{document}` it took over 100M steps, a minute and more, and held a test for hours.
+/// Bug: before `\begin{document}` it took over 100M steps, a minute and more, and held a test for hours.
 #[test]
 fn a_diagram_with_stray_parameters_costs_what_letters_do() {
     if !installed() {
@@ -6397,10 +6391,8 @@ fn expl3_conventions_are_checked_against_the_run() {
     assert_eq!(named("expl3-constant-set"), vec!["\\c_bad_const_tl"]);
 }
 
-/// Intuition: a convention holds for every variable an expl3 function sets, however it stores the value: `\int_set:Nn`
-/// assigns a register, `\int_incr:N` advances one, `\seq_set_split:Nnn` hands its arguments to a helper (expl3-code.tex).
-/// Pins: only a name a definition stored through the called function itself was seen, so registers and split
-/// sequences were never checked. A read and a second argument are not the function's variable.
+/// Bug: only a name a definition stored through the called function itself was seen, so registers and split sequences
+/// were never checked. A read and a second argument are not the function's variable.
 #[test]
 fn expl3_conventions_hold_for_registers_and_handed_on_arguments() {
     if !installed() {
@@ -6519,11 +6511,8 @@ fn a_lualatex_register_allocation_stays_known() {
     assert_eq!(body(&analyze(source), "probe"), "7");
 }
 
-/// Intuition: fontspec asks luaotfload whether a font has a script or a feature, and unicode-math reads from the answer
-/// which font is the main math font. The font file on disk says it. `lualatex` (TeX Live 2026) prints
-/// `yesnoyes\attribute4,TU` and no warning. Bugs pinned: SaTeX had no `luaotfload.aux`, so the flag the answer sets kept
-/// its old value as exact and each query was "no", and the three attributes luaotfload takes were not counted, so a
-/// package's first one had number 1.
+/// Bug: SaTeX had no `luaotfload.aux`, so the flag the answer sets kept its old value as exact and each query was "no",
+/// and the three attributes luaotfload takes were not counted, so a package's first one had number 1.
 #[test]
 fn luaotfload_answers_what_a_font_provides() {
     if !installed()
@@ -6908,9 +6897,7 @@ fn runs_on_one_argument_teach_nothing() {
     assert_eq!(learned(&analysis), 0);
 }
 
-/// Intuition: two runs that left a name the same show a constant only for the inputs they shared. Here the
-/// walker copies a state macro: after the state changed, the copy the runs agreed on is not this call's.
-/// Bug pinned: the learned effect kept the runs' value (`A`), so TeX's arm (`B`) was lost without a word.
+/// Bug: the learned effect kept the runs' value (`A`), so TeX's arm (`B`) was lost without a word.
 #[test]
 fn a_value_the_runs_agree_on_is_not_kept_where_what_they_read_differs() {
     if !installed() {
@@ -6926,9 +6913,8 @@ fn a_value_the_runs_agree_on_is_not_kept_where_what_they_read_differs() {
     assert!(!undefined(&analysis, "IsB"), "the arm TeX takes is lost");
 }
 
-/// Intuition: longtable keeps each table's row of column widths in `\LT@save@row`, which a chunk's end reads and
-/// rewrites. Bug pinned: a chunk cut in the second table was given the first table's row, eleven cells for six
-/// columns, and every later chunk raised "Extra alignment tab". pdflatex raises nothing.
+/// Bug: a chunk cut in the second table was given the first table's row, eleven cells for six columns, and every later
+/// chunk raised "Extra alignment tab". pdflatex raises nothing.
 #[test]
 fn a_second_longtable_does_not_get_the_first_ones_row() {
     if !installed() {
@@ -6997,6 +6983,35 @@ fn a_learned_effect_can_be_switched_off() {
     let mut cfg = crate::support::config();
     cfg.analysis.assume_call_learned_effect = false;
     assert_eq!(learned(&Machine::analyze(&source, None, &cfg)), 0);
+}
+
+/// A learned effect makes any text of a buffer its call adds to. The choices are often one call further
+/// in, where only registers are written: that call ends, and the rest adds to the buffer as TeX does.
+/// The bug: pgf's path became unknown text once two corners of a node of unknown height had been
+/// compared with the picture's size, and what read the path gave up (a `tcolorbox` in another).
+#[test]
+fn a_learned_effect_keeps_the_text_its_call_adds_to() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\newdimen\uh \setbox0\vbox{\input{no-such-file}}\uh=\ht0
+\newdimen\low \newdimen\high \newdimen\last
+\def\size#1{\global\last#1\ifdim#1<\low\global\low#1\fi\ifdim#1>\high\global\high#1\fi}
+\def\trail{}\let\point\relax
+\def\add#1{\global\last#1\size{#1}\edef\coord{{\the#1}}\xdef\trail{\trail\point\coord}}
+\begin{document}
+\dimen1=\uh \dimen2=\dimexpr\uh-9pt\relax \dimen3=\dimexpr\uh-7pt\relax \dimen4=\dimexpr\uh-5pt\relax
+\add{\dimen1}\add{\dimen2}\add{\dimen3}\add{\dimen4}
+\def\first#1#2\stop{\ifx#1\point\else\gdef\Lost{}\fi}
+\expandafter\first\trail\stop
+\gdef\Done{}
+\end{document}",
+    );
+    assert!(learned(&analysis) > 0, "no call ended early, so the test shows nothing");
+    assert!(undefined(&analysis, "Lost"), "the text \\add adds to was lost");
+    assert!(defined(&analysis, "Done"));
 }
 
 /// A missing `.tex` file asks for a name like a missing package does. The
@@ -7330,13 +7345,11 @@ fn a_recursion_erring_every_round_stops_at_the_hundredth_error() {
     assert!(!found.iter().any(|e| e.contains("capacity exceeded") || e.contains("undefinedafter")), "{found:?}");
 }
 
-/// Intuition: TeX expands a delayed `\write` when its page is shipped out (tex.web § 1370), and a fatal stop there
-/// ends the run (§ 93), so the text it was expanding is in no file. What satex expands of it earlier, at the `\write`
-/// itself, ends nothing.
-/// Bug pinned: a `\verb` in a caption or a heading errs a hundred times in the write of its `.toc` line. The half
-/// expanded line went to the `.aux`, and the next run reported "File ended while scanning use of \@writefile" at
-/// `\begin{document}`, which TeX never says. And a hundred errors in one write stopped the run at that `\write`,
-/// so `\later` after it was not checked.
+/// TeX expands a delayed `\write` when its page is shipped out (tex.web § 1370), and a fatal stop there ends the run (§
+/// 93), so the text it was expanding is in no file. Bug: a `\verb` in a caption or a heading errs a hundred times in
+/// the write of its `.toc` line. The half expanded line went to the `.aux`, and the next run reported "File ended while
+/// scanning use of \@writefile" at `\begin{document}`, which TeX never says. And a hundred errors in one write stopped
+/// the run at that `\write`, so `\later` after it was not checked.
 #[test]
 fn a_write_cut_by_a_fatal_stop_writes_nothing() {
     if !installed() {
@@ -7368,14 +7381,10 @@ fn a_write_cut_by_a_fatal_stop_writes_nothing() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: after a gap the state the run reads may be satex's, not TeX's: a line cut by its step
-/// limit leaves its macros half built, and the next call can trip over them. The errors that follow
-/// are possible errors, so their hundredth ends no run: satex keeps the path that reads on, beside
-/// the stop TeX may make. The cut sits in a closed group, so the path after it is exact again.
-/// Bug pinned: a fancyqr test cut by `limits.line_steps` raised "Use of \\x doesn't match its
-/// definition" and "Missing number" a hundred times on the next run, and satex reported "TeX's
-/// fatal stop" where pdflatex compiles the file. The body's own budget cuts the line, and is the one satex names:
-/// it asked to raise `limits.line_steps`, which leaves such a line as it was.
+/// Bug: a fancyqr test cut by `limits.line_steps` raised "Use of \\x doesn't match its definition" and "Missing number"
+/// a hundred times on the next run, and satex reported "TeX's fatal stop" where pdflatex compiles the file. The body's
+/// own budget cuts the line, and is the one satex names: it asked to raise `limits.line_steps`, which leaves such a
+/// line as it was.
 #[test]
 fn errors_after_a_gap_never_end_the_run_at_the_hundredth() {
     if !installed() {
@@ -7706,11 +7715,9 @@ fn a_product_of_two_unknown_integers_keeps_every_value() {
     assert!(lost.is_empty(), "values lost: {lost:?}");
 }
 
-/// Intuition: `1/x` for x in -1..1 is -1 or 1 (and for 0 an error and a
-/// value). Bug pinned (H6): the run reruns the `\xdef` per path a look ahead
-/// left apart. A rerun that ended with fewer paths than the run it repeats
-/// dropped the arms past them as infeasible (explore.rs, the replayed-arm
-/// `no_arm`), so only `-1` stayed.
+/// Bug pinned (H6): the run reruns the `\xdef` per path a look ahead left apart. A rerun that ended with fewer paths
+/// than the run it repeats dropped the arms past them as infeasible (explore.rs, the replayed-arm `no_arm`), so only
+/// `-1` stayed.
 #[test]
 fn a_reciprocal_of_an_unknown_integer_keeps_every_value() {
     if !installed() {
@@ -7721,9 +7728,7 @@ fn a_reciprocal_of_an_unknown_integer_keeps_every_value() {
     assert!(lost.is_empty(), "values lost: {lost:?}");
 }
 
-/// Intuition: `\vref[see]{x}` reads `[` as the label, since cleveref's `\vref`
-/// has no optional argument. Pins a finding that says so: the old fix told the
-/// author to "add `\label{[}`", absurd advice for a misread argument.
+/// Pins a finding that says so: the old fix told the author to "add `\label{[}`", absurd advice for a misread argument.
 #[test]
 fn a_bracket_read_as_a_label_says_the_optional_argument_is_wrong() {
     if !installed() {
@@ -7823,13 +7828,10 @@ fn a_page_standing_for_several_takes_all_its_output_splits_off() {
 /// How often paths may part for the two breakable boxes of a document here.
 const BOX_FORKS: u64 = 16;
 
-/// tcolorbox asks how full the page is (`\pagetotal`, `\pageshrink`) to place
-/// a breakable box after text. Intuition: a box that surely fits has one path,
-/// and where its height or the page's is not known it is assumed to fit
-/// (`page-one-arm`), on one path as well. Bugs: `\pageshrink` was any
-/// length, the room it left lost its interval where two arms met, and a table
-/// cell that wraps had no height, so each box was also broken over pages of
-/// unknown height: 2k forks for one box, and a paper's analysis never ended.
+/// tcolorbox asks how full the page is (`\pagetotal`, `\pageshrink`) to place a breakable box after text. Bug:
+/// `\pageshrink` was any length, the room it left lost its interval where two arms met, and a table cell that wraps had
+/// no height, so each box was also broken over pages of unknown height: 2k forks for one box, and a paper's analysis
+/// never ended.
 #[test]
 fn a_breakable_box_after_text_stays_on_few_paths() {
     if !installed() {
@@ -8378,9 +8380,8 @@ Text.
     assert_eq!(raised(&analysis), Vec::<String>::new());
 }
 
-/// Intuition: an ordinary document has the pages pdflatex gives it. `\end` empties the page once more (tex.web § 1054)
-/// and what waits goes along, so a page satex only thinks is not empty shows as one too many. Each row: the class with
-/// its options, the body, the pages of pdflatex's log.
+/// `\end` empties the page once more (tex.web § 1054) and what waits goes along, so a page satex only thinks is not
+/// empty shows as one too many.
 #[test]
 fn an_ordinary_document_has_the_pages_of_pdflatex() {
     if !installed() {
@@ -8447,10 +8448,9 @@ Text.
     assert_eq!((of("argument-ends-in-unknown"), of("undecided-condition")), (0, 0));
 }
 
-/// Intuition: a file that names no format is plain TeX if it uses commands only plain TeX defines (The TeXbook, appendix
-/// B) and plain TeX defines every command it uses. `pdftex` sets each of the first rows, `pdflatex` stops on them. Pins:
-/// without `\bye` such a file was read as LaTeX, with false "Missing \begin{document}" errors. What both formats have,
-/// what the file defines itself and what a class makes (`\bf`) tells nothing, and one unknown command keeps LaTeX.
+/// Bug: without `\bye` such a file was read as LaTeX, with false "Missing \begin{document}" errors. What both formats
+/// have, what the file defines itself and what a class makes (`\bf`) tells nothing, and one unknown command keeps
+/// LaTeX.
 #[test]
 fn plain_tex_without_an_end_is_told_by_its_commands() {
     use satex::analysis::machine::{Checkpoints, Machine};
@@ -8492,4 +8492,32 @@ fn plain_tex_without_an_end_is_told_by_its_commands() {
         assert_eq!(session.analyze(source, &main).plugins.kernel, want, "session: {source}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A listing changes each character's category in a group of its own. Only the special ones are recorded: with all of them a
+/// thesis full of `\lstinline` recorded 1.7 million and stopped at `limits.facts` before its second chapter.
+#[test]
+fn a_listing_records_the_special_characters_it_changes() {
+    if !installed() {
+        return;
+    }
+    let count = |uses: usize| {
+        let a = analyze(&format!(
+            "\\documentclass{{article}}\n\\usepackage{{listings}}\n\\begin{{document}}\n{}\\catcode`\\!=11 {{\\catcode`\\?=11 }}\n\\end{{document}}\n",
+            "x \\lstinline|a_b| y\n".repeat(uses)
+        ));
+        let own = |k: &str| {
+            a.facts
+                .occurrences
+                .iter()
+                .any(|o| o.kind == OccKind::Catcode && o.key == k && o.span.line as usize == 4 + uses)
+        };
+        assert!(own("!") && own("?"), "the document's own changes are recorded");
+        let first =
+            |k: &str| a.facts.occurrences.iter().any(|o| o.kind == OccKind::Catcode && o.key == k && o.span.line == 4);
+        assert!(first("\\") && first("_") && first("%"), "a listing's special characters are recorded");
+        a.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode).count()
+    };
+    let (few, many) = (count(2), count(12));
+    assert!((many - few) / 10 <= 20, "{} category changes recorded for each `\\lstinline`", (many - few) / 10);
 }

@@ -21,7 +21,7 @@ fn lint(dir: &std::path::Path, cache: &std::path::Path, body: &str, threads: usi
     (said, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Intuition: which package to load for a missing command is asked of trial documents. All a lint needs are known
+/// Which package to load for a missing command is asked of trial documents. All a lint needs are known
 /// before it writes: they run package by package, a package loaded once for all its questions, packages side by side.
 /// The findings are those of a document per command, whatever the order and the threads. Bug pinned: each command cost
 /// a whole document per package it might come from, one after the other, and a call with an option one more.

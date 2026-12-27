@@ -224,7 +224,7 @@ fn equal_macro_bodies_define_one_through_the_other() {
     assert_eq!(found[0]["edits"][0]["replacement"], "\\strong{#1}", "{found:?}");
 }
 
-/// Intuition: `\\edef` and `\\xdef` store their expansion now, so equal values from different
+/// `\\edef` and `\\xdef` store their expansion now, so equal values from different
 /// sources are no copy. Bug pinned: `\\edef\\last{\\thepage}` was made an alias of a counter that
 /// held the same number at the run's end.
 #[test]
@@ -237,7 +237,7 @@ fn equal_values_of_two_edefs_are_no_copy() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: ten figures one after the other are one macro called ten times, not two halves of five, and each starts at
+/// Ten figures one after the other are one macro called ten times, not two halves of five, and each starts at
 /// its `\begin{figure}`. Bugs pinned: a block of several figures took the places and was then dropped for its many
 /// values, so ten figures got no finding and four only their halves, and a block started at the blank line before it.
 #[test]
@@ -296,7 +296,7 @@ fn clones_are_never_offered_as_style() {
     assert!(satex::linter::style_candidates(&records, &prompt).iter().all(|c| c["code"] != "clones"));
 }
 
-/// Intuition: a name the document keeps in one command, typed out by hand
+/// A name the document keeps in one command, typed out by hand
 /// elsewhere, is a copy that stays behind when the name changes. Pins the
 /// `spelled-out-macro` info for a one-word macro and a glossary entry's name,
 /// and silence for the uses that go through the command.
@@ -340,7 +340,7 @@ fn a_word_a_command_sets_typed_out_is_reported() {
     assert!(short.len() == 1 && short[0].contains("`\\gls{cellr}`"), "{short:?}");
 }
 
-/// Intuition: the fix writes the command in prose, where `_` and `:` are not letters. Pins
+/// The fix writes the command in prose, where `_` and `:` are not letters. Pins
 /// silence for an expl3 name (`\my_word:`) under `\ExplSyntaxOn`: the fix would break the line,
 /// and an internal name must not be shown.
 #[test]
@@ -359,7 +359,7 @@ fn a_word_set_by_a_name_the_prose_cannot_write_is_not_reported() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: a script-written file of definitions (`stats.tex`) is data: its unused names are one
+/// A script-written file of definitions (`stats.tex`) is data: its unused names are one
 /// finding, and its look-alike lines and equal values are no clones. Pins 1289 unused-definition
 /// and 334 clone findings on a thesis's generated statistics.
 #[test]

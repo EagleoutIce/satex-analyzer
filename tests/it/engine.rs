@@ -356,7 +356,7 @@ fn noexpand_keeps_an_undefined_control_sequence_from_being_reported() {
     );
 }
 
-/// Intuition: behind `\noexpand` an undefined name obeyed as a command is `\relax`
+/// Behind `\noexpand` an undefined name obeyed as a command is `\relax`
 /// (tex.web § 358), so pdfTeX reports nothing. Pins the main loop treating only
 /// expandable names so and reporting the undefined one.
 #[test]
@@ -706,7 +706,7 @@ fn every_evaluated_conditional_is_a_fact() {
     assert_eq!(at(9).fi.map(|s| s.line), Some(9));
 }
 
-/// Intuition: a format is read once and kept, so an engine whose `latex.ltx` is cut short pays for it in every run and
+/// A format is read once and kept, so an engine whose `latex.ltx` is cut short pays for it in every run and
 /// knows half of the kernel. Pins LuaLaTeX, twice: `\newinsert` past e-TeX's register range weakened every register, and
 /// `tex.cprint(13, …)`, which gives an active character, ended the Lua behind expl3's `\char_generate:nn`. Its unknown
 /// text went into a constant of l3tl-analysis and forked until `limits.format_line_steps`. Read whole, it was still thrown

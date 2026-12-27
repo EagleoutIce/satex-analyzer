@@ -545,6 +545,44 @@ fn a_package_that_reads_the_clock_reads_the_date_it_runs_at() {
 }
 
 /// How the cache of `own` did in `analysis`: `cached` when all of it was served.
+/// The loading tokens a run served from the caches of a first one still reads, and the loads its caches
+/// did not serve, for a document with the package `own` beside the package `inner`.
+fn unserved(tag: &str, own: &str) -> (u64, Vec<String>) {
+    let dir = crate::support::tmp_root().join(format!("coldwarm-nest-{tag}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("inner.sty"), "\\ProvidesPackage{inner}\n\\def\\innerone{1}\n").unwrap();
+    std::fs::write(dir.join("own.sty"), own).unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\nx\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, text).unwrap();
+    let mut cfg = crate::support::config();
+    cfg.cache.document = false;
+    cfg.cache.dir = Some(dir.join("cache"));
+    crate::support::seed_kernel(&cfg);
+    let runs = [(); 2].map(|()| Machine::analyze(text, Some(&main), &cfg));
+    let _ = std::fs::remove_dir_all(&dir);
+    let read = runs[1].package_caches.iter().filter(|(.., state)| state != "cached");
+    (runs[1].load_steps - runs[1].served_steps, read.map(|(name, _, state)| format!("{name}: {state}")).collect())
+}
+
+/// A package that asks for another is served as one unit, the line that asks included: a served run reads
+/// no more of it than of a package that asks for none. Counts loading tokens read, not time. Pins: the chain
+/// over the request and the chain after it were stored in two trees of the cache (one keyed by the files
+/// written, one not), the second in front, so every run read the request's line (88k tokens of the
+/// kernel's loading code) and served the inner package apart. A file under 256 bytes never showed it.
+#[test]
+fn a_package_that_asks_for_another_is_served_as_one() {
+    if !installed() {
+        return;
+    }
+    let filler = format!("% {}\n", "a comment that makes the file a long one, ".repeat(8));
+    let own = |asks: &str| format!("\\ProvidesPackage{{own}}\n{asks}{filler}\\def\\ownone{{1}}\n");
+    let flat = unserved("flat", &own(""));
+    let nest = unserved("nest", &own("\\RequirePackage{inner}\n"));
+    assert_eq!(nest, flat, "tokens of the load a served run read, and the loads not served");
+}
+
 fn own_cache(analysis: &Analysis) -> String {
     let state = analysis.package_caches.iter().rev().find(|(name, ..)| name == "own");
     state.map(|(.., state)| state.clone()).unwrap_or_default()

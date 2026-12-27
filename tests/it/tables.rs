@@ -102,7 +102,7 @@ fn two_numbers_make_a_column() {
     }
 }
 
-/// Intuition: the hint asks only for what the document lacks. Bug pinned: it said to add booktabs to a document that
+/// The hint asks only for what the document lacks. Bug pinned: it said to add booktabs to a document that
 /// loads it.
 #[test]
 fn booktabs_is_suggested_only_where_its_rules_are_missing() {

@@ -101,6 +101,10 @@ impl Sound {
     fn left(&self) -> Option<String> {
         let names = std::fs::read_dir(self.dir.join("cache")).expect("a cache").flatten();
         let names: Vec<String> = names.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        // a cache under a name pruning does not know would stay for ever
+        if let Some(name) = names.iter().find(|n| n.ends_with(".postcard") && !satex::caches::format::made(n)) {
+            return Some(format!("`{name}` is no name of a cache"));
+        }
         if names.iter().any(|n| n.ends_with(".tmp")) {
             return Some(format!("a temporary stays: {names:?}"));
         }
@@ -161,11 +165,9 @@ fn damage(file: &Path, damage: &Damage) {
     }
 }
 
-/// Intuition: a cache only saves work, so whatever becomes of its files a run says what it says without them, and
-/// leaves sound ones. Each fault hits every file of a group at once: the stored run, what a run reads where none is
-/// stored, and the kernel. Bugs pinned: a damaged length in the checkpoints asked for more memory than there is and
-/// ended every later run of the document; a flipped bit that still decoded was believed; an unreadable file was
-/// written again as unreadable, so it was never used.
+/// Bug: a damaged length in the checkpoints asked for more memory than there is and ended every later run of the
+/// document; a flipped bit that still decoded was believed; an unreadable file was written again as unreadable, so it
+/// was never used.
 fn damaged(k: usize) {
     if !installed() {
         return;
@@ -213,9 +215,8 @@ fn damaged(k: usize) {
 }
 parts!(a_damaged_cache_changes_no_report_and_is_replaced => damaged);
 
-/// Intuition: a store that fails leaves the report as it is, no file behind, and the next run able to store. Bugs
-/// pinned: none known, no test had a disk without room, a process killed inside a write, or a cache cleared under a
-/// run. `ulimit -f` stands for the full disk: a write past it fails, or kills the process where it is not caught.
+/// Bug: none known, no test had a disk without room, a process killed inside a write, or a cache cleared under a run.
+/// `ulimit -f` stands for the full disk: a write past it fails, or kills the process where it is not caught.
 #[cfg(unix)]
 #[test]
 fn a_cache_that_cannot_be_written_changes_no_report() {
@@ -246,8 +247,6 @@ fn a_cache_that_cannot_be_written_changes_no_report() {
     assert_eq!(said, None, "a read-only folder");
 }
 
-/// Intuition: whoever else works on the cache, each run reads whole files or none. Three processes meet one damaged
-/// cache and each replaces it, then a run's cache is cleared again and again while it reads and writes.
 #[test]
 fn a_damaged_or_vanishing_cache_is_shared_in_order() {
     if !installed() {

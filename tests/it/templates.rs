@@ -53,7 +53,7 @@ fn current(id: &str) -> bool {
     NEWER.iter().all(|&(t, file, text)| t != id || crate::support::installed_file_has(file, text))
 }
 
-/// Intuition: every template the TeX installation serves, written by `satex new`, builds with
+/// Every template the TeX installation serves, written by `satex new`, builds with
 /// its engine. Pins templates whose sample text drifts from what the class accepts.
 #[test]
 fn each_installed_template_builds() {
@@ -108,7 +108,7 @@ fn reaches_its_end(dir: &Path, clean: bool) -> Result<(), String> {
     }
 }
 
-/// Intuition: a template is the first document a user analyses, so it must reach its end
+/// A template is the first document a user analyses, so it must reach its end
 /// within budget and without error, over the whole build (run 2 reads run 1's `.aux`). Pins
 /// acm-sigconf, whose second run forked 95k times at `\maketitle` until `limits.line_steps`
 /// cut it, unseen by any test.
@@ -123,7 +123,7 @@ fn templates_reach_their_end(k: usize) {
 }
 parts!(each_template_reaches_its_end_without_an_error => templates_reach_their_end);
 
-/// Intuition: the playground's examples are what a visitor runs first. Each reaches its end
+/// The playground's examples are what a visitor runs first. Each reaches its end
 /// within the budget. Several show an error on purpose, so errors are not counted here.
 fn site_examples_reach_their_end(k: usize) {
     if !crate::support::installed() {
@@ -139,7 +139,7 @@ fn site_examples_reach_their_end(k: usize) {
 }
 parts!(each_site_example_reaches_its_end => site_examples_reach_their_end);
 
-/// Intuition: options given to `satex new` are what the written header line passes, and the
+/// Options given to `satex new` are what the written header line passes, and the
 /// run that reads the new project reports the class it loaded with the version its file says.
 /// Pins the round trip options in, header line out, class seeing them.
 #[test]
@@ -164,7 +164,7 @@ fn new_writes_the_options_and_reports_the_version() {
     assert!(!ok && err.contains("--force"), "{err}");
 }
 
-/// Intuition: an imported archive (a GitHub repository's zip, offline here) keeps its folders,
+/// An imported archive (a GitHub repository's zip, offline here) keeps its folders,
 /// drops `.git`, strips the one top folder, and finds the main file by code, not by a comment.
 #[test]
 fn import_from_an_offline_zip() {
@@ -179,7 +179,7 @@ fn import_from_an_offline_zip() {
     }
 }
 
-/// Intuition: a new project is the old one's sources. Bug pinned: `--from` a built folder
+/// A new project is the old one's sources. Bug pinned: `--from` a built folder
 /// copied its `.aux`, `.log` and PDF, stale from the first build on. Sources stay: a figure's
 /// PDF, a shipped `.bbl`, a `.log` no document wrote.
 #[test]
@@ -199,7 +199,7 @@ fn a_built_folder_gives_its_sources_only() {
     assert!(!ok && err.contains("no such file or folder"), "{err}");
 }
 
-/// Intuition: an archive entry that points outside the project (`../x`) refuses the whole import:
+/// An archive entry that points outside the project (`../x`) refuses the whole import:
 /// nothing is written, inside or beside the target.
 #[test]
 fn an_escaping_archive_writes_nothing() {
@@ -211,7 +211,7 @@ fn an_escaping_archive_writes_nothing() {
     assert!(!dir.exists() && !base.join("outside.tex").exists());
 }
 
-/// Intuition: offline, a template comes from the cache, however old, and says so. Pins
+/// Offline, a template comes from the cache, however old, and says so. Pins
 /// `templates.fetch: false` never reaching the network, and the fetched style being frozen in
 /// `satex.yaml`. Its findings were once reported as the project's own (S053, C010, C061).
 #[test]

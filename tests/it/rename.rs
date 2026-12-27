@@ -57,7 +57,7 @@ fn rename(
     Ok(edits.iter().map(|e| format!("{}:{}={}", e.start.line, e.start.col, e.replacement)).collect())
 }
 
-/// Intuition: an editor asks on every caret move what stands under it, and a run records hundreds of thousands of calls:
+/// An editor asks on every caret move what stands under it, and a run records hundreds of thousands of calls:
 /// the answer builds the rows of the name asked for, those a look through all rows finds. Bug pinned: each highlight
 /// built every row of the run, twice.
 #[test]
@@ -79,7 +79,7 @@ fn the_sites_of_a_name_are_read_without_the_others() {
     assert!(rows <= 2 * (calls.len() + defs.len()) as u64, "{rows} places made for 3 rows");
 }
 
-/// Intuition: whether a name can be renamed is asked with every menu, and whether a file may be written is a look at the
+/// Whether a name can be renamed is asked with every menu, and whether a file may be written is a look at the
 /// disk: only the files that define the name are asked for. Bug pinned: each definition of the run was.
 #[test]
 fn a_rename_asks_only_for_the_files_of_the_name() {
@@ -258,7 +258,7 @@ fn a_rename_stays_in_its_namespace_and_reaches_the_database() {
     assert_eq!(plan.sites.len(), 3, "the same from the database");
 }
 
-/// Intuition: `\a@b` outside `\makeatletter` is `\a` and the text `@b`, so a name with an `@` is a command name only
+/// `\a@b` outside `\makeatletter` is `\a` and the text `@b`, so a name with an `@` is a command name only
 /// where `@` is a letter at every site. Bug pinned: any `@` was accepted and the rename broke the document.
 #[test]
 fn a_name_with_an_at_needs_it_to_be_a_letter_at_every_site() {

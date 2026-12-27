@@ -698,7 +698,7 @@ fn ifx_sees_a_noexpanded_macro_as_no_macro() {
     assert_eq!(r(joined), ["F"], "probe: {joined}");
 }
 
-/// Intuition: an active character is a name (tex.web § 507 compares what it means). Bug class pinned: `\ifx` took it
+/// An active character is a name (tex.web § 507 compares what it means). Bug class pinned: `\ifx` took it
 /// for the character it is spelled with, so no test on it held, and expl3's regular expressions met `~` as a macro.
 #[test]
 fn an_active_character_is_compared_by_its_meaning() {

@@ -112,7 +112,7 @@ fix_cases! {
     duplicate_package_deletes_a_line_of_its_own("duplicate-line", format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n  \\usepackage{{graphicx}} % again\n{BODY}"), "duplicate-package", false, &format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n{BODY}"));
 }
 
-/// Intuition: fixes of one round each hold for the text before it. A style fix must not hold back a
+/// Fixes of one round each hold for the text before it. A style fix must not hold back a
 /// correctness fix it overlaps, and no fix may delete what another one's edit now names. Pins
 /// unused-label deleting `\label{sec:intro}` while the `\ref{sec:intro2}` fix that names it waited
 /// behind prefer-cleveref.
@@ -794,7 +794,7 @@ fn missing_bye_is_appended() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a rule declares the best its fixes can be, and a finding the run doubts carries a weaker one.
+/// A rule declares the best its fixes can be, and a finding the run doubts carries a weaker one.
 /// Pins: `missing-end` declared a safe fix alone, and the unsafe one of an approximated run broke an invariant:
 /// the whole rule stopped, `unread-document` withheld (pdftex runs this file to its `\end`).
 #[test]
@@ -930,7 +930,7 @@ fix_cases! {
     /// A row without its `\\` before a `\hline` puts the rule's `\noalign`
     /// in a cell (tex.web § 1129): the row ends before it.
     misplaced_noalign_ends_the_row("err-noalign", article("\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\hline\n\\end{tabular}\n"), "raised-error", true, &article("\\begin{tabular}{ll}\na & b \\\\\nc & d\n\\\\ \\hline\n\\end{tabular}\n"));
-    /// Intuition: a `%` right after a number in prose is the percent sign; TeX read it as a comment
+    /// A `%` right after a number in prose is the percent sign; TeX read it as a comment
     /// and dropped the rest of the line without a word. Pins `50% in our tests` giving no findings.
     percent_after_a_number_is_escaped("pct", article("The rate rose by 50% in our tests.\n"), "unescaped-percent", true, &article("The rate rose by 50\\% in our tests.\n"));
     /// An `&` in running text is the character.
@@ -1194,7 +1194,7 @@ fn a_misspelled_end_gets_its_name_back() {
     assert!(records.iter().all(|r| !r.contains_key("edits")), "{records:?}");
 }
 
-/// Intuition: a rule that knows the fix takes TeX's error over, so one fault is one finding, wherever the call stands
+/// A rule that knows the fix takes TeX's error over, so one fault is one finding, wherever the call stands
 /// that raised it: in a macro's body, at the end of a beamer frame, or before the place TeX stops. Each error line
 /// is pdflatex's. Pins: ltcmd's quoted `'\\x'`, a request inside a macro and a color in a frame stayed a bare `raised-error`,
 /// and a color in an article was reported twice.
@@ -1249,7 +1249,7 @@ fn a_missing_included_file_is_reported() {
     assert_eq!((&records[0]["line"], &records[0]["name"]), (&4.into(), &"nofile.tex".into()), "{records:?}");
 }
 
-/// Intuition: `\\verbatiminput` types `No file run1.log.` and goes on, so the listing is gone from the PDF (pdflatex log).
+/// `\\verbatiminput` types `No file run1.log.` and goes on, so the listing is gone from the PDF (pdflatex log).
 /// The document named that file, whatever its extension. A `.bbl` or an optional file a package asks for is
 /// no gap. Pins: only `.tex` names were reported.
 #[test]
@@ -1369,7 +1369,7 @@ fn told(name: &str, preamble: &str, body: &str, code: &str) -> Vec<(String, Stri
     records.iter().map(|r| (text(r.get("message")), format!("{r:?}"))).collect()
 }
 
-/// Intuition: some mistakes end in no error. The log has one warning, as pdflatex writes it for each row, and the
+/// Some mistakes end in no error. The log has one warning, as pdflatex writes it for each row, and the
 /// page lacks what was asked. Fault pinned: satex's run wrote the same warning and no rule passed it on. The rows
 /// without a place have a warning that needs no answer (`b` is set as `bx`, a citation before BibTeX ran), or none.
 #[test]
@@ -1424,7 +1424,7 @@ fn a_request_tex_only_warns_about_is_a_finding() {
     }
 }
 
-/// Intuition: pdfTeX warns `name{atlas} has been referenced but does not exist` only in the log, and the link leads
+/// PdfTeX warns `name{atlas} has been referenced but does not exist` only in the log, and the link leads
 /// to page 1. Fault pinned: the run read `\\pdfdest` and dropped the name. A target anywhere, a heading's own place
 /// and a name another command or key may turn into a place (`\\place{atlas}`) are quiet.
 #[test]
@@ -1447,7 +1447,7 @@ fn a_link_to_a_place_nothing_makes_is_reported() {
     }
 }
 
-/// Intuition: both faults pass TeX in silence and only show on the page. A left-out `o` argument holds `-NoValue-`
+/// Both faults pass TeX in silence and only show on the page. A left-out `o` argument holds `-NoValue-`
 /// (usrguide), which pdflatex prints for `\pair{x}`. `\@title` without `\makeatletter` is `\@` and five letters
 /// (tex.web § 354), so the page says `title`. Fault pinned: no rule read either.
 #[test]
@@ -1491,7 +1491,7 @@ fn no_fix_deletes_a_brace_a_runaway_call_left_over() {
     assert!(found.iter().all(|(_, r)| !r.contains("closes no group")), "{found:?}");
 }
 
-/// Intuition: an error a macro raises is no place for a safe edit in the document. `\verb` in an argument ends its group
+/// An error a macro raises is no place for a safe edit in the document. `\verb` in an argument ends its group
 /// itself, so no `}` belongs before the `_` it read, and a library makes `initial` set its text. Both changed the page
 /// of a document of 2026-12-24 as safe fixes.
 #[test]
@@ -1547,7 +1547,7 @@ fn an_unknown_renewed_environment_is_not_suggested_for_itself() {
     assert!(!found.is_empty() && found.iter().all(|(_, r)| !r.contains("did you mean `nope`")), "{found:?}");
 }
 
-/// Intuition: in `\\footnote{up by 12% over 2019.}` the comment takes the `}`, so TeX looks for the argument's end up to
+/// In `\\footnote{up by 12% over 2019.}` the comment takes the `}`, so TeX looks for the argument's end up to
 /// the end of the file (pdflatex: "File ended while scanning use of \\@footnotetext") and sets nothing. The `%` is the
 /// cause and is named beside the runaway. Pins: only a digit the run had set was looked at. A comment in a call that
 /// closes, or one of another paragraph, is meant.
@@ -1782,7 +1782,7 @@ fn a_pale_color_is_changed_by_the_name_that_set_it() {
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
 
-/// Intuition: LaTeX hands the options of a second request to a package that declares keys, so the request does
+/// LaTeX hands the options of a second request to a package that declares keys, so the request does
 /// something. Pins `\usepackage[table]{xcolor}` called a duplicate, its options unrecorded, though it loads colortbl
 /// (2026-12-24). Without options a second request does nothing.
 #[test]
@@ -1800,7 +1800,7 @@ fn a_second_load_whose_options_run_is_no_duplicate() {
     assert_eq!(of("", "duplicate-package"), 1);
 }
 
-/// Intuition: LaTeX reads nothing behind `\end{document}` and is silent, so text there is lost without a word. Said
+/// LaTeX reads nothing behind `\end{document}` and is silent, so text there is lost without a word. Said
 /// once, as a note; comments behind it and an `\end{document}` a condition skips are fine.
 #[test]
 fn text_after_the_documents_end_is_said_once() {
@@ -1820,7 +1820,7 @@ fn text_after_the_documents_end_is_said_once() {
     }
 }
 
-/// Intuition: after an error the run follows TeX's recovery only roughly, so an error on a path it could not decide
+/// After an error the run follows TeX's recovery only roughly, so an error on a path it could not decide
 /// is no evidence there and is a note. With no error before, the same one stays a warning. Pins the warnings a
 /// matrix and a longtable got behind their real error, none of which pdflatex raises.
 #[test]
@@ -1845,7 +1845,7 @@ fn found(name: &str, files: &[(&str, &str)]) -> Vec<Record> {
     satex::linter::lint(&Machine::analyze(&source, Some(&path), &crate::support::config()))
 }
 
-/// Intuition: a stray space is a fault of the line a definition's author wrote. A package that keeps the user's
+/// A stray space is a fault of the line a definition's author wrote. A package that keeps the user's
 /// text in a macro (beamer's frames) defines nothing the user could put a `%` into.
 #[test]
 fn text_a_package_keeps_is_no_stray_space() {
@@ -1857,7 +1857,7 @@ fn text_a_package_keeps_is_no_stray_space() {
     assert!(!found("keeps", &[("doc.tex", main), ("keeps.sty", sty)]).iter().any(|c| c["code"] == "stray-space"));
 }
 
-/// Intuition: `\footref` sets a mark, raised and small. `\cref` would set a number in the text, so it is no
+/// `\footref` sets a mark, raised and small. `\cref` would set a number in the text, so it is no
 /// name to write out before a mark.
 #[test]
 fn a_footnote_mark_takes_no_cleveref_name() {
@@ -1870,7 +1870,7 @@ fn a_footnote_mark_takes_no_cleveref_name() {
 }
 
 fix_cases! {
-    /// Intuition: an `\end` stands for the `\begin` it closes in the run, not for one that stands at the same place, and
+    /// An `\end` stands for the `\begin` it closes in the run, not for one that stands at the same place, and
     /// what is ended later needs no second end. Bug class pinned: a stray `\end{itemize}` became `\end{document}` in
     /// mid-body, which drops the rest.
     a_stray_end_never_ends_the_document("end-stray", "\\documentclass{article}\n\\begin{document}\nA\n\\end{itemize}\nB\n\\end{document}\n", "environment-mismatch", true, "\\documentclass{article}\n\\begin{document}\nA\nB\n\\end{document}\n");

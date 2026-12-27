@@ -255,7 +255,7 @@ fn replacement(record: &satex::queries::query::Record) -> String {
 
 const XCOLOR: &str = "\\usepackage{xcolor}";
 
-/// Intuition: light gray on white is hard to read. Pins the WCAG ratio of the computed color and the
+/// Light gray on white is hard to read. Pins the WCAG ratio of the computed color and the
 /// fix that darkens the user's own `\definecolor` in its model.
 #[test]
 fn pale_text_on_the_page_is_low_contrast() {
@@ -274,7 +274,7 @@ fn pale_text_on_the_page_is_low_contrast() {
     assert!(darker < pale, "{found:?}");
 }
 
-/// Intuition: black text and a dark named color read well. Pins that ordinary text raises nothing.
+/// Black text and a dark named color read well. Pins that ordinary text raises nothing.
 #[test]
 fn dark_text_is_no_low_contrast() {
     if !installed() {
@@ -284,7 +284,7 @@ fn dark_text_is_no_low_contrast() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: white text in a black `\colorbox` is fine, on yellow it is not. Pins that the box's
+/// White text in a black `\colorbox` is fine, on yellow it is not. Pins that the box's
 /// fill (`\color@block`) is the background of its characters.
 #[test]
 fn a_colorbox_is_the_background_of_its_text() {
@@ -298,7 +298,7 @@ fn a_colorbox_is_the_background_of_its_text() {
     assert!(light[0]["message"].as_str().unwrap().contains("`yellow`"), "{light:?}");
 }
 
-/// Intuition: a box measured and never used is not on the page, whatever its colors. Pins that
+/// A box measured and never used is not on the page, whatever its colors. Pins that
 /// text that never reached a shipped page is not compared to the page. Bug (2026-11-26, a thesis's
 /// tcolorbox titles): a title on a path the run joined away was never placed, had no background,
 /// and was reported as white text on the white page.
@@ -319,7 +319,7 @@ fn text_that_never_reaches_the_page_has_no_contrast() {
     assert_eq!(shown.len(), 1, "{shown:?}");
 }
 
-/// Intuition: `\pagecolor` repaints the page under all text. Pins the page color as the
+/// `\pagecolor` repaints the page under all text. Pins the page color as the
 /// background, both ways: white text reads on black, black text does not.
 #[test]
 fn the_page_color_is_the_background() {
@@ -332,7 +332,7 @@ fn the_page_color_is_the_background() {
     assert_eq!(black.len(), 1, "{black:?}");
 }
 
-/// Intuition: WCAG lets large text pass with less contrast. Pins the size read from `\f@size`:
+/// WCAG lets large text pass with less contrast. Pins the size read from `\f@size`:
 /// mid gray fails at the body size and passes in `\Huge`.
 #[test]
 fn large_text_needs_less_contrast() {
@@ -345,7 +345,7 @@ fn large_text_needs_less_contrast() {
     assert!(large.is_empty(), "{large:?}");
 }
 
-/// Intuition: a TikZ node's fill is drawn by literals satex does not read. Pins that text over
+/// A TikZ node's fill is drawn by literals satex does not read. Pins that text over
 /// such a drawing has an unknown background and is left alone, not judged against the page.
 #[test]
 fn text_over_a_tikz_fill_is_left_alone() {
@@ -357,7 +357,7 @@ fn text_over_a_tikz_fill_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: a dark green and a vermillion mark opposite meanings, but look the same to a reader
+/// A dark green and a vermillion mark opposite meanings, but look the same to a reader
 /// with protanopia. Pins the simulation, the named deficiency and an Okabe-Ito fix in the user's
 /// own model.
 #[test]
@@ -377,7 +377,7 @@ fn green_and_vermillion_in_one_paragraph_are_indistinct() {
     assert_ne!(spec, bad);
 }
 
-/// Intuition: Okabe-Ito's blue and orange stay apart under every deficiency. Pins that a
+/// Okabe-Ito's blue and orange stay apart under every deficiency. Pins that a
 /// color-blind-safe pair raises nothing.
 #[test]
 fn okabe_ito_colors_are_distinct() {
@@ -390,7 +390,7 @@ fn okabe_ito_colors_are_distinct() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: colors far apart in the document are not compared. Pins the scope: two
+/// Colors far apart in the document are not compared. Pins the scope: two
 /// paragraphs outside any environment are not side by side, one environment around both is.
 #[test]
 fn only_colors_side_by_side_are_compared() {
@@ -407,7 +407,7 @@ fn only_colors_side_by_side_are_compared() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// Intuition: a page background drawn at shipout (beamer's canvas, eso-pic) is not white, and satex
+/// A page background drawn at shipout (beamer's canvas, eso-pic) is not white, and satex
 /// does not read it. Pins that white text there is left alone.
 #[test]
 fn a_page_drawn_at_shipout_is_an_unknown_background() {
@@ -420,7 +420,7 @@ fn a_page_drawn_at_shipout_is_an_unknown_background() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: a character set before xcolor loads must not blind the run to colors later. Pins
+/// A character set before xcolor loads must not blind the run to colors later. Pins
 /// that the color macros a character's state reads are looked up again once they exist: the
 /// first lookup missed `\current@page@color`, so every later page color read as none.
 #[test]
@@ -433,7 +433,7 @@ fn colors_defined_after_the_first_character_are_still_read() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// Intuition: font and mark rules ask once per run of equal text, so black prose costs nothing.
+/// Font and mark rules ask once per run of equal text, so black prose costs nothing.
 /// Pins that each paragraph's one odd word is still met, behind multi-byte characters: a pale word,
 /// a slanted letter without its correction and a straight quote.
 #[test]
@@ -455,7 +455,7 @@ fn one_odd_word_in_a_page_of_prose_is_found() {
     }
 }
 
-/// Intuition: a pale color is mended once, where defined, so it is one finding however often used,
+/// A pale color is mended once, where defined, so it is one finding however often used,
 /// and a second color is a second finding. Bug pinned: a paper with one orange macro had 53 findings,
 /// and the editor asked whether pale text was its style. What ends a place: a word the reader can
 /// read, no space.

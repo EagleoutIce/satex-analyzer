@@ -432,12 +432,9 @@ fn tagpdf_replays_whole_and_reports_the_same() {
     same_facts(&first, &third);
 }
 
-/// Intuition: TeX counts errors (tex.web § 82) and gives up at the hundredth, so a replayed
-/// load leaves the count a read leaves. A package of 60 errors, then 60 in the document: the
-/// document's 40th is the hundredth, cold and warm alike. Bug: a replay left the count where
-/// it was, so the warm run never reached a hundred. TeX Live 2022's tagpdf without
-/// `\\DocumentMetadata` gave 51 errors in pdflatex, and its warm run loaded two packages the
-/// cold run never reached.
+/// TeX counts errors (tex.web § 82) and gives up at the hundredth, so a replayed load leaves the count a read leaves.
+/// Bug: a replay left the count where it was, so the warm run never reached a hundred. TeX Live 2022's tagpdf without
+/// `\\DocumentMetadata` gave 51 errors in pdflatex, and its warm run loaded two packages the cold run never reached.
 #[test]
 fn a_replayed_load_counts_its_errors_toward_the_hundred() {
     if !installed() {
@@ -568,12 +565,8 @@ fn a_package_loaded_from_an_input_file_is_served_the_direct_load_cache() {
     assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
 }
 
-/// Intuition: what a package does depends neither on the name of the document loading it nor on
-/// how deep in `\\input` files the load stands. The kernel's stack of open files holds both, and a
-/// load inside the package pushes on it and pops again. So one document's cache serves any other
-/// whole, with every fact a read gives.
-/// Bug pinned: the stack's text was a key of each load that loads another, so every document but
-/// the first read those packages again, on every run.
+/// Bug: the stack's text was a key of each load that loads another, so every document but the first read those packages
+/// again, on every run.
 #[test]
 fn a_document_of_another_name_is_served_what_the_first_one_stored() {
     if !installed() {
@@ -615,12 +608,9 @@ fn a_document_of_another_name_is_served_what_the_first_one_stored() {
     }
 }
 
-/// Intuition: a line that asks for a package does other work in another document, as other
-/// packages came before it. The first run stores that work beside the first document's, and the
-/// next run is served it, with the facts and files of a read.
-/// Bugs pinned: a request line whose stored work did not fit was read live on every run and never
-/// stored again. A stored step given up as unfit left its files registered, so the step stored
-/// next took them as known and a served run listed fewer files.
+/// Bug: a request line whose stored work did not fit was read live on every run and never stored again. A stored step
+/// given up as unfit left its files registered, so the step stored next took them as known and a served run listed
+/// fewer files.
 #[test]
 fn request_lines_are_stored_again_for_another_document() {
     if !installed() {
@@ -897,7 +887,6 @@ fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     same_facts(&run_cold(&dir, &other), &warm);
 }
 
-/// Intuition: a catcode a package changes is reported where the document stands, another line in another document.
 /// Bug: a served package reported the line of the document that stored it.
 #[test]
 fn a_served_package_changes_letters_where_this_document_stands() {
@@ -914,13 +903,8 @@ fn a_served_package_changes_letters_where_this_document_stands() {
     assert_eq!(warm.facts.letters, cold.facts.letters);
 }
 
-/// Intuition: what a document did before a package is part of the package's key only as far as the
-/// package looks at it. Files the run writes, writes that wait for the shipout, the conditional the
-/// load stands in, the last item of the page and a parameter set before it assigns it are passed by:
-/// another document's cache serves. A package that asks for a written file, writes on, ships or asks
-/// for the level or the last item is read, and sees this document's state.
-/// Bug: each of the five keyed every package after it, so `\makeindex` between two packages rebuilt
-/// 24 of 38 packages of a thesis whose cache other documents had filled.
+/// Bug: each of the five keyed every package after it, so `\makeindex` between two packages rebuilt 24 of 38 packages
+/// of a thesis whose cache other documents had filled.
 #[test]
 fn the_state_a_package_passes_by_does_not_key_its_cache() {
     // package text, the lines before and after its load, whether the plain document's cache serves,
@@ -974,13 +958,8 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
     }
 }
 
-/// Intuition: article ends with `\onecolumn`, which throws an empty page out. After it the page is as empty as
-/// before, so a package loaded where no page went out yet (in `beamer.cls`, before the class) is served from
-/// article's cache. So is one that makes a register where none was made before. A rule that waits on the page is
-/// another state: the package's blank line freezes the page then. And `\value` names the counters, so a package
-/// that makes a register is read where it says otherwise.
-/// Bug: the page left its marks at 0 where they had been unset, and the first `\newcount` of a document keyed
-/// every package after it, so beamer built 105 of 108 packages that other documents had cached.
+/// Bug: the page left its marks at 0 where they had been unset, and the first `\newcount` of a document keyed every
+/// package after it, so beamer built 105 of 108 packages that other documents had cached.
 #[test]
 fn a_page_gone_and_a_register_made_do_not_key_the_packages_after() {
     // package text, the other document's lines before the load, whether article's cache serves, and whether
@@ -1014,9 +993,6 @@ fn a_page_gone_and_a_register_made_do_not_key_the_packages_after() {
     }
 }
 
-/// Intuition: a `\\fi` in a package closes whatever conditional is open around the load, so its cache
-/// holds only where the same ones are. Served across the two, the `\\iftrue` of the document would stay
-/// open, or an extra `\\fi` go unsaid.
 #[test]
 fn a_package_that_closes_a_conditional_around_it_is_not_served_past_that() {
     let dir = project("closes");
@@ -1030,11 +1006,8 @@ fn a_package_that_closes_a_conditional_around_it_is_not_served_past_that() {
     }
 }
 
-/// Intuition: the `\\write18` access is state only for a package that asks for it. A build file
-/// granting it (`-shell-escape` in a latexmkrc) is no reason to read every package again: the
-/// cache serves the load, and reports as a read does. The one package that tests `\\pdfshellescape`
-/// is read again and sees the access in effect. Bug: the access was part of every package's key,
-/// so two projects sharing a cache rebuilt all 17 packages of a tikz document for it.
+/// Bug: the access was part of every package's key, so two projects sharing a cache rebuilt all 17 packages of a tikz
+/// document for it.
 #[test]
 fn the_shell_escape_keys_only_a_package_that_asks_for_it() {
     use satex::project::config::ShellEscape;
@@ -1053,10 +1026,8 @@ fn the_shell_escape_keys_only_a_package_that_asks_for_it() {
     assert!(undefined(&again, "mayrun"));
 }
 
-/// Intuition: building a package's cache is one-time work, so `limits.seconds` leaves it out for as long as the limit
-/// itself (a load that never ends stops at twice the limit): a build a little past the limit is finished and stored,
-/// and the next run is served. Bug: only a finished build was left out, so a limit that fell inside a build cut it,
-/// nothing was stored, and every later run repeated the same cut.
+/// Bug: only a finished build was left out, so a limit that fell inside a build cut it, nothing was stored, and every
+/// later run repeated the same cut.
 #[test]
 fn the_time_limit_does_not_cut_a_cache_being_built() {
     let slow = "\\ProvidesPackage{slow}\n\\newcount\\slown\n\\loop\\advance\\slown 1 \\ifnum\\slown<4000000 \\repeat\n";
@@ -1080,9 +1051,6 @@ fn the_time_limit_does_not_cut_a_cache_being_built() {
     assert_eq!(served(&warm, "slow"), Some(true), "{:?}", warm.package_caches);
 }
 
-/// Intuition: a package that opens, tests and closes its own stream (TeX Live 2022's
-/// `\\IfFileExists` is `\\openin`+`\\ifeof`) reads only what it set itself. Another stream the
-/// document holds open does not key its cache, and the replay closes its stream as reading does.
 /// Bug: any use of any stream keyed the load on every stream's state.
 #[test]
 fn a_package_testing_its_own_stream_is_served_where_another_is_open() {
@@ -1794,13 +1762,10 @@ fn the_cache_directory_stays_within_its_size_bound() {
     );
 }
 
-/// Intuition: a warm run of an unchanged document reads no package again. Each package asks for
-/// the next on its own line, as scrbase asks for scrlfile and then keyval. Bug pinned: the cold run
-/// reads the nested loads live, so the parent's recording stops at each request line and goes on a
-/// line later. The next run serves the nested load whole, finds no segment for its request line,
-/// and records one more. Caches grew one nesting level a run (a thesis: 76, 22, 8, 3 caches stored
-/// in warm runs 1-4). Now a copy of the run from the request records that segment once the nested
-/// loads are stored.
+/// Bug: the cold run reads the nested loads live, so the parent's recording stops at each request line and goes on a
+/// line later. The next run serves the nested load whole, finds no segment for its request line, and records one more.
+/// Caches grew one nesting level a run (a thesis: 76, 22, 8, 3 caches stored in warm runs 1-4). Now a copy of the run
+/// from the request records that segment once the nested loads are stored.
 #[test]
 fn a_second_run_of_nested_loads_stores_no_cache() {
     let dir = project("nested-requests");
@@ -2342,8 +2307,7 @@ fn the_backend_loaded_by_begin_document_is_served_from_a_cache() {
     );
 }
 
-/// Intuition: what a cache served is counted once against what was read. Pins xcolor, of which only
-/// the last line was read, reported as "49 % cached": the served steps stood on both sides.
+/// Pins xcolor, of which only the last line was read, reported as "49 % cached": the served steps stood on both sides.
 #[test]
 fn a_package_read_from_its_last_line_is_said_almost_whole() {
     if !installed() {
@@ -2359,9 +2323,8 @@ fn a_package_read_from_its_last_line_is_said_almost_whole() {
     assert!(state == "cached" || share.is_some_and(|n| n >= 90), "{state}");
 }
 
-/// Intuition: satex answers `\pdffilesize` of a project file by how many digits the size has, so
-/// only that is what a package asking it depends on. Pins a package read again after every edit
-/// of the file it measured, and one that must be read again once the digits change.
+/// Pins a package read again after every edit of the file it measured, and one that must be read again once the digits
+/// change.
 #[test]
 fn a_package_that_measures_a_file_is_served_until_the_size_gains_a_digit() {
     if !installed() {
@@ -2383,9 +2346,8 @@ fn a_package_that_measures_a_file_is_served_until_the_size_gains_a_digit() {
     assert_eq!(with(""), Some(false), "empty");
 }
 
-/// Intuition: what a package draws as it loads is part of the document, read or served. Pins the
-/// facts a recording left out: the literals and colors a served package drew, and the errors it
-/// raised, were missing from the run.
+/// Pins the facts a recording left out: the literals and colors a served package drew, and the errors it raised, were
+/// missing from the run.
 #[test]
 fn a_served_package_draws_and_raises_what_reading_it_does() {
     if !installed() {
@@ -2407,8 +2369,7 @@ fn a_served_package_draws_and_raises_what_reading_it_does() {
     assert_eq!(differing_facts(&read, &replayed), Vec::<String>::new());
 }
 
-/// Intuition: an error is kept once, so the second package to raise it says nothing new. Pins that
-/// package served to a document without the first: the error was then missing.
+/// Pins that package served to a document without the first: the error was then missing.
 #[test]
 fn a_package_that_repeats_an_error_raises_it_where_it_is_the_first() {
     if !installed() {
@@ -2429,8 +2390,7 @@ fn a_package_that_repeats_an_error_raises_it_where_it_is_the_first() {
     assert!(second.facts.raised.iter().any(|r| r.text.contains("the same")), "{:?}", second.package_caches);
 }
 
-/// Intuition: an empty file is a file with a content like any other. Pins a package that inputs
-/// one read again in every run: its stamp was taken for the size of a measured file.
+/// Pins a package that inputs one read again in every run: its stamp was taken for the size of a measured file.
 #[test]
 fn a_package_that_reads_an_empty_file_is_served() {
     if !installed() {
@@ -2447,9 +2407,8 @@ fn a_package_that_reads_an_empty_file_is_served() {
     assert!(defined(&run(&dir, &document), "filled"));
 }
 
-/// Intuition: whether a file is there is something a package reads, however often the run asked
-/// before. Pins a cached package that went on as if `late.cfg` were missing once it was there:
-/// only the run's first look at a name was kept as a dependency, and the document had looked.
+/// Pins a cached package that went on as if `late.cfg` were missing once it was there: only the run's first look at a
+/// name was kept as a dependency, and the document had looked.
 #[test]
 fn a_file_the_document_looked_for_first_still_keys_the_package_that_looks_again() {
     if !installed() {
@@ -2608,12 +2567,9 @@ fn request_lines_of_cached_children_replay_with_their_parent() {
     assert_eq!(differing_facts(&run_cold(&dir, document), &third), Vec::<String>::new());
 }
 
-/// Intuition: a package that reads a file its build writes (scrlayer-notecolumn sums and opens the
-/// `.slnc`) is stamped by the text it read, the build's own, held beside the disk. The next build,
-/// which writes the same file, serves the package in every run. Bug pinned: the stamp was hashed
-/// from the disk, where the build's file is not, so no segment past the read could be written ("a
-/// segment could not be written"). Every rerun read the package again, and a thesis built 17 package
-/// caches in every warm lint. A stale copy on disk would have stamped text the run never read.
+/// Bug: the stamp was hashed from the disk, where the build's file is not, so no segment past the read could be written
+/// ("a segment could not be written"). Every rerun read the package again, and a thesis built 17 package caches in
+/// every warm lint. A stale copy on disk would have stamped text the run never read.
 #[test]
 fn a_package_that_reads_a_build_file_is_served_in_every_run() {
     if !installed() {
@@ -2651,11 +2607,8 @@ fn a_package_that_reads_a_build_file_is_served_in_every_run() {
     assert!(!second.contains("notes: ") && !second.contains(" built ("), "{second}");
 }
 
-/// Intuition: a load served from its cache stands for reading the files its segments stamped, so a
-/// later run that resumes past it holds only while they do. A build file the package sums in the
-/// preamble changes from run to run, so the rerun must sum it anew. Bug pinned: a served segment
-/// checked the stamp but logged no read, so the third run of a warm build resumed in the body with
-/// the second run's sum of a changed file.
+/// Bug: a served segment checked the stamp but logged no read, so the third run of a warm build resumed in the body
+/// with the second run's sum of a changed file.
 #[test]
 fn a_served_load_counts_as_a_read_of_what_it_stamped() {
     if !installed() {
@@ -2693,13 +2646,10 @@ fn a_served_load_counts_as_a_read_of_what_it_stamped() {
     assert_eq!(cold, warm, "the warm build summed another file");
 }
 
-/// Intuition: package caching is one-time work outside `limits.seconds`, for the whole build. A
-/// rerun starts with the caching its build has done, so the budget and its own time count it once.
-/// Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run 1's
-/// caching to the budget. Also pins a resumed rerun whose cloned caching made `build run 2 took
-/// 0.0s` (bug 2026-11-25). It counts the caching once: a resumed rerun held the build's caching and
-/// was given it again, so each run doubled it, and a thesis's fourth run of 124 s showed as
-/// `took 0.0s` (bug 2026-11-30).
+/// Pins a rerun that knew only its own caching (none: run 1 cached all) and so charged run 1's caching to the budget.
+/// Also pins a resumed rerun whose cloned caching made `build run 2 took 0.0s` (bug 2026-11-25). It counts the caching
+/// once: a resumed rerun held the build's caching and was given it again, so each run doubled it, and a thesis's fourth
+/// run of 124 s showed as `took 0.0s` (bug 2026-11-30).
 #[test]
 fn a_rerun_counts_the_caching_of_the_runs_before() {
     if !installed() {
@@ -2742,11 +2692,9 @@ fn converge(dir: &Path, source: &str) -> Analysis {
     panic!("the caches still grow after {MAX_CONVERGE_RUNS} runs");
 }
 
-/// Intuition: a bridge serves a nested load inside its parent's segment, so it must key on every
-/// read of the segments it serves. Bug pinned: graphics asks `\\providecommand\\Gin@driver{}`, a read
-/// of whether a name no run had made yet is defined. The bridge dropped reads of names this run had
-/// not made, so a preamble that defines `\\Gin@driver` first still served graphicx whole, and the run
-/// defined `\\Gin@driver` at graphics.sty as if it had been undefined.
+/// Bug: graphics asks `\\providecommand\\Gin@driver{}`, a read of whether a name no run had made yet is defined. The
+/// bridge dropped reads of names this run had not made, so a preamble that defines `\\Gin@driver` first still served
+/// graphicx whole, and the run defined `\\Gin@driver` at graphics.sty as if it had been undefined.
 #[test]
 fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
     if !installed() {
@@ -2765,12 +2713,9 @@ fn a_bridge_keys_on_the_reads_of_the_load_it_serves() {
     same_facts(&run_cold(&dir, &source), &warm);
 }
 
-/// Intuition: a document whose class reads a file that asks for a package, and whose preamble inputs
-/// a file that asks for another, reports the same once every request line has its bridge as when it
-/// reads every file. Bug pinned: a segment over the class's `\\input` line ends charging a call made
-/// in the input file (the kernel's file-hook pop), not the load's. The replay charged the load's call,
-/// so the pop lost its edges to `\\@currname`, `\\@currext` and the rest it assigns, and the later
-/// `\\RequirePackage` in the document's input file gained edges to it.
+/// Bug: a segment over the class's `\\input` line ends charging a call made in the input file (the kernel's file-hook
+/// pop), not the load's. The replay charged the load's call, so the pop lost its edges to `\\@currname`, `\\@currext`
+/// and the rest it assigns, and the later `\\RequirePackage` in the document's input file gained edges to it.
 #[test]
 fn bridges_over_input_lines_keep_the_edges_of_the_read() {
     if !installed() {
@@ -2792,10 +2737,9 @@ fn bridges_over_input_lines_keep_the_edges_of_the_read() {
     same_facts(&read, &converge(&dir, document));
 }
 
-/// Intuition: a load says what it says whatever the document said before it, for its cache serves
-/// documents that said nothing. Bug class pinned: a repeat of the last few rows makes no new row, and
-/// a row from before the recording counted too. So a package the first document had also read by
-/// `\\input` was stored without its message, and the next document served from that cache lacked them.
+/// Bug class pinned: a repeat of the last few rows makes no new row, and a row from before the recording counted too.
+/// So a package the first document had also read by `\\input` was stored without its message, and the next document
+/// served from that cache lacked them.
 #[test]
 fn a_load_keeps_what_the_document_said_before_it() {
     if !installed() {
@@ -2843,8 +2787,6 @@ fn cold_lua(dir: &Path, source: &str, cfg: &Config) -> Analysis {
     analyze(dir, source, &cfg)
 }
 
-/// Intuition: a chunk does the same again when its library calls answer the same, so a replay runs it again
-/// and Lua stands where the read left it: values, functions, modules, and what Lua run by TeX that Lua ran made.
 /// Pins every package that runs `\directlua` read again in every run (no cache held Lua's state).
 #[test]
 fn a_package_that_runs_lua_is_served_with_the_lua_state_it_left() {
@@ -2868,8 +2810,7 @@ fn a_package_that_runs_lua_is_served_with_the_lua_state_it_left() {
     same_facts(&cold_lua(&dir, &source, &cfg), &second);
 }
 
-/// Intuition: a chunk whose run stopped at something unknown left Lua half done; the replay stops there too, and
-/// what the rest may have set stays unknown. Pins a global of the stopped rest read as nil after a replay.
+/// Pins a global of the stopped rest read as nil after a replay.
 #[test]
 fn a_served_package_whose_lua_stopped_leaves_what_the_rest_sets_unknown() {
     if !installed() {
@@ -2884,9 +2825,8 @@ fn a_served_package_whose_lua_stopped_leaves_what_the_rest_sets_unknown() {
     same_facts(&cold_lua(&dir, &source, &cfg), &warm);
 }
 
-/// Intuition: a package's chunk that did not run still says what its functions do. A served package keeps that text too,
-/// so a later call widens what the function sets. LuaLaTeX sets the register to 2. Pins `lua.run: false` and a chunk that
-/// stops before its first write: served, the text was gone and the register kept its old value as sure.
+/// Pins `lua.run: false` and a chunk that stops before its first write: served, the text was gone and the register kept
+/// its old value as sure.
 #[test]
 fn a_served_package_keeps_the_text_of_lua_that_did_not_run() {
     if !installed() {
@@ -2902,9 +2842,8 @@ fn a_served_package_keeps_the_text_of_lua_that_did_not_run() {
     assert!(!defined(&warm, "old"), "the call may have set it");
 }
 
-/// Intuition: what Lua reads of TeX, and the Lua state a chunk starts from, are reads of the package like any other:
-/// a document where they differ reads it again. Pins a stale `\frompkg` served for another `\count255`, another
-/// global, or a global set by a chunk of the same text that read something else.
+/// Pins a stale `\frompkg` served for another `\count255`, another global, or a global set by a chunk of the same text
+/// that read something else.
 #[test]
 fn a_package_whose_lua_reads_other_state_is_read_again() {
     if !installed() {
@@ -2931,7 +2870,7 @@ fn a_package_whose_lua_reads_other_state_is_read_again() {
     assert_eq!(text_of(&other, "frompkg").as_deref(), Some("nil2"), "{:?}", other.package_caches);
 }
 
-/// Intuition: a module's text is an input of the package that requires it. Pins an edited module served as it was.
+/// Pins an edited module served as it was.
 #[test]
 fn a_package_whose_lua_module_changed_is_read_again() {
     if !installed() {
@@ -2947,8 +2886,7 @@ fn a_package_whose_lua_module_changed_is_read_again() {
     }
 }
 
-/// Intuition: a register the package allocates gets another number in another document, and Lua holds the number
-/// itself, which no replay moves. Pins Lua left with the number of the first document.
+/// Pins Lua left with the number of the first document.
 #[test]
 fn a_package_whose_lua_holds_a_register_number_is_not_served_where_it_moves() {
     if !installed() {
@@ -2963,9 +2901,6 @@ fn a_package_whose_lua_holds_a_register_number_is_not_served_where_it_moves() {
     same_facts(&cold_lua(&dir, &source, &cfg), &moved);
 }
 
-/// Intuition: a random number, the environment and a run cut by a limit are not the same again, so a load that
-/// uses one is kept only up to the line before and read on from there in each run. A variable `lua.environment`
-/// withholds is unknown in every run, so its load is no such case, and a run that may see it is keyed apart.
 /// Pins a replay of a draw the run did not make.
 #[test]
 fn a_package_whose_lua_is_not_the_same_again_is_never_served() {
@@ -2987,8 +2922,7 @@ fn a_package_whose_lua_is_not_the_same_again_is_never_served() {
     }
 }
 
-/// Intuition: a segment over a nested load holds that load's Lua too, in the order it ran, so serving the outer
-/// package runs each chunk once. Pins the inner package's chunk run twice (once for each cache that knew it).
+/// Pins the inner package's chunk run twice (once for each cache that knew it).
 #[test]
 fn a_served_package_runs_the_lua_of_a_package_it_loads_once() {
     if !installed() {
@@ -3012,9 +2946,7 @@ fn a_served_package_runs_the_lua_of_a_package_it_loads_once() {
     }
 }
 
-/// Intuition: a file Lua reads, sizes or looks for is an input of the package, as a file TeX reads is. Each
-/// state of the file is read once and then holds; no state is served for another. Pins a served package whose
-/// Lua answers came from the log of a run that found another file.
+/// Pins a served package whose Lua answers came from the log of a run that found another file.
 #[test]
 fn a_package_whose_lua_asks_about_a_file_is_read_again_when_the_file_changes() {
     if !installed() {
@@ -3057,10 +2989,6 @@ fn a_package_whose_lua_asks_about_a_file_is_read_again_when_the_file_changes() {
     }
 }
 
-/// Intuition: a run that keeps call arguments (`record_arguments`: completion, `feature-model`,
-/// `controls`) reads `\ExecuteOptions{draft}` off its argument. A package segment a run without them
-/// stored has no arguments to replay, so serving it lost the call's argument and the option's
-/// `(default)` mark, depending on which run filled the cache first. Each kind serves its own.
 #[test]
 fn a_package_stored_without_arguments_never_serves_a_run_that_keeps_them() {
     let dir = project("arguments");
@@ -3080,9 +3008,8 @@ fn a_package_stored_without_arguments_never_serves_a_run_that_keeps_them() {
     assert_eq!(served(&analyze(&dir, source, &cfg), "execopts"), Some(true), "its own kind serves it");
 }
 
-/// Intuition: a run depends on the files it asked for, not on those a kept load asked for that does not stand here.
-/// Bug class pinned: a kept load that did not fit left the files it had looked for in the run's log, so what a run
-/// was said to look for hung on what the cache held (`array-2016-10-06.sty` of a session, not of a fresh run).
+/// Bug class pinned: a kept load that did not fit left the files it had looked for in the run's log, so what a run was
+/// said to look for hung on what the cache held (`array-2016-10-06.sty` of a session, not of a fresh run).
 #[test]
 fn a_kept_load_that_does_not_fit_leaves_no_looks() {
     if !installed() {
@@ -3110,4 +3037,114 @@ fn a_kept_load_that_does_not_fit_leaves_no_looks() {
     assert_eq!(looked(1), (true, Some(false)), "the load that asks, stored");
     assert_eq!(looked(1), (true, Some(true)), "served, it asked all the same");
     assert_eq!(looked(0), (false, Some(false)), "another load, beside the kept one");
+}
+
+/// What the rule on expl3 signatures finds in a document that loads `own.sty`, read and then served from its cache, with
+/// the trial calls it made each time. `text` is the package's.
+fn signatures_found(name: &str, text: &str) -> [(Vec<String>, u64); 2] {
+    let dir = project(name);
+    std::fs::write(
+        dir.join("own.sty"),
+        format!("\\ProvidesPackage{{own}}\n\\RequirePackage{{expl3}}\n\\ExplSyntaxOn\n{text}\\ExplSyntaxOff\n"),
+    )
+    .expect("own.sty");
+    let mut cfg = latex(&dir);
+    // each run answers for itself: none finds what the other kept
+    cfg.cache.answers = false;
+    let source = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\nText.\n\\end{document}\n";
+    let found = [Some(false), Some(true)].map(|cached| {
+        let analysis = analyze(&dir, source, &cfg);
+        assert_eq!(served(&analysis, "own"), cached, "{:?}", analysis.package_caches);
+        let found = || {
+            let of = satex::linter::lint(&analysis).into_iter().filter(|r| r["code"] == "expl3-signature-mismatch");
+            of.map(|r| format!("{} {} {}", r["line"], r["name"], r["message"])).collect::<Vec<_>>()
+        };
+        satex::util::work::during("probe", found)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    found
+}
+
+/// A function's letters: an expl3 name holds no digit.
+fn letters(i: usize) -> String {
+    i.to_string().bytes().map(|b| (b - b'0' + b'a') as char).collect()
+}
+
+/// A package's definitions are judged alike whether it is read or served, and by their text alone. Bugs pinned: the
+/// rule held a definition to be in force only where it and the binding were one object, which a cached load never
+/// gives, so the second run of a document reported nothing; and it called each function on trial, in a copy of the
+/// whole run a call, nine minutes for the vendored packages of a thesis.
+#[test]
+fn a_served_function_s_signature_is_judged_as_a_read_one_s() {
+    if !installed() {
+        return;
+    }
+    let functions = |n: usize| -> String {
+        let of = |i| {
+            let l = letters(i);
+            format!(
+                "\\cs_new_protected:Npn \\own_right_{l}:nn #1#2 {{ \\tl_set:Nn \\l_tmpa_tl {{#1#2}} }}\n\
+                 \\cs_new_protected:Npn \\own_tail_{l}:nn #1 {{ \\own_right_{l}:nn {{#1}} }}\n\
+                 \\cs_new:Npn \\own_loop_{l}:n {{ \\int_step_inline:nn {{ 9 }} {{ \\own_right_{l}:nn {{##1}} }} }}\n\
+                 \\cs_new:Npn \\own_short_{l}:nn #1 {{ #1 }}\n"
+            )
+        };
+        (0..n).map(of).collect()
+    };
+    for n in [10, 200] {
+        let [(read, calls), (served, again)] = signatures_found(&format!("signatures-{n}"), &functions(n));
+        assert_eq!(read.len(), n, "{read:?}");
+        assert!(read.iter().all(|f| f.contains("own_short_")), "{read:?}");
+        assert_eq!(served, read);
+        assert_eq!([calls, again], [0; 2], "no trial call, however many functions");
+    }
+    // what no text tells is no finding: a name built of an argument, a command given to another to run, a lookahead
+    let hidden = "\\cs_new:Npn \\own_two:nn #1#2 {#1#2}\n\
+                  \\cs_new:Npn \\own_built:n #1 { \\use:c { own_two:nn } {#1} }\n\
+                  \\cs_new:Npn \\own_given:n #1 { \\exp_args:No \\own_two:nn {#1} }\n\
+                  \\cs_new:Npn \\own_star:n { \\@ifstar { \\use:n } { \\use:n } }\n";
+    assert_eq!(signatures_found("signatures-hidden", hidden), [(vec![], 0), (vec![], 0)]);
+}
+
+/// A function whose text ends in one that takes the rest takes what both read, and what no text tells is no finding. A
+/// library's functions are not the document's to judge. Bug pinned: a library's functions were counted by the calls the
+/// run saw, which end with the function's own parameters, so ctexhook's `\ctex_at_end_package:nn` "took 1 argument".
+#[test]
+fn a_function_that_hands_the_rest_on_takes_all_of_it() {
+    if !installed() {
+        return;
+    }
+    let text = "\\cs_new_protected:Npn \\own_add:nnn #1#2#3 { \\tl_gput_right:Nn \\g_tmpa_tl {#1#2#3} }\n\
+        \\cs_new_protected:Npn \\own_hook:nn #1 { \\@ifpackageloaded {#1} { \\use:n } { \\own_add:nnn { after } {#1} } }\n\
+        \\cs_new_protected:Npn \\own_alias:nn { \\own_hook:nn }\n\
+        \\cs_new_protected:Npn \\own_maybe:nn #1 { \\cs_if_exist_use:NF \\own_add_unknown:n { \\own_add:nnn {#1} { x } } }\n\
+        \\cs_new:Npn \\own_until:nn #1 { \\own_until_aux:w #1 }\n\\cs_new:Npn \\own_until_aux:w #1 \\q_stop {#1}\n\
+        \\cs_new_protected:Npn \\own_fails:nn #1 { \\own_no_such_command:n {#1} }\n\
+        \\cs_new:Npn \\own_short:nn #1 { #1 }\n";
+    let calls = "\\own_hook:nn {a} {b} \\own_alias:nn {a} {b} \\own_maybe:nn {a} {b} \\own_short:nn {a} \\own_until:nn {a} {b} \\q_stop\n";
+    for library in [false, true] {
+        let root = project(&format!("signatures-rest-{library}"));
+        let (dir, lib) = (root.join("doc"), root.join("lib"));
+        for folder in [&dir, &lib] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        let own = if library { &lib } else { &dir }.join("own.sty");
+        let package = format!(
+            "\\ProvidesPackage{{own}}\n\\RequirePackage{{expl3}}\n\\ExplSyntaxOn\n{text}{calls}\\ExplSyntaxOff\n"
+        );
+        std::fs::write(&own, package).expect("own.sty");
+        let mut cfg = latex(&dir);
+        cfg.search_paths.push(lib);
+        let source = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\nText.\n\\end{document}\n";
+        for _ in ["read", "served"] {
+            let analysis = analyze(&dir, source, &cfg);
+            assert!(served(&analysis, "own").is_some(), "{:?}", analysis.package_caches);
+            let found = satex::linter::lint(&analysis);
+            let named = found.iter().filter(|r| r["code"] == "expl3-signature-mismatch");
+            let named: Vec<String> = named.map(|r| r["name"].as_str().unwrap_or_default().to_string()).collect();
+            let own: &[&str] = if library { &[] } else { &["\\own_short:nn"] };
+            assert_eq!(named, own, "library: {library}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

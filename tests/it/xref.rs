@@ -225,7 +225,7 @@ fn a_label_format_gives_its_own_word() {
     assert_eq!(found, [r"\label{item:step2}", r"\ref{item:step2}"]);
 }
 
-/// Intuition: a robust hard space in the item's number (`\protect\nobreakspace␣` after
+/// A robust hard space in the item's number (`\protect\nobreakspace␣` after
 /// `\protected@edef`, what `~` leaves before LaTeX made it `\protected`) prints as `~` does.
 /// Bug: on TeX Live 2022 the label read `Stepprotectnobreakspace 2`, so no word was found.
 #[test]
@@ -258,7 +258,7 @@ fn a_number_no_item_prints_or_an_item_with_its_own_label_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: an index finds the one label printing a typed mention's number, so mentions cost no scan
+/// An index finds the one label printing a typed mention's number, so mentions cost no scan
 /// of every label. Bug: that scan per mention made the rule quadratic (12000 mentions, 25 s).
 #[test]
 fn many_typed_numbers_each_find_their_own_target() {
@@ -338,7 +338,7 @@ fn et_al_spelled_another_way_is_fixed() {
     assert_eq!(found.len(), 5, "{found:?}");
 }
 
-/// Intuition: a lint judges what the run made. `et~al\adddot` is a style's way to print the
+/// A lint judges what the run made. `et~al\adddot` is a style's way to print the
 /// period, so the run reads `et al.`, and a definition's body is no prose at all. Bug pinned:
 /// the source text `et~al` was judged and its fix would have doubled the dot.
 #[test]
@@ -391,7 +391,7 @@ fn biblatex_knows_the_month_constants() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Intuition: cleveref's `\\cref` reads the name `\\r@⟨key⟩@cref` its `\\label` declared, from the same
+/// Cleveref's `\\cref` reads the name `\\r@⟨key⟩@cref` its `\\label` declared, from the same
 /// document key, so the read is a use of that key with or without hyperref, for every form (`\\Cref`,
 /// `\\crefrange`, `\\labelcref`, lists). Soundness: `unused-label` must never call a used label unused,
 /// since its fix deletes the label. Bug pinned: without hyperref the package-made suffix `@cref` was
@@ -411,7 +411,7 @@ fn a_label_used_only_by_cleveref_is_not_unused() {
     }
 }
 
-/// Intuition: a command that looks ahead (`\\futurelet`) before it cites is one call per place, so each
+/// A command that looks ahead (`\\futurelet`) before it cites is one call per place, so each
 /// place is a citation. Bug pinned: the command run after the look counted as one read, so two calls
 /// looked like one and the second citation was missing (user 2026-12-15, a footnote-citation command).
 #[test]
@@ -436,7 +436,7 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
     assert_eq!(cites, calls, "{line}");
 }
 
-/// Intuition: `\label` records `\@currentlabel`, which a float empties until its `\caption`, so a
+/// `\label` records `\@currentlabel`, which a float empties until its `\caption`, so a
 /// `\label` before the caption gets an empty number: `\ref` prints nothing, and the label is of no
 /// kind, whatever counter a previous float stepped. Checked over figure and table, alone or after
 /// another float, with and without hyperref, against a `\label` after the caption and one only
@@ -470,7 +470,7 @@ fn a_label_before_the_caption_has_no_number() {
     }
 }
 
-/// Intuition: `\label` takes the number of the last `\refstepcounter` of its group, so beside a thing numbered
+/// `\label` takes the number of the last `\refstepcounter` of its group, so beside a thing numbered
 /// elsewhere it records the section's, and TeX says nothing (latex.ltx, `\@currentlabel`: local, where hyperref's
 /// anchor is global). Each row stands after `\section{A}\section{B}`, `!` marks one that is right. Read off the
 /// `.aux` of pdflatex: the wrong ones have the number 2. Bug pinned: only an empty number was reported, and after
@@ -531,7 +531,7 @@ fn a_label_that_records_the_number_of_another_thing() {
     }
 }
 
-/// Intuition: a macro that puts its `\label` before its `\caption` is wrong once, in its body, however often it is
+/// A macro that puts its `\label` before its `\caption` is wrong once, in its body, however often it is
 /// called and whatever key each call gives. Bug pinned: the key's text took the place of the body's `\label`, so each
 /// call was a finding.
 #[test]
@@ -546,7 +546,7 @@ fn a_label_before_the_caption_in_a_macro_is_said_in_the_macro() {
     }
 }
 
-/// Intuition: beamer reads a frame as an argument, so what its figure steps stands at the frame's `\begin`, right
+/// Beamer reads a frame as an argument, so what its figure steps stands at the frame's `\begin`, right
 /// before the frame's own label. Doubt pinned: that label is no label "after the figure".
 #[test]
 fn a_label_that_opens_a_frame_stands_after_nothing() {
@@ -563,7 +563,7 @@ fn a_label_that_opens_a_frame_stands_after_nothing() {
     assert!(said.is_empty(), "{said:#?}");
 }
 
-/// Intuition: the caption package puts a command in the place of the number until `\caption` runs, so `\ref` prints
+/// The caption package puts a command in the place of the number until `\caption` runs, so `\ref` prints
 /// `??` (caption.sty, `\caption@undefinedlabel`). Bug pinned: the record was no empty text, so nothing was said.
 #[test]
 fn a_label_before_the_caption_under_the_caption_package() {
@@ -574,7 +574,7 @@ fn a_label_before_the_caption_under_the_caption_package() {
     }
 }
 
-/// Intuition: a reference's finding says what the run did with the typed `\label`. amsmath drops
+/// A reference's finding says what the run did with the typed `\label`. amsmath drops
 /// one in `align*`, so the reference is undefined, and the reason is what the run defines, not
 /// what the text holds. `gather*` keeps it with an empty number, so `\eqref` prints `()`. Bug
 /// pinned: the first said "no `\label{eq:a}` anywhere in the document" beside the typed label,
@@ -596,7 +596,7 @@ fn a_label_in_a_starred_display_is_said_for_what_it_is() {
     }
 }
 
-/// Intuition: `Appendix~\ref{x}` is right only for a unit numbered after the body restyled its
+/// `Appendix~\ref{x}` is right only for a unit numbered after the body restyled its
 /// numbers (`\appendix`, the `appendices` environment), which the run records at each label.
 /// Checked for article and book, the kernel's `\appendix` and the appendix package, with and
 /// without cleveref: the unit before is a mismatch, the unit after is not. Bug pinned:
@@ -676,7 +676,7 @@ fn a_label_in_a_box_used_twice_is_defined_twice() {
     assert_eq!(keys("box-label", body, "duplicate-label"), ["lorem"]);
 }
 
-/// Intuition: a float's page is shipped once, so its `\label` is written once, where it stands. Bug pinned: LaTeX looks
+/// A float's page is shipped once, so its `\label` is written once, where it stands. Bug pinned: LaTeX looks
 /// for marks in a copy of each page (`\__mark_update_singlecol_structures:`). Where a box's writes went to whichever use
 /// came first, that copy took them, and the page itself wrote a second label at the `\end{document}`.
 #[test]

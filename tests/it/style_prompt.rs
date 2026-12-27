@@ -126,7 +126,7 @@ fn the_old_top_level_style_prompt_still_loads() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a prompt to turn a rule off must name where the project breaks
+/// A prompt to turn a rule off must name where the project breaks
 /// it. The answer lists each place (one per line, the marked span) and the
 /// count per file. Pins the bare "19 findings of …?" prompt that named no
 /// place (user 2026-11-21: all 19 were one pasted line).

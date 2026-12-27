@@ -113,7 +113,7 @@ fn doc(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
-/// Intuition: plain macro calls with arguments, nested and recursive, are the bulk of what the
+/// Plain macro calls with arguments, nested and recursive, are the bulk of what the
 /// tier expands. Pins an argument bound with another delimiter or an expansion count that
 /// depends on the tier.
 #[test]
@@ -126,7 +126,7 @@ fn macros_and_arguments_agree() {
     agree("macros", &doc(pre, "\\a{p}{q} \\c \\c \\undefd"));
 }
 
-/// Intuition: `\expandafter` reorders expansion, so a tier that expands too early or too late
+/// `\expandafter` reorders expansion, so a tier that expands too early or too late
 /// binds another argument. Pins the order of expansion around `\expandafter` and `\noexpand`.
 #[test]
 fn expandafter_agrees() {
@@ -140,7 +140,7 @@ fn expandafter_agrees() {
     );
 }
 
-/// Intuition: a conditional decides which arm reads, and the skipped arm must not be seen at
+/// A conditional decides which arm reads, and the skipped arm must not be seen at
 /// all. Pins `\if`, `\ifx`, `\ifnum`, `\ifdefined` and `\ifcsname` choosing arms, and an
 /// undecided one (an unknown count) that must leave both arms' effects.
 #[test]
@@ -153,7 +153,7 @@ fn conditionals_agree() {
     agree("conditionals", &doc(pre, body));
 }
 
-/// Intuition: `\csname` builds a name from expanded tokens, and the name it leaves (defined or
+/// `\csname` builds a name from expanded tokens, and the name it leaves (defined or
 /// `\relax`) is visible later. Pins a name built from a macro, and a lookup that must not
 /// define the name for good.
 #[test]
@@ -168,7 +168,7 @@ fn csname_agrees() {
     );
 }
 
-/// Intuition: `\edef` expands as it stores, so its body is the tier's output made visible.
+/// `\edef` expands as it stores, so its body is the tier's output made visible.
 /// Pins `\edef`/`\xdef` bodies with `\the`, `\number`, `\string` and `\noexpand`.
 #[test]
 fn edef_agrees() {
@@ -180,7 +180,7 @@ fn edef_agrees() {
     agree("edef", &doc(pre, "\\e \\g"));
 }
 
-/// Intuition: counts and dimensions are state the tier reads (`\the`, `\ifnum`) and the
+/// Counts and dimensions are state the tier reads (`\the`, `\ifnum`) and the
 /// machine writes, in groups that must restore them. Pins a read of a register after a local
 /// assignment, a global one, and the group's end.
 #[test]
@@ -193,7 +193,7 @@ fn counts_and_groups_agree() {
     agree("groups", &doc(pre, body));
 }
 
-/// Intuition: a package load runs real kernel and package code through the same tier, and
+/// A package load runs real kernel and package code through the same tier, and
 /// what it defines is the document's. Pins `\usepackage` with options, `\newcommand` from the
 /// package and a use of what it defines.
 #[test]
@@ -205,7 +205,7 @@ fn a_package_load_agrees() {
     agree("package", &doc(pre, "\\hl{x} \\textbf{y} \\section{S}\\label{s}\\ref{s}"));
 }
 
-/// Intuition: the micro benchmarks' shape, a tail-recursive loop the user wrote, runs mostly in the
+/// The micro benchmarks' shape, a tail-recursive loop the user wrote, runs mostly in the
 /// tier once documents expand it: calls at the head, `\ifnum` over a count, `\expandafter` before
 /// `\fi`, `\ifx`, `\the` in `\edef`. Pins a call vertex, an expansion count, a conditional's arms or
 /// a read the tier records otherwise than the full machine.
@@ -218,7 +218,7 @@ fn a_loop_the_user_wrote_agrees() {
     agree("loop", &doc(pre, "\\l \\ifnum\\count1=40 done\\else\\ifodd\\count1 odd\\fi\\fi"));
 }
 
-/// Intuition: a call at a command's head is where the call memo keeps and replays effects. When the
+/// A call at a command's head is where the call memo keeps and replays effects. When the
 /// tier expands such calls, the memo neither keeps nor replays them, yet the analysis must stay the
 /// same. Pins a fact, vertex or call count the memo leaves differently from the tier once a head call
 /// repeats with the same arguments and defines and reads names.
@@ -231,7 +231,7 @@ fn calls_the_memo_would_keep_agree() {
     agree("memo", &doc(pre, "\\many \\set a \\get a \\the\\count1"));
 }
 
-/// Intuition: a definition whose runs all stay short gets no kept effect, so its calls at a command's
+/// A definition whose runs all stay short gets no kept effect, so its calls at a command's
 /// head are the tier's. Those of one worth a record stay the call memo's.
 /// Bug pinned: while the call memo was on, the tier refused every call at a command's head, also of
 /// definitions the memo had given up on, and each ran through the full machine.
@@ -243,7 +243,7 @@ fn calls_the_memo_gave_up_on_agree() {
     agree("memo_gave_up", &doc(&format!("{short}\n{long}"), &body));
 }
 
-/// Intuition: the same macro called line after line is no loop: TeX reads on between the calls, so
+/// The same macro called line after line is no loop: TeX reads on between the calls, so
 /// past `limits.site_expansions` of them nothing is cut and both tiers leave the same analysis.
 #[test]
 fn calls_the_source_reads_on_between_agree() {
@@ -252,7 +252,7 @@ fn calls_the_source_reads_on_between_agree() {
     agree_of("reads_on", of(true), of(false));
 }
 
-/// Intuition: with `\advance` run by the tier, a loop's whole round is one run, and the write must leave
+/// With `\advance` run by the tier, a loop's whole round is one run, and the write must leave
 /// the vertex, reads and value the full machine's `\advance` leaves. Pins the register forms (`\count`,
 /// `\countdef`, `\newcount`), `by`, operands from registers, macros and `\numexpr`, `\global`, a
 /// group's restore, `\afterassignment`, and what the tier gives back: an overflow, a division by zero,
@@ -267,7 +267,7 @@ fn arithmetic_at_the_head_agrees() {
     agree("arith", &doc(pre, body));
 }
 
-/// Intuition: a count set at a command's head (`\\count1=5`, `\\c 5`, `\\n=\\c`) is the other half of a
+/// A count set at a command's head (`\\count1=5`, `\\c 5`, `\\n=\\c`) is the other half of a
 /// loop's round: the tier must leave the full machine's definition vertex, the register's type at the
 /// name and the value. Pins both register forms with and without `=`, values from registers, macros
 /// and `\\numexpr`, `\\global`, a group's restore, and what is given back: a value that is no number, a
@@ -282,7 +282,7 @@ fn counts_set_at_the_head_agree() {
     agree("set", &doc(pre, body));
 }
 
-/// Intuition: an unknown number parts the run at each test, and paths join where one steps onto
+/// An unknown number parts the run at each test, and paths join where one steps onto
 /// another's place, so with paths apart every step must be the full machine's. Pins the tier running
 /// `\fi` and what follows in one run past the place a parked path waits at: the paths never joined,
 /// the fork budget ran out and pgfmath reported a false "Missing number" (pgfmathfunctions.base.code.tex,
@@ -297,7 +297,7 @@ fn paths_apart_join_where_they_meet() {
     agree("apart", &doc(pre, body));
 }
 
-/// Intuition: a kept call's record ends where its text's input frame goes, so a run that reads on past
+/// A kept call's record ends where its text's input frame goes, so a run that reads on past
 /// that end reads for the record what the caller reads after the call. Pins the tier taking a loop's
 /// tail and the caller's next commands in one run: the loop's record held the caller's reads and one
 /// replay less was made (`termination::a_kept_local_assignment_stays_in_its_group`).
@@ -311,7 +311,7 @@ fn a_run_ends_where_a_call_ends() {
     agree("tail", &doc(pre, body));
 }
 
-/// Intuition: a conditional the tier closes was read from a macro's text, so its end reaches into no
+/// A conditional the tier closes was read from a macro's text, so its end reaches into no
 /// file, whatever the machine read last. Pins the tier closing a `\\fi` right after the call's argument
 /// came from the file: the conditional got an extent down to the call's line, which the full machine
 /// never notes. The numbers here end at names (`\\x`, `\\y`), whose meaning the tier reads as
@@ -327,7 +327,7 @@ fn a_conditional_closed_reaches_into_no_file() {
     agree("ends", &doc(pre, body));
 }
 
-/// Intuition: `\\ifx` on a font whose file satex could not find asks whether the font exists, since it
+/// `\\ifx` on a font whose file satex could not find asks whether the font exists, since it
 /// may be `\\nullfont`, and a call kept over the test depends on that answer. Pins the tier comparing the
 /// two meanings alone: every record around a font selection (`\\ifx\\font@name\\relax` in the kernel's
 /// `\\pickup@font`) lacked the font's `exists` field among the names it read.
@@ -339,7 +339,7 @@ fn a_font_compared_is_asked_whether_it_exists() {
     agree("font", &doc("", "\\textbf{b} {\\itshape i \\large l} \\expandafter\\ifx\\the\\font\\nullfont n\\fi"));
 }
 
-/// Intuition: the arms of pgfmath's digit tests part the run many times over and meet again after each
+/// The arms of pgfmath's digit tests part the run many times over and meet again after each
 /// `\\fi`, which only the full machine's single steps see. Pins the tier running while paths are apart:
 /// the arms never met, the fork budget ran out and the parser reported "Missing number" (the suite's
 /// `documents::pgfmath_parses_a_signed_random_count_and_adds`, its fixture read here).
@@ -351,7 +351,7 @@ fn pgfmath_arms_meet_again() {
     agree("pgfarms", include_str!("../fixtures/documents/pgfmath_count_signed/main.tex"));
 }
 
-/// Intuition: `\\relax` does nothing, but the main loop still ends the word before it, drops `\\immediate`,
+/// `\\relax` does nothing, but the main loop still ends the word before it, drops `\\immediate`,
 /// begins an alignment's row and records the use, and a call's record ends where its text does. Pins
 /// the tier taking `\\relax` at a command's head: each must come out as the full machine leaves it, in
 /// text, math, a row's start and a kept loop.
@@ -386,7 +386,7 @@ fn certain_commands_typed_in_a_file_agree() {
     );
 }
 
-/// Intuition: a call typed in a file that no record wants is expanded by the recorder alone, its
+/// A call typed in a file that no record wants is expanded by the recorder alone, its
 /// arguments checked by their characters only. Pins what those must tell apart: a space, a brace, a name
 /// or nothing before the argument, one going on in the next line, `^^` notation, an active character, a
 /// comment, a `\\par`, an `\\outer` name, a name never met; and texts that are empty, read on past their
@@ -411,7 +411,7 @@ fn calls_typed_in_a_file_agree() {
     );
 }
 
-/// Intuition: a count written with digits makes no choice, so the main loop runs it once without a start
+/// A count written with digits makes no choice, so the main loop runs it once without a start
 /// to come back to. Pins the operand shapes that take this way (named and numbered registers, `=`, `by`,
 /// signs, spaces, a `\\relax` or a brace ending the number) and those that must not (a macro or an unknown
 /// value after the digits): each must leave what the full protocol leaves.
@@ -425,7 +425,7 @@ fn counts_written_with_digits_agree() {
     agree("countsdigits", &doc(pre, body));
 }
 
-/// Intuition: a macro call at a command's head whose arguments lie whole and concrete in the list makes
+/// A macro call at a command's head whose arguments lie whole and concrete in the list makes
 /// no choice, so the main loop runs it once without a start. Pins the calls that take this way
 /// (undelimited, delimited, braced, nested, kept by the call memo) and those that must not (an argument
 /// past the list's end, `\\par` in a short macro, an unknown value, an undecided test in the body): each
@@ -440,7 +440,7 @@ fn certain_calls_at_the_head_agree() {
     agree("certaincalls", &doc(pre, body));
 }
 
-/// Intuition: `\\let` and `\\def` whose name, operand or text lie whole in the list make no choice, so the
+/// `\\let` and `\\def` whose name, operand or text lie whole in the list make no choice, so the
 /// main loop runs them once without a start. Pins the forms that take this way (`=`, a space, parameters,
 /// nested braces, `\\gdef`, a group around them) and those that must not (a text past the list's end, an
 /// `\\edef`, a `\\let` to a name of unknown meaning): each must leave what the full protocol leaves.
@@ -454,7 +454,7 @@ fn certain_definitions_at_the_head_agree() {
     agree("certaindefs", &doc(pre, body));
 }
 
-/// Intuition: characters typeset in horizontal mode up to a brace or a primitive make no choice, so the
+/// Characters typeset in horizontal mode up to a brace or a primitive make no choice, so the
 /// main loop runs them once without a start. Pins words with ligatures and kerns, spaces, a group, a font
 /// change and a box around them, and the cases that must not take this way (a macro right after the word,
 /// vertical mode, math): each must leave what the full protocol leaves.
@@ -468,7 +468,7 @@ fn certain_characters_agree() {
     agree("certainchars", &doc(pre, body));
 }
 
-/// Intuition: a dimension written with digits and a unit makes no choice, so the main loop runs its write
+/// A dimension written with digits and a unit makes no choice, so the main loop runs its write
 /// once without a start. Pins fractions, commas, spaces before the unit, `by`, a `\\relax` after the unit,
 /// and the forms that must not take this way (`em`, `true`, a macro after the unit).
 #[test]
@@ -481,7 +481,7 @@ fn dimensions_written_with_digits_agree() {
     agree("dimensdigits", &doc(pre, body));
 }
 
-/// Intuition: the command read next may lie in tokens given back (`\\expandafter`, a lookahead) or behind a
+/// The command read next may lie in tokens given back (`\\expandafter`, a lookahead) or behind a
 /// list read to its end, and a `{` opens a group with nothing to decide. Pins certain commands read through
 /// those frames (a call whose arguments straddle two lists, a count write after a call's text, a group
 /// opened at a head): each must leave what the full protocol leaves.
@@ -495,7 +495,7 @@ fn certain_commands_across_lists_agree() {
     agree("certainacross", &doc(pre, body));
 }
 
-/// Intuition: `\\edef` whose body expands through characters, unexpandable commands, `\\noexpand`, `\\unexpanded`
+/// `\\edef` whose body expands through characters, unexpandable commands, `\\noexpand`, `\\unexpanded`
 /// and parameterless macros makes no choice, nor does `\\global` before a certain assignment, `\\futurelet`
 /// over two certain tokens, or `{` in math. Pins those forms and the ones that must stay with the protocol
 /// (`\\the`, a macro with parameters, an unknown name in the body, `\\global` before a macro): each must leave
@@ -510,7 +510,7 @@ fn certain_expanded_definitions_and_prefixes_agree() {
     agree("certainedef", &doc(pre, body));
 }
 
-/// Intuition: a macro whose text ends in a call leaves that call's arguments in the list below (expl3's
+/// A macro whose text ends in a call leaves that call's arguments in the list below (expl3's
 /// `\clist_concat:NNN` is `\__clist_concat:NNNN \__kernel_tl_set:Nx` before its own arguments), so the head
 /// must be judged on tokens across lists. Pins such tail calls, with a list below that ends early, run with
 /// no start: each must leave what the full protocol leaves.
@@ -524,7 +524,7 @@ fn certain_tail_calls_over_two_lists_agree() {
     agree("certaintail", &doc(pre, body));
 }
 
-/// Intuition: a head read from tokens given back or behind a list read to its end is refused by its meaning
+/// A head read from tokens given back or behind a list read to its end is refused by its meaning
 /// alone (`\\fi`, `\\ifx`, `\\begingroup`), before the tokens ahead are copied, and an expanding scan walks the
 /// input for its own braces only in a body. Pins such heads in those frames, a loop over them, and `\\edef`
 /// bodies with nested braces: each must leave what the full protocol leaves.
@@ -538,7 +538,7 @@ fn heads_refused_by_meaning_across_lists_agree() {
     agree("refusedheads", &doc(pre, body));
 }
 
-/// Intuition: a body is read in runs, and what `\\the`, `\\unexpanded` or a protected macro gives is stored as
+/// A body is read in runs, and what `\\the`, `\\unexpanded` or a protected macro gives is stored as
 /// it stands, next to text that is expanded on. Pins a last token of a list given back (its list was dropped
 /// with the `}` behind it), an `\\xdef` that appends to itself, and a body whose text ends inside a call.
 #[test]
@@ -551,7 +551,7 @@ fn bodies_read_in_runs_agree() {
     agree("bodies", &doc(pre, body));
 }
 
-/// Intuition: a number may begin at a token put back, end at one, or stop at something only the full machine
+/// A number may begin at a token put back, end at one, or stop at something only the full machine
 /// reads, after calls were expanded on its way. Pins a scan given up after an expansion (the expansion was
 /// lost), a list left open by `\\relax`, and `\\fontdimen` as a number where it was assigned and where not.
 #[test]
@@ -564,7 +564,7 @@ fn numbers_read_in_runs_agree() {
     agree("numbers", &doc(pre, body));
 }
 
-/// Intuition: a macro that calls itself inside a scan runs on in the tier while the loop checks do not watch,
+/// A macro that calls itself inside a scan runs on in the tier while the loop checks do not watch,
 /// and one kept call holds another's scans. Pins a nested recursion in an `\\edef` and a number, and a kept
 /// call whose end lies within a scan begun in it.
 #[test]
@@ -576,7 +576,7 @@ fn recursion_in_scans_agrees() {
     agree("recursion", &doc(pre, "\\edef\\a{\\rep{300}}\\outer{40}2\\relax\\outer{40}3\\relax\\outer{41}4 \\u\\a"));
 }
 
-/// Intuition: `\if` and `\ifcat` compare what stands after a `\noexpand` as it stands. Pins
+/// `\if` and `\ifcat` compare what stands after a `\noexpand` as it stands. Pins
 /// both operands behind one, one that comes out of a call, and a name `\let` to a character.
 #[test]
 fn operands_not_expanded_agree() {
@@ -588,7 +588,7 @@ fn operands_not_expanded_agree() {
     agree("noexpanded", &doc(pre, body));
 }
 
-/// Intuition: numbers that begin with numbers nest a scan in a scan. The full machine cuts them at
+/// Numbers that begin with numbers nest a scan in a scan. The full machine cuts them at
 /// `limits.nesting`, so the tier counts its own levels too. Pins a runaway `\\number` (the tier expanded
 /// ahead until the input stack was full) and a long chain that ends.
 #[test]
@@ -601,7 +601,7 @@ fn numbers_in_numbers_are_cut_alike() {
     agree("nestednumbers", &doc("", &body));
 }
 
-/// Intuition: a run of `\\relax` does nothing but leave records, so the main loop need not come round between
+/// A run of `\\relax` does nothing but leave records, so the main loop need not come round between
 /// two of them. What the loop does there must still hold: a word waiting before the first one ends, a prefix,
 /// `\\noexpand`, a math list, an alignment or a call whose text ends with one keeps its own rules, a recursion
 /// made of them is still bounded, and steps count alike.
@@ -655,7 +655,7 @@ fn tokens_put_back_are_read_in_runs_alike() {
     );
 }
 
-/// Intuition: a package's load is kept with what it read, and served where those reads hold again. So a load
+/// A package's load is kept with what it read, and served where those reads hold again. So a load
 /// read by the tier must leave the reads the full machine leaves: the same records when it is read, the same
 /// when served from a load the other kind of run kept, and it must not be served where a meaning it read has
 /// changed. The package tests macros it made and macros of the document, counts of its own and of the document,
@@ -723,7 +723,7 @@ fn a_package_read_in_runs_is_kept_and_served_alike() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a loop is known by where its choices begin: the lists under the command that chooses. So a
+/// A loop is known by where its choices begin: the lists under the command that chooses. So a
 /// command that starts a choice must begin where the full machine begins it. `\\setc` and `\\setd` test an
 /// unknown count in each round of a loop, after a call or an `\\fi` the tier takes at the command's head;
 /// `\\setb` computes with it, which the runs of one call site are joined for. Pinned: the tier read on into
@@ -845,7 +845,7 @@ fn effects_kept_up_to_a_last_word_agree() {
     agree_of("last-word", of(true), of(false));
 }
 
-/// Intuition: an expanding scan takes a run of plain characters in one go. What ends a run must still end it: a
+/// An expanding scan takes a run of plain characters in one go. What ends a run must still end it: a
 /// call, a brace, an active character, the end of a list, a `\\par`, the limit on what an expansion holds. Pins one
 /// token too many or too few taken there, in a body, a name and a number, and steps counted other than one by one.
 #[test]
@@ -866,7 +866,7 @@ fn plain_runs_in_scans_agree() {
     }
 }
 
-/// Intuition: arguments that span lists are matched in a copy of the tokens ahead, a short one first. Pins an
+/// Arguments that span lists are matched in a copy of the tokens ahead, a short one first. Pins an
 /// argument that ends at the copy's end (it may go on behind it), one only the long copy holds, and one longer
 /// than both.
 #[test]
@@ -885,7 +885,7 @@ fn arguments_across_copies_agree() {
     agree("copies", &doc(pre, &body));
 }
 
-/// Intuition: an alignment's state is kept under a name per level and column, found by those numbers. Pins two of
+/// An alignment's state is kept under a name per level and column, found by those numbers. Pins two of
 /// them under one name: an alignment in a cell of another, or a column next to one, would take the other's template or width.
 #[test]
 fn alignments_in_alignments_keep_their_own_templates() {
@@ -915,7 +915,7 @@ fn effects_kept_up_to_a_look_or_with_open_groups_agree() {
     agree_of("look", of(true), of(false));
 }
 
-/// Intuition: a line written to the `.aux` runs in a sandbox asked only for the names it defines, so it records
+/// A line written to the `.aux` runs in a sandbox asked only for the names it defines, so it records
 /// nothing else, and the tier forms and tests names there too. Pins a key lost or invented that way: names built
 /// by `\\csname` and a nested call, defined in one arm of a test, defined by an earlier line, and counted by a loop.
 #[test]
@@ -939,7 +939,7 @@ fn names_a_written_line_defines_agree() {
     assert!(["one", "two", "sec:s"].iter().all(|k| keys.contains(k)), "{keys:?}");
 }
 
-/// Intuition: the operand of `\\the` is written in the text of the macro that prints it, so its use belongs to that
+/// The operand of `\\the` is written in the text of the macro that prints it, so its use belongs to that
 /// call, also where it is the text's last token. Bug class pinned: an operand put back to be read again ends the
 /// list it came from, and with it the call, before its use is recorded. The graph then lacks the call's edge to the register.
 #[test]
@@ -974,7 +974,7 @@ fn the_operand_of_the_belongs_to_the_call_that_writes_it() {
     }
 }
 
-/// Intuition: in a cell a read may end the cell: an `&` or `\\cr` at the cell's own brace level brings the `v` part
+/// In a cell a read may end the cell: an `&` or `\\cr` at the cell's own brace level brings the `v` part
 /// first (tex.web § 342), and the end of the `u` part sets that level (§ 324). The tier reads a cell's text up to
 /// there. Pins a token that ends the cell taken as an operand, skipped with a false test, passed as an argument,
 /// brought by a macro, `\\the` or `\\csname`, and a `u` part whose last token a look ahead takes, so that a cell
@@ -1056,7 +1056,7 @@ fn kept_effects_differ(name: &str, source: &str, watch: &str) -> Option<String> 
     ))
 }
 
-/// Intuition: a kept effect stands for the run it came from, so a replayed call leaves what its run leaves: every
+/// A kept effect stands for the run it came from, so a replayed call leaves what its run leaves: every
 /// register it wrote (scratch ones too, whatever group it wrote them in), the definitions, the reports. A later read
 /// of a register must see the value the run gave it. Pins a replay that makes only a run's net writes: a rerun that
 /// replayed calls its last run ran would read other values than a fresh run.
@@ -1086,7 +1086,7 @@ fn a_replayed_call_leaves_what_its_run_leaves() {
     assert!(differing.is_empty(), "{}", differing.join("\n"));
 }
 
-/// Intuition: the same for generated text, whose calls a rerun resumed inside replays by the dozen. Pins the reports
+/// The same for generated text, whose calls a rerun resumed inside replays by the dozen. Pins the reports
 /// of one `blindtext` document, whose graph had one vertex more in a rerun resumed late.
 #[test]
 fn replayed_generated_sections_report_what_their_runs_report() {
@@ -1097,7 +1097,7 @@ fn replayed_generated_sections_report_what_their_runs_report() {
     assert_eq!(differing, None);
 }
 
-/// Intuition: inside an operation a `\\csname` that spells a defined name leaves its token at once, and what it notes
+/// Inside an operation a `\\csname` that spells a defined name leaves its token at once, and what it notes
 /// waits for its place among the records. Names here are spelled by calls, digits and arguments in `\\edef`, in a
 /// number and in another name, held back by `\\expandafter`, undefined at first, registers, colours and labels, or
 /// unknown behind a call or a test: such a name is read again per spelling. Pinned: a note in another order, with
@@ -1125,7 +1125,7 @@ fn names_formed_inside_operations_agree() {
     agree("inner-names", &doc(pre, body));
 }
 
-/// Intuition: `\\ifdim` and `\\the` read dimensions inside an operation: registers, signs, fractions and the `pt`
+/// `\\ifdim` and `\\the` read dimensions inside an operation: registers, signs, fractions and the `pt`
 /// behind the digits, whose letters are read again for each unit asked for. Other units, spaces and calls in
 /// between are the full machine's. Pinned: a step, a value or a token off by one.
 #[test]

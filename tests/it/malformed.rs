@@ -81,7 +81,7 @@ fn mutants() -> Vec<(Vec<u8>, bool)> {
     out
 }
 
-/// Intuition: TeX reads every file alike, so a body errs the same way, at the same place,
+/// TeX reads every file alike, so a body errs the same way, at the same place,
 /// as main file or `\input` file. Bugs pinned: a NUL in the main file stopped the run with
 /// "not a text file" while an `\input` file went on, and an `\input` file's NUL was reported at the `\input` line.
 #[test]
@@ -119,7 +119,7 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: TeX names the line it was reading, so an error from a malformed byte in an
+/// TeX names the line it was reading, so an error from a malformed byte in an
 /// `\input` fragment stands in that fragment. Bug pinned: a NUL in a chapter was reported at
 /// the main file's `\input{chapter}` line.
 #[test]
@@ -141,7 +141,7 @@ fn a_malformed_byte_in_an_input_fragment_is_reported_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: stdin is one more way to hand over the bytes, so a piped Latin-1 byte is the
+/// Stdin is one more way to hand over the bytes, so a piped Latin-1 byte is the
 /// invalid UTF-8 byte LaTeX reports. Bug pinned: stdin was read as UTF-8 and stopped with
 /// "stream did not contain valid UTF-8".
 #[test]
@@ -175,7 +175,7 @@ fn a_latin1_byte_on_stdin_is_reported_as_for_the_file() {
     assert_eq!(file, piped, "{stderr}");
 }
 
-/// Intuition: a byte order mark is no text, so a finding on line 1 has its caret under the
+/// A byte order mark is no text, so a finding on line 1 has its caret under the
 /// same character with or without one. Bug pinned: the snippet kept U+FEFF and the caret sat
 /// one character left of `\undefinedmacro`.
 #[test]
@@ -199,7 +199,7 @@ fn a_byte_order_mark_moves_no_caret() {
     assert_eq!(shown("bom.tex"), shown("plain.tex"));
 }
 
-/// Intuition: pdflatex sets UTF-8 under an 8-bit input encoding as mojibake (`München`
+/// Pdflatex sets UTF-8 under an 8-bit input encoding as mojibake (`München`
 /// comes out `MÃ¼nchen`), so satex reports it: each byte set a character of its own. The same
 /// bytes under `utf8`, and Latin-1 under `latin1`, set one character each and are quiet.
 /// Bug pinned: UTF-8 under `[latin1]inputenc` gave no finding.
@@ -227,7 +227,7 @@ fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     assert_eq!(read_as_bytes(&doc("latin1", b"M\xFCnchen")), []);
 }
 
-/// Intuition: listings takes a line byte by byte, so an umlaut in a listing breaks although the document is `utf8`
+/// Listings takes a line byte by byte, so an umlaut in a listing breaks although the document is `utf8`
 /// (pdflatex: "Invalid UTF-8 byte sequence"). The message names what reads the text, not the input encoding.
 /// Bug pinned: the encoding was blamed, and changing it would break the running text.
 #[test]
@@ -314,7 +314,7 @@ fn satex_first_error(analysis: &Analysis) -> Option<(String, u64)> {
     found.into_iter().next()
 }
 
-/// Intuition: an error stands where the author looks: at the command that raised it (a runaway
+/// An error stands where the author looks: at the command that raised it (a runaway
 /// argument at its call, a missing unit at the assignment), never past the line TeX's `l.` names
 /// nor in another file. Each error kind is checked against pdflatex's `-file-line-error` place,
 /// as main file and as `\input` file. Bug pinned: an error in an `\input` fragment stood at the

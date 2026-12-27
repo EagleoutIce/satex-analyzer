@@ -1327,6 +1327,34 @@ g\par\hrule height 2pt depth 30pt \xdef\total{\the\pagetotal}
     assert!(covers(&analysis, "total", "10.0pt"), "\\total is {:?}", last_body(&analysis, "total"));
 }
 
+/// Bug: satex breaks no page of text, and `\pagetotal` was the length of all of it. TeX breaks at the best place before
+/// the one that no longer fitted (tex.web §§ 1005, 1017): a heading goes to the next page with its first lines, so more
+/// than one item stands there. `pdflatex`: `580.97215pt`, a line later `55.90276pt`.
+#[test]
+fn a_heading_kept_with_its_text_starts_the_next_page() {
+    if !installed() {
+        return;
+    }
+    let analysis = document(
+        r"\documentclass{article}
+\newcount\n
+\begin{document}
+\loop Line of text.\par\advance\n1 \ifnum\n<44 \repeat
+\xdef\before{\the\pagetotal}
+\section{Kept with its text}
+Text a.\par
+\xdef\last{\the\pagetotal}
+Text b.\par Text c.\par
+\xdef\total{\the\pagetotal}
+\xdef\side{\ifdim\pagetotal<200pt low\else high\fi}
+\end{document}",
+    );
+    for (name, tex) in [("before", "526.0pt"), ("last", "580.97215pt"), ("total", "55.90276pt"), ("side", "low")] {
+        assert!(covers(&analysis, name, tex), "\\{name} is {:?}, {tex} in TeX", last_body(&analysis, name));
+    }
+    assert_eq!(last_body(&analysis, "before"), "526.0pt", "nothing broke yet");
+}
+
 /// latex.ltx sets the control characters' category codes in loops (`\catcode0=15`, 1 to 31 active
 /// on pdfTeX, tab a space, `^^J` other, `^^L` active). A fixed table replaces the run's own, so they
 /// read INITEX's: `9,12,12,12` where `pdflatex` gives `15,13,13,13`. Taking the run's ASCII half is
@@ -1377,7 +1405,7 @@ fn scantokens_of_unknown_text_reads_it_back_as_unknown_text() {
     }
 }
 
-/// Intuition: `\pdftexbanner` is fixed by the installed pdfTeX like `\pdftexrevision`, and `pdftex --version`
+/// `\pdftexbanner` is fixed by the installed pdfTeX like `\pdftexrevision`, and `pdftex --version`
 /// prints its parts, so code that takes it apart (hyperxmp scans it back for the PDF producer) runs on known
 /// text. Bug pinned: the banner was unknown text, so every document loading hyperxmp (acmart) forked on
 /// scanning it back. Without a pdfTeX on `PATH` it stays unknown.
@@ -1479,7 +1507,7 @@ fn an_fp_quotient_over_an_unknown_positive_integer_covers_its_values() {
     assert!(covers(&analysis, "Ra", "1") && covers(&analysis, "Ra", "0.5"), "{texts:?}");
 }
 
-/// Intuition: a call met again with an unknown operand takes over what its first runs did. That holds
+/// A call met again with an unknown operand takes over what its first runs did. That holds
 /// only for a call those runs describe: a character in an argument (`\ifx#1c`) or a wider range of the
 /// unknown number may choose the other arm. Pins that the third call's own arm is kept (pdfTeX: `\res`
 /// is 2, `\seen` is defined): the first two runs' arm was taken for certain.
@@ -1538,7 +1566,7 @@ fn two_errors_at_one_place_are_said_once_each() {
     }
 }
 
-/// Intuition: a recursion whose argument doubles each round never returns: pdflatex stops with
+/// A recursion whose argument doubles each round never returns: pdflatex stops with
 /// `TeX capacity exceeded, sorry [main memory size]`. A run cut at a limit did not see it end.
 /// Pins: the cut counted as the recursion's end, so the run ended "incomplete" with exit 0 and no error.
 #[test]
@@ -1552,7 +1580,7 @@ fn a_recursion_a_limit_cut_never_ended() {
     assert!(found.iter().any(|r| r["name"] == "\\a" && r["severity"] == "error"), "{found:?}");
 }
 
-/// Intuition: a beamer frame never closed reads the rest of the document as its body, and pdflatex
+/// A beamer frame never closed reads the rest of the document as its body, and pdflatex
 /// stops: `File ended while scanning use of \beamer@collect@@body`. Library code opened the scan,
 /// but on a path with no approximation the fault is TeX's, not one to assume away.
 /// Pins: every path was dropped, a withheld precision note, and lint exited 0.
@@ -1576,7 +1604,7 @@ fn an_unclosed_frame_is_an_error() {
     assert!(errors.iter().any(|e| e.contains("File ended while scanning")), "{errors:?}");
 }
 
-/// Intuition: TeX's primitive `\input` of a file nowhere to be found asks for another name, and
+/// TeX's primitive `\input` of a file nowhere to be found asks for another name, and
 /// where it cannot ask (nonstop) the job ends: `*** (job aborted, file error in nonstop mode)`.
 /// Pins: a missing `\input` was a warning and the run "complete".
 #[test]

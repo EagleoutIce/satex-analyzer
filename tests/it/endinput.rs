@@ -121,7 +121,7 @@ fn a_skip_past_a_cut_ends_with_the_file_its_conditional_began_in() {
     assert!(ended, "the assumption is reported: {codes:?}");
 }
 
-/// Intuition: a conditional belongs to the input as a whole, not to its file (tex.web §§ 336, 362): one a file leaves open
+/// A conditional belongs to the input as a whole, not to its file (tex.web §§ 336, 362): one a file leaves open
 /// takes the `\else` or `\fi` that follows the `\input`, and `\end` alone complains (§ 1335).
 /// Fault pinned: the file's end closed it, so `\else` text behind the `\input` ran and its `\fi` was extra. The states are
 /// what pdftex, xetex and luatex reach.

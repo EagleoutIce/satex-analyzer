@@ -42,7 +42,7 @@ fn files(dir: &Path, part: &str) -> Vec<String> {
     found
 }
 
-/// Intuition: an engine that cannot run the kernel can load no package on it, so its packages fail at once. Bug pinned:
+/// An engine that cannot run the kernel can load no package on it, so its packages fail at once. Bug pinned:
 /// each package built the kernel anew first, about 200 times for plain `tex`, over an hour in the background.
 #[test]
 fn an_engine_without_a_kernel_tries_no_package() {
@@ -115,7 +115,7 @@ fn a_second_builder_ends_at_once_and_stop_holds_until_resumed() {
     assert_eq!(background::status(&cache).0, "done");
 }
 
-/// Intuition: default-directory builders share one machine lock, so runs under many
+/// Default-directory builders share one machine lock, so runs under many
 /// `XDG_CACHE_HOME`s start one builder, not one each. Pins that: 29 detached builders at once
 /// took the machine's cores.
 #[test]

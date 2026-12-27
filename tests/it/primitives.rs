@@ -603,6 +603,8 @@ fn facts_file(engine: Engine) -> &'static str {
         Engine::PdfTeX => "etex",
         Engine::XeTeX => "xetex",
         Engine::LuaTeX => "luatex",
+        // the builds of LuaTeX have its primitives, and `builtins.rs` checks the pTeX family's
+        _ => unreachable!("{engine:?} has no facts file"),
     }
 }
 
@@ -647,6 +649,7 @@ fn newer_than_the_facts(engine: Engine) -> &'static [&'static str] {
         ],
         Engine::XeTeX => &["ignoreprimitiveerror"],
         Engine::LuaTeX => &["ignoreprimitiveerror", "mathemptydisplaymode"],
+        _ => &[],
     }
 }
 
@@ -775,11 +778,10 @@ fn parameters_start_where_the_measured_engines_start_them() {
     }
 }
 
-/// Intuition: TeX opens the job's log before it reads the first line (tex.web § 534), so the
-/// log exists for `\IfFileExists`, `\pdffilesize` and `\pdffilemoddate`, its text unknown.
-/// Bug: satex had no such file. TeX Live 2022's pdfmanagement takes its XMP date from
-/// `\file_get_timestamp:nN {\jobname.log}`, got `\q_no_value`, and purified that quark,
-/// which expands to itself: 500M steps at `\end{document}` of a `\DocumentMetadata` document.
+/// TeX opens the job's log before it reads the first line (tex.web § 534), so the log exists for `\IfFileExists`,
+/// `\pdffilesize` and `\pdffilemoddate`, its text unknown. Bug: satex had no such file. TeX Live 2022's pdfmanagement
+/// takes its XMP date from `\file_get_timestamp:nN {\jobname.log}`, got `\q_no_value`, and purified that quark, which
+/// expands to itself: 500M steps at `\end{document}` of a `\DocumentMetadata` document.
 #[test]
 fn the_jobs_log_exists_while_the_job_runs() {
     if !crate::support::installed() {
@@ -794,10 +796,9 @@ fn the_jobs_log_exists_while_the_job_runs() {
     assert!(crate::support::defined(&analysis, "sized"), "the log has no size");
 }
 
-/// Intuition: `\openin` of a file the run surely wrote, its text unknown (the job's log), opens it:
-/// `\ifeof` right after it is false (tex.web § 1275), whatever the file holds.
-/// Bug: satex left such a stream unknown, so TeX Live 2022's `\IfFileExists` (through `\openin` and
-/// `\ifeof`) could not tell that `\jobname.log` exists.
+/// `\openin` of a file the run surely wrote, its text unknown (the job's log), opens it: `\ifeof` right after it is
+/// false (tex.web § 1275), whatever the file holds. Bug: satex left such a stream unknown, so TeX Live 2022's
+/// `\IfFileExists` (through `\openin` and `\ifeof`) could not tell that `\jobname.log` exists.
 #[test]
 fn openin_of_the_jobs_log_is_not_at_its_end() {
     let analysis = crate::support::analyze_plain("\\openin1=\\jobname.log \\ifeof1 \\else\\def\\haslog{}\\fi\n");

@@ -630,7 +630,7 @@ const BIB_DOC: &str = "\\documentclass{article}\n\\begin{document}\n\\cite{good,
 const BIB: &str = "@article{good,\n  author = {A},\n  title = {T},\n  journal = {J},\n  year = {2020}\n}\n\
                    @article{bad,\n  author = {B}\n  title = {X},\n  journal = {J},\n  year = {2021}\n}\n";
 
-/// Intuition: a finding about a database stands in the database, where the tool gives up, in every
+/// A finding about a database stands in the database, where the tool gives up, in every
 /// output format, and the citation that needs it is the related place. Pins the finding at the
 /// `\cite` line with the database's line only in the message (and two different numbers there).
 #[test]
@@ -675,7 +675,7 @@ fn a_database_finding_stands_in_the_bib_file_in_every_format() {
     assert!(text.contains(&format!("r.bib:{gives_up}")), "{text}");
 }
 
-/// Intuition: an error raised by tokens stored earlier and run later stands where TeX stops, and the
+/// An error raised by tokens stored earlier and run later stands where TeX stops, and the
 /// place the tokens were written is related, for every package error that quotes user text, with no
 /// package named. Pins the key's origin missing when `\PackageError` quotes a stored `\keys`.
 #[test]
@@ -691,7 +691,7 @@ fn an_error_quoting_stored_text_names_where_it_was_written() {
     assert!(lines.contains(&3) && !lines.contains(&5), "{found}");
 }
 
-/// Intuition: TeX may stop far below the line to mend: where a list's text left vertical mode, where a key's text was
+/// TeX may stop far below the line to mend: where a list's text left vertical mode, where a key's text was
 /// given, where a stored text stands that runs at the end. Such a line is related to the error.
 /// Bug pinned: the errors named only the place TeX stops at.
 #[test]
@@ -780,7 +780,7 @@ fn every_command_counts_columns_alike() {
     }
 }
 
-/// Intuition: a call is shown as one writes it. Bug pinned: `\\x[c]{2}`, the second argument's place read as the
+/// A call is shown as one writes it. Bug pinned: `\\x[c]{2}`, the second argument's place read as the
 /// text `2`.
 #[test]
 fn an_optional_arguments_call_shows_no_bare_argument_number() {

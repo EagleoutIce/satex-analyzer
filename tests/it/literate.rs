@@ -156,7 +156,7 @@ fn products_are_linted_apart_and_the_driver_ends() {
     assert_eq!(products(&directory, "rivals.dtx", RIVALS), ["alpha.sty", "beta.sty"]);
 }
 
-/// Intuition: a file docstrip makes that no run reads and that is no program of its own (a dvips header) is not
+/// A file docstrip makes that no run reads and that is no program of its own (a dvips header) is not
 /// checked, and the lint says so once; one a product reads (a `.def` the package inputs) is checked there.
 /// Pinned: such products were skipped in silence.
 #[test]
@@ -319,7 +319,7 @@ This file was generated from demo.dtx.
     assert_eq!(satex::queries::query::identity(&analysis).kind, "docstrip installation script (.ins)");
 }
 
-/// Intuition: docstrip's `\endbatchfile` ends the job in the batch file TeX was started on, so a batch file
+/// Docstrip's `\endbatchfile` ends the job in the batch file TeX was started on, so a batch file
 /// needs no document's end. Bug pinned: it was read as `\endinput`, and a batch file that tests
 /// `\documentclass` to send plain TeX away was told to append `\end{document}`.
 #[test]
@@ -333,7 +333,7 @@ fn a_batch_file_ends_the_job_itself() {
     assert_eq!(crate::support::diagnosed(&analysis, "missing-end"), Vec::<String>::new());
 }
 
-/// Intuition: TeX started on a batch file waits at the terminal once the file ends without `\endbatchfile`,
+/// TeX started on a batch file waits at the terminal once the file ends without `\endbatchfile`,
 /// and stops where it cannot ask. Bug pinned: a batch file cut short had no finding at all.
 #[test]
 fn a_batch_file_without_its_end_never_ends_the_job() {
@@ -346,7 +346,7 @@ fn a_batch_file_without_its_end_never_ends_the_job() {
     assert!(said[0].contains("\\endbatchfile"), "{said:?}");
 }
 
-/// Intuition: docstrip loaded with `\batchfile` defined reads that file itself and then ends the job, so the
+/// Docstrip loaded with `\batchfile` defined reads that file itself and then ends the job, so the
 /// old form of a batch file needs no `\endbatchfile`. Bug pinned: such a file was said to never end.
 #[test]
 fn a_batch_file_docstrip_runs_itself_ends_with_docstrip() {
@@ -362,7 +362,7 @@ fn a_batch_file_docstrip_runs_itself_ends_with_docstrip() {
     assert_eq!(crate::support::diagnosed(&analysis, "missing-end").len(), 1);
 }
 
-/// Intuition: docstrip reads a preamble as one argument up to `\endpreamble`, so a file that ends first is a
+/// Docstrip reads a preamble as one argument up to `\endpreamble`, so a file that ends first is a
 /// runaway argument to TeX. Bug pinned: the model read on to the end of the input and said nothing.
 #[test]
 fn a_preamble_that_never_ends_is_an_error() {
@@ -375,7 +375,7 @@ fn a_preamble_that_never_ends_is_an_error() {
     assert!(raised.iter().any(|text| text.contains("File ended while scanning")), "{raised:?}");
 }
 
-/// Intuition: a batch file another one runs by `\batchinput` ends only itself (docstrip's
+/// A batch file another one runs by `\batchinput` ends only itself (docstrip's
 /// `\iftopbatchfile`), so what the outer one generates after it still counts. docstrip runs for real, so each
 /// file it makes needs its source: a `generate` names a file made of lines it read.
 #[test]
@@ -649,7 +649,7 @@ const PERCENT: &str = r"% \iffalse meta-comment
 % \endinput
 ";
 
-/// Intuition: docstrip writes no line at all for a line it drops, so the product never holds the
+/// Docstrip writes no line at all for a line it drops, so the product never holds the
 /// documentation between two code blocks. A view that kept one line per `.dtx` line wrote a dropped one
 /// as a lone `%`, which is nothing only while `%` is a comment character. Pinned: a definite
 /// `Missing \begin{document}` at the dropped line, on a package pdflatex loads without any error.
@@ -671,7 +671,7 @@ fn part(name: &str, code: &str) -> String {
     )
 }
 
-/// Intuition: a `\file` may list several `\from`, and docstrip writes them one after the other into
+/// A `\file` may list several `\from`, and docstrip writes them one after the other into
 /// the one product. A product read from its first source alone lacks what the later sources define,
 /// so a name the first part only uses later (`\AtBeginDocument`) looks undefined. Pinned: a definite
 /// "`\twosecond` is never defined in this run" for `two.sty`, which pdflatex loads without error.
@@ -700,7 +700,7 @@ fn a_product_of_two_sources_is_not_judged_by_its_first() {
 const TWO_FROM: &str = "\\input docstrip\n\\generate{\\file{two.sty}{\\from{two.dtx}{package}\\from{twob.dtx}{package}}}\n\
                         \\endbatchfile\n";
 
-/// Intuition: a batch run stands on every file it read and every file it looked for and missed, as a stored
+/// A batch run stands on every file it read and every file it looked for and missed, as a stored
 /// document run does. Pinned: the process kept a run by the texts of the files it read, so a source a `\from`
 /// names that appeared later (an editor creating it beside the batch file) left the product without it.
 #[test]
@@ -719,7 +719,7 @@ fn a_batch_run_is_run_again_once_a_source_it_missed_appears() {
     assert!(second(), "the product holds the second source once it is there");
 }
 
-/// Intuition: the source the run starts from need not be the first. Run from the second source, the
+/// The source the run starts from need not be the first. Run from the second source, the
 /// first one is still read, so what it defines is not missing.
 #[test]
 fn the_second_source_sees_what_the_first_defines() {
@@ -732,7 +732,7 @@ fn the_second_source_sees_what_the_first_defines() {
     assert_eq!(errors(&lint_dtx(&directory, "twob.dtx", &second)), Vec::<String>::new());
 }
 
-/// Intuition: a document of the project loads the package its batch file makes, and that is the whole
+/// A document of the project loads the package its batch file makes, and that is the whole
 /// product, not the code of the source named first. Pinned: the load of a product of several `\from`
 /// read the first source alone, so what the second defines was missing in the document. Each
 /// definition keeps its place in the source that spells it.
@@ -781,7 +781,7 @@ fn undefined_in_selfx(found: &[satex::queries::query::Record]) -> Option<u64> {
     hit["line"].as_u64()
 }
 
-/// Intuition: products are what running the batch program writes, whoever holds it. A `.dtx` whose batch part
+/// Products are what running the batch program writes, whoever holds it. A `.dtx` whose batch part
 /// stands in the file itself has no `.ins`: looking only beside it gave no product, the package code was never
 /// run, and the answer was "no findings, complete". Pinned: the package's undefined macro is found, at its line
 /// of the `.dtx`, with and without a batch file beside it.
@@ -798,7 +798,7 @@ fn a_source_that_unpacks_itself_is_checked_as_its_package() {
     assert_eq!(undefined_in_selfx(&lint_dtx(&beside, "selfx.dtx", SELF)), Some(line));
 }
 
-/// Intuition: where no batch program makes anything of a `.dtx`, its code is still read, under a named
+/// Where no batch program makes anything of a `.dtx`, its code is still read, under a named
 /// assumption the findings show: all code but the driver's is one package. Unread code must never pass as
 /// "no findings, complete".
 #[test]
@@ -834,7 +834,7 @@ fn a_self_extracting_source_of_tex_live_makes_its_package() {
     assert!(!made[SELF_EXTRACTING.1].assumed, "the source's own batch part makes it");
 }
 
-/// Intuition: a product whose profile block does not fit was linted with the base settings, so its findings
+/// A product whose profile block does not fit was linted with the base settings, so its findings
 /// silently ignored what `profiles.package` says. It is named instead.
 #[test]
 fn a_profile_that_does_not_apply_is_said() {

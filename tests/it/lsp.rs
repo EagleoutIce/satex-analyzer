@@ -1109,6 +1109,71 @@ fn begin_completion_closes_before_trailing_text() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Pins V9 and V10: a file name with a blank is replaced whole, and arguments behind the cursor are not written
+/// again, only the missing ones.
+#[test]
+fn completion_replaces_the_file_name_and_keeps_the_arguments() {
+    let text = "\\documentclass{article}\n\\newcommand{\\hallo}[1]{#1}\n\\newcommand{\\zwei}[2]{#1#2}\n\\begin{document}\n\\input{kapitel zwei}\n\\hal{x}\n\\zwe{x}\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-keeps-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("kapitel zwei.tex"), "x\n").unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    let taken = |items: &[Value], label: &str| {
+        let item = items.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("{label}: {:?}", labels(items)));
+        item["textEdit"].clone()
+    };
+    let file = complete(&mut server, &uri, 4, "\\input{kap".len() as u32);
+    if crate::support::installed() {
+        let edit = taken(&file, "kapitel zwei");
+        assert_eq!(edit["range"]["end"]["character"], json!("\\input{kapitel zwei}".len() - 1), "{edit}");
+        assert_eq!(edit["newText"], "kapitel zwei");
+    }
+    let hallo = taken(&complete(&mut server, &uri, 5, 4), "hallo");
+    assert_eq!((hallo["newText"].as_str(), hallo["range"]["end"]["character"].as_u64()), (Some("hallo"), Some(4)));
+    let zwei = taken(&complete(&mut server, &uri, 6, 4), "zwei");
+    assert_eq!(zwei["newText"], "zwei{x\\}{${2:arg}}$0", "{zwei}");
+    assert_eq!(zwei["range"]["end"]["character"], 7);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pins V12: the outline keeps an umlaut under OT1, and lists no name a definer makes beside the one written.
+#[test]
+fn the_outline_names_what_is_written() {
+    let text =
+        "\\documentclass{article}\n\\newcounter{step}\n\\begin{document}\n\\section{Einführung}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("outline-written", text);
+    let id = server.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": uri } }));
+    let symbols = server.response(id)["result"].to_string();
+    if crate::support::installed() {
+        assert!(symbols.contains("Einführung") && !symbols.contains("c@step"), "{symbols}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ConTeXt's pictures: `alt` does nothing there (TeX Live 2026), so both of its keys are offered and written.
+#[test]
+fn a_context_picture_is_described_without_alt() {
+    let text = "\\setuptagging[state=start]\n\\starttext\n\\externalfigure[cow]\n\\externalfigure[cow][]\n\\stoptext\n";
+    let (mut server, uri, _, dir) = open_loaded("context-alt", text);
+    let keys = complete(&mut server, &uri, 3, "\\externalfigure[cow][".len() as u32);
+    assert_eq!(labels(&keys), ["alternativetext", "descriptiontext"]);
+    let at = json!({ "line": 2, "character": 0 });
+    let id = server.request(
+        "textDocument/codeAction",
+        json!({ "textDocument": { "uri": uri }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } }),
+    );
+    let actions = server.response(id)["result"].clone();
+    let written = actions.to_string();
+    assert!(written.contains("[descriptiontext={}, alternativetext={}]"), "{written}");
+    assert!(!written.contains("alt="), "{written}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Inside an argument the list comes from what the run saw the command do.
 #[test]
 fn completion_knows_the_argument_it_is_in() {
@@ -1431,7 +1496,7 @@ mod roots {
         assert!(!marked("plain.tex"));
     }
 
-    /// Intuition: a chapter opened with no document in sight reads as `satex lint -f` reads it: in the body of a
+    /// A chapter opened with no document in sight reads as `satex lint -f` reads it: in the body of a
     /// document that is not known, said once at the top. Bug pinned: each letter was marked, "the font nullfont has
     /// no character", and the quotes were not.
     #[test]
@@ -1613,7 +1678,7 @@ mod roots {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Intuition: an answer about a document is of the texts as they stand, those of the open files it reads included.
+    /// An answer about a document is of the texts as they stand, those of the open files it reads included.
     /// Pins a query about the open root right after a key in its open included file: the key's run still waited for
     /// the debounce, and the answer came from the run before it.
     #[test]
@@ -2100,7 +2165,7 @@ fn hover_shows_the_active_definition_and_folds_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a name set anew in each of many environments (a loop's variable) has as many meanings. The hover shows
+/// A name set anew in each of many environments (a loop's variable) has as many meanings. The hover shows
 /// a few and counts the rest, for `explain` to list.
 /// Set anew in one kind of environment they are one chain of definitions. Either way the value where the cursor is
 /// leads.
@@ -3901,7 +3966,7 @@ fn completion_answers_while_a_run_goes_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a list that comes late is worth nothing, so a completion never waits for the engine past
+/// A list that comes late is worth nothing, so a completion never waits for the engine past
 /// `lsp.answer_ms`, whatever holds it. Here all of it does: an empty cache means a kernel to build, no name index and no
 /// run. The text's own names answer meanwhile, and the list says it is not all. Bug pinned: the first questions after a
 /// document opened waited up to 33 s for the kernel.
@@ -3945,7 +4010,7 @@ fn a_completion_never_waits_for_a_cold_start() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: whatever a person waits on answers in time, with a part that holds or with nothing, and the engine drops
+/// Whatever a person waits on answers in time, with a part that holds or with nothing, and the engine drops
 /// the question its asker gave up. Here an empty cache holds the engine with the kernel. A rename says why it cannot
 /// start: an empty answer would say that the name cannot be renamed. Bug pinned: only completions had a bound, so a
 /// hover or the light bulb's code actions waited out the kernel's build, one behind the other.
@@ -7955,7 +8020,7 @@ fn a_finding_sent_while_the_run_went_on_and_taken_back_is_named() {
     assert!(back.contains("main.tex:4 undefined-control-sequence"), "{back}");
 }
 
-/// Intuition: LaTeX finds the `.aux` and `.toc` of the last build beside the document, so a second session needs
+/// LaTeX finds the `.aux` and `.toc` of the last build beside the document, so a second session needs
 /// one run, not the several a first build takes to settle them. What it says is what a session that builds from
 /// nothing says, also after an edit that moves a label: the kept files are a start, never an answer.
 #[test]
@@ -7996,7 +8061,7 @@ fn a_second_session_builds_on_from_the_files_the_last_one_left() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a page that ships what a session kept opens as if the reader had been there before. The next session
+/// A page that ships what a session kept opens as if the reader had been there before. The next session
 /// answers an unchanged document without a step, and an edit runs from the state before it. Both say what a session
 /// from nothing says. States of another text, of other settings or of a damaged file are a start at most, never an
 /// answer: the preamble's edit runs whole. Bug pinned: an empty document ran at each start for the names to offer
@@ -9051,7 +9116,7 @@ fn lean_scope_records_carry_arguments_math_and_doc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a command is wrapped in `\(…\)` only where TeX says so: its call in a paragraph raises an error, and the
+/// A command is wrapped in `\(…\)` only where TeX says so: its call in a paragraph raises an error, and the
 /// same call in a formula none. What its text holds says nothing: `\dag` and `\ldots` ask for the mode, `\maketitle`
 /// numbers its notes by `\@fnsymbol`. Bug pinned: `\maketitle` completed as `\(\maketitle\)`.
 #[test]
@@ -9349,7 +9414,7 @@ fn typing_a_command_ends_with_the_fresh_run_s_findings() {
     let _ = std::fs::remove_dir_all(&dir2);
 }
 
-/// Intuition: a mistake typed into an open document and taken back leaves what was published when it was opened, and
+/// A mistake typed into an open document and taken back leaves what was published when it was opened, and
 /// while it stands the editor shows what it shows for the same text just opened. Each run says how much of the
 /// document it ran, never more than all of it.
 /// Guards the way of an edit through the server (the mutants of `incremental.rs` skip it): versions, debounce, kept findings.
@@ -9412,7 +9477,7 @@ fn a_mistake_typed_and_taken_back_publishes_what_opening_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: an edit taken back asks for what was just computed, so no step runs again, and the answer is what a
+/// An edit taken back asks for what was just computed, so no step runs again, and the answer is what a
 /// fresh server says of the text. An edit that changed a build file (a heading in the table of contents) is not
 /// answered so: what the older run read is gone.
 /// Pins the server running the whole edit again for every undo.
@@ -9465,7 +9530,7 @@ fn an_edit_taken_back_runs_no_step_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: in a chapter the run before the edit read the chapter's open text, which the edit changed and the undo
+/// In a chapter the run before the edit read the chapter's open text, which the edit changed and the undo
 /// gives back. Nothing on disk changed, so the older run stands.
 /// Pins the look at the disk dropping it: the run of the edit read other text than the buffer now has.
 #[test]
@@ -10553,7 +10618,7 @@ fn trial_loads(said: &str) -> Vec<usize> {
     notes.filter_map(|l| l.split_whitespace().rev().nth(1)?.parse().ok()).collect()
 }
 
-/// Intuition: a pasted name is marked as missing at once; which package gives it takes trial documents, seconds of
+/// A pasted name is marked as missing at once; which package gives it takes trial documents, seconds of
 /// them, so that follows once the server is idle and gives way to every newer edit. The trials of all names are made
 /// together, as `satex lint` makes them, and those made before an edit are not made again. Bug pinned: no mark showed,
 /// and none of a newer edit, until every trial of every pasted name had run.
@@ -10606,7 +10671,7 @@ fn pasted_names_are_marked_before_their_packages_are_tried() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Intuition: the packages a write needs are asked for together: one document with the usual package of every name says
+/// The packages a write needs are asked for together: one document with the usual package of every name says
 /// whether the write runs, and each package is loaded once more to see what it defines for the others. A newer edit
 /// ends the choice, which is then asked for again (`again`). Bug pinned: N names in one write cost a document per name
 /// and one per package chosen before it, one after the other, while the server took no edit.
@@ -10957,7 +11022,7 @@ fn environment_hover_heads_as_begin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a `.dtx` open in the editor is its documentation and the package docstrip makes of it, and the
+/// A `.dtx` open in the editor is its documentation and the package docstrip makes of it, and the
 /// editor reports both, as `satex lint` does. Pinned: the server linted the documentation alone, where the
 /// package code is verbatim, so an error in the package showed only on the command line.
 #[test]

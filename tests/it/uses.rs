@@ -41,7 +41,7 @@ fn unread(analysis: &Analysis) -> usize {
 
 const CHAPTER: (&str, &[u8]) = ("ch2.tex", b"\\def\\inch{3}\n");
 
-/// Intuition: a file is unread only if some run would read it. `\iffalse\input{ch2}\fi` reads nothing in TeX, and
+/// A file is unread only if some run would read it. `\iffalse\input{ch2}\fi` reads nothing in TeX, and
 /// the same holds whatever the command is called. Bug pinned: a text scan for `\input{` reported the skipped
 /// file in a document without `\end{document}`, and did so only under the name `\input`.
 #[test]
@@ -61,7 +61,7 @@ fn an_input_a_conditional_skips_is_not_unread() {
     }
 }
 
-/// Intuition: where a run stops, the text it never came to still names files, and the coverage claim must count
+/// Where a run stops, the text it never came to still names files, and the coverage claim must count
 /// them: by the commands the run knows to read a file, under any name they were given, and by those
 /// `lints.early.inputs` lists. Bug pinned: an alias made with `\let` was invisible, and the setting was not read.
 #[test]
@@ -83,7 +83,7 @@ fn text_a_stopped_run_never_reached_names_its_inputs() {
     assert_eq!(unread(&analysis), 1, "a listed command reads its file");
 }
 
-/// Intuition: a reference by number is one whatever spells it: starred, with a space before its argument, or
+/// A reference by number is one whatever spells it: starred, with a space before its argument, or
 /// through a command of the document. The rules about the word before it must see them all alike, and must leave
 /// alone a reference that prints something else (a page, a name of its own). Bug pinned: only the exact text
 /// `\ref{` was a reference, so `\ref*{…}`, `\ref {…}` and a wrapper lost both findings.
@@ -109,7 +109,7 @@ fn a_reference_by_number_is_one_under_any_spelling() {
     }
 }
 
-/// Intuition: a label without a number is a problem for the references that would print the number, not for one
+/// A label without a number is a problem for the references that would print the number, not for one
 /// that prints the page, under whatever name. Bug pinned: the rule read the command's name off the source, so a
 /// `\pageref` wrapper counted as printing the (empty) number.
 #[test]
@@ -127,7 +127,7 @@ fn a_page_reference_through_a_wrapper_prints_no_number() {
     }
 }
 
-/// Intuition: an author's name typed before a citation is hand-written whatever command cites. Bug pinned: the
+/// An author's name typed before a citation is hand-written whatever command cites. Bug pinned: the
 /// rule accepted four spelled command names, so a document's own `\mycite` lost the finding.
 #[test]
 fn an_author_typed_before_a_wrapped_citation_is_reported() {
@@ -144,7 +144,7 @@ fn an_author_typed_before_a_wrapped_citation_is_reported() {
     }
 }
 
-/// Intuition: a rule across a table is what the run set there, so a command of the document that sets `\hline`
+/// A rule across a table is what the run set there, so a command of the document that sets `\hline`
 /// is the same rule. Bug pinned: the table reader knew rules by seven names, read `\rl` as a cell's text and
 /// lost the finding.
 #[test]
@@ -161,7 +161,7 @@ fn a_rule_through_a_wrapper_is_a_rule() {
     }
 }
 
-/// Intuition: a tie belongs before a reference, and a command is a reference by what it does. Bug pinned: a
+/// A tie belongs before a reference, and a command is a reference by what it does. Bug pinned: a
 /// document that redefines `\ref` to print plain text was told to tie it.
 #[test]
 fn a_name_redefined_to_plain_text_is_no_reference() {
@@ -176,7 +176,7 @@ fn a_name_redefined_to_plain_text_is_no_reference() {
     assert_eq!(found(&redefined, "missing-nonbreaking-space"), 0);
 }
 
-/// Intuition: the argument an occurrence's key was read from is where the document's text spells it, at the call
+/// The argument an occurrence's key was read from is where the document's text spells it, at the call
 /// that made it, also through a wrapper, in a list and inside another command's argument. Every rewrite of a
 /// call rests on this place.
 #[test]
@@ -197,7 +197,7 @@ fn an_occurrence_knows_where_its_key_stands() {
     assert!(label.is_some_and(|(at, close)| at.line == 4 && close.col > at.col), "{label:?}");
 }
 
-/// Intuition: which rules booktabs replaces is a convention of the document, not a list of names in the program:
+/// Which rules booktabs replaces is a convention of the document, not a list of names in the program:
 /// a rule of the document's own making is left alone until `conventions.tables.plain_rules` names it.
 #[test]
 fn the_plain_rules_of_a_table_are_a_setting() {
@@ -213,7 +213,7 @@ fn the_plain_rules_of_a_table_are_a_setting() {
     assert_eq!(found(&listed, "table-rules"), 1);
 }
 
-/// Intuition: how often a word must stand before references to name their kind is the document's convention
+/// How often a word must stand before references to name their kind is the document's convention
 /// (`conventions.ties.learned`): a word seen less often is a word of the sentence, and the reference after it bare.
 /// The reference tied to a capitalized word amid the sentence is named by any count: a noun in every language.
 #[test]
@@ -228,7 +228,7 @@ fn how_often_a_tied_word_names_a_kind_is_a_setting() {
     assert_eq!(found(&stricter, "bare-reference"), 1);
 }
 
-/// Intuition: kpathsea finds `x.tex` or `x` itself for `\input{x}`, as LaTeX's `File `appendix.tex' not found` says
+/// Kpathsea finds `x.tex` or `x` itself for `\input{x}`, as LaTeX's `File `appendix.tex' not found` says
 /// next to an installed `appendix.sty`. Bug pinned: the package was read as the document's text, and 36 errors of
 /// package code met in a paragraph hid the one missing file.
 #[test]
@@ -251,7 +251,7 @@ fn an_input_never_reads_a_package_of_its_name() {
     }
 }
 
-/// Intuition: a file the document inputs and no folder holds is a part of the document the run lacks, whichever
+/// A file the document inputs and no folder holds is a part of the document the run lacks, whichever
 /// command names it. Its run is not the whole document's, though it goes on to the end. A file only tested for is no
 /// part. Bug pinned: `satex lint` ended with "complete: the run reached the end" after a missing chapter.
 #[test]
@@ -273,7 +273,7 @@ fn a_missing_input_leaves_the_run_incomplete() {
     }
 }
 
-/// Intuition: who reads "a file is missing" asks which. Without `\\begin{document}` LaTeX's `\\end{document}` reads the
+/// Who reads "a file is missing" asks which. Without `\\begin{document}` LaTeX's `\\end{document}` reads the
 /// `.aux` nobody wrote, from the kernel, so no finding of the document names it. Bug pinned: the verdict gave a number.
 #[test]
 fn the_verdict_names_a_file_only_the_kernel_asks_for() {
@@ -283,7 +283,7 @@ fn the_verdict_names_a_file_only_the_kernel_asks_for() {
     assert!(said.contains(".aux"), "{said}");
 }
 
-/// Intuition: a file is on the disk or it is not, whatever an earlier missing file would have defined. Each missing
+/// A file is on the disk or it is not, whatever an earlier missing file would have defined. Each missing
 /// input is an error of its own. Bug pinned: the gap the first one leaves made a mere suggestion of the second.
 #[test]
 fn every_missing_input_is_an_error() {
@@ -295,7 +295,7 @@ fn every_missing_input_is_an_error() {
     assert_eq!(said, [(Some(3), Some("error")), (Some(4), Some("error"))]);
 }
 
-/// Intuition: "never used", "never cited" and "not defined" are claims about the whole document. A part that was not
+/// "never used", "never cited" and "not defined" are claims about the whole document. A part that was not
 /// found may hold the use, so the claim is a precision note that names the part, and nothing offers to delete what
 /// the part needs. Each row's part takes the finding back when it is there, so a claim without it is a guess.
 /// Bug pinned: `knuth84` "is never cited", with a fix that deletes it, while the chapter citing it was missing.

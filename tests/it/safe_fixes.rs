@@ -175,7 +175,7 @@ fn breaks(name: &str, files: &Files, keep: &dyn Fn(&Record) -> bool, applies: bo
     (is.as_ref() != Some(&was)).then(|| format!("the page read {was:?}, now {is:?}\n{texts}"))
 }
 
-/// Intuition: `lint --fix` applies safe fixes without a review, so the page must read as before. Each rule that declares
+/// `lint --fix` applies safe fixes without a review, so the page must read as before. Each rule that declares
 /// a safe fix has a document here on which that fix applies.
 /// Pins the sweep of 2026-12-24: fixes called safe deleted words' spaces, a printed link and a space before a mark.
 #[test]
@@ -287,7 +287,7 @@ fn documents_a_safe_fix_once_changed_stay() {
     );
 }
 
-/// Intuition: a fix is worth keeping only if its finding is gone and TeX names no more errors than before. A round that
+/// A fix is worth keeping only if its finding is gone and TeX names no more errors than before. A round that
 /// breaks this is undone, its fix listed and not tried again. Pins `$…$` set around `\end{equation}` once per round
 /// (2026-12-24): three errors became more with every round.
 #[test]
@@ -327,7 +327,7 @@ fn a_fix_that_does_not_help_is_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it, whose errors show only once
+/// The `$` TeX inserts before a `\sum` in text also covers a `\frac` after it, whose errors show only once
 /// `\sum` is a formula. That fix is good if the uncovered errors get fixed too, and is undone if nothing fixes them.
 /// Pins both left as they were, since one error became two (2026-12-24).
 #[test]
@@ -380,7 +380,7 @@ fn offers(read: &apply::Reading) -> Vec<(String, String, String)> {
     read.found.iter().flat_map(of).collect()
 }
 
-/// Intuition: the count of errors alone does not tell a repair from a trade. One that puts another error where its finding
+/// The count of errors alone does not tell a repair from a trade. One that puts another error where its finding
 /// stood, or takes the document's end away, is undone. Pins `load amsfonts` for a `\bold` in text, whose own error took
 /// the undefined name's place, and the deleted `\end{document}`, after which LaTeX writes no PDF.
 #[test]
@@ -413,7 +413,7 @@ fn a_fix_that_trades_one_fault_for_another_is_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: an error can follow from another: an `&` from the `align` no package defines, the document's end met in a
+/// An error can follow from another: an `&` from the `align` no package defines, the document's end met in a
 /// `quote` an included file left open. Its own repair would hide the cause and damage the text, so none is offered, and the
 /// cause's repair goes where the cause is. Pins `write \&` in an equation, and `delete this \end{document}`.
 #[test]
@@ -450,7 +450,7 @@ fn a_finding_that_follows_from_another_offers_no_fix() {
     }
 }
 
-/// Intuition: a package's name is no prose, wherever the error leaves it: LaTeX refuses a `\usepackage` in the body and sets
+/// A package's name is no prose, wherever the error leaves it: LaTeX refuses a `\usepackage` in the body and sets
 /// its argument as text. Pins `write G` for `\usepackage{graphicx}`.
 #[test]
 fn what_a_refused_command_leaves_is_no_prose() {
@@ -462,7 +462,7 @@ fn what_a_refused_command_leaves_is_no_prose() {
     assert!(!read.found.iter().any(|r| r["code"] == "sentence-capital"), "{:?}", offers(&read));
 }
 
-/// Intuition: a package helps only where its command runs: amsfonts' `\bold` is one of formulas. In a formula it is offered,
+/// A package helps only where its command runs: amsfonts' `\bold` is one of formulas. In a formula it is offered,
 /// in text it is not. Pins the load offered for text, where LaTeX then said `\mathbf allowed only in math mode`.
 #[test]
 fn a_package_is_offered_for_the_mode_its_command_runs_in() {
@@ -477,7 +477,7 @@ fn a_package_is_offered_for_the_mode_its_command_runs_in() {
     }
 }
 
-/// Intuition: `--fix` gives a document it has nothing left to do in. Applying every fix a second time changes nothing, for
+/// `--fix` gives a document it has nothing left to do in. Applying every fix a second time changes nothing, for
 /// each rule's document here, safe and unsafe ones. Pins `\cs_new_nopar:Npn` written over the name it defines, again in
 /// each of eight rounds.
 #[test]
@@ -517,7 +517,7 @@ fn fixing_twice_changes_nothing_more() {
     );
 }
 
-/// Intuition: a package brings all its names, not only the one asked for. Where the document made one of them,
+/// A package brings all its names, not only the one asked for. Where the document made one of them,
 /// the load trades one error for another, so it is not offered. Every offer stands alone: it brings the
 /// load it needs. Pins siunitx for `3km` beside the document's `\unit`, physics for `\tr` beside its `\rank`,
 /// and the second `\qty` offered without siunitx.
@@ -545,7 +545,7 @@ fn a_load_that_clashes_with_the_document_is_not_offered() {
     }
 }
 
-/// Intuition: a `\\` that is there already ends no row where `\centering` made it a line's end, so a second one before
+/// A `\\` that is there already ends no row where `\centering` made it a line's end, so a second one before
 /// the rule is no repair. Pins `end the row before it` for a `>{\centering}p{…}` column.
 #[test]
 fn a_row_that_has_its_end_gets_no_second_one() {
@@ -563,7 +563,7 @@ fn a_row_that_has_its_end_gets_no_second_one() {
     }
 }
 
-/// Intuition: a successor takes a package's place only where it has all the document calls. Pins fancyvrb for verbatim in a
+/// A successor takes a package's place only where it has all the document calls. Pins fancyvrb for verbatim in a
 /// document whose own environment calls `\verbatim`, which ran away to the file's end.
 #[test]
 fn a_successor_without_a_called_command_is_not_offered() {
@@ -583,7 +583,7 @@ fn a_successor_without_a_called_command_is_not_offered() {
     }
 }
 
-/// Intuition: a document that lists itself (`\lstinputlisting{\jobname.tex}`) is one file, read by two paths, so nothing in
+/// A document that lists itself (`\lstinputlisting{\jobname.tex}`) is one file, read by two paths, so nothing in
 /// it repeats. Pins `clones`, which moved a block into a macro and wrote each edit twice.
 #[test]
 fn a_document_that_lists_itself_repeats_nothing() {
@@ -598,7 +598,7 @@ fn a_document_that_lists_itself_repeats_nothing() {
     assert!(!read.found.iter().any(|r| r["code"] == "clones"), "{:?}", offers(&read));
 }
 
-/// Intuition: a repair writes all of what is wrong, where it is wrong. Pins half a pair of delimiters (`\left\{ x \right}`,
+/// A repair writes all of what is wrong, where it is wrong. Pins half a pair of delimiters (`\left\{ x \right}`,
 /// a brace too many), a list that ended inside a group, `\renewcommand` for `\endpoint`, a name LaTeX keeps from
 /// `\newcommand` though it has no meaning, and a second `\end{notebox}` where `\end{quote}` was written for the first.
 #[test]

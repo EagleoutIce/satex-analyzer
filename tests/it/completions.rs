@@ -104,7 +104,7 @@ fn the_command_tree_names_each_flag_with_its_help() {
     assert!(format["defaults"].as_array().unwrap().iter().any(|v| v == "text"), "{format}");
 }
 
-/// Intuition: zsh reads its startup file from `$ZDOTDIR` when that is set. Bug pinned: the hook
+/// Zsh reads its startup file from `$ZDOTDIR` when that is set. Bug pinned: the hook
 /// went to `~/.zshrc`, which such a zsh never reads.
 #[test]
 fn install_follows_zdotdir() {
@@ -124,7 +124,7 @@ fn install_follows_zdotdir() {
     assert!(!home.join(".zshrc").exists());
 }
 
-/// Intuition: a startup file is the user's, in whatever encoding. Bug pinned: one Latin-1 byte made the file
+/// A startup file is the user's, in whatever encoding. Bug pinned: one Latin-1 byte made the file
 /// read as empty, and the two satex lines replaced all of it.
 #[test]
 fn install_keeps_a_startup_file_that_is_not_utf8() {
@@ -187,4 +187,16 @@ fn a_command_that_repeats_a_query_is_offered_nowhere() {
     let tree: serde_json::Value = serde_json::from_str(&said(&["completions", "json"], &[])).expect("JSON");
     let queries = tree["queries"].as_array().unwrap();
     assert!(queries.iter().any(|q| q == "project") && !queries.iter().any(|q| q == "distribution"));
+}
+
+/// bash quotes a completed path with a blank, and zsh has `compdef` without the user calling `compinit`.
+#[test]
+fn the_hooks_quote_paths_and_start_compinit() {
+    let hook = |shell: &str| {
+        let out = crate::support::satex().env("COMPLETE", shell).output().expect("satex runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert!(hook("bash").contains("compopt -o filenames"), "{}", hook("bash"));
+    let zsh = hook("zsh");
+    assert!(zsh.starts_with("#compdef") && zsh.contains("|| { autoload -Uz compinit && compinit }"), "{zsh}");
 }

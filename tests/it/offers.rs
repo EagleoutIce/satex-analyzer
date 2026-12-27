@@ -68,7 +68,7 @@ fn offers_now(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &
     }
 }
 
-/// Intuition: a list is worth its best names soon more than each of them whole. One that is due at once has every name
+/// A list is worth its best names soon more than each of them whole. One that is due at once has every name
 /// of the whole list, as the run has it, and says that it is not all, so the next key asks again. Bug pinned: each key
 /// of a word typed fast waited for the usage lines of 300 names, one list behind the other, up to 0.6 s.
 #[test]
@@ -807,7 +807,7 @@ fn a_name_of_another_class_comes_last_with_its_class() {
     assert!(!last.is_empty() && listed(items.clone()).ends_with(&last), "{:?}", listed(items));
 }
 
-/// Intuition: a name is offered by what it means where it is typed, so a later definition of a name the format has
+/// A name is offered by what it means where it is typed, so a later definition of a name the format has
 /// leaves the format's at the earlier place; and a name typed whole is listed however many longer ones rank before
 /// it. Bug pinned: `\writ` offered no `\write` (the kernel wraps it at `\end{document}`), `\if` no `\if`.
 #[test]

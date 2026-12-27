@@ -47,10 +47,8 @@ fn orders<T: Copy>(of: &[T]) -> Vec<Vec<T>> {
     (0..of.len()).flat_map(|i| orders(&without(i)).into_iter().map(move |rest| [vec![of[i]], rest].concat())).collect()
 }
 
-/// Intuition: a command's verdict may read a name it calls, the primitive a name was copied from, or whether a file is
-/// there. After an edit only the commands that read what changed are called again, all from one sandbox, and the answers
-/// are those of a run that knows nothing. Bugs pinned: a copy of another integer parameter (`\let\tries\tolerance`) and
-/// a file that came (`\openin`) left the old verdict in place, and so did other limits.
+/// Bug: a copy of another integer parameter (`\let\tries\tolerance`) and a file that came (`\openin`) left the old
+/// verdict in place, and so did other limits.
 #[test]
 fn a_kept_verdict_knows_all_it_read() {
     if !installed() {
@@ -134,10 +132,9 @@ fn a_kept_verdict_knows_all_it_read() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: a question is answered from the run's end, so what a hover asked before, or another command called before
-/// that changed a name for all, is not in it. Bugs pinned: what a command takes inside an environment was kept as what it
-/// takes outside, and a lint after a hover called it otherwise than one before. A command the document defines was asked
-/// at the document's start too, where it is undefined, and was said to take nothing.
+/// Bug: what a command takes inside an environment was kept as what it takes outside, and a lint after a hover called
+/// it otherwise than one before. A command the document defines was asked at the document's start too, where it is
+/// undefined, and was said to take nothing.
 #[test]
 fn an_answer_does_not_hang_on_the_questions_before() {
     let source = "\\documentclass{article}\n\\def\\takes#1{#1}\n\
@@ -169,9 +166,7 @@ fn an_answer_does_not_hang_on_the_questions_before() {
     }
 }
 
-/// Intuition: a completion list asks what several commands take, and a sandbox costs as much to make as many calls in it.
-/// One a state is made and kept with the run, and the answers are those a run asked nothing else gives. Bug pinned: each
-/// command made sandboxes of its own, a third of what the first list of a word cost.
+/// Bug: each command made sandboxes of its own, a third of what the first list of a word cost.
 #[test]
 fn the_questions_of_a_run_share_its_sandboxes() {
     if !installed() {
@@ -193,8 +188,7 @@ fn the_questions_of_a_run_share_its_sandboxes() {
     }
 }
 
-/// Intuition: a command only an environment takes is tried in several, and an edit elsewhere leaves what each showed.
-/// Bug pinned: only bare answers went to the next run, so after every edit the first list that held `\includeonly` or
+/// Bug: only bare answers went to the next run, so after every edit the first list that held `\includeonly` or
 /// `\caption` tried the environments again, and each question behind it waited out its deadline.
 #[test]
 fn what_environments_showed_of_a_command_outlives_an_edit() {
@@ -223,8 +217,7 @@ fn what_environments_showed_of_a_command_outlives_an_edit() {
     assert_eq!(satex::util::work::during("probe", || ask(&new)), (alone, 0));
 }
 
-/// Intuition: the server answers one question at a time, so one that is out of time leaves the engine to the next.
-/// Bug pinned: a list looked at the clock between two names, never inside the half second one name's probe took.
+/// Bug: a list looked at the clock between two names, never inside the half second one name's probe took.
 #[test]
 fn a_probe_out_of_time_is_left() {
     if !installed() {
@@ -240,8 +233,8 @@ fn a_probe_out_of_time_is_left() {
     assert_eq!(satex::util::work::during("probe", ask), (Some(whole), 0), "the idle work ended it");
 }
 
-/// Intuition: a package is linted the same under any name of its file. Bug pinned: `satex lint -f p.sty` held `./p.sty`,
-/// which the document made for it loads, to be another file, and said nothing about the package's commands.
+/// Bug: `satex lint -f p.sty` held `./p.sty`, which the document made for it loads, to be another file, and said
+/// nothing about the package's commands.
 #[test]
 fn a_package_named_without_its_folder_is_the_one_linted() {
     if !installed() {
@@ -264,10 +257,8 @@ fn a_package_named_without_its_folder_is_the_one_linted() {
     assert!(said[0] > 0 && said.iter().all(|n| *n == said[0]), "{said:?}");
 }
 
-/// Intuition: what a command takes hangs on what its call reads, not on the document or the process that asked. So a new
-/// process has the answers of the last one for another document without a call, and none once a name behind the command, the
-/// class, a file a call looks for or a file the class reads says otherwise. Bug pinned: each process, and each text a run
-/// came back to, tried `\\caption` and `\\label` anew, and one completed meanwhile was written without its braces.
+/// Bug: each process, and each text a run came back to, tried `\\caption` and `\\label` anew, and one completed
+/// meanwhile was written without its braces.
 #[test]
 fn answers_outlive_the_process_while_what_they_read_stands() {
     let _store = satex::util::lock(&STORE);
@@ -362,10 +353,8 @@ fn answers_outlive_the_process_while_what_they_read_stands() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: processes share one store, and one that writes it takes over what another added. A name has another place in
-/// each store, so every answer's reads move, and afterwards each document still finds its own answers. Bug pinned: the
-/// moved place, not the old one, was noted as moved. So answers stood on names they never read, and a store with a place
-/// past the other's end ended the command in a panic.
+/// Bug: the moved place, not the old one, was noted as moved. So answers stood on names they never read, and a store
+/// with a place past the other's end ended the command in a panic.
 #[test]
 fn stores_joined_keep_what_each_answer_read() {
     let _store = satex::util::lock(&STORE);
@@ -406,8 +395,8 @@ fn stores_joined_keep_what_each_answer_read() {
     assert_eq!(again, said.into_iter().map(|s| (s, 0)).collect::<Vec<_>>());
 }
 
-/// Intuition: an answer is one engine's, under the settings its call ran with. Bug it guards against: a store read under
-/// LuaTeX, or with the shell open, that says what a pdfTeX run without it found.
+/// Bug it guards against: a store read under LuaTeX, or with the shell open, that says what a pdfTeX run without it
+/// found.
 #[test]
 fn answers_are_of_one_engine_and_its_settings() {
     let _store = satex::util::lock(&STORE);
@@ -442,9 +431,8 @@ fn answers_are_of_one_engine_and_its_settings() {
     }
 }
 
-/// Intuition: a read of what the trial itself wrote says nothing of the state it began in, but a group's end, another path
-/// and a join bring that state back. Bug pinned: every write counted as a read, so an answer stood on each scratch macro
-/// its call set, and another document or the first formula asked nearly all anew.
+/// Bug: every write counted as a read, so an answer stood on each scratch macro its call set, and another document or
+/// the first formula asked nearly all anew.
 #[test]
 fn a_name_is_read_only_where_the_trial_did_not_write_it() {
     use satex::engine::env::{Binding, Env, GroupKind};
@@ -498,4 +486,106 @@ fn a_name_is_read_only_where_the_trial_did_not_write_it() {
     let mut env = began();
     env.set_value(x, satex::engine::value::Value::Unknown, false);
     assert!(read(&env), "a value's write keeps the meaning");
+}
+
+/// A document linted, explained and fixed alike whether its package and the answers of trial calls are new or kept.
+/// Bugs pinned: a definition was taken for the one in force only where both were one object, which a served package
+/// never gives, and a formula's fix asked only what an earlier run had left known of the command.
+#[test]
+fn a_cold_and_a_warm_run_lint_explain_and_fix_alike() {
+    let _store = satex::util::lock(&STORE);
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("probes-cold-warm"));
+    let package = "\\ProvidesPackage{own}\n\\RequirePackage{expl3}\n\\def\\frac#1#2{[#1/#2]}\n\
+        \\def\\owncup{\\owntwo}\\def\\owntwo#1{\\mathbin{#1}}\n\
+        \\ExplSyntaxOn\n\\cs_new:Npn \\own_short:nn #1 { #1 }\n\\ExplSyntaxOff\n";
+    std::fs::write(dir.join("own.sty"), package).unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{own}\n\\begin{document}\nA \\owncup{x} b.\n\\end{document}\n";
+    let main = dir.join("main.tex");
+    std::fs::write(&main, source).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.dir, cfg.cache.document, cfg.cache.answers) = (Some(dir.join("cache")), false, true);
+    crate::support::seed_kernel(&cfg);
+    let ask = || {
+        satex::analysis::answers::forget();
+        let run = Machine::analyze(source, Some(&main), &cfg);
+        let served = run
+            .package_caches
+            .iter()
+            .any(|(name, .., state)| name == "own" && satex::analysis::machine::cache_served(state));
+        let names = ["frac", "owncup", "own_short:nn"].map(String::from);
+        let explained = names.map(|n| format!("{:?}", satex::queries::query::explain(&run, &[n], false)));
+        let found = serde_json::to_string(&satex::linter::lint(&run)).unwrap();
+        satex::analysis::answers::save(&run, true);
+        (served, found, explained)
+    };
+    let (cold, warm) = (ask(), ask());
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((cold.0, warm.0), (false, true), "the second run is served");
+    assert!(cold.1.contains("own_short:nn") && cold.1.contains("set it as a formula"), "{}", cold.1);
+    assert_eq!(cold.1, warm.1, "findings and fixes");
+    assert_eq!(cold.2, warm.2, "explained");
+}
+
+/// The check of a package's commands has one bound for all, and says how many it did not suffice for: none is passed
+/// over in silence. Bug pinned: each command had a budget of its own.
+#[test]
+fn the_calls_of_a_package_s_commands_share_one_bound() {
+    use satex::project::config::Profile;
+    let source: String = (0..60u8)
+        .map(|i| {
+            let l: String = i.to_string().bytes().map(|b| (b - b'0' + b'a') as char).collect();
+            format!("\\def\\own{l}#1{{\\count255=0 \\loop\\ifnum\\count255<1000 \\advance\\count255 1 \\repeat\\undefinedthing}}\n")
+        })
+        .collect();
+    let of = |rule_steps: u64| {
+        let mut cfg = config();
+        cfg.apply_profile(Profile::Package).unwrap();
+        cfg.limits.rule_steps = rule_steps;
+        let analysis = Machine::analyze(&source, Some(std::path::Path::new("many.sty")), &cfg);
+        let lint = || satex::linter::lint(&analysis);
+        let (found, tokens) = satex::util::work::during("probe token", lint);
+        let faults = found.iter().filter(|r| r["code"] == "package-call-error").count();
+        let rows: Vec<String> = (found.iter().map(|r| r["message"].to_string()))
+            .filter(|m| m.contains("package-call-error") && m.contains("limits.rule_steps"))
+            .collect();
+        (faults, rows, tokens)
+    };
+    let (faults, rows, _) = of(1_000_000_000);
+    assert_eq!((faults, rows.len()), (60, 0), "{rows:?}");
+    let (faults, rows, tokens) = of(6_000);
+    assert_eq!((faults, rows.len()), (0, 1), "{rows:?}");
+    assert!(rows[0].contains("and 57 more"), "{rows:?}");
+    assert!(tokens <= 6_000 + 60 * 512, "{tokens} tokens");
+}
+
+/// Pins E4: an idle server tries only what the text calls, at most `lsp.probe_names` of it, and a kept answer costs
+/// no run, so the next start makes none. Bug: it tried every name in scope, a core busy for two minutes each start.
+#[test]
+fn idle_trials_are_of_the_text_s_commands_bounded_and_kept() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\textbf{a}\\emph{b}\\underline{c}\n\\end{document}\n";
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("probes-idle"));
+    let mut cfg = config();
+    (cfg.cache.dir, cfg.cache.answers) = (Some(dir.clone()), true);
+    let trials = |left: &mut usize| {
+        let run = Machine::analyze(source, None, &cfg);
+        let runs = satex::util::work::during("probe", || satex::queries::query::probe_used(&run, None, left)).1;
+        satex::analysis::answers::save(&run, true);
+        runs
+    };
+    let mut left = 2;
+    assert!(trials(&mut left) > 0 && left == 0, "two names at most, {left} left");
+    let mut left = 2;
+    assert!(trials(&mut left) > 0, "the third name");
+    let mut left = 32;
+    trials(&mut left);
+    assert!(left > 0, "the rest fit the bound");
+    let mut left = 32;
+    assert_eq!((trials(&mut left), left), (0, 32), "all of them kept");
+    let _ = std::fs::remove_dir_all(&dir);
 }

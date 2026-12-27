@@ -401,7 +401,7 @@ fn on_disk(name: &str, source: &str, kernel: bool) -> Option<OnDisk> {
     Some(OnDisk { dir, analysis })
 }
 
-/// Intuition: a directive inside text TeX reads verbatim is that text. Bug pinned: only the kernel's and a few packages'
+/// A directive inside text TeX reads verbatim is that text. Bug pinned: only the kernel's and a few packages'
 /// environment names were skipped, so one of the document's own switched the file's findings off.
 #[test]
 fn a_directive_in_an_own_verbatim_environment_is_text() {
@@ -688,7 +688,7 @@ fn math_left_open_is_reported() {
     assert!(found[0].contains("math mode was still on"), "{found:?}");
 }
 
-/// Intuition: what a `\write` puts after `\newlinechar` is a line of its own when the file is read back. Bug: biblatex
+/// What a `\write` puts after `\newlinechar` is a line of its own when the file is read back. Bug: biblatex
 /// with `backend=bibtex` writes `\bibstyle` and `\bibdata` in one `\write`, so no database counted as named.
 #[test]
 fn a_database_named_behind_a_newline_is_named() {
@@ -698,7 +698,7 @@ fn a_database_named_behind_a_newline_is_named() {
     assert!(findings(&doc.analysis, "missing-bibliography").is_empty());
 }
 
-/// Intuition: a forgotten `$` is reported where the formula starts, and the message names the paragraph's end. Bug
+/// A forgotten `$` is reported where the formula starts, and the message names the paragraph's end. Bug
 /// pinned: it stood at the paragraph's end, lines away. A display no `$` opened keeps its place.
 #[test]
 fn an_unclosed_formula_is_shown_at_its_dollar() {
@@ -712,7 +712,7 @@ fn an_unclosed_formula_is_shown_at_its_dollar() {
     }
 }
 
-/// Intuition: TeX closes a formula at the paragraph's end, so each paragraph that forgets its `$` stops the build again,
+/// TeX closes a formula at the paragraph's end, so each paragraph that forgets its `$` stops the build again,
 /// while more than one error in one paragraph follows from its first. Bug pinned: only the first in the document was said.
 #[test]
 fn each_paragraph_left_in_math_is_reported() {
@@ -878,7 +878,7 @@ fn a_command_that_sets_nothing_where_the_space_stood_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
-/// Intuition: an active character keeps the space after it, unless what it runs reads that space as the gap
+/// An active character keeps the space after it, unless what it runs reads that space as the gap
 /// before an argument. ngerman's `"` does: `"Haus" und` sets `Hausünd`. Any such character is reported, one
 /// that leaves the space (`~`) is not. Bug pinned: lint was silent outside English.
 #[test]
@@ -891,7 +891,7 @@ fn an_active_character_that_ate_its_space_is_reported() {
     assert!(found[0].contains("`\"`") && found[0].contains("Hausünd"), "{found:?}");
 }
 
-/// Intuition: the space is gone because an argument scan skipped it (tex.web § 393), whatever the character then
+/// The space is gone because an argument scan skipped it (tex.web § 393), whatever the character then
 /// sets: under OT1 an `\accent`-built `ü`, a discretionary for `"t`, the same letter for a braced argument. The run
 /// records the skipped space and the rule reads that. Bug pinned: under OT1 `"Haus" und` was missed (the box
 /// `\accent`'s letter is measured in parts it from `Haus`), and the message would have said `Hausund`.
@@ -909,7 +909,7 @@ fn an_active_character_that_ate_its_space_is_reported_in_ot1() {
     assert_eq!(found[0]["col"].as_u64(), space("Haus\""), "{found:?}");
 }
 
-/// Intuition: a space the run set is no finding, whatever stands around it. Without babel `"` is no active
+/// A space the run set is no finding, whatever stands around it. Without babel `"` is no active
 /// character, so `"Haus" und` keeps its space. Under ngerman a shorthand followed by a letter (`"a`), a control
 /// space or punctuation ate nothing.
 #[test]
@@ -926,7 +926,7 @@ fn an_active_character_that_kept_its_space_is_not_reported() {
     }
 }
 
-/// Intuition: the characters a font sets are named by its encoding, not by Latin-1. T1 slot 255 is `\ss` (t1enc.def
+/// The characters a font sets are named by its encoding, not by Latin-1. T1 slot 255 is `\ss` (t1enc.def
 /// `\DeclareTextSymbol{\ss}{T1}{255}`), so ngerman's `" s` sets `ß`. Bug pinned: the message said `Hausÿind`.
 #[test]
 fn a_t1_slot_reads_as_its_encoding_declares_it() {
@@ -938,7 +938,7 @@ fn a_t1_slot_reads_as_its_encoding_declares_it() {
     assert!(found[0].contains("Hausßind"), "{found:?}");
 }
 
-/// Intuition: every message shows what the reader sees, so a T1 `ß` (slot 255) is quoted as `ß`, never as Latin-1 `ÿ`.
+/// Every message shows what the reader sees, so a T1 `ß` (slot 255) is quoted as `ß`, never as Latin-1 `ÿ`.
 /// Bug pinned: `sentence-capital` quoted the lowercase word `große` as `groÿe`.
 #[test]
 fn a_message_quoting_a_t1_word_shows_its_sharp_s() {
@@ -950,7 +950,7 @@ fn a_message_quoting_a_t1_word_shows_its_sharp_s() {
     assert!(found[0].contains("große"), "{found:?}");
 }
 
-/// Intuition: a macro with a parameter reads the letters after a space as its argument (`\two abc` is `\two{a}bc`). The
+/// A macro with a parameter reads the letters after a space as its argument (`\two abc` is `\two{a}bc`). The
 /// space is no mistake; `\two{}` would pass an empty argument.
 #[test]
 fn a_macro_that_takes_the_letters_as_its_argument_is_not_reported() {
@@ -959,7 +959,7 @@ fn a_macro_that_takes_the_letters_as_its_argument_is_not_reported() {
     assert!(findings(&doc.analysis, "command-terminated-space").is_empty());
 }
 
-/// Intuition: `\DeclareMathOperator` sets letters upright, so `arg\,min` in its argument is no product of variables,
+/// `\DeclareMathOperator` sets letters upright, so `arg\,min` in its argument is no product of variables,
 /// and `\min` there would change the operator.
 #[test]
 fn letters_in_an_operator_definition_are_not_reported() {
@@ -989,7 +989,7 @@ fn a_space_in_front_of_a_reference_after_a_non_ascii_letter_is_reported() {
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
-/// Intuition: a pdfTeX column counts bytes, so four `é` move what follows by four columns more than by characters.
+/// A pdfTeX column counts bytes, so four `é` move what follows by four columns more than by characters.
 /// Bug pinned: `bare-reference` cut the line by characters at that column and quoted `{q} and` for `\ref{q}`.
 #[test]
 fn a_bare_reference_after_non_ascii_letters_is_quoted_whole() {
@@ -1000,7 +1000,7 @@ fn a_bare_reference_after_non_ascii_letters_is_quoted_whole() {
     assert!(found.iter().any(|m| m.contains("`\\ref{q}` sets")), "{found:?}");
 }
 
-/// Intuition: a wrapper around `\ref` is one, also through a `\let` copy of `\ref`. Bug pinned: the wrapper was known by
+/// A wrapper around `\ref` is one, also through a `\let` copy of `\ref`. Bug pinned: the wrapper was known by
 /// the spelling of the command in its body, so the copy's references were judged as bare ones.
 #[test]
 fn a_wrapper_around_a_copy_of_ref_is_a_wrapper() {
@@ -1137,7 +1137,7 @@ fn a_lemma_sharing_the_theorem_counter_is_named_by_its_environment() {
     assert!(findings(&doc.analysis, "bare-reference").is_empty());
 }
 
-/// Intuition: a `'` before a word opens a quotation only if a closing `'` follows in the same sentence. Unpaired, it
+/// A `'` before a word opens a quotation only if a closing `'` follows in the same sentence. Unpaired, it
 /// elides a word (`'twas`, `'tis`, `'em`, `'cause`). A possessive `boys'` closes none of them; a real `'quoted'` pair
 /// is still reported. Bug pinned: every elision was said to open a quotation.
 #[test]
@@ -1149,7 +1149,7 @@ fn an_unpaired_apostrophe_before_a_word_is_no_opening_quote() {
     assert_eq!(found[0]["line"], 6, "{found:?}");
 }
 
-/// Intuition: TeX ends a sentence at a period after a group (`\emph{done}.`) or a bracket (`[1].`) as after a plain
+/// TeX ends a sentence at a period after a group (`\emph{done}.`) or a bracket (`[1].`) as after a plain
 /// word, since the group's end changes no space factor. Both rules share one sentence-end predicate across the group: a
 /// lowercase start is reported, and no fix turns the sentence space into a word space. Plain words and abbreviations
 /// keep their verdicts. Bug pinned: `\emph{done}. this` was said to run on, with the fix `.\ `.
@@ -1167,7 +1167,7 @@ fn a_sentence_ends_after_a_group_as_after_a_word() {
     assert!(spacing.iter().all(|r| r["line"] == 7), "{spacing:?}");
 }
 
-/// Intuition: a command's letters continue a word only where the document typed that word's letters before it on the
+/// A command's letters continue a word only where the document typed that word's letters before it on the
 /// call's line. A macro's definition text continues nothing: `\foo bar` sets `FOObar` and is reported, wherever `\foo`
 /// is defined. Bug pinned: a same-file `\newcommand` silenced the finding.
 #[test]
@@ -1178,7 +1178,7 @@ fn a_same_file_macro_text_continues_no_word() {
     assert_eq!(lines, [4], "{found:?}");
 }
 
-/// Intuition: a theorem kind's name is the title its defining call gave. amsthm and the kernel define no
+/// A theorem kind's name is the title its defining call gave. amsthm and the kernel define no
 /// `\theoremname`, and a bare `\ref` prints only the number, so it is reported under both, as with a `\theoremname` the
 /// document defines. Bug pinned: amsthm theorem labels were never reported.
 #[test]
@@ -1195,7 +1195,7 @@ fn a_bare_reference_to_a_theorem_is_reported_whatever_defined_it() {
     }
 }
 
-/// Intuition: the tie fix writes `~` only where `~` is the format's tie. After the document makes `~` an ordinary
+/// The tie fix writes `~` only where `~` is the format's tie. After the document makes `~` an ordinary
 /// character (`\catcode`) or defines it, a written `~` prints a tilde: the finding stays, without the fix. A `\verb`
 /// holding a `~` keeps its category only inside the verbatim, so the fix is still offered there. Bug pinned: `--fix`
 /// wrote `in~\ref` after `\catcode`\~=12`.
@@ -1213,7 +1213,7 @@ fn the_tie_fix_writes_a_tilde_only_where_it_is_the_tie() {
     }
 }
 
-/// Intuition: each `\newlabel` defines a label anew, so `\ref` prints what the last one numbers. Bug pinned: the first
+/// Each `\newlabel` defines a label anew, so `\ref` prints what the last one numbers. Bug pinned: the first
 /// one's kind was named in the finding and its fix.
 #[test]
 fn a_label_set_twice_is_what_the_last_one_numbers() {
@@ -1249,7 +1249,7 @@ fn a_space_in_front_of_a_label_or_a_footnote_is_reported() {
     assert!(found.iter().any(|f| f.contains("\\footnote")), "{found:?}");
 }
 
-/// Intuition: a line breaks only at glue that is in the list. `\begin{lstlisting}[label=l]` ends the paragraph before
+/// A line breaks only at glue that is in the list. `\begin{lstlisting}[label=l]` ends the paragraph before
 /// it writes its label, which takes the space off (tex.web § 816). A label right at a paragraph's end keeps it.
 /// Bug pinned: the end of the line before a listing was to be deleted.
 #[test]
@@ -1754,7 +1754,7 @@ fn a_bracket_after_a_quiet_command_is_counted() {
     assert!(found.iter().any(|m| m.contains("1 `(` and 0 `)`")), "{found:?}");
 }
 
-/// Intuition: no command's arguments are hidden unless you name it. Bug pinned: a default list skipped the prose of
+/// No command's arguments are hidden unless you name it. Bug pinned: a default list skipped the prose of
 /// `\todo` and six other names, and the same command spelled otherwise was read.
 #[test]
 fn no_command_is_quiet_by_name() {
@@ -1921,7 +1921,7 @@ fn a_name_built_with_csname_is_not_an_unused_definition() {
     assert!(found.iter().any(|f| f.contains("literal")), "a written name is still reported: {found:?}");
 }
 
-/// Intuition: a macro defined one way or the other by a test nobody can decide is used by its first call, whichever it
+/// A macro defined one way or the other by a test nobody can decide is used by its first call, whichever it
 /// is. Bug pinned: the call read satex's joined text and linked neither definition, so both were called unused.
 #[test]
 fn each_definition_an_undecided_test_makes_is_used_by_the_call() {
@@ -1933,7 +1933,7 @@ fn each_definition_an_undecided_test_makes_is_used_by_the_call() {
     assert!(found.len() == 1 && found[0].contains("unused"), "{found:?}");
 }
 
-/// Intuition: what a used macro's text names is used, on the branch the run took. The kernel's texts cannot name a
+/// What a used macro's text names is used, on the branch the run took. The kernel's texts cannot name a
 /// document's macro, so the rule does not walk them. Pins that a kernel name the document gave a new text is not taken
 /// for one of those: `\today`, redefined and used, names `\never` on a branch no run takes, while `\unused` is named
 /// nowhere.
@@ -1946,7 +1946,7 @@ fn a_name_in_a_redefined_kernel_macro_is_not_an_unused_definition() {
     assert!(found.len() == 1 && found[0].contains("unused"), "{found:?}");
 }
 
-/// Intuition: `unused-package` asks only about packages the document loads, and looks no further where it loads none.
+/// `unused-package` asks only about packages the document loads, and looks no further where it loads none.
 /// Pins that the early end is no silence: an unused package is still found beside a used one, and so is one its own
 /// style file loads.
 #[test]
@@ -1964,7 +1964,7 @@ fn an_unused_package_among_others_is_still_found() {
     assert_eq!((of("idle"), of("below"), of("busy")), (1, 1, 0), "{found:?}");
 }
 
-/// Intuition: a package acts through the registers it sets when the run reads them, e.g. `\textwidth`, which
+/// A package acts through the registers it sets when the run reads them, e.g. `\textwidth`, which
 /// `\begin{document}` copies into `\hsize`. Bug pinned (c3-5): `[margin=3cm]{geometry}` was told to be deleted, which
 /// narrows the text. A register no one reads keeps the finding.
 #[test]
@@ -2235,7 +2235,7 @@ fn a_label_from_a_macro_body_is_reported_at_the_call() {
     assert!(found[0].starts_with("4:1 ") && found[0].contains("via `\\greet`"), "{found:?}");
 }
 
-/// Intuition: one macro that labels and refers (`\\label{sec:#1} \\ref{sec:#1}`) or has a `\\foreach` body uses its
+/// One macro that labels and refers (`\\label{sec:#1} \\ref{sec:#1}`) or has a `\\foreach` body uses its
 /// labels: "never referenced" there is false. Pins three drops of such a use: the key not spelled in the call's source
 /// (`\\body{1}`), the read at the label's own call, and the label's own site counted as the use. A label the macro
 /// never refers to is still reported.
@@ -2562,7 +2562,7 @@ fn a_bare_reference_in_a_table_cell_is_no_finding() {
     assert_eq!(lines, [9], "{found:?}");
 }
 
-/// Intuition: `\solutionstrue` is a local `\let`. In a `quote` it is undone at `\end`, and the exercise after it reads
+/// `\solutionstrue` is a local `\let`. In a `quote` it is undone at `\end`, and the exercise after it reads
 /// the old value: pdflatex sets no solution. Fault pinned: only `\def` and `\newcommand` were looked at. A switch tested
 /// in its group, set by `\global`, or set again before the test is right.
 #[test]
@@ -2665,7 +2665,7 @@ fn a_skip_primitive_is_rewritten_to_the_latex_command() {
     assert_eq!(fixes, [r"\vspace{\baselineskip}", r"\hspace{1em plus 2pt}"], "{found:?}");
 }
 
-/// Intuition: a typo in a magic comment's head or key makes it a plain comment, so editors build with another engine or
+/// A typo in a magic comment's head or key makes it a plain comment, so editors build with another engine or
 /// root than meant. Pins: `% !rex program = tex` went unreported; the head is fixed to `!TeX`, a misspelled key to its
 /// known name, and a correct comment stays quiet.
 #[test]
@@ -2684,7 +2684,7 @@ fn a_misspelled_magic_comment_is_found_and_fixed() {
     assert!(findings(&doc.analysis, "misspelled-magic-comment").is_empty());
 }
 
-/// Intuition: a `%` is a comment as meant at a line's start, after a space, a command, a brace, at a line's
+/// A `%` is a comment as meant at a line's start, after a space, a command, a brace, at a line's
 /// end, in math, and after a number TeX read as a value. Only a digit set as text, with text lost after it, is a finding.
 #[test]
 fn a_percent_meant_as_a_comment_is_quiet() {
@@ -2700,7 +2700,7 @@ fn a_percent_meant_as_a_comment_is_quiet() {
     assert!(found.len() == 1 && found[0].contains("here"), "{found:?}");
 }
 
-/// Intuition: a label is used when any `\\ref` names it, wherever that `\\ref` stands: in a footnote, a caption,
+/// A label is used when any `\\ref` names it, wherever that `\\ref` stands: in a footnote, a caption,
 /// `\\emph`. Soundness: `unused-label` must never call a used label unused. Bug pinned: on a run without a `.aux`, a
 /// `\\ref` inside a command's argument recorded no reference, so its label was reported unused.
 #[test]
@@ -2719,7 +2719,7 @@ fn a_label_used_only_inside_an_argument_is_not_unused() {
     }
 }
 
-/// Intuition: in a definition's body `#` must be followed by `#` or a parameter's number; TeX reports any other `#`
+/// In a definition's body `#` must be followed by `#` or a parameter's number; TeX reports any other `#`
 /// right at the definition (tex.web § 479). Soundness: a real TeX error must never go unreported. Pins:
 /// `\\def\\ck#1{The year # is.}` reported only the later "You can't use `macro parameter character #'" at the use, not
 /// the definition's error.
@@ -2742,7 +2742,7 @@ fn an_illegal_parameter_number_is_reported_at_the_definition() {
     assert!(!findings(&analysis, "raised-error").iter().any(|m| m.contains("Illegal parameter")));
 }
 
-/// Intuition: an entry key is text the document gave a writing call (`\index{x}`). The `.aux` read back at the end
+/// An entry key is text the document gave a writing call (`\index{x}`). The `.aux` read back at the end
 /// passes `\contentsline{section}{…}{1}` on to the `.toc`: that is the run's own text. Pins: "section" and "1" showed
 /// up as index entries in the `.aux`.
 #[test]
@@ -2760,7 +2760,7 @@ fn a_contents_line_read_back_from_the_aux_is_no_entry() {
     assert!(entries.is_empty(), "{entries:?}");
 }
 
-/// Intuition: a package or class of the project is code, where `\csname` and `\hskip` are its tools; the plain-TeX
+/// A package or class of the project is code, where `\csname` and `\hskip` are its tools; the plain-TeX
 /// advice is for the document's text. Pins 35 findings on a thesis's own `xlistings.sty`.
 #[test]
 fn a_primitive_in_a_project_package_is_not_reported() {
@@ -2782,7 +2782,7 @@ fn a_primitive_in_a_project_package_is_not_reported() {
     assert!(!files.is_empty() && files.iter().all(|f| f.ends_with("main.tex")), "{files:?}");
 }
 
-/// Intuition: a finding that explains a raised error hides that one error, and with several raised at one place and
+/// A finding that explains a raised error hides that one error, and with several raised at one place and
 /// none quoted, it cannot tell which. Soundness: a real TeX error must never go unreported. Pins:
 /// `\\includegraphics[widht=2cm]{x}` with no `x` lost keyval's `widht undefined` behind `missing-graphic` (2026-12-17).
 #[test]
@@ -2793,7 +2793,7 @@ fn a_missing_graphic_hides_no_other_error_of_its_line() {
     assert!(found.iter().any(|m| m.contains("widht undefined")), "{found:?}");
 }
 
-/// Intuition: web2c skips a UTF-8 byte order mark at a file's start, so the class line after it
+/// Web2c skips a UTF-8 byte order mark at a file's start, so the class line after it
 /// is the first command. Pins: a BOM file got a false `Missing \begin{document}` (2026-12-17).
 #[test]
 fn a_byte_order_mark_is_no_text() {
@@ -2802,7 +2802,7 @@ fn a_byte_order_mark_is_no_text() {
     assert_eq!(findings(&analysis, "raised-error"), Vec::<String>::new());
 }
 
-/// Intuition: a character of category 15 is skipped after TeX's error (tex.web § 346). Soundness: pdflatex stops there,
+/// A character of category 15 is skipped after TeX's error (tex.web § 346). Soundness: pdflatex stops there,
 /// so satex must say so. Pins: a NUL byte in a text line and a `^^?` were silent (2026-12-17).
 #[test]
 fn an_invalid_character_is_reported() {
@@ -2814,7 +2814,7 @@ fn an_invalid_character_is_reported() {
     }
 }
 
-/// Intuition: TeX reads an empty main file to its end and aborts with no legal `\end`.
+/// TeX reads an empty main file to its end and aborts with no legal `\end`.
 /// Pins: `satex lint -f empty.tex` said "no findings" (2026-12-17).
 #[test]
 fn an_empty_main_file_has_no_legal_end() {
@@ -2822,7 +2822,7 @@ fn an_empty_main_file_has_no_legal_end() {
     assert!(!findings(&analysis, "missing-end").is_empty());
 }
 
-/// Intuition: the end is missing behind the last code, not behind the comments a file closes with (editor settings, a
+/// The end is missing behind the last code, not behind the comments a file closes with (editor settings, a
 /// licence). Pins: `missing-end` stood on the last comment line.
 #[test]
 fn a_missing_end_stands_behind_the_last_code() {
@@ -2835,7 +2835,7 @@ fn a_missing_end_stands_behind_the_last_code() {
     }
 }
 
-/// Intuition: satex runs the kernel's own expl3, so an expl3-shaped name it never defined is undefined for TeX too.
+/// Satex runs the kernel's own expl3, so an expl3-shaped name it never defined is undefined for TeX too.
 /// Soundness: pdflatex says "Undefined control sequence". Pins: `\prop_bogus:Nn` was stepped over by its signature and
 /// never reported (2026-12-17).
 #[test]
@@ -2978,7 +2978,7 @@ fn a_math_accent_is_not_suggested_as_an_operator() {
     );
 }
 
-/// Intuition: a document that ties a word to its references (`Abschnitt~\ref`) names the kind with that word, in any
+/// A document that ties a word to its references (`Abschnitt~\ref`) names the kind with that word, in any
 /// language, so no `\sectionname` has to exist. A word tied to labels of two kinds (`siehe~\ref`) names none, and a
 /// document that never ties anything still has its bare references reported. Bug pinned: `Abschnitt~\ref` under
 /// ngerman was reported bare, as babel defines no `\sectionname`.
@@ -3011,7 +3011,7 @@ fn typeset_of(name: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// Intuition: slot 39 of OT1 and T1 is `\textquoteright` (`\DeclareTextSymbol{\textquoteright}{OT1}{`\'}`), so an
+/// Slot 39 of OT1 and T1 is `\textquoteright` (`\DeclareTextSymbol{\textquoteright}{OT1}{`\'}`), so an
 /// apostrophe is set as `’`, as pdflatex's text layer shows. The slot comes from the run's own declaration, which the
 /// old reading of the `.def` file could not parse (a `` `\' `` slot). Pins `It's` where pdflatex has `It’s`.
 #[test]
@@ -3023,7 +3023,7 @@ fn an_apostrophe_is_set_as_the_closing_quote_in_every_encoding() {
     }
 }
 
-/// Intuition: a letter an encoding names (`ß`, `ä`) shows as that letter, however the document typed it: a command, an
+/// A letter an encoding names (`ß`, `ä`) shows as that letter, however the document typed it: a command, an
 /// accent, or the UTF-8 character through inputenc. OT1 builds `ä` with `\accent`, T1 has the slot. Pins every spelling
 /// setting the same text under both encodings.
 #[test]
@@ -3037,7 +3037,7 @@ fn sharp_s_and_umlauts_are_the_same_text_under_ot1_and_t1() {
     }
 }
 
-/// Intuition: the argument of `\cline` is a column range `1-1,2-2`, a number to TeX, not prose. A hyphen between its
+/// The argument of `\cline` is a column range `1-1,2-2`, a number to TeX, not prose. A hyphen between its
 /// numbers is no dash to correct. pdflatex sets the same text and says nothing. Pins a `wrong-dash` finding on `1-1`.
 #[test]
 fn a_typed_numeric_argument_is_code_to_the_prose_rules() {
@@ -3046,7 +3046,7 @@ fn a_typed_numeric_argument_is_code_to_the_prose_rules() {
     assert_eq!(findings(&doc.analysis, "wrong-dash"), Vec::<String>::new());
 }
 
-/// Intuition: `\sbox` and `lrbox` store text in a box register (LaTeX's buffer), and `\usebox` sets it where it is
+/// `\sbox` and `lrbox` store text in a box register (LaTeX's buffer), and `\usebox` sets it where it is
 /// called, so pdflatex's page reads `Then Buffered text end.` Pins (red, owner cx, tests/known-red.txt): the text is
 /// set where the box is stored (`Buffered textThen end.`), `\usebox` adds nothing, and the `lrbox` environment's name
 /// shows as text (`▢ lrboxBuffered text`).
@@ -3062,7 +3062,7 @@ fn a_saved_box_is_typeset_where_it_is_used() {
     }
 }
 
-/// Intuition: pgf collects what a `pgfonlayer` draws and emits the layers in the order `\pgfsetlayers` names at the
+/// Pgf collects what a `pgfonlayer` draws and emits the layers in the order `\pgfsetlayers` names at the
 /// end of the picture, so pdflatex's page shows the `back` node before the `main` one although it comes later in
 /// the source. Pins (red, owner cx, tests/known-red.txt): the typeset text keeps source order, `Main layer textBack
 /// layer text`, the same replay gap as the saved boxes.

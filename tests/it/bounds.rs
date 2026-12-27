@@ -1,7 +1,7 @@
 //! What a stranger's files may take: every input ends within `limits.memory` and `limits.seconds`, and satex says
 //! which limit cut it.
 //!
-//! Intuition: a document, a build file, a database, a font or an archive is a program for satex, small and
+//! A document, a build file, a database, a font or an archive is a program for satex, small and
 //! as large as it likes once it runs. Pins hangs and aborts of one page of input each: Lua loops inside coroutines,
 //! finalizers and patterns, a `build.lua` that reads any file, `@string`s that double, an EPS header naming itself,
 //! streams that unpack a thousandfold.
@@ -171,7 +171,7 @@ fn every_input_ends_and_names_its_limit() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: how long a file is is known before it is read. Pins: a sparse 3.5 GB `big.tex` was read whole to look
+/// How long a file is is known before it is read. Pins: a sparse 3.5 GB `big.tex` was read whole to look
 /// for an archive's mark, and a named pipe called `t.bib` held a run up for good.
 #[test]
 fn a_file_too_long_is_named_and_left_out() {
@@ -188,7 +188,7 @@ fn a_file_too_long_is_named_and_left_out() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a folder of someone else's may hold a named pipe under any name satex reads, and opening one waits for
+/// A folder of someone else's may hold a named pipe under any name satex reads, and opening one waits for
 /// its writer. A row: the command, the pipe, what is said. Pins two waits for ever: `lint` hashing a pipe `t.aux`, and
 /// a main file that is a pipe, taken for one the user feeds. One that is fed is still read.
 #[cfg(unix)]
@@ -236,7 +236,7 @@ fn a_pipe_in_the_folder_holds_nothing_up() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Intuition: linting a folder is no word of trust in it, so its `build.lua` learns what its bundle holds and nothing
+/// Linting a folder is no word of trust in it, so its `build.lua` learns what its bundle holds and nothing
 /// else. Pins: it read any file by path or link, and the environment, into settings that reports print.
 #[test]
 fn build_lua_sees_its_bundle_only() {
@@ -321,7 +321,7 @@ fn ordinary_lua_runs_to_its_end() {
     assert_eq!(crate::support::last_body(&analysis, "R"), "5000050003/1000");
 }
 
-/// Intuition: a picture's header is read, never followed in a circle. Pins: a DOS EPS whose PostScript section is the
+/// A picture's header is read, never followed in a circle. Pins: a DOS EPS whose PostScript section is the
 /// file itself never ended, and a box of the largest integers overflowed.
 #[test]
 fn a_picture_that_names_itself_has_no_size() {
@@ -342,7 +342,7 @@ fn a_picture_that_names_itself_has_no_size() {
     assert!(eps_page_size(text).is_some());
 }
 
-/// Intuition: what a PDF unpacks to is one sum over its streams. Pins: 64 object streams of 6 kB kept 350 MB, and
+/// What a PDF unpacks to is one sum over its streams. Pins: 64 object streams of 6 kB kept 350 MB, and
 /// more streams kept more.
 #[test]
 fn a_pdf_unpacks_to_one_bound() {
@@ -370,7 +370,7 @@ fn a_pdf_unpacks_to_one_bound() {
     assert_eq!(size(&pdf(400, 8)), None, "past the bound nothing is known");
 }
 
-/// Intuition: a PDF's values are read where they stand. Pins: a filter named by an object whose string never ends
+/// A PDF's values are read where they stand. Pins: a filter named by an object whose string never ends
 /// sliced past it, and an array naming one large object over and over copied it each time.
 #[test]
 fn a_filter_of_a_pdf_is_read_in_place() {
@@ -392,7 +392,7 @@ fn a_filter_of_a_pdf_is_read_in_place() {
     assert!(!said.contains("limits.memory") && !said.contains("satex hit a bug"), "{said}");
 }
 
-/// Intuition: an entry counts by what it writes, not by what it says of itself. Pins: 100 stored entries over one
+/// An entry counts by what it writes, not by what it says of itself. Pins: 100 stored entries over one
 /// payload, each declared empty, wrote 100 MB under a limit of 50.
 #[test]
 fn a_zip_entry_is_as_long_as_it_says() {
@@ -428,7 +428,7 @@ fn a_zip_entry_is_as_long_as_it_says() {
     assert_eq!(unzip(&zip(64), 1280).unwrap().len(), 20);
 }
 
-/// Intuition: a constant is looked up by name and the last of a name counts (bibtex.web), and what values expand to
+/// A constant is looked up by name and the last of a name counts (bibtex.web), and what values expand to
 /// is bounded over the database. Pins: 60 doubling `@string`s, and 60000 constants searched one by one.
 #[test]
 fn constants_expand_within_a_bound() {
@@ -445,7 +445,7 @@ fn constants_expand_within_a_bound() {
     assert!(took.as_secs() < 5, "{took:?}");
 }
 
-/// Intuition: a cache is a file like any other and may be damaged on its way. Pins: a flipped bit that still decoded
+/// A cache is a file like any other and may be damaged on its way. Pins: a flipped bit that still decoded
 /// made every later run end in a slice out of range.
 #[test]
 fn a_damaged_kernel_cache_is_built_again() {

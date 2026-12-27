@@ -278,7 +278,7 @@ fn a_crate_embeds_no_file_from_outside_by_path() {
     assert!(outside.is_empty(), "name them in the crate's build.rs: {outside:#?}");
 }
 
-/// Intuition: `as_int` has no answer for a value a join left as several, so a default put in its place is a guess that
+/// `as_int` has no answer for a value a join left as several, so a default put in its place is a guess that
 /// runs on as certain. Bug: `\newlinechar`, `\lefthyphenmin` and `\catcodetable` read so took one arm's answer for both.
 /// Engine code asks `Machine::int_parameter`, or says what an open value means.
 #[test]
@@ -322,7 +322,7 @@ const OWN: [&str; 7] = [
     "bin/",
 ];
 
-/// Intuition: a file of a project may be a named pipe, and opening one waits for its writer for ever. So each is opened
+/// A file of a project may be a named pipe, and opening one waits for its writer for ever. So each is opened
 /// by `satex::util` (`open`, `read`, `read_to_string`, `read_whole`, `head`, `copy`), which asks first. Pins reads that
 /// went around it: a pipe called `doc.aux` held `satex lint` up for good. `/proc` and `/dev` are the system's.
 #[test]
@@ -347,7 +347,7 @@ fn a_file_of_a_project_is_opened_by_util() {
     assert!(found.is_empty(), "opened directly, a pipe there is waited for:\n{}", found.join("\n"));
 }
 
-/// Intuition: a workflow token does what its job needs and no more, and no job
+/// A workflow token does what its job needs and no more, and no job
 /// runs code changed since review. The holes: release builds could write to the
 /// repository, the site build ran a script from another project's branch, and
 /// released binaries skipped the lock file.

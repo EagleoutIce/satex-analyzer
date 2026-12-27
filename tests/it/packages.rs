@@ -360,7 +360,7 @@ fn cleveref_reads_every_label_of_a_list() {
     assert_eq!(refs, ["a", "b", "c"], "{refs:?}");
 }
 
-/// Intuition: biblatex's control file names the databases in `bcf:datasource` alone. Bug pinned: its data model
+/// Biblatex's control file names the databases in `bcf:datasource` alone. Bug pinned: its data model
 /// lists the field `library`, and beside a `library.bib` that element was read as a database the document names.
 #[test]
 fn biblatex_citations_and_resources_are_observed_from_what_it_writes() {
@@ -570,7 +570,7 @@ fn soul_spaces_a_text_with_a_command_in_it() {
     );
 }
 
-/// Intuition: soul sets each word at `\hsize1sp` and takes its lines apart with `\lastbox`, so it needs
+/// Soul sets each word at `\hsize1sp` and takes its lines apart with `\lastbox`, so it needs
 /// the word's lines. A named operator is a `\mathop{…}` group, a box like any other (tex.web § 749).
 /// pdflatex: no error.
 /// Bug: an unknown-size `\mathop{…}` left the word's lines unknown, so soul's `\lastbox` and `\ifdim`
@@ -589,7 +589,7 @@ fn soul_underlines_a_named_operator_on_one_path() {
     assert!(raised.is_empty(), "{raised:?}");
 }
 
-/// Intuition: soul counts a word's lines with `\lastbox`. Math in the word is one `\hbox`, which no line
+/// Soul counts a word's lines with `\lastbox`. Math in the word is one `\hbox`, which no line
 /// break splits, so the word is one line whatever the formula's size (tex.web § 863). satex need not size
 /// a radical or a list: the one line is known. pdflatex: no error.
 /// Bug: a formula of unknown size left the word's lines unknown, so every `\lastbox`/`\ifvoid` round parted
@@ -609,7 +609,7 @@ fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
     }
 }
 
-/// Intuition: soul sets each token of a word alone and adds widths until they equal the syllable's
+/// Soul sets each token of a word alone and adds widths until they equal the syllable's
 /// (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so the test decides only
 /// where that width is a number: a radical is sized as TeX sizes it (tex.web § 737). pdflatex: no error.
 /// Bug: `\sqrt` left its formula of unknown size, so the test parted paths at every letter beside it
@@ -680,7 +680,7 @@ fn line_of(source: &str, text: &str) -> u64 {
     source.lines().position(|line| line.starts_with(text)).expect("the line") as u64 + 1
 }
 
-/// Intuition: an error is the author's wherever the document's own code caused it. A package loaded by
+/// An error is the author's wherever the document's own code caused it. A package loaded by
 /// `\AtBeginDocument` code is read while the kernel's `\begin{document}` runs: no line of the document asks for
 /// it there, so its load stands in latex.ltx. Bug pinned (hyperref loaded from the hook, nameref's "Sorting rule
 /// applied too late"): the error counted as library code's and the list was clean where LaTeX stops. Such a load
@@ -697,7 +697,7 @@ fn an_error_of_a_package_a_hook_loads_stands_at_the_document_s_call() {
     assert!(message.contains("applied too late"), "{message}");
 }
 
-/// Intuition: LaTeX stops at a missing file whoever asks for it, so a file an installed package needs and the
+/// LaTeX stops at a missing file whoever asks for it, so a file an installed package needs and the
 /// installation lacks is the document's error, at the line that loads the package. Bug pinned (a class whose
 /// helper package was not installed): the finding stood in the library file and the list showed no error.
 #[test]
@@ -712,7 +712,7 @@ fn a_file_a_package_misses_is_missing_at_the_document_s_load() {
     assert!(message.starts_with("reading zzneeds: ") && message.contains("zzabsentfromanytree"), "{message}");
 }
 
-/// Intuition: what `load.expect` reads first is no request the file's text makes, so an error raised in it has no
+/// What `load.expect` reads first is no request the file's text makes, so an error raised in it has no
 /// line of the author's to stand at. Bug pinned (a `.dtx` whose detected class needs another engine): the error
 /// stood at a line of the document satex makes for a package alone, a file that does not exist.
 #[test]
@@ -739,7 +739,7 @@ fn an_error_of_what_the_file_expects_is_not_the_file_s() {
     assert!(made_up.is_empty(), "{made_up:?}");
 }
 
-/// Intuition: `expl-syntax-left-on` judges the kernel's own `\ExplSyntaxOn` flag at the run's end. A lone
+/// `expl-syntax-left-on` judges the kernel's own `\ExplSyntaxOn` flag at the run's end. A lone
 /// `\catcode`\_=11` leaves `_` a letter without expl3 syntax on, which `catcode-left-changed` already reports. Bug
 /// pinned: the rule read the catcode of `_` and blamed `\ExplSyntaxOn` for it.
 #[test]
@@ -754,7 +754,7 @@ fn a_lone_underscore_catcode_is_no_expl_syntax() {
     assert!(!run("\\ExplSyntaxOn\\ExplSyntaxOff").contains(&"expl-syntax-left-on".to_string()));
 }
 
-/// Intuition: a `\span` puts nothing on its cell's list, so a rule row (`\multispan…\unskip\leaders\hrule`) is as
+/// A `\span` puts nothing on its cell's list, so a rule row (`\multispan…\unskip\leaders\hrule`) is as
 /// wide as its glue, and longtable reads its column widths off the chunk's last row.
 ///
 /// Bug: an item of unknown kind stood for the `\span`, the `\unskip` made the cell's width unknown, and longtable's

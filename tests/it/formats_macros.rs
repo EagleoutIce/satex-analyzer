@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-/// Intuition: a package loaded on plain TeX is the common case outside LaTeX; one row per
+/// A package loaded on plain TeX is the common case outside LaTeX; one row per
 /// distinct package family, since each exercises other machinery (`\csname` registries,
 /// `\catcode` games, `\input` of `.sty` through miniltx, e-TeX only code).
 ///

@@ -538,7 +538,7 @@ fn a_file_step_names_the_file_without_a_backslash() {
     assert!(files.iter().all(|n| !n.is_empty() && !n.starts_with('\\')), "{files:?}");
 }
 
-/// Intuition: who steps through a loop wants the counter's value. A register named by its number is in
+/// Who steps through a loop wants the counter's value. A register named by its number is in
 /// no name's binding, so the state said nothing of `\\count1`.
 #[test]
 fn the_state_tells_a_numbered_registers_value() {
@@ -560,7 +560,7 @@ fn the_state_tells_a_numbered_registers_value() {
     let _ = std::fs::remove_file(&file);
 }
 
-/// Intuition: a widening loop head says what it held, what the pass brought and what it holds now, so
+/// A widening loop head says what it held, what the pass brought and what it holds now, so
 /// a reader sees which bound stayed. A counter the loop only advances keeps its lower end and loses the
 /// upper one, to 2147483647. Pins `count10 0..2 ∇ 1..3 = 0..2147483647`.
 #[test]

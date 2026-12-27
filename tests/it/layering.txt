@@ -56,6 +56,7 @@ engine/mode/groups.rs analysis
 engine/mode/lists.rs analysis
 engine/mode/math.rs analysis
 engine/mode/paragraph.rs analysis
+engine/ptex.rs analysis
 engine/scan.rs analysis
 engine/scan.rs project
 engine/source.rs project

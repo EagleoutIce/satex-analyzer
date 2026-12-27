@@ -235,25 +235,12 @@ fn wiki_prose_uses_one_name_per_concept() {
             .unwrap();
     // (page, needle in the line): the word is the right one there
     let allowed = [
-        ("challenges", "Conditionals branch on"),
         // git's own name: the branch a pull request asks to change
         ("ci", "reach the base branch"),
-        ("lints", "brings a build file with code"),
-        ("lints", "A program started by `\\write18`"),
-        ("challenges", "A build runs `pdflatex`"),
-        ("configuration", "SaTeX merges"),
         ("configuration", "Mappings merge"),
-        ("configuration", "It merges after"),
         ("configuration", "build file"),
-        ("domains", "intervals merge"),
-        ("domains", "The build runs rounds"),
-        ("domains", "machine snapshot"),
-        ("domains", "| merge |"),
         ("type-plugins", "build file"),
-        ("type-plugins", "snapshot"),
         ("type-plugins", "merges cells"),
-        ("configuration", "block merges as layer"),
-        ("tlver", "makes a new snapshot"),
     ];
     let mut faults = Vec::new();
     for entry in fs::read_dir("doc/src/wiki").unwrap().filter_map(Result::ok) {
@@ -286,7 +273,10 @@ fn all_pages() -> Vec<String> {
             pages.push(path);
         }
     }
-    pages.extend(["doc/developing.md", "doc/releasing.md", "SEMANTICS.md", "CONTRIBUTING.md"].map(String::from));
+    pages.extend(
+        ["doc/developing.md", "doc/releasing.md", "SEMANTICS.md", "CONTRIBUTING.md", "skills/satex/SKILL.md"]
+            .map(String::from),
+    );
     pages
 }
 
@@ -336,7 +326,8 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
     let is_setting = |path: &str| {
         let parts: Vec<&str> = path.split('.').collect();
         parts.len() > 1
-            && parts[parts.len() - 1] != "cnf"
+            // `texmf.cnf` and `gaps.ndjson` are files
+            && !["cnf", "ndjson"].contains(&parts[parts.len() - 1])
             && tops.contains(parts[0])
             && parts.iter().all(|p| {
                 !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')

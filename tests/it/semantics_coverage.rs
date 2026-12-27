@@ -266,7 +266,7 @@ fn the_lean_names_the_mapping_lists_exist() {
     assert!(gone.is_empty(), "mapping.md lists Lean names that are gone: {gone:?}");
 }
 
-/// Intuition: a place in `mapping.md` is a file and names in it, so both can be checked. A line number cannot: it is
+/// A place in `mapping.md` is a file and names in it, so both can be checked. A line number cannot: it is
 /// wrong after the next edit. Pins 78 line numbers up to 2000 lines off and 13 names cited in files they had left.
 #[test]
 fn the_rust_names_the_mapping_lists_stand_in_the_files_it_cites() {

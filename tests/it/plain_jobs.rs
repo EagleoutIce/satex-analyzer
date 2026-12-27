@@ -44,7 +44,7 @@ const ROWS: &[Row] = &[
     },
 ];
 
-/// Intuition: plain TeX documents must be read as the engine reads them. Each row is a document
+/// Plain TeX documents must be read as the engine reads them. Each row is a document
 /// `pdftex` runs with the errors listed; satex must raise errors on exactly those lines. Pins:
 /// satex expanded a template's macro before its `#` (or counted the `u` part's last `{` after the
 /// part ended) and reported "Misplaced &"; it ran a `\valign` preamble as text ("macro parameter

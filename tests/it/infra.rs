@@ -116,16 +116,29 @@ fn the_gui_pages_of_a_release_come_from_main() {
     }
 }
 
-/// A file's name is a stranger's text: printed by satex or by the action, it starts no line of its own, so no
-/// `::` command reaches the runner. Bug pinned: a newline in a root's name did, through stderr.
+/// A file's name is a stranger's text: printed by satex or by the action, no `::` command of it reaches the runner.
+/// Bugs pinned: a newline in a root's name did through stderr, and a no-break space before the colons, which the
+/// runner trims and the action's own pattern did not.
 #[test]
 fn a_file_name_commands_no_runner() {
     let dir = scratch("names");
-    for name in ["a\n::add-mask::x\n.tex", "b.tex"] {
+    for name in ["a\n::add-mask::x\n.tex", "\u{a0}::add-mask::y.tex", "b.tex"] {
         std::fs::write(dir.join(name), "\\documentclass{article}\\begin{document}\\nope\\end{document}\n").unwrap();
     }
+    // the lines the runner reads as that command: none between `::stop-commands::WORD` and `::WORD::`
     let commands = |text: &[u8]| {
-        String::from_utf8_lossy(text).lines().filter(|l| l.trim_start().starts_with("::add-mask")).count()
+        let (mut end, mut read) = (None, 0);
+        for line in String::from_utf8_lossy(text).lines().map(str::trim_start) {
+            match &end {
+                Some(word) if line == word => end = None,
+                Some(_) => {}
+                None => {
+                    end = line.strip_prefix("::stop-commands::").map(|word| format!("::{word}::"));
+                    read += usize::from(line.starts_with("::add-mask"));
+                }
+            }
+        }
+        read
     };
     let direct = crate::support::satex().args(["lint", "--format", "github"]).current_dir(&dir).output().unwrap();
     assert_eq!(commands(&direct.stderr), 0, "{}", said(&direct));
@@ -164,9 +177,24 @@ fn privileged_jobs_run_no_foreign_code() {
     assert!(!site.contains("cdn.jsdelivr.net") && site.contains("MERMAID_PACKAGE = ("));
 }
 
-/// Intuition: what a build takes from elsewhere is named by its content, and what runs on a stranger's document
-/// runs with no more rights than it needs. Pins the image's digests and user, Gradle's checksum, the advisory and
-/// licence gate, and the IntelliJ server waiting for a trusted project.
+/// The images whose jobs make or publish release files are named by digest, and the release takes each artifact by its
+/// exact name. Bugs pinned: a moved tag ran in them, and any `satex-*` artifact went into the checksums.
+#[test]
+fn release_inputs_are_named_exactly() {
+    for file in ["bench.yml", "pages.yml", "release.yml", "ci.yml"] {
+        for line in read(&format!(".github/workflows/{file}")).lines().filter(|l| l.contains("texlive/texlive:")) {
+            // the look ahead at the newest TeX Live follows its tag
+            let newest = file == "ci.yml" && line.ends_with("texlive/texlive:latest") || line.contains("::warning");
+            assert!(newest || line.contains("@sha256:"), "{file}: {line}");
+        }
+    }
+    assert!(read("Cross.toml").contains("@sha256:"));
+    let release = read(".github/workflows/release.yml");
+    assert!(!release.contains("merge-multiple") && !release.contains("rust-cache@"), "{release}");
+}
+
+/// Pins the image's digests and user, Gradle's checksum, the advisory and licence gate, and the IntelliJ server waiting
+/// for a trusted project.
 #[test]
 fn the_image_the_wrapper_and_the_plugin_are_held_down() {
     let image = read("Dockerfile");

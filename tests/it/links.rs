@@ -236,9 +236,8 @@ fn malformed_urls_in_the_document_and_the_database() {
     assert_eq!(said.len(), 5, "{said:#?}");
 }
 
-/// Intuition: a link a macro gives is judged by the value the run gives it, or not at all.
-/// Bug pinned: `\\href{\\repo}{..}` and a `\\href{\\thefield{url}}` in a definition were read as
-/// the URL `\\repo` and reported as no scheme.
+/// Bug: `\\href{\\repo}{..}` and a `\\href{\\thefield{url}}` in a definition were read as the URL `\\repo` and reported
+/// as no scheme.
 #[test]
 fn a_link_given_by_a_macro_is_not_judged_by_its_source() {
     let pre = "\\usepackage{hyperref}\n\\def\\repo{https://example.org/a}\n\\newcommand*\\site{\\href{\\repo}{lorem}}";
@@ -453,11 +452,16 @@ fn with_the_network_off_no_host_is_asked() {
     // a project's config does not switch it on
     let dir = crate::support::tmp_root().join(format!("satex-links-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let project = "lints:\n  links:\n    network: true\n    private_hosts: true\n    wait: 3\n";
+    let project = "lints:\n  links:\n    network: true\n    private_hosts: true\n    wait: 3\n    concurrency: 900\n    host_interval_ms: 0\n";
     std::fs::write(dir.join("satex.yaml"), project).unwrap();
     let cfg = crate::support::settings(&dir);
     assert!(!cfg.lints.links.network && !cfg.lints.links.private_hosts);
-    assert_eq!(cfg.lints.links.wait, 3);
+    let (ours, default) = (&cfg.lints.links, Config::default().lints.links);
+    assert_eq!(
+        (ours.wait, ours.concurrency, ours.host_interval_ms),
+        (default.wait, default.concurrency, default.host_interval_ms),
+        "a project sets what the hosts are put through"
+    );
     let _ = std::fs::remove_dir_all(&dir);
     // nor a document's directive
     let found = lint(
@@ -471,8 +475,7 @@ fn with_the_network_off_no_host_is_asked() {
     assert_eq!(server.connections.load(Ordering::SeqCst), 0);
 }
 
-/// Intuition: a document's links are a stranger's addresses, so the network check asks the public internet only.
-/// Bug pinned: with the check on, `\url{http://127.0.0.1:…}` sent HEAD and GET to a service on the user's machine.
+/// Bug: with the check on, `\url{http://127.0.0.1:…}` sent HEAD and GET to a service on the user's machine.
 #[test]
 fn a_link_to_this_machine_is_not_asked() {
     let server = serve();
@@ -490,4 +493,42 @@ fn a_link_to_this_machine_is_not_asked() {
     assert_eq!(server.connections.load(Ordering::SeqCst), 0, "{found:#?}");
     let dead = messages(&found, "dead-link");
     assert!(dead.iter().any(|m| m.contains("lints.links.private_hosts")), "{dead:#?}");
+}
+
+/// A request tells its host what it asks for. Pins a link a macro made, which could hold what the document read, and any
+/// link of a document that read a file outside its project. Only what is written out in the project is asked.
+#[test]
+fn only_links_written_in_the_project_are_asked() {
+    let ask = |name: &str, body: &dyn Fn(&str, &std::path::Path) -> String| {
+        let server = serve();
+        let dir = crate::support::tmp_root().join(format!("satex-links-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // a repository of its own ends the project there
+        std::fs::create_dir_all(dir.join("project/.git")).unwrap();
+        std::fs::write(dir.join("dummy.txt"), "dummy\n").unwrap();
+        let body = body(&format!("http://127.0.0.1:{}", server.port), &dir.join("dummy.txt"));
+        let found = lint_at(&dir.join("project"), "\\usepackage{url}", &body, "", |cfg| {
+            let links = &mut cfg.lints.links;
+            (links.network, links.timeout, links.host_interval_ms, links.wait) = (true, TIMEOUT_SECONDS, 0, 60);
+            links.private_hosts = true;
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        (server.connections.load(Ordering::SeqCst), found)
+    };
+    let (literal, _) = ask("literal", &|at, _| format!("\\url{{{at}/ok}}"));
+    if !crate::support::installed() {
+        return;
+    }
+    assert_eq!(literal, 1);
+    let (made, found) = ask("made", &|at, _| format!("\\def\\x#1{{\\url{{{at}/#1}}}}\\x{{ok}}"));
+    assert_eq!(made, 0, "{found:#?}");
+    let (read, found) = ask("read", &|at, dummy| {
+        let dummy = crate::support::tex_path(dummy);
+        format!("\\newread\\r\\openin\\r={dummy} \\read\\r to\\x\\closein\\r\n\\url{{{at}/ok}}")
+    });
+    assert_eq!(read, 0, "{found:#?}");
+    assert!(messages(&found, "foreign-read").iter().any(|m| m.contains("No link is asked for")), "{found:#?}");
+    // curl would ask for each name of the set
+    let (set, found) = ask("set", &|at, _| format!("\\url{{{at}/[1-9]}}"));
+    assert!(set <= 2, "{set} requests: {found:#?}");
 }

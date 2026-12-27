@@ -221,9 +221,8 @@ fn gui_reads_a_file_that_landed_since_the_last_run() {
     assert!(!after.contains("latemacro"), "{after}");
 }
 
-/// Intuition: files that land beside a run change it only where it looked for them. A run that never asked for them
-/// stands and its findings come again, one that missed them goes again. Bug pinned: an edit of the preamble ran twice in
-/// the playground, once for the edit and once for each package that landed meanwhile, asked for or not.
+/// Bug: an edit of the preamble ran twice in the playground, once for the edit and once for each package that landed
+/// meanwhile, asked for or not.
 #[test]
 fn gui_runs_once_when_files_land_that_no_run_asked_for() {
     let text = "\\undefinedname\n\\input late\n\\bye\n";
@@ -256,10 +255,8 @@ fn gui_runs_once_when_files_land_that_no_run_asked_for() {
     assert!(runs == 1 && after != before, "{runs} {after}");
 }
 
-/// Intuition: the page says when a text runs, a question never does: it is answered from the last run, as at a pause of
-/// one, so the page knows of every run and one edit costs one. Bug pinned: a question sent with a new text (the fixes of
-/// findings just shown, the marks at the caret, a listing) ran the whole document before it answered, unseen by the
-/// page, which took no key's question meanwhile.
+/// Bug: a question sent with a new text (the fixes of findings just shown, the marks at the caret, a listing) ran the
+/// whole document before it answered, unseen by the page, which took no key's question meanwhile.
 #[test]
 fn gui_questions_start_no_run() {
     let text = |name: &str| {
@@ -922,6 +919,8 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     for dir in [&cache, &site.join("play"), &root.join("project")] {
         std::fs::create_dir_all(dir).unwrap();
     }
+    // an older satex made it open to others
+    std::fs::create_dir_all(cache.join("satex-gui")).unwrap();
     std::fs::write(site.join("play/index.html"), "<main></main>").unwrap();
     std::fs::write(root.join("project/main.tex"), "hello\\bye\n").unwrap();
     let start = || {
@@ -943,6 +942,11 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     assert!(!start(), "no site is there yet");
     std::fs::write(cache.join("satex-gui.site"), site.display().to_string()).unwrap();
     assert!(start(), "the site of the last build is not found");
+    #[cfg(target_os = "linux")]
+    {
+        let mode = std::os::unix::fs::PermissionsExt::mode(&cache.join("satex-gui").metadata().unwrap().permissions());
+        assert_eq!(mode & 0o777, 0o700, "it holds copies of the documents");
+    }
 }
 
 /// "Set as root" is kept in the project's `satex.yaml`, comments left alone, and the next load starts there.
@@ -996,4 +1000,15 @@ fn gui_never_saves_over_a_file_changed_on_disk() {
     // the page shows the disk's text, and saves on top of it
     assert!(gui.page("PUT", &file, "Hello. GUI\nEXTERNAL\nnext\n").0.contains("200"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello. GUI\nEXTERNAL\nnext\n");
+}
+
+/// A file that cannot be written (not UTF-8) is refused with the reason, which the page shows: it failed in silence.
+#[test]
+fn gui_says_why_a_file_is_not_saved() {
+    let gui = Gui::start("latin1", &[("main.tex", "x\n")]);
+    let path = gui.dir.join("main.tex");
+    std::fs::write(&path, b"gr\xfc\n").unwrap();
+    let (head, body) = gui.page("PUT", &format!("/__satex/file?path={}", path.to_string_lossy()), "grü more\n");
+    assert!(head.contains("422") && body.contains("not UTF-8"), "{head}\n{body}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"gr\xfc\n");
 }

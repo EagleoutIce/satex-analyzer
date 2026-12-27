@@ -141,7 +141,7 @@ fn build_lua_cannot_write_a_file() {
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
 }
 
-/// Intuition: a build file is a program, so it may never end. It gets `l3build.seconds`, is
+/// A build file is a program, so it may never end. It gets `l3build.seconds`, is
 /// stopped, and its plain assignments are read, once per process however often it is asked.
 /// Pins: `while true do end` in a `build.lua` hung `satex lint` and the editor.
 #[test]
@@ -167,7 +167,7 @@ fn a_build_lua_that_never_ends_is_stopped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: a `build.lua` that fails leaves its later settings unread, and the run says so.
+/// A `build.lua` that fails leaves its later settings unread, and the run says so.
 /// Pins: a syntax error in `build.lua` was silent: the bundle just looked configured by less.
 #[test]
 fn a_failing_build_file_is_named() {

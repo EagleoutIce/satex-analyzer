@@ -31,3 +31,5 @@ hand-written-reference	see Section 1 for more.
 hand-set-quantity	it takes 2ms to run.	
 math-operator-name	we have $sin(x)$ here.	
 math-punctuation	we get $x=1.$ Then more.	
+hand-set-ordinal	the 2nd one here.	
+footnote-before-punctuation	the word\footnote{A note.}, and more.	

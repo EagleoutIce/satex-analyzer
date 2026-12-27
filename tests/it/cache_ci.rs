@@ -47,7 +47,7 @@ fn rebuilt(said: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Intuition: where the cache directory lies says nothing about a document, and neither does the
+/// Where the cache directory lies says nothing about a document, and neither does the
 /// checkout's path about a package. Pinned bug: the document cache keyed on `SATEX_CACHE`, so a
 /// cache restored to another folder served no stored run. A checkout elsewhere runs the document
 /// again (a stored run names its files by their whole paths) from the packages' caches.
@@ -78,7 +78,7 @@ fn a_moved_cache_and_a_moved_checkout_reuse_what_they_can() {
     assert_eq!(elsewhere, first, "the checkout's path changes no finding");
 }
 
-/// Intuition: a served run must be the run of the files as they are now. An edited file and a
+/// A served run must be the run of the files as they are now. An edited file and a
 /// cache with files missing (restored from an older key) each give the report of a cold run.
 #[test]
 fn an_edit_and_a_partial_cache_report_as_a_cold_run() {
@@ -127,7 +127,7 @@ fn home_with_tree(dir: &Path, package: bool) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// Intuition: kpathsea finds the personal tree by `HOME`, so another user's run reads other
+/// Kpathsea finds the personal tree by `HOME`, so another user's run reads other
 /// trees. Pinned bug: the trees `kpsewhich` named were kept per `kpsewhich` binary alone, and the
 /// document cache did not hold `HOME`: with a cache another user filled, a run never saw its own
 /// `~/texmf` and reported the other user's findings.
@@ -157,7 +157,7 @@ fn another_home_reads_its_own_trees() {
     assert_ne!(served, without, "the tree under the new home is read");
 }
 
-/// Intuition: an archive restores a tree with new file times and the same bytes, so times alone
+/// An archive restores a tree with new file times and the same bytes, so times alone
 /// must not void a stored run, and bytes must. Pinned bug: a tree's `ls-R` was compared by size
 /// and times only, so on a CI runner (a restored TeX Live, a container layer) no stored run was
 /// ever served and the trees were indexed on every run.
@@ -199,7 +199,7 @@ fn owning(dir: PathBuf, main: &str) -> PathBuf {
     dir
 }
 
-/// Intuition: the CI action restores one folder for whatever the next commit brings. Each project
+/// The CI action restores one folder for whatever the next commit brings. Each project
 /// is linted on the cache both filled, then after a changed package and changed settings, and
 /// reports what a run on an empty cache reports.
 #[test]
@@ -235,7 +235,7 @@ fn a_shared_cache_reports_as_a_cold_run_after_a_changed_package_or_config() {
     }
 }
 
-/// Intuition: another engine and another TeX tree have other kernels, which the restored folder
+/// Another engine and another TeX tree have other kernels, which the restored folder
 /// lacks or must not use. Each is told apart by a command only it defines, and the run after goes
 /// back to what it reported before.
 #[test]
@@ -266,7 +266,7 @@ fn another_engine_or_tree_takes_its_own_kernel() {
     assert_eq!(lint(&dir, &cache, &[]).0, first);
 }
 
-/// Intuition: a release ships kernels as a cache archive. `cache fetch` takes one only under its
+/// A release ships kernels as a cache archive. `cache fetch` takes one only under its
 /// checksum, and a run then reads no `latex.ltx` and reports what a run that built its own reports.
 #[test]
 fn a_fetched_kernel_is_checked_and_spares_the_build() {
@@ -301,7 +301,7 @@ fn a_fetched_kernel_is_checked_and_spares_the_build() {
     assert_eq!(report, cold(&dir, "fetch-cold", &[]));
 }
 
-/// Intuition: a run that stores only its document grows the directory too, so the size bound
+/// A run that stores only its document grows the directory too, so the size bound
 /// applies there as after a package. Pinned bug: only a stored package pruned, so one stored run
 /// and its checkpoints per document piled up past `limits.cache_size`. What the run uses stays,
 /// and `satex cache prune --size` trims on demand.
@@ -369,7 +369,7 @@ fn stored_runs_stay_within_the_size_bound() {
     assert_eq!(stored(&cache), Vec::<String>::new(), "`--size` trims below `limits.cache_size`");
 }
 
-/// Intuition: a cache file cut short (a download that ended early, a full disk) must cost a
+/// A cache file cut short (a download that ended early, a full disk) must cost a
 /// rebuild, never a wrong answer, and CI wants to know before the run. `satex cache verify`
 /// removes what does not decode and keeps the rest.
 #[test]

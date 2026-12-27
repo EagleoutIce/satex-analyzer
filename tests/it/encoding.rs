@@ -341,7 +341,7 @@ fn latex(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
-/// Intuition: a file is the one its name spells, however the engine holds the name. Every way TeX and LaTeX open a file
+/// A file is the one its name spells, however the engine holds the name. Every way TeX and LaTeX open a file
 /// finds one with an umlaut, composed or decomposed. Pins `\input{Kapitelä}` reported as not installed where pdflatex reads it.
 /// The primitives get the name as characters: utf8.def's active bytes end a name they scan.
 #[test]
@@ -379,7 +379,7 @@ fn a_file_with_an_umlaut_in_its_name_is_found() {
     }
 }
 
-/// Intuition: a name that fits no file is missing, as written and where it stands. `ü` in one character and `u` with
+/// A name that fits no file is missing, as written and where it stands. `ü` in one character and `u` with
 /// a combining mark are two names, as on a Linux disk.
 #[test]
 fn a_missing_file_with_an_umlaut_is_named_as_written() {
@@ -397,7 +397,7 @@ fn a_missing_file_with_an_umlaut_is_named_as_written() {
     }
 }
 
-/// Intuition: a file written under a name and read back under it holds the text written. The job's name and a written line
+/// A file written under a name and read back under it holds the text written. The job's name and a written line
 /// are bytes inside, text on the disk. Pins the contents list read back with each `ö` as two letters, and `\jobname`
 /// with an umlaut unequal to the same letters typed.
 #[test]
@@ -420,7 +420,7 @@ fn a_name_and_a_text_written_are_read_back() {
     }
 }
 
-/// Intuition: the LaTeX kernel makes bytes 128 to 255 active (utf8.def), so under pdfTeX they are the characters it
+/// The LaTeX kernel makes bytes 128 to 255 active (utf8.def), so under pdfTeX they are the characters it
 /// declares. An undeclared character, or a byte that is no UTF-8, is an error. Pins `★` and a Latin-1 part linted
 /// without a finding where pdflatex stops.
 #[test]
@@ -456,7 +456,7 @@ fn the_kernel_reads_utf8_under_pdftex() {
     assert!(set.contains("Müller"), "{set}");
 }
 
-/// Intuition: the text typeset is the text a reader sees, not the bytes read. Pins `satex query typeset` and the hover
+/// The text typeset is the text a reader sees, not the bytes read. Pins `satex query typeset` and the hover
 /// showing `Ã¼` for `ü`.
 #[test]
 fn typeset_text_is_shown_as_characters() {
@@ -470,7 +470,7 @@ fn typeset_text_is_shown_as_characters() {
     assert!(!said.contains('Ã') && said.contains('ß'), "{said}");
 }
 
-/// Intuition: each engine writes its own characters. `pdflatex` (cp227.tcx) shows bytes 128-255, XeTeX and LuaTeX write
+/// Each engine writes its own characters. `pdflatex` (cp227.tcx) shows bytes 128-255, XeTeX and LuaTeX write
 /// UTF-8. Pins `ö` in the `.aux` as `^^c3^^b6` or `^^f6`, which another engine reads as a byte that is no UTF-8.
 #[test]
 fn a_written_umlaut_stands_in_the_file_as_itself() {
@@ -502,7 +502,7 @@ fn typeset_by(tag: &str, set: &[&str], preamble: &str, body: &str) -> Vec<String
     paragraphs.map(|r| r["detail"].as_str().unwrap().trim().replace('·', "")).collect()
 }
 
-/// Intuition: `\unskip` takes a space off the page, and one set in its place is one space, not two. Texts are those of
+/// `\unskip` takes a space off the page, and one set in its place is one space, not two. Texts are those of
 /// `pdftotext` on pdflatex's PDF. Pins `a  bold` for `a \textbf{bold}`, where `\sw@slant` takes the space and puts it back.
 #[test]
 fn a_space_taken_off_and_put_back_is_one_space() {
@@ -518,7 +518,7 @@ fn a_space_taken_off_and_put_back_is_one_space() {
     assert_eq!(typeset("edge-unskip", "", &body), want);
 }
 
-/// Intuition: an accent over a letter reads as the accented letter, whether the font holds it (T1) or `\accent` builds
+/// An accent over a letter reads as the accented letter, whether the font holds it (T1) or `\accent` builds
 /// it (OT1), and an interword space is a space in every encoding. Pins `Gro` for `Grö` under OT1, and `²` for `š` under T1.
 #[test]
 fn an_accented_letter_is_one_character() {
@@ -533,7 +533,7 @@ fn an_accented_letter_is_one_character() {
     assert_eq!(visible, ["a␣b ł"]);
 }
 
-/// Intuition: a symbol of a TS1 font is the character LaTeX says its command stands for: `$` in `\lstinline` is
+/// A symbol of a TS1 font is the character LaTeX says its command stands for: `$` in `\lstinline` is
 /// `\textdollar`, slot 36. Its `tuenc.def` says so for all but the commands below, which Unicode or LaTeX has no
 /// character for. Pins `$` as U+FFFD where no XeTeX kernel can be built (the browser), and `'` and `` ` `` everywhere.
 #[test]
@@ -597,7 +597,7 @@ fn every_ts1_symbol_latex_names_a_character_for_is_that_character() {
     assert_eq!(listed, ["\\section{x} 100% & $"]);
 }
 
-/// Intuition: a bad byte is reported where it stands, in its file, by every engine: pdflatex stops there, xelatex puts
+/// A bad byte is reported where it stands, in its file, by every engine: pdflatex stops there, xelatex puts
 /// U+FFFD, lualatex stops. Pins the error at the `\input` that read the file, and no word at all under XeTeX or, for
 /// the document's own file, under any Unicode engine.
 #[test]
@@ -626,7 +626,7 @@ fn a_byte_that_is_no_utf8_is_named_in_its_own_file() {
     }
 }
 
-/// Intuition: `\the` of a number that may be several values names them, not a bare `⟨?⟩`, and still covers what pdflatex
+/// `\the` of a number that may be several values names them, not a bare `⟨?⟩`, and still covers what pdflatex
 /// sets. A count a loop advances may wrap past 2147483647 (tex.web § 1238), so it may be any number. Pins `⟨0 or 1⟩`,
 /// `⟨0 to 1999⟩` and `⟨any number⟩`.
 #[test]
@@ -640,7 +640,7 @@ fn a_number_of_several_values_types_them() {
     assert_eq!(satex::queries::query::typeset_verdict("A: ⟨0 or 1⟩.", "A: 1."), "covers");
 }
 
-/// Intuition: a text symbol's character is on the page whichever way the kernel reaches its slot. Once hyperref's
+/// A text symbol's character is on the page whichever way the kernel reaches its slot. Once hyperref's
 /// encodings declare the symbol too, the kernel builds the name `\T1\textendash` from the document's token. Pins
 /// `AB, q.` for `A–B, “q”.` (pdflatex): the dash of every page range and the quotes of every title in a bibliography.
 #[test]
@@ -653,7 +653,7 @@ fn a_text_symbol_reached_by_a_built_name_is_set() {
     assert_eq!(got, ["A–B, “q”."], "{got:?}");
 }
 
-/// Intuition: LaTeX's Unicode fonts ask for TeX's ligatures as a font feature (`+tlig`, `mapping=tex-text`), not
+/// LaTeX's Unicode fonts ask for TeX's ligatures as a font feature (`+tlig`, `mapping=tex-text`), not
 /// through TFM ligature tables. Read without it, every LuaLaTeX and XeLaTeX document showed ``` ``x'' ``` and `--` where the
 /// engines set quotes and dashes. Pins `A “x” – y ’s—z` under both.
 #[test]
@@ -668,7 +668,7 @@ fn a_unicode_font_sets_tex_ligatures() {
     }
 }
 
-/// Intuition: text the run cannot know (a token list of unknown content) still stands on the page. Set as nothing, the
+/// Text the run cannot know (a token list of unknown content) still stands on the page. Set as nothing, the
 /// paragraph read as sure text with the hole silently gone. Pins `A [⟨?⟩] B` under pdfTeX and LuaTeX, where both gave
 /// `A [] B`, and that the hole may be empty: it covers `A [] B` as well as `A [xy] B`.
 #[test]
@@ -687,7 +687,7 @@ fn unknown_text_is_a_hole_not_nothing() {
     }
 }
 
-/// Intuition: after `\ifodd…\tt\fi`-like code the current font is one of two. Read as `\nullfont`, or as the font
+/// After `\ifodd…\tt\fi`-like code the current font is one of two. Read as `\nullfont`, or as the font
 /// before, the text claimed one of their ligatures: what the fonts set differently is unknown, what they agree on
 /// is not.
 #[test]
@@ -700,7 +700,7 @@ fn an_unknown_current_font_reads_as_unknown() {
     assert_eq!(got, ["a\u{FFFD}\u{FFFD}b xy"]);
 }
 
-/// Intuition: a raw `\font` switch moves no NFSS macro. Watched by those alone, `\t a--b` kept the font before and
+/// A raw `\font` switch moves no NFSS macro. Watched by those alone, `\t a--b` kept the font before and
 /// claimed the dash cmtt does not set.
 #[test]
 fn a_raw_font_switch_is_seen() {
@@ -710,7 +710,7 @@ fn a_raw_font_switch_is_seen() {
     assert_eq!(typeset("font-raw", "\\font\\t=cmtt10\n", "x \\t a--b"), ["x a--b"]);
 }
 
-/// Intuition: a command name ends at the first character that is no letter, so a wrong category cuts the name short
+/// A command name ends at the first character that is no letter, so a wrong category cuts the name short
 /// or makes it too long. Bug pinned: under XeLaTeX `\\définir` was read as `\\d` and `\\LaTeX–based` as one name.
 /// The categories are the installed xetex's own.
 #[test]

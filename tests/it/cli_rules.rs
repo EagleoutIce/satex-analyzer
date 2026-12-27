@@ -42,7 +42,7 @@ fn empty_stdin_reads_the_root() {
     assert!(!stdout.contains("<input>"), "{stdout}");
 }
 
-/// Intuition: the terminal names what a call takes, as the hover does. Pins the arguments shown by number:
+/// The terminal names what a call takes, as the hover does. Pins the arguments shown by number:
 /// `[0][2]{3}` was read as three values of `\newcommand`, though the first is a default.
 #[test]
 fn explain_names_the_arguments_in_the_terminal() {
@@ -107,7 +107,7 @@ fn dash_names_stdin() {
     assert!(stdout.contains("<input>") && !stdout.contains("chap.tex"), "{stdout}");
 }
 
-/// Intuition: where the text comes from changes no answer. Pins rules and queries that read the document by name,
+/// Where the text comes from changes no answer. Pins rules and queries that read the document by name,
 /// which stdin has no file for. Only a fix differs, as it edits a file and piped text has none.
 #[test]
 fn a_piped_document_is_judged_as_its_file() {
@@ -284,7 +284,7 @@ fn a_broken_config_warns_once() {
     assert!(stderr.contains("expected a whole number"), "{stderr}");
 }
 
-/// Intuition: a setting of the wrong type is dropped alone, as an unknown key is, and the rest of the file applies.
+/// A setting of the wrong type is dropped alone, as an unknown key is, and the rest of the file applies.
 /// Bug pinned: `limits: {memory: abc, steps: 5}` threw the whole file away, `steps` with it.
 #[test]
 fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
@@ -304,7 +304,7 @@ fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
     assert!(stderr.contains("limits.steps = 7"), "the rest of the file applies: {stderr}");
 }
 
-/// Intuition: a `lint_off` naming no rule silences nothing, so a misspelling says so and offers the nearest code.
+/// A `lint_off` naming no rule silences nothing, so a misspelling says so and offers the nearest code.
 /// Bug pinned: `lint_off: [unused-labl]` was accepted silently.
 #[test]
 fn a_misspelled_lint_off_rule_is_warned() {
@@ -324,7 +324,7 @@ fn a_misspelled_lint_off_rule_is_warned() {
     assert!(!stderr.contains("names no rule: `unused-label`"), "{stderr}");
 }
 
-/// Intuition: a memory limit under what the kernel needs cannot be kept, and Rust aborts with an allocation failure.
+/// A memory limit under what the kernel needs cannot be kept, and Rust aborts with an allocation failure.
 /// The run says so in a sentence instead.
 #[test]
 fn a_memory_limit_too_small_to_run_is_a_sentence() {
@@ -348,7 +348,7 @@ fn lsp_names_a_closed_client() {
     assert!(stderr.contains("closed the connection before `initialize`"), "{stderr}");
 }
 
-/// Intuition: a lint filter on a field no finding has selects nothing, so it names the fields there are.
+/// A lint filter on a field no finding has selects nothing, so it names the fields there are.
 /// Pins `lint --filter rule=unused-label` (the rule's name is the field `code`), which printed "no findings" anyway.
 #[test]
 fn a_lint_filter_on_a_missing_field_names_the_fields() {
@@ -374,7 +374,7 @@ fn a_lint_filter_on_a_missing_field_names_the_fields() {
     assert!(!ok && stderr.contains("`rule`") && stderr.contains("code"), "{stderr}");
 }
 
-/// Intuition: a chapter `\input` by a document is read through that document, as the editor does. Alone, `\section`
+/// A chapter `\input` by a document is read through that document, as the editor does. Alone, `\section`
 /// is undefined and every line an error. Pins the 47 false errors on doc/site/examples/chapter.tex: a bare `{#1}` in a
 /// sibling document must not count as naming the chapter.
 #[test]
@@ -402,7 +402,7 @@ fn an_input_file_is_linted_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("Missing \\begin{document}"), "{stdout}");
 }
 
-/// Intuition: a slice's `filecontents*` copies are named as the document names its files, relative to its folder.
+/// A slice's `filecontents*` copies are named as the document names its files, relative to its folder.
 /// Bug pinned: run from that folder, a local package's copy was also written under its absolute path, overwriting the user's file.
 #[test]
 fn a_slice_names_its_file_copies_relative_to_the_document() {
@@ -441,7 +441,7 @@ fn summary_with_no_config_reads_no_config_file() {
     assert!(!stderr.contains("no_such_key"), "{stderr}");
 }
 
-/// Intuition: an empty query result must not look like a query that did not run. The note goes to stderr,
+/// An empty query result must not look like a query that did not run. The note goes to stderr,
 /// and stdout stays what a program reads: nothing for a pipe, `[]` as JSON.
 #[test]
 fn a_query_without_results_says_so_beside_its_output() {
@@ -456,12 +456,12 @@ fn a_query_without_results_says_so_beside_its_output() {
         (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (stdout, stderr) = ask(&[]);
-    assert!(stdout.is_empty() && stderr.contains("`keys` has no results here"), "{stdout}{stderr}");
+    assert!(stdout.is_empty() && stderr.contains("`keys` has no results: the run declared no key"), "{stdout}{stderr}");
     let (stdout, stderr) = ask(&["--format", "json"]);
     assert!(stdout.trim() == "[]" && stderr.contains("no results"), "{stdout}{stderr}");
 }
 
-/// Intuition: a renamed query must not break scripts. `keys` was `pgfkeys` up to 0.2.10, though it lists
+/// A renamed query must not break scripts. `keys` was `pgfkeys` up to 0.2.10, though it lists
 /// keyval and l3keys keys too: both names answer alike.
 #[test]
 fn the_keys_query_still_answers_to_its_old_name() {
@@ -481,7 +481,7 @@ fn the_keys_query_still_answers_to_its_old_name() {
     assert_eq!(query("keys"), query("pgfkeys"));
 }
 
-/// Intuition: a flag that does nothing must say so. Bug pinned: `--stats` on a command without an analysis printed nothing.
+/// A flag that does nothing must say so. Bug pinned: `--stats` on a command without an analysis printed nothing.
 #[test]
 fn accounting_flags_on_a_command_without_analysis_are_told() {
     let out = crate::support::satex().args(["--stats", "--timings", "completions", "bash"]).output().unwrap();
@@ -489,7 +489,7 @@ fn accounting_flags_on_a_command_without_analysis_are_told() {
     assert!(err.contains("--stats has no effect") && err.contains("--timings has no effect"), "{err}");
 }
 
-/// Intuition: the reason an answer is empty is for the person, so it stays on stderr in every format.
+/// The reason an answer is empty is for the person, so it stays on stderr in every format.
 /// Bug pinned: `--format json` dropped the reason.
 #[test]
 fn an_empty_slice_says_why_also_in_json() {
@@ -507,7 +507,7 @@ fn an_empty_slice_says_why_also_in_json() {
     assert_eq!(stdout.trim(), "[]", "{stdout}");
 }
 
-/// Intuition: a slice is a document, so `satex slice KEY > part.tex` must not hold a note. Bug pinned: the reason a
+/// A slice is a document, so `satex slice KEY > part.tex` must not hold a note. Bug pinned: the reason a
 /// slice is empty went to stdout in the text format.
 #[test]
 fn an_empty_slice_writes_nothing_to_stdout() {
@@ -525,7 +525,7 @@ fn an_empty_slice_writes_nothing_to_stdout() {
     assert_eq!(stdout, "");
 }
 
-/// Intuition: a findings file CI uploads must exist, or the run fails. Bug pinned: a missing folder exited 0.
+/// A findings file CI uploads must exist, or the run fails. Bug pinned: a missing folder exited 0.
 #[test]
 fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
     if !crate::support::installed() {
@@ -547,7 +547,7 @@ fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
     assert!(!bad.status.success(), "{}", String::from_utf8_lossy(&bad.stderr));
 }
 
-/// Intuition: TeX finds what kpathsea finds, and that reads a leading `~` as the home directory. Bug pinned: satex
+/// TeX finds what kpathsea finds, and that reads a leading `~` as the home directory. Bug pinned: satex
 /// looked for a folder named `~` beside the document, and `\input{~/sub/notes}` was a file not found.
 #[test]
 fn a_name_that_begins_with_a_tilde_is_in_the_home_directory() {
@@ -573,7 +573,7 @@ fn a_name_that_begins_with_a_tilde_is_in_the_home_directory() {
     assert!(missing(&dir), "no such file in this home directory");
 }
 
-/// Intuition: satex reads TeX. A MetaPost file named to it gets no findings and no fixes, but the word that it is not
+/// Satex reads TeX. A MetaPost file named to it gets no findings and no fixes, but the word that it is not
 /// analyzed. Bug pinned: it was read as LaTeX and got `Missing \begin{document}` with a fix that breaks it.
 #[test]
 fn a_source_of_another_program_is_not_read_as_tex() {
@@ -589,7 +589,7 @@ fn a_source_of_another_program_is_not_read_as_tex() {
     assert_eq!(std::fs::read_to_string(dir.join("fig.mp")).unwrap(), source);
 }
 
-/// Intuition: a report must not cost the user a file. Bug pinned: `--output json=main.tex` overwrote the document with
+/// A report must not cost the user a file. Bug pinned: `--output json=main.tex` overwrote the document with
 /// exit 0, and so did a second report in the first one's place. `-` made a file named `-`.
 #[test]
 fn lint_output_spares_the_document_and_an_earlier_report() {
@@ -618,7 +618,7 @@ fn lint_output_spares_the_document_and_an_earlier_report() {
     );
 }
 
-/// Intuition: output that could not be written is no success, and the reason goes to stderr. A reader that has seen
+/// Output that could not be written is no success, and the reason goes to stderr. A reader that has seen
 /// enough (`| head`) is no fault. Pins `satex lint --format json > /dev/full`: it exited 0 and said nothing.
 #[cfg(target_os = "linux")]
 #[test]
@@ -658,7 +658,7 @@ fn output_that_cannot_be_written_fails_the_command() {
     }
 }
 
-/// Intuition: `--output` to a device or pipe is written to it, never read or replaced by a file. Pins `--output json=/dev/full`,
+/// `--output` to a device or pipe is written to it, never read or replaced by a file. Pins `--output json=/dev/full`,
 /// which was read without end, and a FIFO that hung the run.
 #[cfg(target_os = "linux")]
 #[test]
@@ -732,7 +732,7 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
 }
 
-/// Intuition: a copy of the project in a folder below (a backup, a build copy) names the same files, yet
+/// A copy of the project in a folder below (a backup, a build copy) names the same files, yet
 /// reads its own. Bug pinned: `satex lint -f part.tex` took the copy's document as the root, which
 /// does not read this `part.tex`, and gave up on it. The root that spells the file's path from its
 /// own folder is the one that reads it.
@@ -799,7 +799,7 @@ fn install_refuses_a_document_for_a_package() {
     assert!(!out.status.success() && stderr.contains("-f doc.tex"), "{stderr}");
 }
 
-/// Intuition: a file of mostly control bytes and non-UTF-8 bytes is no TeX source, but a file given by mistake.
+/// A file of mostly control bytes and non-UTF-8 bytes is no TeX source, but a file given by mistake.
 /// A stray NUL in a text is TeX's to report (`malformed::`). Bug pinned: a PNG was linted into 87 findings quoting its bytes.
 #[test]
 fn a_binary_file_is_refused() {
@@ -830,7 +830,7 @@ fn lint_exit(tag: &str, source: &str, yaml: &str, args: &[&str]) -> i32 {
     out.status.code().unwrap_or(-1)
 }
 
-/// Intuition: a check that cannot fail a build is not one. `lint` exits 1 on an error finding, and when asked on
+/// A check that cannot fail a build is not one. `lint` exits 1 on an error finding, and when asked on
 /// warnings or on an incomplete run (silence from a run that stopped early proves nothing); `never` restores 0.
 /// Bug pinned: findings exited 0, so CI could not gate on them.
 #[test]
@@ -867,7 +867,7 @@ fn lint_exits_nonzero_on_what_fail_on_names() {
     assert_eq!(lint_exit("cut-incomplete", &clean, cut, &["--fail-on", "incomplete"]), 1);
 }
 
-/// Intuition: bytes that are no UTF-8 are the letters of an 8-bit encoding, which TeX reads: a Russian text in
+/// Bytes that are no UTF-8 are the letters of an 8-bit encoding, which TeX reads: a Russian text in
 /// KOI8-R is mostly such bytes. Compressed data is told from it by its control bytes. Bug pinned: the text was
 /// refused as "not a text file" where pdflatex builds it.
 #[test]
@@ -912,7 +912,7 @@ fn gaps(json: &str) -> Vec<serde_json::Value> {
     records.into_iter().filter(|r| r["code"] == "unread-document").collect()
 }
 
-/// Intuition: the fix for an undefined command comes from probe runs that load each candidate package. A probe
+/// The fix for an undefined command comes from probe runs that load each candidate package. A probe
 /// a limit stops says nothing of the package, and the user must see that the check is unfinished: a finding of
 /// the gap rule in JSON and SARIF, and an "incomplete" verdict under the text list. Bug pinned: a cut probe
 /// dropped its verdict silently, so "no package to load" read the same as "not checked".
@@ -940,7 +940,7 @@ fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     assert!(!text.contains("unchecked"), "{text}");
 }
 
-/// Intuition: a lint of a run the document cache serves reads the same facts, so its findings are kept beside
+/// A lint of a run the document cache serves reads the same facts, so its findings are kept beside
 /// that run and served with it (a package's check took half a minute on every warm run). They stand only while
 /// every file the lint read holds: an edit, even inside a comment, lints again. Bug pinned: warm runs replayed the
 /// run in half a second and then spent the rest in the rules.
@@ -968,7 +968,7 @@ fn a_served_runs_lint_is_kept_until_a_file_it_read_changes() {
     assert!(!stderr.contains(kept) && third.contains("undefinedtwo") && !third.contains("undefinedone"), "{third}");
 }
 
-/// Intuition: which other documents read a file is no part of the key a lint is kept under, so the offer to
+/// Which other documents read a file is no part of the key a lint is kept under, so the offer to
 /// delete an entry of a shared `.bib` is decided when the findings are handed out, not stored with them. A second
 /// document naming the file withdraws the offer from a lint served from the cache, and removing it restores it,
 /// both without linting again. Pins a kept lint offering (or withholding) the deletion it was stored with.
@@ -1001,7 +1001,7 @@ fn a_kept_lint_offers_a_deletion_only_while_no_other_document_reads_the_file() {
     assert_eq!(offers(&dir), (true, true), "the offer returns from the kept lint");
 }
 
-/// Intuition: the readers of a file are the workspace's roots, found where `satex lint` finds roots, not just the
+/// The readers of a file are the workspace's roots, found where `satex lint` finds roots, not just the
 /// folders beside the document. A root in a sibling folder that names the `.bib` withdraws the deletion offer;
 /// alone, the document is offered the deletion, as an unsafe fix. Pins a lookup that saw only two folders.
 #[test]
@@ -1031,7 +1031,7 @@ fn a_root_in_a_sibling_folder_withdraws_the_deletion_offer() {
     assert_eq!(offer(&dir), None, "a root in a sibling folder reads the file");
 }
 
-/// Intuition: one rule holds for every file but the main one: a fix that deletes or rewrites text in a file another
+/// One rule holds for every file but the main one: a fix that deletes or rewrites text in a file another
 /// root reads is not offered, whatever its extension. A chapter two documents `\\input` keeps its unused label; a
 /// chapter only one reads is fixed; the main file's own fixes are untouched by the other root.
 #[test]
@@ -1068,7 +1068,7 @@ fn a_chapter_two_roots_read_is_never_rewritten() {
     assert_eq!(offers(&dir), (false, true), "two roots read it: not rewritten; the main file still is");
 }
 
-/// Intuition: a probe loads a candidate package once to see whether it defines a name; its verdict is kept whole.
+/// A probe loads a candidate package once to see whether it defines a name; its verdict is kept whole.
 /// Storing the package's interpreted cache besides doubled the probe's cost, and as there is one such cache per
 /// package, it took the place of the document's own. Pins: no package cache of a probed package is written.
 #[test]
@@ -1097,7 +1097,7 @@ fn a_provider_probe_stores_no_package_cache() {
     assert!(!names.iter().any(|n| n.starts_with("package-xcolor")), "{names:?}");
 }
 
-/// Intuition: what a package defines does not hang on the project's files, so a probe's verdict serves every document.
+/// What a package defines does not hang on the project's files, so a probe's verdict serves every document.
 /// Bug pinned: the verdict's key listed the project's files, so each new file in the folder ran every probe again
 /// (seconds per lint).
 #[test]
@@ -1128,7 +1128,7 @@ fn a_provider_probe_is_kept_across_documents() {
     assert_eq!(second.len(), first.len() + 1, "only the second document's own findings are new");
 }
 
-/// Intuition: what a package defines is the same with a document open in an editor, so a server session keeps the
+/// What a package defines is the same with a document open in an editor, so a server session keeps the
 /// probe's verdict for the next as a lint does. Bug pinned: an unsaved text anywhere kept every verdict from the disk,
 /// so each visit of the page paid for each probe again.
 #[test]
@@ -1177,7 +1177,7 @@ fn a_provider_probe_is_kept_across_sessions() {
     assert_eq!(kept("two"), first, "the next session asks nothing anew");
 }
 
-/// Intuition: a probe's text is satex's own, so what a package defines is the same from every folder and under every
+/// A probe's text is satex's own, so what a package defines is the same from every folder and under every
 /// project's lint settings, unless the folder has a file the package's lookups find first. Bug pinned: the verdict's
 /// key held the folder, so each new folder paid for every probe again.
 #[test]
@@ -1266,7 +1266,7 @@ fn the_dependencies_and_tlver_commands_name_their_replacements() {
     assert!(!String::from_utf8_lossy(&run(&["cache", "tlver", "report"]).stderr).contains("is now"));
 }
 
-/// Intuition: a small slip in what is typed still gets an answer or the next step. `--explain c015`
+/// A small slip in what is typed still gets an answer or the next step. `--explain c015`
 /// (the number in lower case) said "no rule called", a misspelled code named no near one, and
 /// `--set lint_off+=unused-label` refused a single entry because it was not written as a list.
 #[test]
@@ -1286,7 +1286,7 @@ fn small_slips_get_an_answer() {
     assert!(cfg.set("limits.seconds+", "1").is_err(), "only a list takes `+`");
 }
 
-/// Intuition: a place is one thing for every command that takes `--at`: a line its file has. Past the end
+/// A place is one thing for every command that takes `--at`: a line its file has. Past the end
 /// it names nothing, and the commands say so in one sentence and fail. On a line without a construct (a
 /// comment) `explain` answers with what is in force there. Pins three answers to a line past the end
 /// (`scope` listed the document's end, `slice` an empty slice with exit 0, `explain` "nothing at"), "nothing

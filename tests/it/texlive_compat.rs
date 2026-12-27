@@ -382,9 +382,9 @@ fn a_load_the_kernel_makes_is_no_document_use() {
     assert_eq!(uses, ["\\usepackage{graphicx}"]);
 }
 
-/// Intuition: `--texlive 2019..2026` over a database that has only some of those years used to show
-/// the fields it had and say nothing of the rest, which reads as "all fine". The query fails on the
-/// years without data (and names the command that fetches them), so they are known here.
+/// `--texlive 2019..2026` over a database that has only some of those years used to show
+/// the fields it had and say nothing of the rest, which reads as "all fine". The query names the
+/// years without data (and the command that fetches them) beside what it has, so they are known here.
 #[test]
 fn compat_names_the_asked_years_the_database_lacks() {
     let mut cfg = crate::support::config();
@@ -436,7 +436,7 @@ const AUTHOR: &str = "\\ProvidesPackage{authorpkg}[2026/01/01]\n\
     \\def\\authorpkgonly{}\n\
     \\def\\maketitle{}\n";
 
-/// Intuition: an author linting a package alone must learn which TeX Live files define the same
+/// An author linting a package alone must learn which TeX Live files define the same
 /// names, before a user co-loads them. A `\newcommand` here refuses a name another file made
 /// (error), a file whose definition tests the name refuses ours (error), two blind definitions
 /// silently keep the last (warning), and the database not knowing how the other defines it is said.
@@ -475,7 +475,7 @@ fn a_package_alone_names_the_other_definers_of_its_names() {
     );
 }
 
-/// Intuition: a finding names a bounded list of other definers, so a name dozens of files share
+/// A finding names a bounded list of other definers, so a name dozens of files share
 /// stays one readable line; the rest is counted, never dropped silently. Without an index of how
 /// often each file is loaded (these files are not installed) the order is by name.
 #[test]
@@ -492,7 +492,7 @@ fn a_clash_names_a_bounded_list_of_definers() {
     );
 }
 
-/// Intuition: no database, or one whose extraction did not settle a release, must never read as
+/// No database, or one whose extraction did not settle a release, must never read as
 /// "no clash": the first is one info, the second names the releases a missing file may hide in.
 #[test]
 fn a_missing_or_partial_database_is_said() {
@@ -517,7 +517,7 @@ fn a_missing_or_partial_database_is_said() {
     );
 }
 
-/// Intuition: the rule is for package and class authors; a document defining a name a package
+/// The rule is for package and class authors; a document defining a name a package
 /// also has is the document's own business (`already-defined` covers a real refusal).
 #[test]
 fn a_document_gets_no_clash_findings() {
@@ -529,7 +529,7 @@ fn a_document_gets_no_clash_findings() {
     assert!(satex::linter::lint(&analysis).iter().all(|r| r["code"] != "texlive-name-clash"));
 }
 
-/// Intuition: `satex compat -f pkg.sty` lists what the package uses. The document satex makes to
+/// `satex compat -f pkg.sty` lists what the package uses. The document satex makes to
 /// load it alone is none of the author's: its `\usepackage{pkg}` showed as `?` at `<load.alone>:2`
 /// (the author's file is in no database) beside `\documentclass` and `\begin` rows. The package's
 /// own uses stay, at its file.
@@ -786,9 +786,13 @@ fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<sat
     std::fs::write(&main, &document).unwrap();
     let analysis = Machine::analyze(&document, Some(&main), &crate::support::config());
     let source = &analysis.format.as_ref().expect("a LaTeX run").source;
-    let ran = satex::caches::format::release_name(std::path::Path::new(source));
-    let year: u16 = ran.parse().expect("a dated kernel");
-    let mut db = Mem::new().version(2000, "2000-01-01").version(year, "2025-11-01");
+    // the run's column is its tree's year, and by its kernel's date where the tree names none
+    let tree = satex::caches::format::tree_name(std::path::Path::new(source));
+    let release = || satex::caches::format::release_name(std::path::Path::new(source)).parse().expect("a dated kernel");
+    let year: u16 = tree.parse().unwrap_or_else(|_| release());
+    let ran = year.to_string();
+    let dated = satex::linter::shared::macro_text(&analysis, "fmtversion").expect("LaTeX's date");
+    let mut db = Mem::new().version(2000, "2000-01-01").version(year, &dated);
     for (name, _) in files {
         db = db.package(name, &[2000, year], &[]);
     }
@@ -890,4 +894,33 @@ fn a_file_recorded_with_no_name_makes_nothing_absent() {
         .name("\\newaliascnt", "tex/latex/aliascnt/aliascnt.sty", NameKind::Macro, &[2025])
         .build();
     assert_eq!(findings(&db, "\\usepackage{aliascnt}\n", "\\newaliascnt{a}{page}"), Vec::<String>::new());
+}
+
+/// `\usepackage[T1]{fontenc}` compiles, though no release declares `T1` (`\DeclareOption*` takes it): the release the
+/// run stands for is `ok`, the others stay unknown.
+#[test]
+fn an_undeclared_option_the_run_took_is_ok_there() {
+    if !crate::support::installed_file_has("fontenc.sty", "") {
+        return;
+    }
+    let document = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n\\begin{document}\nx\n\\end{document}\n";
+    let directory = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("satex-texlive-option-{}", std::process::id())),
+    );
+    let main = directory.join("main.tex");
+    std::fs::write(&main, document).unwrap();
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(document, Some(&main), &cfg);
+    let year = |f: &str| f.split(['/', '\\']).find_map(|p| p.parse::<u16>().ok());
+    let Some(ran) = analysis.format.as_ref().and_then(|f| year(&f.source.to_string())) else { return };
+    let db = Mem::new()
+        .version(2019, "2020-02-02")
+        .version(ran, &format!("{}-11-01", ran - 1))
+        .package("fontenc.sty", &[2019, ran], &[])
+        .build();
+    let records = satex::queries::compat::records(&analysis, &db);
+    let row = records.iter().find(|r| r["use"] == "\\usepackage[T1]{fontenc}").expect("the option's row");
+    assert_eq!(row[&ran.to_string()], "ok", "{row:?}");
+    assert_eq!(row["2019"], "?", "{row:?}");
+    let _ = std::fs::remove_dir_all(&directory);
 }

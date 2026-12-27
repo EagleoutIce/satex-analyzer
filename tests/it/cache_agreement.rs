@@ -502,7 +502,7 @@ fn a_global_then_local_write_in_a_group_load_leaves_the_global_value() {
     in_group_runs("mix-group", "mix", STY, GROUP, &[GROUP]);
 }
 
-/// Intuition: a cache key holds what changes the interpretation and nothing else, else a setting of a
+/// A cache key holds what changes the interpretation and nothing else, else a setting of a
 /// tool around the run costs a kernel build (a minute). The update check, the editor's plugins and
 /// probes, the edge worker and the kept checkpoints are such tools; a limit of the run is not. Pins the
 /// fast tier building 79 kernels, 20 of them for these settings, and five more per run for the update
@@ -529,7 +529,7 @@ fn a_tool_setting_is_no_part_of_a_cache_key() {
     assert_ne!(key(&|c| c.limits.choices += 1), plain, "a limit of the run keys the caches");
 }
 
-/// Intuition: build runs (`limits.build_runs`) and when the build widens what still changes
+/// Build runs (`limits.build_runs`) and when the build widens what still changes
 /// (`limits.build_widen_after`) belong to the build driver. A package load sees the files the run before
 /// left, which each segment checks by its lookups and stamps, so these key no package cache. Bug pinned:
 /// a lint under `--set limits.build_runs=1` rebuilt all 151 of a thesis's package caches ("root differs:
@@ -546,7 +546,7 @@ fn a_build_setting_is_no_part_of_a_package_cache_key() {
     assert_eq!(key(&|c| c.limits.build_widen_after += 1), plain, "limits.build_widen_after keys the caches");
 }
 
-/// Intuition: a replayed call leaves what its run left, so how many calls keep their effect, and for how
+/// A replayed call leaves what its run left, so how many calls keep their effect, and for how
 /// long, changes no package or kernel. Every `limits.call_memo_*` is such a setting, listed from the
 /// configuration so a new one is covered. Bug pinned: `limits.call_memo_carry` rebuilt the kernel and all
 /// 203 package caches of a thesis ("root differs: configuration").
@@ -567,7 +567,7 @@ fn a_replay_setting_is_no_part_of_a_cache_key() {
     }
 }
 
-/// Intuition: the kernel is read before the document, so what only the document's run reads cannot
+/// The kernel is read before the document, so what only the document's run reads cannot
 /// change it. One kernel serves every such setting: stubs, opaque switches, load switches, `pretex`, what
 /// a file expects, the build's runs. Limits that trade precision for work bound the document, and the
 /// kernel is read under their defaults. Where files are searched is left out only where the cache checks
@@ -637,7 +637,7 @@ fn a_document_setting_is_no_part_of_the_kernel_s_key() {
     }
 }
 
-/// Intuition: a kernel cache is what the kernel's files made, so a run may install it only where it would
+/// A kernel cache is what the kernel's files made, so a run may install it only where it would
 /// read the same files. A run whose document settings all bite the kernel (a stub for `\@gobble`,
 /// `\if@tempswa` opaque, no loads, `pretex`, a search folder) builds the kernel, byte for byte the suite's
 /// default one, and a default run installs it. A project with its own `fonttext.cfg`, which `latex.ltx`
@@ -706,7 +706,7 @@ fn small_kernel(dir: &Path, text: &str) -> Config {
     plain
 }
 
-/// Intuition: an engine has one kernel, however a run comes to the engine and whatever its own
+/// An engine has one kernel, however a run comes to the engine and whatever its own
 /// clock. Pins kernels built again for a magic comment, which left the names of the engine
 /// assumed first in the key, and for an unknown clock, which left thousands there.
 #[test]
@@ -733,7 +733,7 @@ fn an_engine_has_one_kernel_however_a_run_names_it() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: a kernel built with a setting is only as good as its answer. Here a kernel in a TeX tree
+/// A kernel built with a setting is only as good as its answer. Here a kernel in a TeX tree
 /// stores `\pdfshellescape`: each `\write18` access reads its own value, so each run gets its own cache,
 /// while a setting the build never asked for (`analysis.assume_positions`) shares the default's. Pins a
 /// kernel cache that leaves the access out of its key and serves one project's answer to the other.
@@ -762,7 +762,7 @@ fn a_kernel_that_asked_for_a_setting_is_served_only_where_the_answer_is_the_same
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Intuition: the fast path is TeX on concrete input, as the full machine is, so both tiers build the same
+/// The fast path is TeX on concrete input, as the full machine is, so both tiers build the same
 /// kernel file byte for byte. Both count the tokens TeX reads: a token given back only to be read again for
 /// expansion is one step, as in TeX. Pins a fast path that binds an argument or leaves a name otherwise
 /// than the full machine, and a step count that depends on which tier ran.
@@ -812,7 +812,7 @@ fn own_kernel_by(defs: &str, piece: &str, n: usize, used: &str, uses: usize, fas
 /// How often the tests below repeat their piece.
 const PIECES: usize = 8;
 
-/// Intuition: TeX reads each token once, and both tiers count what TeX reads, so a kernel built with the
+/// TeX reads each token once, and both tiers count what TeX reads, so a kernel built with the
 /// fast tier or without takes the same steps. Each of these once cost the tier a step per use: an operand
 /// test's own step counted twice (`\ifdefined`, `\ifnum`, `\ifcsname`), a token given back and read again,
 /// a general text's brace read again, the `\relax` ending `\numexpr` read three times, `\the`'s and an
@@ -850,7 +850,7 @@ fn the_fast_path_counts_the_tokens_tex_reads() {
     }
 }
 
-/// Intuition: `\string` and `\detokenize` expand as a macro call does, and on concrete input the fast tier
+/// `\string` and `\detokenize` expand as a macro call does, and on concrete input the fast tier
 /// does what TeX does (tex.web §§ 472, 1370). An `\edef` over pieces that print a name and a text and drop
 /// both costs the full machine the same however many pieces there are. Pins the tier handing `\string` and
 /// `\detokenize` to the full machine, which then ran every `\if` and `\expandafter` around them too (expl3's
@@ -868,7 +868,7 @@ fn the_fast_path_prints_names_and_texts() {
     assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
 }
 
-/// Intuition: TeX expands before the `{` of a general text (tex.web § 403), as anywhere else. Each piece is
+/// TeX expands before the `{` of a general text (tex.web § 403), as anywhere else. Each piece is
 /// `\unexpanded\expandafter{\x}` in an `\edef`, its tokens the fast tier's, so its count grows evenly with
 /// the pieces. Pins the tier declining what a scan in the absorbing state hands it (`\detokenize\expandafter{…}`,
 /// `\unexpanded\expandafter{…}`: millions of full-machine commands in the kernel build).
@@ -883,7 +883,7 @@ fn the_fast_path_expands_before_a_general_text() {
     assert_eq!(three - two, two - one, "pieces alike are not read alike");
 }
 
-/// Intuition: a call's arguments may lie across token lists (the rest of an expansion, then the text it
+/// A call's arguments may lie across token lists (the rest of an expansion, then the text it
 /// stood in). The fast tier copies a short stretch to match them, and a long one only where the short one
 /// does not hold them, so a far delimiter is still the tier's. Here `\take` reads up to `\stop` through a
 /// text much longer than a short stretch, which `\expandafter` put in front of it, and the tier reads all
@@ -902,7 +902,7 @@ fn the_fast_path_binds_arguments_that_end_far_behind() {
     assert_eq!(more.1.0 - more.0.0, twice.0 - once.0, "the full machine read part of a piece");
 }
 
-/// Intuition: limits bound the document, and the kernel is read under their defaults whatever the run sets.
+/// Limits bound the document, and the kernel is read under their defaults whatever the run sets.
 /// A kernel built under `limits.choices: 1` and `limits.site_forks: 1` is byte for byte the default one, and
 /// a default run over that cache matches a fresh one. Pins a kernel cache keyed without its configuration
 /// while its build followed the run's limits: the first test of a CI shard to build it decided what every

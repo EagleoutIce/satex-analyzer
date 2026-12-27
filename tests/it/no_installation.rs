@@ -167,7 +167,7 @@ fn version_reports_an_installation_when_kpsewhich_is_allowed() {
     );
 }
 
-/// Intuition: LuaTeX's kernel code reads `tex.luatexversion` at every job start, so the version must be known without a `luatex`, as for pdfTeX and XeTeX.
+/// LuaTeX's kernel code reads `tex.luatexversion` at every job start, so the version must be known without a `luatex`, as for pdfTeX and XeTeX.
 /// Pins: it was unknown, `ltluatex.lua` stopped, and every document was approximated on unknown Lua results.
 #[test]
 fn luatex_has_a_version_without_a_luatex() {

@@ -36,7 +36,7 @@ fn codes(found: &[impl std::ops::Index<&'static str, Output = Value>]) -> Vec<&s
     found.iter().filter_map(|f| f["code"].as_str()).collect()
 }
 
-/// Intuition: a chapter is read by a document that is not here, so its class and commands exist, only unknown. Bug
+/// A chapter is read by a document that is not here, so its class and commands exist, only unknown. Bug
 /// pinned: the chapter ran as a whole document. `\nullfont` was in force, so each letter was a finding and the rules
 /// about text saw none, `\section` was undefined and `Missing \begin{document}` was raised.
 #[test]
@@ -62,7 +62,7 @@ fn a_chapter_alone_is_read_in_the_body_of_an_unknown_document() {
     assert!(text.contains("Intro") && text.contains("fast"), "{text}");
 }
 
-/// Intuition: what an unknown environment reads is its own business: `_`, `&` and `#` are text in a listing and `\end`
+/// What an unknown environment reads is its own business: `_`, `&` and `#` are text in a listing and `\end`
 /// closes what the preamble defines. TeX's errors there come from the missing definition. Bug pinned: one listing,
 /// one theorem and one display of a chapter raised a dozen warnings behind the notes that name them.
 #[test]
@@ -80,7 +80,7 @@ fn what_follows_an_unknown_environment_is_only_noted() {
     assert!(codes(&found).contains(&"wrong-quote-character"), "{found:?}");
 }
 
-/// Intuition: an error before any unknown command is the chapter's own, whoever reads it. Control for the test above.
+/// An error before any unknown command is the chapter's own, whoever reads it. Control for the test above.
 #[test]
 fn an_error_of_the_chapters_own_is_reported() {
     if !installed() {
@@ -91,7 +91,7 @@ fn an_error_of_the_chapters_own_is_reported() {
     assert_eq!(wrong["category"], "correctness", "{wrong:?}");
 }
 
-/// Intuition: the project says who reads the chapter, so its own preamble decides. Control for the test above: nothing
+/// The project says who reads the chapter, so its own preamble decides. Control for the test above: nothing
 /// is assumed, `\thetool` is defined, and the label the other chapter sets is found.
 #[test]
 fn a_chapter_in_a_project_is_read_through_its_document() {
@@ -112,7 +112,7 @@ fn a_chapter_in_a_project_is_read_through_its_document() {
     assert!(!found.iter().any(|f| f["name"] == PREAMBLE), "{found:?}");
 }
 
-/// Intuition: a file that loads packages belongs above `\begin{document}`, where LaTeX allows `\usepackage`
+/// A file that loads packages belongs above `\begin{document}`, where LaTeX allows `\usepackage`
 /// (`\@preamblecmds` lists it). In the body its first line would raise `Can be used only in preamble`.
 #[test]
 fn a_part_of_the_preamble_is_read_in_the_preamble() {
@@ -127,7 +127,7 @@ fn a_part_of_the_preamble_is_read_in_the_preamble() {
     assert!(raised.is_empty(), "{raised:?}");
 }
 
-/// Intuition: a package, a class and a file of plain TeX are whole as they are: `\usepackage` or `\documentclass` reads
+/// A package, a class and a file of plain TeX are whole as they are: `\usepackage` or `\documentclass` reads
 /// the first two (`load.alone`), `\bye` ends the third under plain TeX's own fonts. None is a chapter.
 #[test]
 fn a_package_a_class_and_plain_tex_are_no_fragments() {
@@ -152,7 +152,7 @@ fn a_package_a_class_and_plain_tex_are_no_fragments() {
     }
 }
 
-/// Intuition: a file whose `\input` names its file by a macro is a document if that file is one, which only a run tells.
+/// A file whose `\input` names its file by a macro is a document if that file is one, which only a run tells.
 /// Bug pinned: a second class was put around it, and pdfTeX's clean document raised `Can be used only in preamble`.
 #[test]
 fn a_file_that_reads_a_whole_document_is_no_fragment() {
@@ -174,7 +174,7 @@ fn a_file_that_reads_a_whole_document_is_no_fragment() {
     }
 }
 
-/// Intuition: the last line of the terminal says what the findings rest on, so nobody takes a chapter for checked whole.
+/// The last line of the terminal says what the findings rest on, so nobody takes a chapter for checked whole.
 #[test]
 fn the_footer_names_the_assumption() {
     if !installed() {

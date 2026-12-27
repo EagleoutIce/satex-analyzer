@@ -84,7 +84,7 @@ fn each_spacing_fix_restores_the_clean_text() {
     }
 }
 
-/// Intuition: a command setting a letter inside a typed word (`Gr\"u{}\ss e`)
+/// A command setting a letter inside a typed word (`Gr\"u{}\ss e`)
 /// eats the space on purpose, as in `Grüße` without `{}`. Pins: the safe fix
 /// wrote `\ss{} e` and set "Grüß e" (2026-12-17).
 #[test]

@@ -730,7 +730,7 @@ fn only_a_tagged_graphic_needs_alt_a_tikz_picture_and_untagged_graphic_do_not() 
     assert_eq!(found(&plain, "graphic-without-alt"), Vec::<String>::new());
 }
 
-/// Intuition: tagpdf names its namespace by random digits, which are an id, so one draw stands for
+/// Tagpdf names its namespace by random digits, which are an id, so one draw stands for
 /// all and a tagged document's paragraphs stay known. Pins: unknown digits made every structure
 /// element holding them unknown, so a second paragraph was read by its end only and the playground's
 /// tagging example lost its alt text finding.
@@ -757,7 +757,7 @@ fn a_random_number_of_the_document_is_any_number() {
     assert!(said.contains("undefinedlow") && said.contains("undefinedhigh"), "{said}");
 }
 
-/// Intuition: tagpdf reads its marks as a list, and with a `\ref` to no label their text is unknown. The walk over it
+/// Tagpdf reads its marks as a list, and with a `\ref` to no label their text is unknown. The walk over it
 /// was cut in the middle of a test, so the list was stored with a `}` too many. Read back, that `}` ended
 /// `\pdfstrcmp`'s text early: the rest was typeset, a paragraph and a group that never closed, and so at every
 /// `\par` of `\end{document}` again, to `limits.line_steps`.

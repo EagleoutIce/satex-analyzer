@@ -63,7 +63,7 @@ fn field(row: &Record, key: &str) -> String {
     row.get(key).map(|v| v.as_str().map_or(v.to_string(), str::to_string)).unwrap_or_default()
 }
 
-/// Intuition: the installed version is what `\ProvidesPackage` set when run, the newest what
+/// The installed version is what `\ProvidesPackage` set when run, the newest what
 /// the index record says, and an older date is outdated. Pins: both versions in the finding.
 #[test]
 fn an_older_release_is_outdated_with_both_versions() {
@@ -78,7 +78,7 @@ fn an_older_release_is_outdated_with_both_versions() {
     assert!(!row.contains_key("added"), "changes are opt-in (`updates.changes`)");
 }
 
-/// Intuition: the same version as the record is current, whatever the date says.
+/// The same version as the record is current, whatever the date says.
 #[test]
 fn the_same_version_is_current() {
     if !crate::support::installed() {
@@ -88,7 +88,7 @@ fn the_same_version_is_current() {
     assert_eq!(field(&demo(&dir, &cfg), "status"), "current");
 }
 
-/// Intuition: a `file://` URL is a URL: `%20` in it is the space of the folder's name. Pins: the
+/// A `file://` URL is a URL: `%20` in it is the space of the folder's name. Pins: the
 /// index and the archives are found in a folder whose name an editor or a script escaped; the
 /// text after `file://` was read as the path, so `a%20b` named no folder and the row was unknown.
 #[test]
@@ -104,7 +104,7 @@ fn a_file_url_names_its_path_decoded() {
     assert_eq!(field(&demo(&dir, &cfg), "status"), "current");
 }
 
-/// Intuition: no record (offline, fetching off, not on CTAN) knows nothing. Pins: a missing
+/// No record (offline, fetching off, not on CTAN) knows nothing. Pins: a missing
 /// record never reads as up to date.
 #[test]
 fn without_a_record_a_package_is_unknown() {
@@ -118,7 +118,7 @@ fn without_a_record_a_package_is_unknown() {
     assert!(field(&row, "note").contains("updates.fetch"), "{row:?}");
 }
 
-/// Intuition: a cached record past `refresh_days` may miss a newer release. Pins: a stale
+/// A cached record past `refresh_days` may miss a newer release. Pins: a stale
 /// cache saying "same version" gives unknown, not current.
 #[test]
 fn a_stale_record_is_never_current() {
@@ -136,7 +136,7 @@ fn a_stale_record_is_never_current() {
     assert_eq!(field(&row, "status"), "unknown", "{row:?}");
 }
 
-/// Intuition: both releases run alone with the package, and their definitions are compared by meaning:
+/// Both releases run alone with the package, and their definitions are compared by meaning:
 /// added or dropped commands and options, changed bodies or arities, an unchanged environment absent.
 /// Pins: changes come from runs, not a text diff (both files differ on every `\ProvidesPackage` line).
 #[test]
@@ -157,7 +157,7 @@ fn changes_come_from_running_both_releases() {
     assert!(updates().join("demo/2.0/demo.sty").is_file(), "the release is cached by version");
 }
 
-/// Intuition: an index record names a path at a host the settings name, nothing else. Bug pinned: `{path}` went
+/// An index record names a path at a host the settings name, nothing else. Bug pinned: `{path}` went
 /// into the archive's URL unchecked, so a record chose the host (`@other.example/x`) or climbed out of a mirror.
 #[test]
 fn a_record_cannot_choose_where_its_archive_comes_from() {
@@ -178,7 +178,7 @@ fn a_record_cannot_choose_where_its_archive_comes_from() {
     }
 }
 
-/// Intuition: a checksum vouches only when it was known before the download. Bug pinned: `tlver fetch --url`
+/// A checksum vouches only when it was known before the download. Bug pinned: `tlver fetch --url`
 /// took the pack's checksum from the server it took the pack from.
 #[test]
 fn a_pack_from_another_address_needs_its_checksum() {

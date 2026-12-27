@@ -626,7 +626,7 @@ fn a_standalone_slice_compiles_in_an_empty_directory() {
     run_all(&[graphic, input]);
 }
 
-/// Intuition: a graphic is what the run placed, under any command, and its stand-in goes where the call spells
+/// A graphic is what the run placed, under any command, and its stand-in goes where the call spells
 /// the file. Bug pinned: the text was searched for `\includegraphics{`, so a command of the document kept its
 /// file, which an empty directory does not hold.
 #[test]
@@ -766,7 +766,7 @@ fn playground_slices_typeset_their_line_like_the_original() {
     assert!(failures.is_empty(), "slices typeset differently:\n{}", failures.join("\n"));
 }
 
-/// Intuition: a conditional is one construct. A slice with a line of an arm may leave the conditional out, as the run
+/// A conditional is one construct. A slice with a line of an arm may leave the conditional out, as the run
 /// took the arm, but its `\else` or `\fi` alone is "Extra \fi" (tex.web § 510) or skips other text. And a file of the
 /// installation is no part of the document, also one TeX reads as input: the line that has it read stands for it.
 /// Bugs pinned: a paragraph that ran past a `\fi` kept that line without the `\ifdefined` of it, and a slice of a
@@ -797,7 +797,7 @@ fn a_slice_of_a_document_compiles_as_one() {
     }
 }
 
-/// Intuition: a label's number and its environment are asked for with it. The environment is set in one go, so it stays
+/// A label's number and its environment are asked for with it. The environment is set in one go, so it stays
 /// whole, and what stands apart from it, before or after, goes.
 /// Bugs pinned: a key's own vertex is made when the run ends, so the slice took in all of the document before that, and a
 /// slice on a label or a `\begin` lost the text or the `\caption` beside it.

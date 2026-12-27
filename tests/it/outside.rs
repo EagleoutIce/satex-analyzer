@@ -342,7 +342,7 @@ fn a_language_server_on_tcp_knows_its_client() {
     };
     let (token, wrong) = (serde_json::json!({ "token": "s" }), serde_json::json!({ "token": "x" }));
     let rows = [
-        ("no token asked", None, hello(serde_json::json!({})), true),
+        ("no token on loopback", None, hello(serde_json::json!({})), false),
         ("the token", Some("s"), hello(token), true),
         ("a wrong token", Some("s"), hello(wrong), false),
         ("no token", Some("s"), hello(serde_json::json!({})), false),
@@ -352,4 +352,11 @@ fn a_language_server_on_tcp_knows_its_client() {
         let said = ask(&mut serve("127.0.0.1", token), bytes);
         assert_eq!(said.contains("\"capabilities\""), served, "{name}: {said}");
     }
+    // without SATEX_LSP_TOKEN the server says the secret it made
+    let mut server = serve("127.0.0.1", None);
+    let mut err = std::io::BufRead::lines(std::io::BufReader::new(server.stderr.take().expect("piped")));
+    let line = err.find_map(|l| l.ok().filter(|l| l.contains("initializationOptions.token"))).expect("the secret");
+    let made = line.rsplit(' ').next().unwrap_or_default();
+    let said = ask(&mut server, hello(serde_json::json!({ "token": made })));
+    assert!(said.contains("\"capabilities\""), "{said}");
 }

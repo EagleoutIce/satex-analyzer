@@ -704,10 +704,6 @@ fn text_a_cut_left_raises_no_extra_brace() {
     }
 }
 
-/// Intuition: a call cut in an `\edef` leaves its caller's code unread: here the rest of a list walk, `,`. Run on
-/// its own, that code wrote a `,` behind the unknown text, an end no text TeX makes has. The definition is unknown
-/// from the cut on instead. The walk of unknown text in the output routine ends where its first argument may, the
-/// one that grows on known text in a cut.
 #[test]
 fn a_cut_in_an_expansion_leaves_no_code_of_its_caller() {
     let walk = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
@@ -906,6 +902,28 @@ mod line_guard {
     #[test]
     fn recursion_inside_setbox() {
         check("\\def\\r{\\advance\\count2 1 \\r}", "\\setbox0\\hbox{\\r}");
+    }
+
+    /// A write through an unknown number may reach thousands of registers a group saved, and is one step.
+    /// Pins that it copied the save stack once per register, 12 GB for `\sort_return_swapped:` in an undecided
+    /// comparison (depp's `\ListDeps`), where no limit is asked. The save stack of 6000 took 3 GB here.
+    #[test]
+    fn a_write_to_any_of_many_saved_registers() {
+        let mut cfg = super::cfg(1_000_000_000);
+        cfg.limits.memory = bytesize::ByteSize::mib(600);
+        let source = format!(
+            "{HEAD}\\begingroup\n\\count2=0\n\\def\\l{{\\toks\\count2{{a}}\\advance\\count2 1 \
+             \\ifnum\\count2<6000 \\expandafter\\l\\fi}}\\l\n\\count3=\\pdfuniformdeviate 6000 \\relax\n\
+             \\ifnum\\count1=7 \\global\\toks\\count3{{b}}\\fi\n\\edef\\In{{\\the\\toks5}}\\endgroup\n\
+             \\edef\\Out{{\\the\\toks5}}\\def\\Next{{}}\n"
+        );
+        let a = Machine::analyze(&source, None, &cfg);
+        assert!(!a.exhausted, "{:?}", a.limits.iter().map(|hit| hit.key).collect::<Vec<_>>());
+        assert!(crate::support::defined(&a, "Next"));
+        // neither the `a` inside nor the empty text the group restores is sure
+        for name in ["In", "Out"] {
+            assert!(!["a", "b", ""].contains(&crate::support::body(&a, name).as_str()), "\\{name}");
+        }
     }
 
     #[test]
@@ -1139,11 +1157,9 @@ mod convergence {
         converged(&a, 32_000);
     }
 
-    /// Intuition: expl3's `\tl_build` text ends in its mark, which is read as a delimiter. After a loop of unknown
-    /// length the text is known by its class alone, and the mark is somewhere in it. Bug pinned: the walk over such
-    /// text took its last rest for text without the mark, met the `}` after it and reported "Argument of
-    /// \__tl_build_get:w has an extra }". fontspec's `\newfontfamily\greekfont{FreeSerif}[Script=Greek]` showed it.
-    /// pdflatex raises no error, however often the loop runs.
+    /// Bug: the walk over such text took its last rest for text without the mark, met the `}` after it and reported
+    /// "Argument of \__tl_build_get:w has an extra }". fontspec's `\newfontfamily\greekfont{FreeSerif}[Script=Greek]`
+    /// showed it. pdflatex raises no error, however often the loop runs.
     #[test]
     fn a_built_text_of_unknown_length_holds_its_end_mark() {
         let preamble = r"\ExplSyntaxOn \tl_new:N \l_x_tl \tl_build_begin:N \l_x_tl
@@ -1514,9 +1530,7 @@ const LOOK_AHEAD_CALLS: usize = 400;
 /// Calls so few that the cut falls where the paragraph starts, at `x`.
 const PARAGRAPH_CALLS: usize = 1;
 
-/// Intuition: a line-budget cut that drops no list (the lists left call the document's text: a
-/// `\@ifstar`/`\@ifnextchar` look-ahead) widens only what was written since that text, never every
-/// name. `\newcommand` stays the kernel's, so `\foo` is defined after the cut. Pins a cut that widened every name.
+/// Pins a cut that widened every name.
 #[test]
 fn cut_after_a_look_ahead_keeps_earlier_definitions() {
     let (never, cuts) = look_ahead_cut(LOOK_AHEAD_CALLS);
@@ -1524,9 +1538,7 @@ fn cut_after_a_look_ahead_keeps_earlier_definitions() {
     assert!(never.is_empty(), "undefined on an exact path: {never:?}");
 }
 
-/// Intuition: a cut where a paragraph starts (`\everypar`, the kernel's hooks, an expl3 group
-/// open) leaves the run approximate, not exact. `\newcommand\foo` after it still defines `\foo`,
-/// or the path is marked approximated. Pins `\foo` expanded as undefined on an exact path after such a cut (a false error).
+/// Pins `\foo` expanded as undefined on an exact path after such a cut (a false error).
 #[test]
 fn a_cut_where_a_paragraph_starts_keeps_later_definitions() {
     let (never, cuts) = look_ahead_cut(PARAGRAPH_CALLS);
@@ -1612,11 +1624,8 @@ fn expansion_counts(a: &satex::analysis::machine::Analysis) -> Vec<(u32, u32, u3
     c
 }
 
-/// Intuition: a call whose run passed `limits.call_memo_longest` keeps no effect, also when the
-/// record stack is full. A tail-recursive loop keeps its first records open to its end (each
-/// call's text ends where the next begins), so no new record is pushed. Bug pinned: the limit
-/// was checked only when a record could be pushed, so these records logged every read and
-/// expansion to the loop's end (a 1M-round loop: 300 MB, a third of its time) and still kept their effects.
+/// Bug: the limit was checked only when a record could be pushed, so these records logged every read and expansion to
+/// the loop's end (a 1M-round loop: 300 MB, a third of its time) and still kept their effects.
 #[test]
 fn a_full_record_stack_still_stops_long_runs() {
     let source = format!(
@@ -1662,10 +1671,7 @@ fn a_repeated_call_applies_its_kept_effect() {
     assert!(kept.steps * 3 <= ran.steps * 2, "{} steps kept, {} run", kept.steps, ran.steps);
 }
 
-/// Intuition: a replay stands for the steps its run took, plus one for its call. A run with
-/// replays inside keeps its steps without their extra ones, so replaying `\outer` (which replayed
-/// `\upto` inside) counts what running it counts, plus one. Bug pinned: the extra steps of nested
-/// replays piled up in the outer kept effect (10 steps apart for 6 replays).
+/// Bug: the extra steps of nested replays piled up in the outer kept effect (10 steps apart for 6 replays).
 #[test]
 fn nested_replays_count_the_steps_a_run_takes() {
     let [kept, ran] = memo_runs(
@@ -1681,11 +1687,41 @@ fn nested_replays_count_the_steps_a_run_takes() {
     assert!(apart <= kept.call_memo[1], "{apart} steps apart for {:?}", kept.call_memo);
 }
 
-/// Intuition: a replayed call stands for its run, including what TeX read its arguments' tokens
-/// as. A replay at another call reads that call's tokens: `300` is a number at each of the three
-/// calls, replayed or run. Bug pinned: a replay left the types of its run's tokens only (the kept
-/// call's), so the calls it stood for had untyped arguments, and what the linter and editor read
-/// of the user's text depended on which calls were replayed.
+/// Every environment met, where and with its name, sorted: what a replay must leave as a run does.
+fn environments_met(a: &satex::analysis::machine::Analysis) -> Vec<String> {
+    let mut met: Vec<_> =
+        a.facts.occurrences.iter().map(|o| format!("{:?} {} {}:{}", o.kind, o.key, o.span.line, o.span.col)).collect();
+    met.sort();
+    met
+}
+
+/// A call that opens and closes groups of its own does the same in every environment: closing one
+/// asks which environment is open only where the group set its name. Bug pinned: each closed group
+/// read `\@currenvir`, so a call kept in one environment ran again in every other.
+#[test]
+fn a_call_with_groups_replays_in_another_environment() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    for (open, close) in
+        [("{", "}"), (r"\begingroup ", r"\endgroup"), (r"\begingroup\def\@currenvir{list}", r"\endgroup")]
+    {
+        let calls: String = names.iter().map(|n| format!(r"\in{{{n}}}")).collect();
+        let [kept, ran] = memo_runs(&format!(
+            r"\catcode`\@=11 \countdef\n=10
+\def\step{{\advance\n 1 \ifnum\n<300 \expandafter\step\fi}}
+\def\work{{{open}\n=0 \step\xdef\got{{\the\n}}{close}}}
+\def\in#1{{\begingroup\def\@currenvir{{#1}}\work\endgroup}}
+{calls}
+"
+        ));
+        // The first call is noted, the second keeps, each further one replays.
+        assert!(kept.call_memo[1] >= names.len() as u64 - 2, "{open}: {:?} kept, replayed, saved", kept.call_memo);
+        assert_eq!(environments_met(&kept), environments_met(&ran), "{open}");
+        assert_eq!(expansion_counts(&kept), expansion_counts(&ran), "{open}");
+    }
+}
+
+/// Bug: a replay left the types of its run's tokens only (the kept call's), so the calls it stood for had untyped
+/// arguments, and what the linter and editor read of the user's text depended on which calls were replayed.
 #[test]
 fn a_replayed_call_types_the_tokens_of_its_arguments() {
     let [kept, ran] = memo_runs(
@@ -1705,10 +1741,6 @@ fn a_replayed_call_types_the_tokens_of_its_arguments() {
     assert_eq!(types(&kept), types(&ran));
 }
 
-/// Intuition: kept effects are bounded by their size, `limits.call_memo_bytes`, not their number:
-/// 100k effects of any size held a quarter of a thesis run's memory. Past the bound the least
-/// recently used go and the newest is kept: with room for one, `\upto{300}` and `\upto{301}`
-/// called in turn push each other out and none replays; with the default room both replay.
 #[test]
 fn kept_effects_stay_within_their_bytes() {
     let source = format!(
@@ -1730,11 +1762,9 @@ fn kept_effects_stay_within_their_bytes() {
     assert_eq!(tight[1], 0, "{tight:?} kept, replayed, saved");
 }
 
-/// Intuition: kept effects past their bytes go least recently used first, so a call replayed all
-/// along stays while calls met in passing come and go. Bug pinned: at the bound all went at once,
-/// and a repeated tikz picture lost its kept effects each time other calls filled the room (8
-/// copies of one picture ran each anew). Here the room holds two: `\upto{300}` replays between
-/// each pair of other calls. The count runs in a number scan: no call inside `\upto` is kept besides it.
+/// Bug: at the bound all went at once, and a repeated tikz picture lost its kept effects each time other calls filled
+/// the room (8 copies of one picture ran each anew). Here the room holds two: `\upto{300}` replays between each pair of
+/// other calls. The count runs in a number scan: no call inside `\upto` is kept besides it.
 #[test]
 fn a_full_memo_drops_the_least_recently_used_effect() {
     let run = |body: &str, bytes: u64| {
@@ -1765,11 +1795,9 @@ fn a_full_memo_drops_the_least_recently_used_effect() {
     assert_eq!(replays, rounds, "`\\upto{{300}}` replays in every round");
 }
 
-/// Intuition: a kept effect counts each site its run expanded, and a replay adds those counts: a
-/// loop of 300 rounds meets its few sites 300 times each, held as a site and a count. Bug pinned:
-/// an effect held one entry per expansion, so a loop's effect was some 30 times its size, filled
-/// `limits.call_memo_bytes` early and made each replay walk them all. Counts stay as when every
-/// call runs (a guard: they were right before too).
+/// Bug: an effect held one entry per expansion, so a loop's effect was some 30 times its size, filled
+/// `limits.call_memo_bytes` early and made each replay walk them all. Counts stay as when every call runs (a guard:
+/// they were right before too).
 #[test]
 fn a_replay_counts_the_expansions_its_run_made() {
     let [kept, ran] = memo_runs(
@@ -1783,10 +1811,7 @@ fn a_replay_counts_the_expansions_its_run_made() {
     assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
-/// Intuition: a loop's sites take turns, so a site met again adds to its entry in the use log,
-/// and a kept inner call's uses are taken once by the calls around it. A replay of `\outer` still
-/// counts every expansion its run made, the kept `\upto` inside it too. Pins: counts equal with
-/// and without kept effects when uses repeat apart and nest.
+/// Bug: counts equal with and without kept effects when uses repeat apart and nest.
 #[test]
 fn a_replayed_call_counts_the_uses_of_the_kept_calls_inside() {
     let [kept, ran] = memo_runs(
@@ -1800,11 +1825,8 @@ fn a_replayed_call_counts_the_uses_of_the_kept_calls_inside() {
     assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
-/// Intuition: a replay inside a recorded run hands that run its uses as one part of the log, and
-/// the part takes one place of it. Two replays in a row, and a call recorded right after a replay,
-/// count only what each met. Bug class pinned: a part without a place of its own is taken by a
-/// recording begun right after it, which then counts the replay's uses as its own, and every
-/// replay of that recording counts them again.
+/// Bug class pinned: a part without a place of its own is taken by a recording begun right after it, which then counts
+/// the replay's uses as its own, and every replay of that recording counts them again.
 #[test]
 fn replays_in_a_row_and_a_call_right_after_one_count_their_own_uses() {
     let [kept, ran] = memo_runs(
@@ -1819,11 +1841,8 @@ fn replays_in_a_row_and_a_call_right_after_one_count_their_own_uses() {
     assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
-/// Intuition: a loop calls a kept call from one site, round after round: each round meets the same
-/// sites as the last, and a recording begun after the previous run ended counts its own uses, not
-/// the entries that run left in the log. Bug class pinned: a use met again merged into an entry of
-/// a run already ended (the log place a part or record holds), so the later run lost uses and
-/// replays counted fewer expansions than the runs made.
+/// Bug class pinned: a use met again merged into an entry of a run already ended (the log place a part or record
+/// holds), so the later run lost uses and replays counted fewer expansions than the runs made.
 #[test]
 fn a_call_met_again_from_one_site_counts_its_own_uses() {
     let [kept, ran] = memo_runs(
@@ -1837,11 +1856,8 @@ fn a_call_met_again_from_one_site_counts_its_own_uses() {
     assert_eq!(expansion_counts(&kept), expansion_counts(&ran));
 }
 
-/// Intuition: a kept call has a variant per state it read (here the meaning of `\sw`), and a call
-/// in a state it was kept in replays that variant, whichever order the states came in. Each of the
-/// three trailing calls replays one of three variants kept before. Bug class pinned: the lookup
-/// tree (`Sieve`) followed one branch of a read only, so the other values' variants were never
-/// found and ran again. Counted as the difference of two runs, no absolute number.
+/// Bug class pinned: the lookup tree (`Sieve`) followed one branch of a read only, so the other values' variants were
+/// never found and ran again. Counted as the difference of two runs, no absolute number.
 #[test]
 fn each_variant_of_a_call_kept_in_three_states_replays() {
     let replays = |trailing: &str| {
@@ -1858,9 +1874,7 @@ fn each_variant_of_a_call_kept_in_three_states_replays() {
     assert_eq!(more, 3, "each trailing call replays its state's variant");
 }
 
-/// Intuition: `limits.call_memo_uses` bounds the uses a run met, not the entries its log holds: a
-/// loop over a few sites logs few entries but meets its sites 300 times apart. Pins: the bound keeps
-/// its meaning while the log holds each site once.
+/// Bug: the bound keeps its meaning while the log holds each site once.
 #[test]
 fn the_use_bound_counts_the_uses_a_run_met() {
     let source = format!(
@@ -1879,10 +1893,9 @@ fn the_use_bound_counts_the_uses_a_run_met() {
     assert_eq!(kept(300), 0, "a run of 300 rounds met more than 300 uses");
 }
 
-/// Intuition: a call kept in more states than `limits.call_memo_variants` drops the state it met
-/// least recently, not the one kept first. Bug pinned: the oldest variant went even when it was the
-/// one replayed all along, so a loop that kept returning to one state ran it anew. `\upto` reads
-/// `\m`: state 0 replays, 1 and 2 are kept in passing, and with room for two, state 0 replays again after 2 is kept.
+/// Bug: the oldest variant went even when it was the one replayed all along, so a loop that kept returning to one state
+/// ran it anew. `\upto` reads `\m`: state 0 replays, 1 and 2 are kept in passing, and with room for two, state 0
+/// replays again after 2 is kept.
 #[test]
 fn a_kept_variant_in_use_outlives_older_ones() {
     let source = format!(
@@ -1902,11 +1915,8 @@ fn a_kept_variant_in_use_outlives_older_ones() {
     assert_eq!(a.call_memo[1], 2, "{:?} kept, replayed, saved", a.call_memo);
 }
 
-/// Intuition: a call's variants are looked up by a tree of what they read, each name peeked once
-/// on the paths the state agrees with. `\\work` reads `\\x` in odd states only, so its variants read
-/// different names. Each call still takes the variant of its own state, also after older variants
-/// gave way (room for three of five states) and the tree dropped them. Bug pinned: a lookup
-/// printing the state once per variant cost more than the runs it saved (a thesis: a thousand names peeked per lookup).
+/// Bug: a lookup printing the state once per variant cost more than the runs it saved (a thesis: a thousand names
+/// peeked per lookup).
 #[test]
 fn many_variants_of_a_call_each_replay_their_own_state() {
     let states = [0, 1, 2, 3, 4, 0, 1, 4, 3, 2, 1, 0];
@@ -1952,9 +1962,7 @@ fn memo_states(work: &str, states: &[&str], want: &str, variants: u16) -> (u64, 
     (a.call_memo[1], crate::support::defined(&a, "Kept") && !crate::support::maybe_defined(&a, "Lost"))
 }
 
-/// Intuition: a call keeps at most `limits.call_memo_variants` effects. Ten states are kept in turn,
-/// then met again newest first: room for five replays the five newest, room for ten replays all ten.
-/// Bug pinned: 64 variants per call, 46 met per lookup on a thesis, most never replayed.
+/// Bug: 64 variants per call, 46 met per lookup on a thesis, most never replayed.
 #[test]
 fn kept_variants_stay_within_their_cap() {
     let work = r"{\global\r=\numexpr\cnt0+\m\relax}";
@@ -1966,11 +1974,7 @@ fn kept_variants_stay_within_their_cap() {
     assert_eq!(memo_states(work, &states, &want, 10), (10, true));
 }
 
-/// Intuition: two runs that made the same effect and read alike but for `\f` merge into one kept
-/// effect for both values, so with room for one variant both replay. `\f=3` makes another effect:
-/// not covered, it runs and leaves 700 (its first run makes the `+100` site's fact and keeps
-/// nothing; the second evicts the merged variant, so `\f=1` runs last). Bug pinned: one value per
-/// variant, so a call alternating two states that do not matter to it ran every time.
+/// Bug: one value per variant, so a call alternating two states that do not matter to it ran every time.
 #[test]
 fn a_merged_variant_replays_for_each_value_it_met() {
     let work = r"{\global\r=\numexpr\cnt0\ifnum\f>2 +100\fi\relax}";
@@ -1979,10 +1983,7 @@ fn a_merged_variant_replays_for_each_value_it_met() {
     assert_eq!(memo_states(work, &states, want, 1), (2, true));
 }
 
-/// Intuition: runs differing in two reads never merge: a guard of both values each would admit
-/// pairs no run met. `(1,1)` and `(2,2)` leave 600, the mixed pairs 700, each kept alone and
-/// replayed, but `(1,2)`: its first run makes the `+100` site's fact and keeps nothing. Bug class
-/// pinned: a merge across two reads replays 600 for `(1,2)`.
+/// Bug class pinned: a merge across two reads replays 600 for `(1,2)`.
 #[test]
 fn a_merge_never_covers_pairs_no_run_met() {
     let work = r"{\global\r=\numexpr\cnt0\ifnum\f=\g\else+100\fi\relax}";
@@ -1992,10 +1993,6 @@ fn a_merge_never_covers_pairs_no_run_met() {
     assert_eq!(memo_states(work, &states, &want, 5), (3, true));
 }
 
-/// Intuition: a name the run assigns before reading it is read as the run left it: its value
-/// outside does not split variants. `\tmp` holds other text before each call, which the call
-/// defines anew, so the calls after the first kept one replay. A read after a group restored `\tmp`
-/// sees the outside value again and still guards: `\outer` there must count.
 #[test]
 fn a_read_of_what_the_run_assigned_guards_nothing() {
     let work = r"{\def\tmp{7}\global\r=\numexpr\cnt0+\tmp\relax}";
@@ -2006,11 +2003,7 @@ fn a_read_of_what_the_run_assigned_guards_nothing() {
     assert_eq!(memo_states(work, &states, "601,602,601,602,", 5), (2, true));
 }
 
-/// Intuition: an open recording is bounded by the sites its run meets (`limits.call_memo_uses`),
-/// not only by its steps: past the bound it keeps nothing and its log stops growing, sound since a
-/// dropped recording is a miss. `\upto{300}` meets `\step` 300 times: room for 100 uses keeps
-/// nothing, the default room replays. Bug pinned: a recording open across a tail recursion grew its
-/// use log without bound (a fifth of a recursive loop's time).
+/// Bug: a recording open across a tail recursion grew its use log without bound (a fifth of a recursive loop's time).
 #[test]
 fn a_recording_past_its_uses_keeps_nothing() {
     let source = format!(
@@ -2091,13 +2084,11 @@ fn kept_effects_that_never_stand_stop_being_recorded() {
     assert!(dry.call_memo[0] * 2 < wet.call_memo[0], "{:?} kept with, {:?} without", dry.call_memo, wet.call_memo);
 }
 
-/// Intuition: whether a kept effect ever stands again hangs on the arguments, not on the definition
-/// alone. `\work s` leaves the same each time and replays. `\work n` counts on, so each run meets a
-/// state no kept one stood in. Bug pinned: the replays of the first reset the definition's dry count
-/// ([`kept_effects_that_never_stand_stop_being_recorded`]), so every `\work n` was recorded, kept and
-/// looked up for nothing: a table package's cell machine, where the kept effects cost a quarter more
-/// than they saved. Those arguments now run dry by themselves and are probed again after
-/// geometrically more calls. The other calls replay as before, and what is left is the same.
+/// Bug: the replays of the first reset the definition's dry count
+/// ([`kept_effects_that_never_stand_stop_being_recorded`]), so every `\work n` was recorded, kept and looked up for
+/// nothing: a table package's cell machine, where the kept effects cost a quarter more than they saved. Those arguments
+/// now run dry by themselves and are probed again after geometrically more calls. The other calls replay as before, and
+/// what is left is the same.
 #[test]
 fn arguments_whose_kept_effects_never_stand_stop_being_recorded() {
     let calls = 200;
@@ -2518,12 +2509,9 @@ fn a_put_into_a_joined_prop_raises_no_error() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
-/// Intuition: a kernel is read exactly or not at all. Where `limits.nesting` cuts an expansion of
-/// `latex.ltx`, what it defined is unknown and every later kernel line meets unknown names. So the
-/// format ends at the cut, as at its step budget, and the run says which limit was too low. Pins
-/// reading on: no budget per line or site held while a format was read, so the kernel's error
-/// messages recursed on unknown names for 13 minutes and 10 GB; then the stack's end on a 2 MiB
-/// thread cut it. Here the bound is the configured one, far below what the kernel nests.
+/// Pins reading on: no budget per line or site held while a format was read, so the kernel's error messages recursed on
+/// unknown names for 13 minutes and 10 GB; then the stack's end on a 2 MiB thread cut it. Here the bound is the
+/// configured one, far below what the kernel nests.
 #[test]
 fn a_kernel_build_that_nesting_cuts_ends_at_the_cut() {
     /// Levels no LaTeX kernel loads within: its first definitions nest deeper.
@@ -2554,10 +2542,8 @@ fn stored_kernels(dir: &std::path::Path) -> usize {
         .count()
 }
 
-/// Intuition: a kernel is read exactly or not at all, and a line past its own budget ends it. Every
-/// kernel has lines of hundreds of thousands of steps (the Unicode data), so a budget below them is
-/// met in each release. Pins a guard that slept while a kernel was read: only `limits.format_steps`,
-/// a quarter of an hour of work, ended a build stuck on a line (LuaTeX with Lua off, on one constant of expl3).
+/// Pins a guard that slept while a kernel was read: only `limits.format_steps`, a quarter of an hour of work, ended a
+/// build stuck on a line (LuaTeX with Lua off, on one constant of expl3).
 #[test]
 fn a_kernel_line_past_its_budget_ends_the_kernel() {
     /// Less than the longest lines of a LuaTeX kernel take (3M).
@@ -2600,8 +2586,6 @@ fn on_kernel(tag: &str, kernel: &str) -> (satex::analysis::machine::Analysis, us
 /// What `\@missingfileerror` does (latex.ltx): it says which file is missing and asks for a name.
 const ASK: &str = "\\def\\ask#1{\\immediate\\write16{! LaTeX Error: File `#1' not found.}\\read-1 to\\answer}";
 
-/// Intuition: a TeX installation without a file the kernel reads makes no format, so the run says
-/// which file and goes on with what there is, and no later run takes that kernel for a good one.
 /// Pins "complete: the run reached the end" on a kernel without `load-unicode-data.tex`, which was cached.
 #[test]
 fn a_file_the_kernel_lacks_is_said_and_its_kernel_not_kept() {
@@ -2614,8 +2598,7 @@ fn a_file_the_kernel_lacks_is_said_and_its_kernel_not_kept() {
     assert_eq!(on_kernel("kernel-whole", &format!("{ASK}\n\\def\\later{{}}")).1, 1);
 }
 
-/// Intuition: Return at the prompt reads the empty `.tex`. Without that file the prompt asks
-/// forever, so the kernel ends there. Pins a loop of hundreds of millions of steps at one `\input`.
+/// Pins a loop of hundreds of millions of steps at one `\input`.
 #[test]
 fn a_missing_file_prompt_that_never_ends_is_left() {
     const FOREVER: &str = "\\def\\again#1{\\ask{#1}\\again{.tex}}";
@@ -2632,14 +2615,10 @@ fn a_missing_file_prompt_that_never_ends_is_left() {
     assert!(crate::support::defined(&a, "after") && !a.exhausted, "the document ended at the prompt");
 }
 
-/// Intuition: a recursion an undecided test decides is widened after `limits.recursion_depth` levels,
-/// wherever the test reads its arms. Written as expl3 writes every `TF`, the test returns first and
-/// its arm is the caller's next argument: the caller's list has been read further when the arm calls
-/// again, and it is still the same call. Pins the levels counting only while every list below the
-/// test stood where it was: no level of such a recursion counted, each left a loop head behind, and
-/// every new one was compared with them all. `limits.site_forks` hid it in a document. While a format
-/// is read there is no such budget: a kernel build that a nesting cut had left with unknown names
-/// recursed in `\__msg_use:nnnnnnn` to `limits.expansion_depth`, for 13 minutes and 10 GB.
+/// Pins the levels counting only while every list below the test stood where it was: no level of such a recursion
+/// counted, each left a loop head behind, and every new one was compared with them all. `limits.site_forks` hid it in a
+/// document. While a format is read there is no such budget: a kernel build that a nesting cut had left with unknown
+/// names recursed in `\__msg_use:nnnnnnn` to `limits.expansion_depth`, for 13 minutes and 10 GB.
 #[test]
 fn a_recursion_through_a_test_whose_arms_the_caller_holds_is_widened() {
     let mut cfg = crate::support::bare();
@@ -2661,11 +2640,7 @@ fn a_recursion_through_a_test_whose_arms_the_caller_holds_is_widened() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run did not go on past the recursion");
 }
 
-/// Intuition: a nest of `\number` deeper than `limits.nesting` inside an `\edef` is cut at the
-/// bound, and each level above the cut then scans its number from the unknown text the cut left.
-/// Those scans are one nest, so `limits.scan_forks` bounds their choices together and the `\edef`
-/// ends as unknown text. Pins a choice per level after the cut: 112.7k forks and 3 s for 350
-/// levels, 240 s for 1500.
+/// Pins a choice per level after the cut: 112.7k forks and 3 s for 350 levels, 240 s for 1500.
 #[test]
 fn a_number_nest_past_the_nesting_bound_forks_within_one_scan_budget() {
     let cfg = crate::support::bare();
@@ -2678,12 +2653,7 @@ fn a_number_nest_past_the_nesting_bound_forks_within_one_scan_budget() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
-/// Intuition: every definition looks at each number's own name made so far (a name built around the
-/// digits of an unknown number), since the defined name may be one of them. That list only grows, so
-/// a loop defining such names and others pays more per pass, though its steps do not: about `STEPS`
-/// per pass, while the looks grow to thousands. Looks are paid like a walk, so the line's budget sees
-/// them and cuts the loop; the run reads on. Pins the hang of
-/// `tagging::lualatex_without_unicode_math_writes_no_mathml`: tagpdf.sty's loop at :1770 made
+/// Pins the hang of `tagging::lualatex_without_unicode_math_writes_no_mathml`: tagpdf.sty's loop at :1770 made
 /// thousands of numbered names and ran hours inside `limits.steps`.
 #[test]
 fn definitions_pay_for_the_numbered_names_they_look_at() {
@@ -2705,11 +2675,8 @@ fn definitions_pay_for_the_numbered_names_they_look_at() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
-/// Intuition: a definition looks only at the numbered names of the families its name may share.
-/// `\y` shares none with `n…`, so a loop defining it after many numbered names were made pays per
-/// pass about what a pass of `\y` alone pays, far below the line's budget. Bug pinned: every
-/// definition walked all numbered names the run made, so this loop cost `NAMES` looks a pass and
-/// was cut once those looks were paid.
+/// Bug: every definition walked all numbered names the run made, so this loop cost `NAMES` looks a pass and was cut
+/// once those looks were paid.
 #[test]
 fn other_definitions_look_at_no_numbered_name() {
     /// Numbered names made on the first line, passes of the second line's loop, and a
@@ -2733,12 +2700,8 @@ fn other_definitions_look_at_no_numbered_name() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
-/// Intuition: `\inner` splits unknown digits at a `0` each pass of the endless `\l`, so it is
-/// re-entered in the state of its last round but for fresh rests, and is cut (`limits.widen_after`).
-/// Cut alone, the loop carrying it went on and was cut again on every pass, forever (millions of
-/// cuts, no step budget near). The cut goes through the loop, as a cycle's does: `\l` is cut and the
-/// run reads on. Pins the stall of `tagging::lualatex_without_unicode_math_writes_no_mathml`:
-/// `\__ior_map_1:n` at tagpdf's namespace reader was cut 175k times in 60M steps.
+/// Pins the stall of `tagging::lualatex_without_unicode_math_writes_no_mathml`: `\__ior_map_1:n` at tagpdf's namespace
+/// reader was cut 175k times in 60M steps.
 #[test]
 fn a_loop_whose_body_is_cut_for_its_unknown_text_is_cut_itself() {
     /// The line's budget: the loop ends far below it.
@@ -2755,8 +2718,6 @@ fn a_loop_whose_body_is_cut_for_its_unknown_text_is_cut_itself() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
-/// Intuition: an endless loop that opens a group each pass is in the state of the pass before, only deeper. It is
-/// summarized as one that goes round, and does not run until its choice is out of `limits.site_forks`.
 #[test]
 fn a_loop_that_only_nests_deeper_goes_round() {
     let cfg = crate::support::bare();
@@ -2769,12 +2730,9 @@ fn a_loop_that_only_nests_deeper_goes_round() {
     assert!(crate::support::definition(&a, "after").is_some(), "the run reads on");
 }
 
-/// Intuition: an undelimited argument over text that may be empty takes the argument after it, and
-/// that read may meet such text again: argument reads nest, one Rust frame each. They count with the
-/// steps around them against `limits.nesting`. Past it the argument is unknown text and the run reads
-/// on. Pins the crash of `tagging::lualatex_without_unicode_math_writes_no_mathml`: `read_undelimited`
-/// and `next_argument` called each other until the stack overflowed, as no counter covered that
-/// recursion. A chain of `\romannumeral` texts of unknown length nests the reads; the bound here is far below it.
+/// Pins the crash of `tagging::lualatex_without_unicode_math_writes_no_mathml`: `read_undelimited` and `next_argument`
+/// called each other until the stack overflowed, as no counter covered that recursion. A chain of `\romannumeral` texts
+/// of unknown length nests the reads; the bound here is far below it.
 #[test]
 fn argument_reads_nest_no_deeper_than_limits_nesting() {
     /// Levels the chain below passes many times over.
@@ -2838,11 +2796,6 @@ fn a_second_cut_recursion_on_one_line_keeps_what_ran_between() {
     assert_eq!(crate::support::last_body(&a, "Probe"), "2");
 }
 
-/// Intuition: a call site whose run read only known values opens no record again while those values
-/// stand (recorded once per site and arguments, `CallRuns::precise`). Here the loop's inner call is
-/// decided on a known bound, then the bound turns unknown: the loop over it still ends and the text
-/// after it is read. Skipping a record only withholds runs from a summary, so this pins that a
-/// decided site never stalls a later loop on unknowns.
 #[test]
 fn a_call_site_decided_on_known_values_still_ends_a_loop_on_unknowns() {
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\countdef\\n=9 \\n=3 \\def\\a{\\ifnum\\count1<\\n \\advance\\count1 1 \\expandafter\\a\\fi}\\a\n\
@@ -2853,10 +2806,8 @@ fn a_call_site_decided_on_known_values_still_ends_a_loop_on_unknowns() {
     assert!(analysis.facts.defs.iter().any(|d| analysis.interner.name(d.name) == "after"), "{codes:?}");
 }
 
-/// Intuition: `\Gscale@div` leaves a ratio of unknown digits (a dimension of unknown size divided in
-/// a loop), and `\Gscale@box` scales a box by it: `\hbox to <ratio>\wd0` reads a number there in TeX
-/// on every path. Bug (thesis titlepage, `\includegraphics[width=..]` of an image of unknown size):
-/// the run reported "missing number" and "illegal unit" at graphics.sty:531, a false error.
+/// Bug (thesis titlepage, `\includegraphics[width=..]` of an image of unknown size): the run reported "missing number"
+/// and "illegal unit" at graphics.sty:531, a false error.
 #[test]
 fn a_scale_by_an_unknown_ratio_reads_a_number() {
     let source = r"\documentclass{article}
@@ -2901,10 +2852,7 @@ mod loop_watch {
         Config::default().limits.loop_watch_after
     }
 
-    /// Intuition: finite loops on known values end where TeX ends them, watched or not. `\loop…\repeat`,
-    /// a tail recursion, a recursion nesting in conditionals and a mutual recursion each run far past
-    /// `loop_watch_after` steps; every setting reaches the exact count with the same findings. Pins that
-    /// skipping the checks never cuts (or fails to cut) a loop TeX ends.
+    /// Pins that skipping the checks never cuts (or fails to cut) a loop TeX ends.
     #[test]
     fn concrete_loops_end_alike_watched_or_not() {
         let loops = [
@@ -2930,9 +2878,7 @@ mod loop_watch {
         }
     }
 
-    /// Intuition: a loop on known values whose counter turns unknown midway (read from `\pdfelapsedtime`)
-    /// approximates, and from then the checks watch it at once: it converges and the run reads on, as when
-    /// watched from the start, never left to the line budget. Pins the hand-over from unwatched to watched rounds of one site.
+    /// Pins the hand-over from unwatched to watched rounds of one site.
     #[test]
     fn a_loop_whose_key_turns_unknown_midway_is_watched() {
         let source = format!(
@@ -2948,10 +2894,7 @@ mod loop_watch {
         }
     }
 
-    /// Intuition: a loop TeX never leaves, in a state it was in before (`\def\a{\a}`) or stacking deeper
-    /// (`\def\a{\a x}` in an `\edef`), is still ended by the checks with the report of a watched run, up
-    /// to `loop_watch_after` steps later. With the checks off the line budget ends it. Pins that the
-    /// checks resume on a source that stands still.
+    /// Pins that the checks resume on a source that stands still.
     #[test]
     fn an_endless_loop_is_reported_as_when_watched() {
         for body in [r"\def\a{\a}\a", r"\def\a{\a x}\edef\b{\a}", r"\def\b{\b x}\def\a{\b\a y}\edef\c{\a}"] {
@@ -2964,9 +2907,6 @@ mod loop_watch {
         }
     }
 
-    /// Intuition: a loop TeX never leaves that never meets a state twice (a counter goes up) is no loop
-    /// the checks see: the line budget ([`Machine::charge`]) ends it, watched or not, with the same report,
-    /// and the text after it is read.
     #[test]
     fn an_endless_counting_loop_ends_at_the_line_budget() {
         let source = format!(r"{}\def\spin{{\advance\count1 by 1 \spin}}\spin\def\done{{}}", crate::support::PRELUDE);
@@ -2976,9 +2916,6 @@ mod loop_watch {
         assert!(lazy.steps <= 2_000_000 + 1, "{} steps", lazy.steps);
     }
 
-    /// Intuition: a loop with a constant test that only counts never meets a state twice, so it ran to the
-    /// line budget (500M steps, 44 s for a six-line document). Past `limits.count_rounds` its count is a
-    /// range, the state repeats, and it is said to be endless. A loop that tests its count still ends.
     #[test]
     fn a_loop_that_only_counts_ends_after_count_rounds() {
         let rounds = 1000;
@@ -2999,8 +2936,6 @@ mod loop_watch {
         }
     }
 
-    /// Intuition: the never-hang guarantee does not rest on the loop checks. Every pathological input of
-    /// [`INPUTS`] (growing texts, groups, `\scantokens`, …) ends within its step budget with the checks off on known values.
     #[test]
     fn pathological_input_ends_at_the_budget_unwatched() {
         for &(what, source) in INPUTS {
@@ -3048,11 +2983,6 @@ fn input_levels_end_where_tex_ends_them() {
     }
 }
 
-/// Intuition: a scan that walks unknown text delimiter by delimiter and counts in an argument
-/// (`\s{#1+1}`, expl3's quote scan of every file name) has no last pass the run could find: the text
-/// may hold any number of delimiters. After a few passes the count is a number of unknown size and the
-/// scan is over, in few steps. A guard, green before: it holds the plain form of the walk that
-/// `an_input_of_an_unknown_name_ends_in_few_steps` pins under the kernel.
 #[test]
 fn a_counting_scan_over_unknown_text_converges() {
     let source = r##"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
@@ -3067,12 +2997,8 @@ fn a_counting_scan_over_unknown_text_converges() {
     assert!(analysis.steps < LOOP_STEPS, "{} steps", analysis.steps);
 }
 
-/// Intuition: a file name is any text, and LaTeX's `\input` walks it for quotes with a counting loop
-/// (expl3's `\__file_name_strip_quotes:nw`). Where the run takes the walk's next call alone (one of the
-/// texts the loop's summary stands for), its arguments lie past that text's end: the call is dropped,
-/// not run with empty arguments. Bug pinned: run so, it called itself 11000 times without a test to
-/// stop at, copying its growing counter each time, and spent the whole `limits.line_steps` of the
-/// `\input` line (128M steps).
+/// Bug: run so, it called itself 11000 times without a test to stop at, copying its growing counter each time, and
+/// spent the whole `limits.line_steps` of the `\input` line (128M steps).
 #[test]
 fn an_input_of_an_unknown_name_ends_in_few_steps() {
     let analysis = crate::support::analyze_kernel(
@@ -3084,11 +3010,9 @@ fn an_input_of_an_unknown_name_ends_in_few_steps() {
     assert!(analysis.steps < 3_000_000, "{} steps", analysis.steps);
 }
 
-/// Intuition: the escape character prints with a name or it does not, and both names printed one after the other
-/// show the same. expl3's `\cs_to_str:N` prints `\ ` first to learn it, then drops the `\` of the name it is given.
-/// Bug pinned: with `\escapechar` 92 on one path and -1 on another, each `\string` gave "a character or nothing" of its
-/// own, so the name lost a letter or kept its `\`. `\tl_build_end:N` then never met the empty list it ends at, and
-/// every `\regex_match:nn` after such a join ran to the line's budget (3 minutes).
+/// Bug: with `\escapechar` 92 on one path and -1 on another, each `\string` gave "a character or nothing" of its own,
+/// so the name lost a letter or kept its `\`. `\tl_build_end:N` then never met the empty list it ends at, and every
+/// `\regex_match:nn` after such a join ran to the line's budget (3 minutes).
 #[test]
 fn names_printed_under_a_joined_escape_character_agree_on_it() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \chardef\zero=0
@@ -3105,10 +3029,7 @@ fn names_printed_under_a_joined_escape_character_agree_on_it() {
     assert!(!printed.is_empty() && printed.iter().all(|t| t == "foo"), "{printed:?}");
 }
 
-/// Intuition: a walk over names it makes up (`\x`, `\x'`, `\x''`, ...) ends at the one that is empty. On a path that lost
-/// that one no later name can be it, and each round costs the length of its name. Such a walk is cut like a call nested
-/// too deep, and the text after it is read. Bug pinned: each round assigns, which starts the other counts of rounds
-/// over, so it ran to the line's budget on every path.
+/// Bug: each round assigns, which starts the other counts of rounds over, so it ran to the line's budget on every path.
 #[test]
 fn a_walk_over_ever_longer_names_is_cut_on_an_arm() {
     let source = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6

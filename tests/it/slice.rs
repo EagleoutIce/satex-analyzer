@@ -576,6 +576,36 @@ fn a_macro_from_a_package_is_sliced_back_to_the_package() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
+/// One file that compiles alone holds what the files inside it read, and no picture's bytes: `filecontents`
+/// writes text, and the call names `example-image` by then.
+/// Bug pinned: a picture was copied in as text wherever the document had a letter of its name, and the file a local
+/// package reads and the bibliography style were missing.
+#[test]
+fn a_standalone_slice_holds_every_text_file_and_no_picture() {
+    if !installed() {
+        return;
+    }
+    let directory = scratch("alone-files");
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x02\x08\x02\0\0\0\xfd\xd4\x9as";
+    std::fs::write(directory.join("p.png"), png).unwrap();
+    std::fs::write(directory.join("near.sty"), "\\ProvidesPackage{near}\n\\input{deeper}\n").unwrap();
+    std::fs::write(directory.join("deeper.tex"), "\\def\\deep{D}\n").unwrap();
+    std::fs::write(directory.join("own.bst"), "ENTRY{}{}{}\nREAD\n").unwrap();
+    std::fs::write(directory.join("refs.bib"), "@misc{k, title = {T}}\n").unwrap();
+    let main = directory.join("main.tex");
+    let source = "\\documentclass{article}\n\\usepackage{graphicx,near}\n\\begin{document}\nA \\deep{} \\cite{k}\n\n\\includegraphics{p}\n\\bibliographystyle{own}\\bibliography{refs}\n\\end{document}\n";
+    std::fs::write(&main, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&main), &crate::support::discover(&directory));
+    let records = slice_at(&analysis, &["document"], None, Direction::Backward);
+    let text = query::reconstruct(&analysis, &records, source);
+    let mut copies: Vec<&str> =
+        text.lines().filter_map(|l| l.strip_prefix("\\begin{filecontents*}[overwrite]")).collect();
+    copies.sort_unstable();
+    assert_eq!(copies, ["{deeper.tex}", "{near.sty}", "{own.bst}", "{refs.bib}"], "{text}");
+    assert!(text.contains("{example-image}") && !text.contains("PNG"), "{text}");
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
 #[test]
 fn place_range_start_column_optional() {
     let at = satex::cli::parse_place("45-48").unwrap();

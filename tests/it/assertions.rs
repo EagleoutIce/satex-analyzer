@@ -3,6 +3,7 @@
 
 use crate::support::{PRELUDE, bare, installed, names};
 use satex::analysis::machine::{Analysis, Machine};
+use satex::project::config::Limits;
 
 /// With proved assertions reported, which the default leaves out.
 fn analyze(source: &str) -> Analysis {
@@ -55,8 +56,7 @@ fn an_assertion_on_an_unknown_value_is_unknown() {
     assert!(found.contains("in [0, 9]"), "{found}");
 }
 
-/// Intuition: TeX reads a macro's argument before the code in front of it runs, so a value read there is an old one.
-/// Pinned: a condition in an argument is neither proved nor refuted, one behind the call is.
+/// Bug: a condition in an argument is neither proved nor refuted, one behind the call is.
 #[test]
 fn an_assertion_in_an_argument_is_not_decided_early() {
     let set = "\\countdef\\x=10 \\x=0 \\def\\f#1{\\x=7 #1}\n";
@@ -69,8 +69,7 @@ fn an_assertion_in_an_argument_is_not_decided_early() {
     only(&ahead, "assertion-proved");
 }
 
-/// Intuition: half a condition read as a whole one answers a question nobody asked.
-/// Pinned: a condition with a part missing is invalid, and nothing else is said of it.
+/// Bug: a condition with a part missing is invalid, and nothing else is said of it.
 #[test]
 fn an_unfinished_condition_is_invalid() {
     for open in ["\\x <", "\\x < 5 and", "\\x < 5 or not", "\\ifdefined", ""] {
@@ -132,14 +131,28 @@ fn configure_with_an_unknown_key_lists_the_keys() {
     assert!(found.contains("Options there: ") && found.contains(" more"), "{found}");
 }
 
-/// Intuition: a rule judges the finished run, so no stretch of text turns it off. Bug class pinned: a directive that
-/// set `lint_off` or `lints.*` was taken without a word and changed nothing.
+/// Bug class pinned: a directive that set `lint_off` or `lints.*` was taken without a word and changed nothing.
 #[test]
 fn configure_says_what_has_no_effect_in_a_document() {
     for setting in ["lint_off=[missing-nonbreaking-space]", "lints.fail-on=warning"] {
         let analysis = analyze(&format!("%\\satex@configure{{{setting}}}\n\\relax\n"));
         assert!(only(&analysis, "invalid-directive").contains("has no effect here"), "{setting}");
     }
+}
+
+/// A document lowers a limit for a stretch of its text and never raises one, also where 0 lifts it.
+#[test]
+fn configure_only_lowers_a_limit() {
+    for setting in ["limits.seconds=0", "limits.steps=18000000000000000000", "limits/line_steps=0", "limits.file=0"] {
+        // the suite's own settings lift `limits.seconds`, and nothing raises a lifted limit
+        let mut cfg = bare();
+        cfg.limits = Limits { memory: cfg.limits.memory, ..Default::default() };
+        let source = format!("{PRELUDE}%\\satex@configure{{{setting}}}\n\\relax\n");
+        let analysis = Machine::analyze(&source, None, &cfg);
+        assert!(only(&analysis, "invalid-directive").contains("` stays "), "{setting}");
+    }
+    let analysis = analyze("%\\satex@configure{limits.site_forks=8, limits.seconds=30}\n\\relax\n");
+    assert!(outcomes(&analysis).is_empty(), "{:?}", outcomes(&analysis));
 }
 
 /// Text a conditional skips is never read: its assertion is not checked.

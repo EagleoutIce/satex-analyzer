@@ -36,7 +36,7 @@ const THREE: &str = "@book{knuth, author={Donald Knuth}, title={The TeXbook}, ye
                      @article{lamport, author={Leslie Lamport}, title={LaTeX}, journal={J}, year={1986}}\n\
                      @misc{other, author={A. Other}, title={Other}, year={2000}}\n";
 
-/// Intuition: `plain.bst` sorts by author whatever the citation order, and its
+/// `plain.bst` sorts by author whatever the citation order, and its
 /// `format.title` sets an article's title in sentence case (`"t" change.case$`),
 /// a book's not. `unsrt.bst` sorts nothing. Pins `[1] [2] [3]` and `LaTeX` where
 /// BibTeX gives `[3] [2] [1]`, `Latex`.
@@ -56,7 +56,7 @@ fn a_sorting_style_sorts_and_sets_titles_as_it_says() {
     assert!(got[2].starts_with("[1] A. Other."), "{got:?}");
 }
 
-/// Intuition: an author-year citation prints the label name and year biber names
+/// An author-year citation prints the label name and year biber names
 /// (`labelnamesource`, `labeldatesource`). Two works of one author in one year
 /// get `a`, `b` in list order (`nyt`: by title). Pins an empty `.` citation.
 #[test]
@@ -73,7 +73,7 @@ fn an_author_year_citation_has_its_name_and_year() {
     assert!(got[3].starts_with('—') && got[3].ends_with("(1986b). “Beta”. In: J."), "{got:?}");
 }
 
-/// Intuition: a value is what its `@string` constants and `#` concatenation
+/// A value is what its `@string` constants and `#` concatenation
 /// make of it, in database order. Pins `In: jj # Two` printed as written.
 #[test]
 fn string_constants_and_concatenation_are_expanded() {
@@ -91,7 +91,7 @@ fn string_constants_and_concatenation_are_expanded() {
 const CROSSREF: &str = "@inproceedings{a, author={Ada Lovelace}, title={Notes on Engines}, crossref={p}, pages={1--9}}\n\
                         @proceedings{p, editor={Charles Babbage}, title={Proc Engines}, booktitle={Engine Conf}, year={1843}, publisher={Analytical Press}}\n";
 
-/// Intuition: an entry takes the fields it lacks from its `crossref` parent.
+/// An entry takes the fields it lacks from its `crossref` parent.
 /// BibTeX copies every field as is; biber follows biblatex's inheritance rules
 /// (a proceedings' `title` is the child's `booktitle`). Pins
 /// `Ada Lovelace. Notes on Engines.` without venue or year.
@@ -108,7 +108,7 @@ fn a_crossref_child_inherits_its_parents_fields() {
     assert_eq!(got[2], want, "{got:?}");
 }
 
-/// Intuition: a numeric citation's number is the entry's place in biber's order. A list longer
+/// A numeric citation's number is the entry's place in biber's order. A list longer
 /// than `maxbibnames` sorts by its first name alone and after every list that spells it out, and
 /// a `von` part does not decide the letter. Pins `[3] [4] [1] [2]`: the cut list before the
 /// full one, `de Mo` under `d`.
@@ -126,7 +126,7 @@ fn a_citation_number_follows_bibers_name_order() {
     assert!(got[2].starts_with("[1] Oe de Mo."), "{got:?}");
 }
 
-/// Intuition: a key may be a word of a name the run reads for another reason: the citation's text is set in
+/// A key may be a word of a name the run reads for another reason: the citation's text is set in
 /// `\\OT1/cmr/m/n`, so `n`, `m` and `cmr` stand in it, and `it` in the name of its italic. Bug pinned: such a name,
 /// known before the body, made the key a package's own, and the citation was gone (`[n]`).
 #[test]
@@ -141,7 +141,7 @@ fn a_key_that_is_a_word_of_a_fonts_name_is_cited() {
     }
 }
 
-/// Intuition: `and others` is no author: biblatex prints its `et al.` for it, in the citation
+/// `and others` is no author: biblatex prints its `et al.` for it, in the citation
 /// and in the list. Pins `Doe and others`.
 #[test]
 fn and_others_is_et_al() {
@@ -154,7 +154,7 @@ fn and_others_is_et_al() {
     assert_eq!(got[2], "[1] Jane Doe et al. Filler. 2020.", "{got:?}");
 }
 
-/// Intuition: with BibTeX as backend biblatex writes no `.bcf`: the sorting that names the list
+/// With BibTeX as backend biblatex writes no `.bcf`: the sorting that names the list
 /// the document asks for stands in its control entry. Pins the bare keys `b and a` of a list
 /// named after the default sorting, which a `sorting=none` document never reads.
 #[test]
@@ -169,7 +169,7 @@ fn the_bibtex_backends_list_is_the_one_the_document_reads() {
     assert!(got[2].starts_with("[1] Bo Zed."), "{got:?}");
 }
 
-/// Intuition: with BibTeX as backend the options biber reads in the `.bcf` stand in the control
+/// With BibTeX as backend the options biber reads in the `.bcf` stand in the control
 /// entry, by place. Bug class pinned: options read from the file only one backend writes, so an
 /// author-year citation lost its label date and printed the title. An entry without a date is `n.d.`
 /// (both tools write `labeldatesource` `nodate`).
@@ -188,7 +188,7 @@ fn both_backends_give_author_year_citations_their_dates() {
     }
 }
 
-/// Intuition: the `.bbl` is a file of the build, which satex makes and holds in memory. Under
+/// The `.bbl` is a file of the build, which satex makes and holds in memory. Under
 /// LuaTeX the kernel asks Lua whether a file is there (`\IfFileExists` is `kpse.find_file`,
 /// then `lfs.attributes`), and Lua must see the files the run sees. Pins a disk-only answer:
 /// biblatex found no `.bbl`, so every citation printed its key, `[knuth]`, as sure text, and
@@ -204,7 +204,7 @@ fn a_build_file_is_there_for_lua_too() {
     assert!(got.iter().any(|p| p.starts_with("[1] Donald Knuth. The TeXbook.")), "{got:?}");
 }
 
-/// Intuition: the `.aux` and `.toc` of the last run are build files as the `.bbl` is, and
+/// The `.aux` and `.toc` of the last run are build files as the `.bbl` is, and
 /// LaTeX reads each only if `\IfFileExists` finds it. Pins every reference of a LuaLaTeX
 /// document set as a sure `??` and its table of contents left empty.
 #[test]
@@ -218,7 +218,7 @@ fn the_last_runs_files_are_there_for_lua_too() {
     assert!(got.iter().any(|p| p.starts_with("1First")), "the contents: {got:?}");
 }
 
-/// Intuition: a `.bib` that cannot be read may hold any key. Pins a database dropped without a word:
+/// A `.bib` that cannot be read may hold any key. Pins a database dropped without a word:
 /// the `.bbl` was made from the other databases alone, so a citation of the unreadable one was set
 /// as sure undefined text. Now the `.bbl` is any text, the citation is not sure, and a warning names the file.
 #[cfg(unix)]

@@ -860,7 +860,7 @@ fn a_here_figure_after_a_lead_in_stays_on_its_page() {
     }
 }
 
-/// Intuition: a short document with a footnote, an abstract or a float is one page, and nothing on it lets TeX break
+/// A short document with a footnote, an abstract or a float is one page, and nothing on it lets TeX break
 /// earlier. Bug pinned: a footnote took an unknown length from the page, so the next paragraph read "page 1 → 2 maybe by
 /// here" and the end "page 1–?"; a `\vadjust` in a list left what `\addvspace` reads there unknown. pdflatex: one page each.
 #[test]
@@ -1071,7 +1071,7 @@ fn paragraph_lines_match_pdflatex() {
     );
 }
 
-/// Intuition: TeX hyphenates one word after each glue, and gives up when a box, rule or formula follows its characters
+/// TeX hyphenates one word after each glue, and gives up when a box, rule or formula follows its characters
 /// with nothing between (tex.web §§ 894-899). Set as soul sets a word (`\hsize1sp`, every hyphen a forced break), the
 /// lines count the hyphens. A formula satex does not size leaves the count to the breakpoints alone.
 /// Bug pinned: every character after glue counted as a breakpoint, so a word with a formula had an unknown line count
@@ -1227,7 +1227,7 @@ fn a_symbol_reads_as_its_encoding_says() {
     assert!(texts.contains(&"a{b}c f\\"), "{texts:?}");
 }
 
-/// Intuition: the default encoding keeps its letters and dashes at slots of its own, and what is
+/// The default encoding keeps its letters and dashes at slots of its own, and what is
 /// typeset must read as printed. Bugs pinned: `Stra\ss e` read "Strae", and `\textendash` was `{`
 /// (a nested list's label). In typewriter slot 123 is the brace.
 #[test]
@@ -1494,7 +1494,7 @@ fn a_contents_line_keeps_its_boxes_and_leaders() {
     );
 }
 
-/// Intuition: a picture with no text of its own stands before the first text read after it, in whatever file.
+/// A picture with no text of its own stands before the first text read after it, in whatever file.
 /// An image of the main file after an `\input` follows that file's text, one alone in a file stands where the
 /// file was read. Pins file numbers compared as places: the main file's images all before the chapter's heading.
 #[test]
@@ -1518,7 +1518,7 @@ fn an_image_stands_where_it_was_read_across_files() {
     assert!(order.is_sorted(), "{shown:?}");
 }
 
-/// Intuition: a leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
+/// A leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
 /// leader from its mark, so none of the box is text, also where it is set in a box of its own (`\@dottedtocline`)
 /// or is one (`\dotfill`), also on a line the run is unsure of (a contents line read back). Pins the box's
 /// glyph standing apart between the dots and the page number.
@@ -1533,7 +1533,7 @@ fn the_box_of_leaders_is_no_text_of_the_line() {
     assert!(shown.contains("Intro") && shown.contains('7') && !shown.contains('.'), "{shown:?}");
 }
 
-/// Intuition: a formula stands in a list, so a box in it reaches the page only where that list does. Pins a box
+/// A formula stands in a list, so a box in it reaches the page only where that list does. Pins a box
 /// in a formula shown as plain text although the box around the formula was never used, and one used later standing twice.
 #[test]
 fn a_box_in_a_formula_goes_with_the_box_around_it() {
@@ -1898,7 +1898,7 @@ fn middle(p: &serde_json::Value) -> ([f64; 2], f64) {
     ([x, y], points.iter().map(|p| (p[0] - x).hypot(p[1] - y)).fold(0.0, f64::max))
 }
 
-/// Intuition: a node turned or scaled by a scope is drawn so in the PDF, frame and text alike. Its run picture names its
+/// A node turned or scaled by a scope is drawn so in the PDF, frame and text alike. Its run picture names its
 /// matrix (`a b c d` of PDF's `cm`) so the Typeset view can draw it there; an upright node names none. A scope does not
 /// split its picture into two rows. Pins turned or scaled labels drawn at the origin (pgf writes 30° as `0.86603 0.5 …`),
 /// and the whole picture drawn again for each scope in it.
@@ -1936,7 +1936,7 @@ fn a_posed_nodes_text_stands_in_its_frame() {
     assert_eq!(picture["approximate"], false);
 }
 
-/// Intuition: a picture's note names what was drawn there. The engine's log lists no text for it, so the
+/// A picture's note names what was drawn there. The engine's log lists no text for it, so the
 /// comparison leaves it out, and only it. Pins a paragraph with an inline `\tikz` counted as wrong.
 #[test]
 fn a_picture_note_is_no_text_to_compare() {
@@ -1945,7 +1945,7 @@ fn a_picture_note_is_no_text_to_compare() {
     assert_eq!(verdict("a ▢ tikz, c", "a , b"), "DIFFERS");
 }
 
-/// Intuition: `\rotatebox` and `\scalebox` place a box under the matrix `\pdfsetmatrix` sets, so the row
+/// `\rotatebox` and `\scalebox` place a box under the matrix `\pdfsetmatrix` sets, so the row
 /// marks the box's text with that matrix, within a frame drawn around it. Text after it is upright again, also
 /// after a turned box without text. Pins rotated words shown as plain ones in the Typeset view.
 #[test]
@@ -1961,7 +1961,7 @@ fn turned_and_scaled_text_names_its_matrix() {
     assert_eq!(marks, ["pose 0 1 -1 0 2", "poseend", "frame", "pose 2 0 0 2 1", "poseend", "frameend"], "{row}");
 }
 
-/// Intuition: `\node {\tikz\pingu;}` puts a picture without any text into a node. pgf makes it in a box
+/// `\node {\tikz\pingu;}` puts a picture without any text into a node. pgf makes it in a box
 /// register, uses that register in others and places the last one, so the drawing lands in the node's frame only
 /// when the register is followed, turned with the node. Pins the inner picture drawn off its node.
 #[test]
@@ -1980,7 +1980,7 @@ fn a_picture_in_a_turned_node_is_drawn_in_its_frame() {
     assert!(nearest < 0.5 && x > 100.0, "the dot {nearest} pt off its frame's middle: {picture}");
 }
 
-/// Intuition: a picture a command draws in a line (`\tikz`, a macro of it) is part of the paragraph, so the
+/// A picture a command draws in a line (`\tikz`, a macro of it) is part of the paragraph, so the
 /// paragraph names its sketch where it stands. A picture the output routine draws for a header belongs to no
 /// paragraph, though it runs at the document's `\clearpage`, and a box's frame goes with the text in it.
 /// Pins an inline `\tikz` missing from the Typeset view.
@@ -1998,7 +1998,7 @@ fn an_inline_picture_is_drawn_in_its_paragraph() {
     assert_eq!(dot["paths"][0]["fillColor"], "#ff0000", "{dot}");
 }
 
-/// Intuition: what a viewer draws differently is named with the path: a dash pattern, an opacity, the clip.
+/// What a viewer draws differently is named with the path: a dash pattern, an opacity, the clip.
 /// Pins dashed lines drawn solid and a clipped shape drawn whole.
 #[test]
 fn a_path_names_its_dash_opacity_and_clip() {
@@ -2018,7 +2018,7 @@ fn a_path_names_its_dash_opacity_and_clip() {
     assert!((reach - 28.35 / 2f64.sqrt()).abs() < 1.0, "a square of 1 cm: {disc}");
 }
 
-/// Intuition: a `forest` tree is a picture its package draws, so it is drawn like a `tikzpicture`: its edges and each
+/// A `forest` tree is a picture its package draws, so it is drawn like a `tikzpicture`: its edges and each
 /// node's text where the run put the node's box. Pins two bugs: only an environment named `tikzpicture` was drawn, and a
 /// box set while another was open took that one's boxes with it, so every node's text moved with each node placed after it.
 #[test]
@@ -2047,7 +2047,7 @@ fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
     assert_eq!(tree["approximate"], false);
 }
 
-/// Intuition: forest draws each node into a box first and places the boxes later, so a node's frame goes around its
+/// Forest draws each node into a box first and places the boxes later, so a node's frame goes around its
 /// text where the box goes. Pins the bug where `for tree={draw}` drew every frame stacked on the root, where the boxes
 /// were made, and no node elsewhere had one.
 #[test]
@@ -2211,7 +2211,7 @@ fn a_framed_box_and_a_rule_keep_their_layout() {
     assert_eq!(bar, "bar 56.91 4.00", "{row}");
 }
 
-/// Intuition: `\colorbox` puts its text on a colored ground. Its rule lies under the text
+/// `\colorbox` puts its text on a colored ground. Its rule lies under the text
 /// (`\color@block`), so it is that ground and no bar of its own.
 /// The hole: the rule was shown as a black block after the text. A `\rule` beside it stays a bar.
 #[test]
@@ -2705,7 +2705,7 @@ fn documents_pdflatex_sets_cleanly_raise_no_error() {
     }
 }
 
-/// Intuition: an undecided `\ifcase` (tex.web § 509) sets the text of one arm, or none. Fault pinned: the texts of all arms
+/// An undecided `\ifcase` (tex.web § 509) sets the text of one arm, or none. Fault pinned: the texts of all arms
 /// past the first were shown as one, `{A|BC}`, which no run sets.
 #[test]
 fn each_arm_of_an_ifcase_is_a_text_of_its_own() {

@@ -51,7 +51,7 @@ fn everyeof_is_read_before_an_input_file_ends() {
     assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == "file-ended"));
 }
 
-/// Intuition: `\ifodd` asks the parity of the value it scans (tex.web § 504), and a register drawn from
+/// `\ifodd` asks the parity of the value it scans (tex.web § 504), and a register drawn from
 /// several values has both. The number that names the register is not that value. Bug pinned: the last
 /// digit read decided the test, so `\ifodd\count1` was true and `\ifodd\count2` false for any unknown
 /// content and the other arm was never analyzed (unsound). pdfTeX takes each arm on some runs.
@@ -858,7 +858,7 @@ fn a_formula_reads_its_parameters_at_its_end() {
     }
 }
 
-/// Intuition: two characters of one family side by side in a formula are text to TeX. `make_ord`
+/// Two characters of one family side by side in a formula are text to TeX. `make_ord`
 /// (tex.web §§ 752-753) runs the font's ligature and kerning program on them, so `$fi$` in a roman
 /// family is the fi ligature (5.55557pt in cmr10, where `if` is 6.61115pt) and `ffi` is one glyph.
 /// Bug pinned: satex followed the kern and gave the formula's size up at a ligature. url.sty sets
@@ -971,7 +971,7 @@ fn satex_errors(source: &str) -> [Vec<(u32, String)>; 2] {
     })
 }
 
-/// Intuition: an assignment TeX refuses, or takes with an error, stops a build, so satex must say it in TeX's words.
+/// An assignment TeX refuses, or takes with an error, stops a build, so satex must say it in TeX's words.
 /// Bugs pinned: `\advance` on a `\chardef` changed the constant. Mixed glue units, an overflow of `\multiply` on glue,
 /// and `1fillll` were taken silently (tex.web §§ 408, 454, 1237, 1240).
 #[test]
@@ -1015,7 +1015,7 @@ fn a_refused_assignment_raises_what_pdftex_raises() {
     assert_eq!(sure, real);
 }
 
-/// Intuition: whether an atom has a script already, and whether it is an operator, is a fact of the list, not of its size.
+/// Whether an atom has a script already, and whether it is an operator, is a fact of the list, not of its size.
 /// Bug pinned: both were read off the followed size, so after `\mathclose{)}`, a box or a style, or in a display behind a
 /// line of unknown width, `^2^3` was no error and `\limits` was never one (tex.web §§ 1159, 1176-1177).
 #[test]
@@ -1069,7 +1069,7 @@ fn a_formulas_errors_do_not_wait_for_its_size() {
     assert!(may.is_empty(), "{may:?}");
 }
 
-/// Intuition: TeX reads the `}` it puts in and takes back the one it drops, and a cell ends only where its braces match
+/// TeX reads the `}` it puts in and takes back the one it drops, and a cell ends only where its braces match
 /// (tex.web §§ 1064, 1069, 1127).
 /// Bug pinned: neither counted, so the cell's `\cr` got a brace TeX does not put there, or none where it does.
 #[test]
@@ -1097,7 +1097,7 @@ fn a_brace_tex_puts_in_or_drops_counts_in_a_cell() {
     assert!(may.is_empty(), "{may:?}");
 }
 
-/// Intuition: a random number that may be out of range may stop the build, as one that surely is does.
+/// A random number that may be out of range may stop the build, as one that surely is does.
 /// Bug pinned: only a known number was checked, and the run said the document was clean.
 #[test]
 fn a_number_that_may_be_out_of_range_may_raise_an_error() {

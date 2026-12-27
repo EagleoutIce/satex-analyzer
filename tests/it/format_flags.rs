@@ -154,7 +154,7 @@ fn dependencies_print_nothing_after_the_graph() {
     assert!(text.trim_end().ends_with('}'), "{text}");
 }
 
-/// Intuition: `--stats` is where a user looks for why a run was slow, so its headline is the whole
+/// `--stats` is where a user looks for why a run was slow, so its headline is the whole
 /// command's time with the phases named, not the analysis alone (a lint that took 26 s showed
 /// 0.07 s). `--stats-json` must call a run incomplete exactly when the text does: both read one
 /// coverage value (it said `"stopped": null` beside "incomplete: limits.steps ... stopped the run").
@@ -181,7 +181,7 @@ fn the_stats_headline_is_the_whole_command_and_json_agrees_with_the_verdict() {
     assert!(json["stopped"].is_string(), "text says incomplete, json {}", json["stopped"]);
 }
 
-/// Intuition: the per-line step counts and paths exist only where the run was counted (`--stats`).
+/// The per-line step counts and paths exist only where the run was counted (`--stats`).
 /// A run without them (served from the stored run, or `--stats-json` alone) must say so in
 /// `--stats-json` (`"counted": false`) instead of showing a phase table that looks complete, and a
 /// counted run says `true` and prints its hot lines.

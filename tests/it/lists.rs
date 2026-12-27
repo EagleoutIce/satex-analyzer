@@ -143,7 +143,7 @@ fn word_labels_make_a_description_and_symbols_stay() {
     }
 }
 
-/// Intuition: keys without the package that reads them do not compile. Where no place for the `\usepackage` is
+/// Keys without the package that reads them do not compile. Where no place for the `\usepackage` is
 /// found, the fix offers nothing rather than the half that breaks the document.
 #[test]
 fn keys_are_not_written_without_their_package() {

@@ -375,9 +375,8 @@ fn a_shell_escape_conversion_makes_its_output_file() {
     }
 }
 
-/// Intuition: epstopdf converts an EPS again only when it is newer than its PDF, which it asks of
-/// `\pdffilemoddate`. Bug pinned: every file's date was unknown, so each `\includegraphics` of an EPS took both
-/// arms and raised the errors of a conversion nobody ran. A file the run wrote itself has no date to read.
+/// Bug: every file's date was unknown, so each `\includegraphics` of an EPS took both arms and raised the errors of a
+/// conversion nobody ran. A file the run wrote itself has no date to read.
 #[test]
 fn the_newer_of_two_files_is_known_by_their_dates() {
     let probe = "\\ifnum\\pdfstrcmp{\\pdffilemoddate{a.eps}}{\\pdffilemoddate{b.pdf}}>0 \\def\\newer{}\\else\\def\\older{}\\fi\n";
@@ -451,10 +450,9 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     assert_eq!(found, want);
 }
 
-/// Intuition: a file that is there but refused (no read permission) is not an absent file. Its size
-/// is not known, while a missing one surely has the empty size. Pins a read error answered as "no file", which made
-/// `\pdffilesize` empty and the document take the "absent" branch on every path. The file lies outside the
-/// document's folder: of a file inside, the run asks only how long its size is.
+/// Pins a read error answered as "no file", which made `\pdffilesize` empty and the document take the "absent" branch
+/// on every path. The file lies outside the document's folder: of a file inside, the run asks only how long its size
+/// is.
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_read_is_not_an_absent_one() {
@@ -480,5 +478,39 @@ fn a_file_that_cannot_be_read_is_not_an_absent_one() {
     assert_eq!(missing, "1", "a missing file has no size");
     if binds {
         assert_ne!(refused, "1", "a refused file is not surely absent");
+    }
+}
+
+/// What a project's `//` names is searched up to `limits.search_entries`, links out of it included, and the run says
+/// where it stopped. The user's own `TEXINPUTS` is searched whole.
+#[cfg(unix)]
+#[test]
+fn a_projects_search_path_ends_at_its_limit() {
+    let dir = fixture("bounded");
+    let outside = fixture("bounded-outside");
+    for i in 0..40 {
+        std::fs::create_dir_all(outside.join(format!("d{i:02}"))).unwrap();
+    }
+    std::fs::write(outside.join("d39/last.tex"), "\\relax\n").unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("shared")).unwrap();
+    std::fs::write(dir.join("main.tex"), "\\input last \\relax\n").unwrap();
+    let rc = dir.join("latexmkrc");
+    let lint = |entries: &str, own: Option<&str>| {
+        let mut command = crate::support::satex();
+        command.current_dir(&dir).env_remove("TEXINPUTS").envs(own.map(|own| ("TEXINPUTS", own)));
+        command.args(["lint", "-f", "main.tex", "--set", "kernel=plain", "--set"]);
+        let out = command.arg(format!("limits.search_entries={entries}")).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
+    };
+    std::fs::write(&rc, "ensure_path('TEXINPUTS', './shared//');\n").unwrap();
+    let said = lint("10", None);
+    assert!(said.contains("limits.search_entries") && said.contains("last"), "{said}");
+    for (entries, own) in [("100000", None), ("0", None)] {
+        assert!(!lint(entries, own).contains("limits.search_entries"), "{entries}");
+    }
+    std::fs::remove_file(&rc).unwrap();
+    assert!(!lint("10", Some("./shared//")).contains("limits.search_entries"));
+    for dir in [dir, outside] {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -245,7 +245,7 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     );
 }
 
-/// Intuition: an `\edef` body or a `\write`'s text is expanded, not run, and `\noexpand` there hands the next token on
+/// An `\edef` body or a `\write`'s text is expanded, not run, and `\noexpand` there hands the next token on
 /// (tex.web §§ 367, 477): in `\edef\t{\def\noexpand\y{}}` the definer names `\y`. Bug pinned: dropped by a cut, such
 /// text made `\noexpand` itself "may be defined" (pgf and the LaTeX kernel hold it), and for the rest of the run
 /// `\noexpand\f` expanded `\f`. Every `\protect` (`\noexpand\protect\noexpand`) then expanded itself up to

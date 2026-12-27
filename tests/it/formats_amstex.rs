@@ -37,7 +37,7 @@ fn scratch(name: &str) -> Option<std::path::PathBuf> {
     Some(dir)
 }
 
-/// Intuition: AMS-TeX is a format on top of plain TeX, not LaTeX. Its documents open with `\documentstyle`
+/// AMS-TeX is a format on top of plain TeX, not LaTeX. Its documents open with `\documentstyle`
 /// (which LaTeX 2.09 shares) and end with `\enddocument`, so a reading as LaTeX reports a missing
 /// `\documentclass`. satex must run amstex.tex and amsppt.sty as code: reach the end and raise exactly
 /// the errors the `amstex` engine raises, at the lines it raises them.
@@ -62,7 +62,7 @@ fn amstex_documents_agree_with_the_engine() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// Intuition: `\documentstyle{amsppt}` loads amsppt.sty through amstex.tex's own `\input`, so a command only
+/// `\documentstyle{amsppt}` loads amsppt.sty through amstex.tex's own `\input`, so a command only
 /// that style defines (`\topmatter`'s `\title`, `\proclaim`) is known to the run. Pins: the typeset text
 /// carries the title (set in capitals by the style) and the theorem it typesets, which a run without the style would drop.
 #[test]
@@ -77,7 +77,7 @@ fn the_amsppt_style_is_loaded() {
     }
 }
 
-/// Intuition: the magic comment `% !TeX program = amstex` names the `amstex` program, so `satex compile`
+/// The magic comment `% !TeX program = amstex` names the `amstex` program, so `satex compile`
 /// must run it (pdfTeX with the AMS-TeX format, which writes DVI like `etex`) and not pdflatex, which has no `\document`.
 #[test]
 fn compile_runs_the_amstex_program() {

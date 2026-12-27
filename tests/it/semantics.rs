@@ -851,11 +851,10 @@ fn made_for_show(source: &str) -> Vec<(u32, Vec<u32>)> {
     shows.map(|(i, v)| (v.span.line, made(i))).collect()
 }
 
-/// Intuition: a group's end gives a name back what it had (tex.web § 282), so a call after the group depends on the
-/// call that made that, not on the one in the group. Both ran one body, so one definition site stands for both. A
-/// global definition outlives the group (§ 283), and a call on an undecided arm leaves both.
-/// Bug pinned: the graph kept one maker for each site, the last call that ran it, so every `\begin{table}` hung on
-/// the `\section` before it, whose group had set the font sizes, and a slice held the whole document.
+/// a group's end gives a name back what it had (tex.web § 282), so a call after the group depends on the call that made
+/// that, not on the one in the group. A global definition outlives the group (§ 283), and a call on an undecided arm
+/// leaves both. Bug: the graph kept one maker for each site, the last call that ran it, so every `\begin{table}` hung
+/// on the `\section` before it, whose group had set the font sizes, and a slice held the whole document.
 #[test]
 fn a_group_gives_back_who_made_a_definition() {
     let start = "\\def\\set#1{#1\\def\\x{s}}\\def\\show{\\x}\n\\set\\relax\n";
@@ -910,9 +909,7 @@ fn a_conditional_without_an_else_keeps_the_earlier_definition() {
     assert!(names.contains(&"\\ifnum".to_string()), "got {names:?}");
 }
 
-/// Intuition: `\ref` depends on its label, not the label on its `\ref`, so a backward slice starts at the declaration
-/// and a forward one holds the reference too. Bug pinned: backwards, every `\ref` was part of the criterion and kept
-/// the text around it.
+/// Bug: backwards, every `\ref` was part of the criterion and kept the text around it.
 #[test]
 fn a_label_key_can_be_a_slicing_criterion() {
     let analysis = analyze_kernel("\\section{Intro}\n\\label{fig:one}\nSee \\ref{fig:one}.\n");
@@ -1018,6 +1015,19 @@ fn a_recursive_conditional_leaves_the_outer_skip_unsure() {
         analyze_with_library("recursive-skip", &[("r.tex", "\\def\\r#1#2{\\ifnum#1>0 #2\\else}\n")], &source);
     let crossed = diagnosed(&analysis, "conditional-crosses-file");
     assert!(!crossed.is_empty(), "{:?}", analysis.facts.diagnostics.iter().map(|d| d.code).collect::<Vec<_>>());
+}
+
+/// A library's macro ends in a decided test, as `\FPifgt` does, and the document writes the arms. Bug: the fast tier
+/// kept no record of the test, so the skip of the `\else` arm counted as unsure and the arm ran too.
+#[test]
+fn a_decided_test_of_a_library_skips_the_else_arm_of_the_document() {
+    for test in ["\\iftrue", "\\ifnum1<2 ", "\\ifx\\a\\a", "\\ifcase0 "] {
+        let source = format!("{PRELUDE}\\input ../lib/q \\q\\def\\a{{}}\\else\\def\\b{{}}\\fi\\def\\after{{}}\n");
+        let analysis = analyze_with_library("decided-skip", &[("q.tex", &format!("\\def\\q{{{test}}}\n"))], &source);
+        assert!(definition(&analysis, "a").expect("the true text").certain, "{test}");
+        assert!(definition(&analysis, "b").is_none(), "{test}: the skipped text defines nothing");
+        assert!(diagnosed(&analysis, "conditional-crosses-file").is_empty(), "{test}");
+    }
 }
 
 #[test]
@@ -2164,11 +2174,8 @@ fn one_unknown_digit_names_one_of_ten_names() {
     assert!(defined.contains(&"yes".to_string()) && !defined.contains(&"no".to_string()), "{defined:?}");
 }
 
-/// Intuition: a name over unknown digits is one of the names they spell. Few are looked up one by one;
-/// five digits spell 100000, so the name is one of its family instead (the names around the digits), and
-/// a definition through it reaches every one of them. Bugs pinned: only the first 10000 spellings were
-/// looked up and defined (a definition of `d@?????` never reached `d@12345`), and each `\csname` built
-/// and interned all of them outside every budget, so a paper with nested such names ran past
+/// Bug: only the first 10000 spellings were looked up and defined (a definition of `d@?????` never reached `d@12345`),
+/// and each `\csname` built and interned all of them outside every budget, so a paper with nested such names ran past
 /// `limits.seconds` without end.
 #[test]
 fn a_name_over_many_unknown_digits_is_one_of_its_family() {
@@ -2245,9 +2252,9 @@ fn a_two_token_delimiter_passes_printed_digits() {
     assert!(body(&analysis, "one").ends_with("pt"), "{}", body(&analysis, "one"));
 }
 
-/// Intuition: `\csname` over a text that is `aa` or `bb` names one of two control sequences, and `\string` prints one of the
-/// two names (tex.web §§ 262, 372). `\detokenize` prints either too. Bug pinned: both printed satex's own mark for such a
-/// name, both names in one after NUL characters, and `satex query files` listed that as a file fontspec looked for.
+/// `\csname` over a text that is `aa` or `bb` names one of two control sequences, and `\string` prints one of the two
+/// names (tex.web §§ 262, 372). Bug: both printed satex's own mark for such a name, both names in one after NUL
+/// characters, and `satex query files` listed that as a file fontspec looked for.
 #[test]
 fn a_name_that_is_one_of_two_prints_as_one_of_them() {
     let analysis = analyze(
@@ -2259,6 +2266,74 @@ fn a_name_that_is_one_of_two_prints_as_one_of_them() {
     for name in ["y", "z"] {
         let text = body(&analysis, name);
         assert!(!text.contains('\0'), "\\{name} holds satex's own mark: {text:?}");
+    }
+}
+
+/// `\csname` over one of two texts is one of two names, and where both mean the same (both undefined, so `\relax`,
+/// tex.web § 372) the run need not part to go on. What TeX does to the one name is kept as a possibility for each: it
+/// is `\relax` now, a later definition under its own name reaches a text that holds it, and as a delimiter it is
+/// matched by name (§ 392). pdfTeX: with `aa`, `\ifcsname m@aa` holds, `\r` is `LATE` and `\got` is `Q`; with `bb` none
+/// is so.
+#[test]
+fn a_name_that_is_one_of_two_alike_is_either() {
+    const EITHER: &str = r"\ifnum\pdfuniformdeviate 2=0 \def\x{aa}\else\def\x{bb}\fi ";
+    let rows = [
+        ("it is relax", r"\expandafter\let\expandafter\k\csname m@\x\endcsname\ifx\k\relax\def\Hit{}\fi", true),
+        (
+            "the other may be undefined",
+            r"\edef\k{\csname m@\x\endcsname}\ifcsname m@aa\endcsname\else\def\Hit{}\fi",
+            true,
+        ),
+        ("the first may be relax", r"\begingroup\csname m@\x\endcsname\ifcsname m@aa\endcsname\gdef\Hit{}\fi", true),
+        (
+            "defined later under its own name",
+            r"\edef\s{\csname n@\x\endcsname}\expandafter\def\csname n@aa\endcsname{LATE}\edef\r{\s}\def\W{LATE}\ifx\r\W\def\Hit{}\fi",
+            true,
+        ),
+        (
+            "a delimiter",
+            r"\def\cut#1\aa{\def\got{#1}}\expandafter\cut\expandafter Q\csname\x\endcsname Z\aa\def\W{Q}\ifx\got\W\def\Hit{}\fi",
+            true,
+        ),
+        (
+            "one choice read twice",
+            r"\def\n#1{\csname#1#1\endcsname}\expandafter\n\expandafter{\x}\ifcsname aabb\endcsname\def\Hit{}\fi",
+            false,
+        ),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.0,
+        |&(_, source, want)| {
+            let got = crate::support::maybe_defined(&analyze(&format!("{EITHER}{source}")), "Hit");
+            (got != want).then(|| format!("reached: {got}"))
+        },
+    );
+}
+
+/// `\csname` makes an undefined name `\relax` (tex.web § 372), so pdfTeX's `\ifcsname` holds for the name `\y` was, and
+/// for no other. The `\relax` ends the number: without it `\count1` is still 0 where the name is built.
+#[test]
+fn a_name_that_is_one_of_several_may_be_relax_after() {
+    let sources = [
+        r"\count1=\pdfuniformdeviate 3 \relax\edef\y{f@\the\count1}",
+        r"\count1=\pdfuniformdeviate 10 \relax\edef\y{f@\the\count1}",
+        r"\count1=\pdfelapsedtime \relax\edef\y{f@\the\count1}",
+        r"\count1=\pdfelapsedtime \relax\edef\y{\ifcase\count1 f@0\or f@1\or f@2\else f@a\fi}",
+        r"\count1=\pdfelapsedtime \relax\edef\y{f@\ifcase\count1 0\or 1\or 2\else a\fi}\ifnum\count1=5 \def\used{}\expandafter\def\csname f@1\endcsname{}\fi",
+    ];
+    for source in sources {
+        // Past the paths a command may part into, the name stays one of several.
+        for paths in [1, 32] {
+            let mut cfg = crate::support::bare();
+            cfg.limits.site_forks = paths;
+            let tests = r"\csname\y\endcsname \ifcsname f@1\endcsname\def\Hit{}\else\def\Miss{}\fi
+                \expandafter\ifx\csname f@1\endcsname\relax\def\Relax{}\fi";
+            let analysis = Machine::analyze(&format!("{}{source}{tests}", crate::support::PRELUDE), None, &cfg);
+            for name in ["Hit", "Miss", "Relax"] {
+                assert!(crate::support::maybe_defined(&analysis, name), "\\{name} after {source}, {paths} paths");
+            }
+        }
     }
 }
 
@@ -2470,11 +2545,8 @@ fn the_string_of_an_unknown_name_holds_no_control_sequence() {
     assert!(definition(&analysis, "R").is_some());
 }
 
-/// Intuition: `\string` prints a name's characters, so a name spelled around a number's unknown digits
-/// prints those digits and nothing else between its known parts. A scan for a character digits cannot be
-/// (the quote and the dot expl3 looks for in every file name) then passes over them in one step. Bug
-/// pinned: the digits printed as any printed text, so `\input{part-\the\count0}` looped on quotes the
-/// name could not hold until `limits.line_steps` and never reached the end of the document.
+/// Bug: the digits printed as any printed text, so `\input{part-\the\count0}` looped on quotes the name could not hold
+/// until `limits.line_steps` and never reached the end of the document.
 #[test]
 fn the_string_of_a_name_around_unknown_digits_prints_digits() {
     let analysis = analyze(
@@ -2487,10 +2559,10 @@ fn the_string_of_a_name_around_unknown_digits_prints_digits() {
     assert!(definition(&analysis, "R").is_some());
 }
 
-/// Intuition: in math `\/` is a kern of 0 whatever stands before it (tex.web § 1112), not the italic
-/// correction of a character, so a formula with it has a known size. Bug pinned: the kern was unknown, so
-/// a URL with a hyphen (url.sty sets `-` as `\mathchar\sb{\/}`) made the title box of a class unknown and
-/// every later size test on the page forked (a paper's e-mail address cost 20 times the forks).
+/// in math `\/` is a kern of 0 whatever stands before it (tex.web § 1112), not the italic correction of a character, so
+/// a formula with it has a known size. Bug: the kern was unknown, so a URL with a hyphen (url.sty sets `-` as
+/// `\mathchar\sb{\/}`) made the title box of a class unknown and every later size test on the page forked (a paper's
+/// e-mail address cost 20 times the forks).
 #[test]
 fn an_italic_correction_in_math_is_a_kern_of_zero() {
     let analysis = analyze_kernel(r"\setbox0\hbox{$\/$}\ifdim\wd0>0pt \def\wide{}\else\def\none{}\fi");
@@ -2658,7 +2730,6 @@ fn a_huge_parshape_count_is_read_within_the_budgets() {
     assert!(analysis.interner.len() < 1_000_000, "{} names", analysis.interner.len());
 }
 
-/// Intuition: a line past the kept ones reads back unknown; a kept one stays known.
 #[test]
 fn a_parshape_line_past_the_kept_ones_is_unknown() {
     let kept = analyze("").settings.limits.parshape_lines as usize;
@@ -3610,9 +3681,6 @@ mod model_deviations {
         assert!(!diagnosed(&analysis, "unforked-argument-end").is_empty());
     }
 
-    /// Intuition: where no path may part at an argument's end, one path reads on and the other end is not run. An error
-    /// the read runs into, or the code after it, is TeX's for some numbers only: pdfTeX has none with `\count1` 7 or 70.
-    /// It is a possible error. One the file raises later is TeX's in every run and stays sure.
     #[test]
     fn an_error_past_a_refused_argument_end_is_a_possible_one() {
         let ends = r"\expandafter\a\expandafter;\number\count1\relax";

@@ -1,6 +1,6 @@
 //! What a project's `satex.yaml`, maybe someone else's, may set: no program, output file, cache folder, address or port.
 
-use satex::project::config::{Config, Profile, keys, schema, user_key, user_keys};
+use satex::project::config::{Config, Profile, bounds, keys, schema, user_key, user_keys, warned};
 use std::path::Path;
 
 /// Settings a project may set although their value is free text, a path or a list. None names a
@@ -18,7 +18,8 @@ const FREE: &str = "
     docs.ltxdoc_environments docs.named_environments docs.reads docs.source_root
     docs.usage_blocks docs.usage_environments expand_in_reports l3build.config l3build.engines
     l3build.files l3build.module l3build.tests latex_alternatives lint_off lints.clones.ignore
-    lints.abbreviation-space.languages lints.clones.scope lints.comment-marker.markers lints.early.bibliographies
+    lints.abbreviation-space.languages lints.count-mismatch.loose lints.count-mismatch.numbers
+    lints.footnote-before-punctuation.languages lints.hand-set-ordinal.languages lints.clones.scope lints.comment-marker.markers lints.early.bibliographies
     lints.early.citations lints.early.graphic_extensions lints.early.graphics
     lints.early.inline_verbatim lints.early.inputs lints.early.labels lints.early.packages
     lints.early.references lints.early.verbatim lints.ellipsis-dots.center lints.ignored-request.messages lints.links.commands
@@ -37,9 +38,8 @@ const FREE: &str = "
     type_plugins.units.units
 ";
 
-/// Intuition: a setting holding a program, path or address is either the user's own or listed above.
-/// Pins: `type_plugins.language.pygmentize`, `gaps.file` and `lsp.port` were added without a
-/// thought for whose `satex.yaml` sets them.
+/// Bug: `type_plugins.language.pygmentize`, `gaps.file` and `lsp.port` were added without a thought for whose
+/// `satex.yaml` sets them.
 #[test]
 fn each_setting_of_free_text_is_the_users_own_or_listed() {
     let schema = schema("");
@@ -78,10 +78,8 @@ fn a_user_setting_is_documented_as_one() {
     }
 }
 
-/// Intuition: the repository's `satex.yaml` is where a user reads what a setting is when left out, so
-/// every value it writes is the built-in one. Pins: it said `playground.compile_after: 0` ("builds
-/// only on request") while the playground built a second after the edits rest.
-/// `profiles` holds what each kind of input changes, no defaults.
+/// Bug: it said `playground.compile_after: 0` ("builds only on request") while the playground built a second after the
+/// edits rest. `profiles` holds what each kind of input changes, no defaults.
 #[test]
 fn the_reference_file_states_the_defaults() {
     let mut said = Config::default();
@@ -118,9 +116,7 @@ fn nested(key: &str, value: &str, part: Spelling) -> String {
     key.rsplit('.').fold(value.to_string(), |inner, k| format!("{{{}: {inner}}}", part(k)))
 }
 
-/// Intuition: however YAML spells a setting, one filter sees it. Each user setting is tried plain,
-/// with one or two `+`, tagged, through a merge key, and inside profiles. Pins: `cache+: {dir: ...}`
-/// and `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
+/// Bug: `cache+: {dir: ...}` and `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
 #[test]
 fn no_spelling_lets_a_project_set_a_user_setting() {
     let default = own(&Config::default());
@@ -168,20 +164,21 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
     }
 }
 
-/// Intuition: a rule's options are spelled as every other setting, with `_`, and the `-` nine of them had
-/// still reads: in a file, with `+`, in a profile and by `--set`. Pins two conventions inside `lints`
-/// (`min_tokens` beside `min-length`), where the wrong guess was an unknown key that left the whole file out.
+/// Pins two conventions inside `lints` (`min_tokens` beside `min-length`), where the wrong guess was an unknown key
+/// that left the whole file out.
 #[test]
 fn a_rules_option_reads_in_its_old_spelling() {
     let yaml = "lints: {spelled-out-macro: {min-length: 7}, early: {inline-verbatim+: [code]}}\n\
-                profiles: {package: {lints: {links: {cache-days: 2}}}}";
+                profiles: {package: {lints: {links: {doi-commands: [mydoi]}}}}";
     let old = project("dash", yaml, Profile::Package);
-    assert_eq!((old.lints.spelled_out_macro.min_length, old.lints.links.cache_days), (7, 2));
+    assert_eq!(old.lints.spelled_out_macro.min_length, 7);
+    assert_eq!(old.lints.links.doi_commands, ["mydoi"]);
     assert_eq!(old.lints.early.inline_verbatim, ["verb", "lstinline", "mintinline", "code"]);
     let mut set = Config::default();
     set.set("lints.low-contrast-color.large-ratio", "2").unwrap();
-    set.set("lints.links", "{host-interval-ms: 9}").unwrap();
-    assert_eq!((set.lints.low_contrast_color.large_ratio, set.lints.links.host_interval_ms), (2.0, 9));
+    set.set("lints.links", "{host-interval-ms: 9, cache-days: 2}").unwrap();
+    assert_eq!((set.lints.links.host_interval_ms, set.lints.links.cache_days), (9, 2));
+    assert_eq!(set.lints.low_contrast_color.large_ratio, 2.0);
     // the copies packages share had the rule's name: `clones` at the top is now `package_clones`
     set.set("clones.min_tokens", "5").unwrap();
     assert_eq!((set.package_clones.min_tokens, set.lints.clones.min_tokens), (5, 40));
@@ -192,8 +189,7 @@ fn a_rules_option_reads_in_its_old_spelling() {
     assert!(dashed.is_empty(), "options written with `-`: {dashed:?}");
 }
 
-/// Intuition: a section is not always a mapping under its name. Pins two ways round the name check:
-/// a list (serde reads it by position) and an old flat name.
+/// Pins two ways round the name check: a list (serde reads it by position) and an old flat name.
 #[test]
 fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     let default = own(&Config::default());
@@ -243,8 +239,7 @@ fn warnings(dir: &Path, own: &str, project: &str) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// Intuition: the same line is fine in the user's config and refused, aloud, in a project's.
-/// Pins: a project's `gaps.file` made satex append to any file of the user's.
+/// Bug: a project's `gaps.file` made satex append to any file of the user's.
 #[test]
 fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     let dir = outside("log");
@@ -281,9 +276,7 @@ fn the_repository_settings_load_without_a_refusal() {
     assert!(!said.contains("ignored"), "{said}");
 }
 
-/// Intuition: `ignore_other_configs` is for a project's own rules, not for taking the user's cache,
-/// programs or log file. The user's `gaps.log: false` is lost (the log is written), while `gaps.file` survives.
-/// Pins: the switch dropped all of the user's config.
+/// Bug: the switch dropped all of the user's config.
 #[test]
 fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
     let dir = outside("ignore");
@@ -330,4 +323,68 @@ fn tests_read_settings_through_the_support_alone() {
         );
     }
     assert_eq!(own(&crate::support::settings(&crate::support::tmp_root())), own(&Config::default()));
+}
+
+/// A project's file lowers what a run may take and never raises it, also where 0 lifts a limit, in every section, as
+/// `limits+` and in a profile. The user's own word raises it.
+#[test]
+fn a_project_only_lowers_a_bound() {
+    let number = |v: &serde_json::Value| {
+        v.as_u64().or_else(|| Some(v.as_str()?.parse::<bytesize::ByteSize>().ok()?.as_u64())).unwrap()
+    };
+    let defaults = serde_json::to_value(Config::default()).unwrap();
+    let at = |tree: &serde_json::Value, key: &str| number(key.split('.').fold(tree, |t, k| &t[k]));
+    let tree = |value: &dyn Fn(&str, u64, bool) -> u64, plus: &str| {
+        let mut out = serde_json::json!({});
+        for (key, or_none) in bounds() {
+            let (section, name) = key.rsplit_once('.').unwrap();
+            out[format!("{section}{plus}")][name] = value(key, at(&defaults, key), *or_none).into();
+        }
+        out.to_string()
+    };
+    assert!(bounds().iter().any(|(key, none)| key == "limits.seconds" && *none));
+    for key in ["limits.steps", "archive.max_files", "lua.memory", "updates.max_bytes"] {
+        assert!(bounds().iter().any(|(k, _)| k == key), "{key}");
+    }
+    let load = |yaml: String| {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-user-settings-bounds"));
+        std::fs::write(dir.join("satex.yaml"), yaml).unwrap();
+        let mut cfg = crate::support::settings(&dir);
+        cfg.apply_profile(Profile::Document).unwrap();
+        cfg
+    };
+    // a file with a value past its setting's own limit is refused as a whole, and shows nothing here
+    let schema = schema(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/satex.yaml")));
+    let most =
+        |key: &str| key.split('.').fold(&schema, |s, k| &s["properties"][k])["maximum"].as_u64().unwrap_or(u64::MAX);
+    let raise = |key: &str, was: u64, or_none| if or_none { 0 } else { most(key).min(was + 1) };
+    // each bound by the rule itself, also one whose default is the most it takes
+    for (key, or_none) in bounds() {
+        let was = at(&defaults, key);
+        let low = if *or_none { was.max(1) } else { was.min(most(key) - 1) };
+        let with = |value: u64| {
+            let mut cfg = Config::default();
+            cfg.set(key, &value.to_string()).unwrap();
+            cfg
+        };
+        let (low, high) = (with(low), with(raise(key, low, *or_none)));
+        assert_eq!(high.raised(&low), [key.as_str()]);
+        assert!(low.raised(&high).is_empty(), "{key}: lowering it is no raise");
+    }
+    for raised in [tree(&raise, ""), tree(&raise, "+")] {
+        for yaml in [raised.clone(), format!("{{profiles: {{document: {raised}}}}}")] {
+            let (mut cfg, said) = warned(|| load(yaml.clone()));
+            assert!(said.iter().any(|s| s.contains("limits.steps ignored")), "{yaml} is not read: {said:?}");
+            let now = serde_json::to_value(&cfg).unwrap();
+            let past: Vec<&str> =
+                bounds().iter().map(|(key, _)| key.as_str()).filter(|k| at(&now, k) != at(&defaults, k)).collect();
+            assert!(past.is_empty(), "a project raised {past:?}");
+            cfg.set("limits.seconds", "0").unwrap();
+            assert_eq!(cfg.limits.seconds, 0, "the user's own word");
+        }
+    }
+    let now = serde_json::to_value(load(tree(&|_, was, _| was.saturating_sub(1), ""))).unwrap();
+    for (key, _) in bounds() {
+        assert_eq!(at(&now, key), at(&defaults, key).saturating_sub(1), "{key}");
+    }
 }

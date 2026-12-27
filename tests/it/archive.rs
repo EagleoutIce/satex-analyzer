@@ -1,9 +1,4 @@
 //! Packages as they ship: a folder, a `.zip` or a `.tar.gz` of a `.dtx` with its `.ins`.
-//!
-//! Intuition: a package a user downloads has no `.sty` yet, and an archive may be hostile. The same package
-//! must come out of every container (the same roots, the files of the `.ins` readable by `\usepackage`),
-//! and an archive that writes outside its folder or unpacks to more than the limits must be refused
-//! before any file is written.
 
 use std::path::{Path, PathBuf};
 
@@ -107,9 +102,9 @@ fn names(package: &Package) -> Vec<String> {
     package.roots.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
 
-/// Intuition: gzip members in a row are one file (RFC 1952 § 2.2), and the limit holds over them all. Pins: only the
-/// first was read, so the package lost files without a word. Bytes behind the last member are no gzip: `gzip` warns
-/// and `tar` fails on them, only zeros are padding.
+/// gzip members in a row are one file (RFC 1952 § 2.2), and the limit holds over them all. Bug: only the first was
+/// read, so the package lost files without a word. Bytes behind the last member are no gzip: `gzip` warns and `tar`
+/// fails on them, only zeros are padding.
 #[test]
 fn gzip_members_are_read_to_the_last() {
     let dir = scratch("members");
@@ -172,6 +167,7 @@ fn the_package_of_an_archive_is_loaded_by_name() {
     let analysis = Machine::analyze(text, Some(&doc), &cfg);
     let load = analysis.facts.loads.iter().find(|l| l.name == "demo").expect("demo is loaded");
     assert_eq!(load.status, LoadStatus::Read);
+    assert_eq!(package.loadable(), ["demo"]); // what `satex cache build demo.tar.gz` prepares
 }
 
 /// An entry that leaves the folder, or is absolute, refuses the whole archive, and nothing is unpacked.
@@ -204,6 +200,50 @@ fn the_limits_of_archive_bound_what_unpacks() {
     let mut cfg = config(&dir);
     cfg.archive.max_size = bytesize::ByteSize::b(40);
     assert!(open(&dir, "b.tar.gz", &gzip(&tar(&files())), &cfg).unwrap_err().contains("archive.max_size"));
+}
+
+/// `data` as an `.xz` file of one block in stored chunks, its checksums left zero.
+fn xz(data: &[u8]) -> Vec<u8> {
+    let mut out = b"\xfd7zXZ\0\0\0\0\0\0\0".to_vec();
+    out.extend([2, 0, 0x21, 1, 0x1c, 0, 0, 0, 0, 0, 0, 0]);
+    for (i, chunk) in data.chunks(1 << 16).enumerate() {
+        out.push(if i == 0 { 1 } else { 2 });
+        out.extend(((chunk.len() - 1) as u16).to_be_bytes());
+        out.extend(chunk);
+    }
+    out.push(0);
+    out.resize(out.len().next_multiple_of(4), 0);
+    // an index of no records, its checksum, the footer
+    out.extend([0; 4 + 4 + 10]);
+    out.extend(b"YZ");
+    out
+}
+
+/// An `.xz` is the same package, and `archive.max_size` ends it before what is past it is made.
+#[test]
+fn a_tar_xz_unpacks_to_its_limit() {
+    let dir = scratch("xz");
+    let packed = xz(&tar(&files()));
+    let package = open(&dir, "a.tar.xz", &packed, &config(&dir)).unwrap().unwrap();
+    assert_eq!(names(&package), names(&open(&dir, "a.zip", &zip(&files()), &config(&dir)).unwrap().unwrap()));
+    let mut cfg = config(&scratch("xz-limit"));
+    cfg.archive.max_size = bytesize::ByteSize::kib(1);
+    assert!(open(&dir, "b.tar.xz", &packed, &cfg).unwrap_err().contains("archive.max_size"));
+}
+
+/// A folder is made on the disk as a file is, so it counts as one, and no name is longer than a path may be.
+#[test]
+fn folders_of_an_archive_count_as_files() {
+    let dir = scratch("folders");
+    let deep = "d/".repeat(29) + "README";
+    let demo = ("demo.dtx", DTX.as_bytes());
+    let mut cfg = config(&dir);
+    cfg.archive.max_files = 31;
+    assert!(open(&dir, "a.tar", &tar(&[demo, (&deep, b"")]), &cfg).is_ok());
+    let two = tar(&[demo, (&deep, b""), ("e/README", b"")]);
+    assert!(open(&dir, "b.tar", &two, &cfg).unwrap_err().contains("archive.max_files"));
+    let long = zip(&[demo, (&"n".repeat(5000), b"")]);
+    assert!(open(&dir, "c.zip", &long, &config(&dir)).unwrap_err().contains("4096"));
 }
 
 /// A file that is no archive and no folder is read as it is.

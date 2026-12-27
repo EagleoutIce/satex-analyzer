@@ -100,7 +100,7 @@ fn the_distribution_query_lists_the_indexed_directories() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the depp option may name any file of the user's. `--fix` edits it
+/// The depp option may name any file of the user's. `--fix` edits it
 /// only inside the document's folder (links resolved), and says so otherwise.
 /// Pins: no test checked that a fix stays inside, and the finding gave no reason.
 #[test]
@@ -142,7 +142,7 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     assert!(std::fs::read_to_string(dir.join("inside.txt")).unwrap().contains("graphics"), "its own is edited");
 }
 
-/// Intuition: depp rewrites its own file in each TeX run; `--fix` edits the
+/// Depp rewrites its own file in each TeX run; `--fix` edits the
 /// user's, so a package is added once. Pins: the build's version hid the edit,
 /// so each round added every package again.
 #[test]
@@ -171,7 +171,7 @@ fn a_missing_package_is_added_once() {
     assert_eq!(lines.len(), all, "{text}");
 }
 
-/// Intuition: in a dependency file, the lines from `package NAME` on belong to another package.
+/// In a dependency file, the lines from `package NAME` on belong to another package.
 /// Pins: `--fix` appended the document's missing package at the end of the file, under that one.
 #[test]
 fn a_missing_package_is_added_before_another_packages_lines() {

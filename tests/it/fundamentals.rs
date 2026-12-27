@@ -90,11 +90,11 @@ fn examples_never_crash(k: usize) {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-// Intuition: the examples are what a visitor sees first, so a panic, an abort or a hang on any of
+// The examples are what a visitor sees first, so a panic, an abort or a hang on any of
 // them is the worst failure the product has. Guards the whole shipped set, split over the test threads.
 parts!(shipped_examples_lint_to_a_verdict => examples_never_crash);
 
-/// Intuition: a distribution that is only a bundle (the playground's: its fetched files, no `kpsewhich`,
+/// A distribution that is only a bundle (the playground's: its fetched files, no `kpsewhich`,
 /// no fallback to a system TeX, no kernel to interpret) must still lint a real thesis-sized example to a
 /// verdict without building a kernel. A rule's sub-run or probe that reaches for a kernel it was not given
 /// is what stalled every playground edit: it builds a XeTeX kernel inline.
@@ -134,7 +134,7 @@ fn a_bundle_only_distribution_builds_no_kernel() {
     }
 }
 
-/// Intuition: where kernels come only with a bundle (the browser playground, `cache.kernel_build` off), a
+/// Where kernels come only with a bundle (the browser playground, `cache.kernel_build` off), a
 /// run that misses its kernel cache must not build it inline: minutes in the browser, and every edit waits
 /// on it. It goes on with what the kernel defines unknown, so no kernel command is reported undefined, and
 /// says once that it is incomplete. Its kept result must not outlive the miss: once the cache is there
@@ -167,7 +167,7 @@ fn a_run_that_may_not_build_its_kernel_goes_on_without_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the four output formats are four renderers over one set of findings. Each must end with a
+/// The four output formats are four renderers over one set of findings. Each must end with a
 /// verdict on a document with a finding, carry that finding (JSON and SARIF are parsed and read by rule code). A renderer
 /// that panics on a position or an empty field is found here, not by the first user of that format.
 #[test]

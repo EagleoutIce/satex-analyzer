@@ -81,7 +81,7 @@ fn fixed(found: &[Record], code: &str, bib: &str) -> (String, Vec<String>) {
 
 const MISSING: &str = "bibliography-entry-missing-field";
 
-/// Intuition: a type's required fields are what its reader checks, under the names it reads.
+/// A type's required fields are what its reader checks, under the names it reads.
 /// BibTeX: `Warning--empty year in noyear`, `empty year in emptyyear` (an empty field is
 /// missing), `empty author and editor in bk`, `empty school in th`, `empty journal` where
 /// the entry writes `journaltitle`. Pins the `journal` alias counted for BibTeX, which renames nothing.
@@ -106,7 +106,7 @@ fn bibtex_requires_what_the_bst_checks() {
     assert_eq!(of("jt"), "lacks `journal`, required for `@article`");
 }
 
-/// Intuition: biber validates what it has read, after its renames. biber:
+/// Biber validates what it has read, after its renames. biber:
 /// `Missing mandatory field - one of 'date, year' must be defined`, `Missing mandatory
 /// field 'institution'` for `@phdthesis` and `@techreport` (never `type`, biber sets it),
 /// `'author'` for a `@book` with an editor, `one of 'url, doi, eprint'` for `@online`.
@@ -139,7 +139,7 @@ fn biber_requires_what_the_data_model_declares() {
     );
 }
 
-/// Intuition: a `crossref` parent hands its fields down, by each reader's rules. BibTeX
+/// A `crossref` parent hands its fields down, by each reader's rules. BibTeX
 /// copies every field, and only a parent it lists skips the `crossref missing$` checks: one child
 /// does not list it, so `empty booktitle in ckid`. biber renames by type: the parent's `title` arrives as `booktitle`, so only
 /// `Missing mandatory field 'title'` for `ckid`. `xref` hands down nothing (`empty booktitle
@@ -176,7 +176,7 @@ fn a_crossref_parent_hands_fields_down() {
     );
 }
 
-/// Intuition: a finding stands where its text was written, so the entries of one `\cite{a,b}` each
+/// A finding stands where its text was written, so the entries of one `\cite{a,b}` each
 /// have their own, in the database at their own line, and name the citation as related. Pins both
 /// findings collapsed onto the `\cite` line, the database named only in the message.
 #[test]
@@ -202,7 +202,7 @@ fn one_cite_of_two_broken_entries_has_a_finding_in_the_database_each() {
     }
 }
 
-/// Intuition: an entry that breaks the grammar loses what follows the break, cited or not.
+/// An entry that breaks the grammar loses what follows the break, cited or not.
 /// BibTeX: `I was expecting a `,' or a `}'---line 2`, then `line 4` for the brace that
 /// never closes (the reader gives up at the next `@`). biber: `syntax error: found "title",
 /// expected end of entry`. A lone key is fine to BibTeX and `syntax error: found "}",
@@ -253,7 +253,7 @@ fn a_malformed_entry_is_reported_where_the_reader_gives_up() {
     );
 }
 
-/// Intuition: a broken entry loses what follows its break, and that is one fault, said by
+/// A broken entry loses what follows its break, and that is one fault, said by
 /// `malformed-bibliography-entry`. Its fields are not also missing: pins `journal` and `year`
 /// written below a lone key, or below a title without its comma, reported as lacking, and
 /// an entry open at the end said to break off on a line past the file's last.
@@ -280,7 +280,7 @@ fn a_broken_entry_lacks_no_field() {
     }
 }
 
-/// Intuition: of a field given twice one is read, and which one depends on the reader.
+/// Of a field given twice one is read, and which one depends on the reader.
 /// BibTeX: `Warning--I'm ignoring dup's extra "title" field` (the first is printed). biber
 /// prints the last, silently. The fix deletes the one not read, so the output stays.
 #[test]
@@ -299,7 +299,7 @@ fn a_field_given_twice_keeps_the_one_its_reader_reads() {
     assert_eq!(fixed(&bl, code, bib), (kept_last.to_string(), vec!["safe".to_string()]));
 }
 
-/// Intuition: a name list is judged where its reader parses it. BibTeX: `Too many commas
+/// A name list is judged where its reader parses it. BibTeX: `Too many commas
 /// in name 1 of "Last, First, Jr, X"`, `Name 2 in "…" has a comma at the end`. An `and`
 /// at an edge is printed as a name (`A. Uthor, {and}, and B. Other and.`). biber adds
 /// `Name "Uthor,, A." is malformed (consecutive commas)`. BibTeX parses no `editor` of an
@@ -345,7 +345,7 @@ fn name_lists_are_judged_where_they_are_parsed() {
     );
 }
 
-/// Intuition: with biblatex a value must fit its field's datatype, as the data model
+/// With biblatex a value must fit its field's datatype, as the data model
 /// declares it. biber: `Invalid format 'Spring 2001' of date field 'date'`, `legacy year
 /// field 'in press' … is not an integer`, `legacy month field 'jan' … is not an integer`,
 /// `ISBN '0-306-40615-3' … is invalid`. Under `--validate-datamodel` only: `Invalid value of
@@ -385,7 +385,7 @@ fn biber_values_fit_their_datatypes() {
     assert!(after.contains("year={2001}, month=jan}") && claims == ["unsafe"], "{after} {claims:?}");
 }
 
-/// Intuition: fields that say one thing twice, by the style's own pairs. BibTeX: `can't
+/// Fields that say one thing twice, by the style's own pairs. BibTeX: `can't
 /// use both author and editor fields in bk`, `can't use both volume and number fields in
 /// vn`, neither for an entry with `crossref`. biber:
 /// `Field 'journal' invalid in data model - ignoring` beside `journaltitle`, and `Overwriting field 'year' with year value from
@@ -423,7 +423,7 @@ fn fields_that_exclude_each_other() {
     assert_eq!(claims, ["safe"]);
 }
 
-/// Intuition: a style reads a fixed set of fields per type, and what it does not read is
+/// A style reads a fixed set of fields per type, and what it does not read is
 /// dropped in silence. biber: `Invalid field 'booktitle' for entrytype 'article'`, `Invalid
 /// field 'isbn' for entrytype 'article'`. BibTeX says nothing. A date is read as its parts,
 /// a parent's fields are its children's, and a field no part of the style knows (`abstract`
@@ -462,7 +462,7 @@ fn a_field_the_style_never_reads_of_the_type() {
     assert_eq!(claims, ["unsafe"]);
 }
 
-/// Intuition: a type is the style's to define. BibTeX: `Warning--entry type for "web" isn't
+/// A type is the style's to define. BibTeX: `Warning--entry type for "web" isn't
 /// style-file defined` (`plain.bst` has no `@online`). biber reads `@www` as `@online` and
 /// says `Invalid entry type 'frobnicate' - defaulting to 'misc'`.
 #[test]
@@ -484,7 +484,7 @@ fn an_entry_type_the_style_does_not_define() {
     );
 }
 
-/// Intuition: `crossref` must name an entry its reader can still find. Both: `A bad cross
+/// `crossref` must name an entry its reader can still find. Both: `A bad cross
 /// reference---entry "orphan" refers to entry "nosuch", which doesn't exist`, and biber's `I
 /// didn't find a database entry for crossref 'nosuch'`. BibTeX reads once, in order: a
 /// parent after its child, and not cited itself, is gone (`entry "late" refers to entry
@@ -516,7 +516,7 @@ fn a_crossref_names_an_entry_its_reader_finds() {
     assert_eq!(keys(&both, code), Vec::<String>::new());
 }
 
-/// Intuition: a source map rewrites entries before biber judges them, so the database
+/// A source map rewrites entries before biber judges them, so the database
 /// is no longer what biber sees. Soundness: no finding biber would not give.
 #[test]
 fn a_source_map_keeps_the_data_model_rules_silent() {
@@ -544,7 +544,7 @@ fn a_source_map_keeps_the_data_model_rules_silent() {
     }
 }
 
-/// Intuition: pdfTeX reads a UTF-8 cite key byte by byte, BibTeX and biber match it as the
+/// PdfTeX reads a UTF-8 cite key byte by byte, BibTeX and biber match it as the
 /// UTF-8 it is. Pins a false undefined citation that showed the key garbled (`HÃ¤rer2020`
 /// for `Härer2020`); a key no entry declares is still reported, readably.
 #[test]
@@ -563,7 +563,7 @@ fn a_cite_key_with_an_umlaut_matches_its_entry() {
     }
 }
 
-/// Intuition: biber checks the data model's mandatory fields only under `--validate-datamodel`, and
+/// Biber checks the data model's mandatory fields only under `--validate-datamodel`, and
 /// says nothing otherwise, so a date-less `@misc` is a note with biblatex. BibTeX's `output.check`
 /// warns always. biblatex's extended name format `family=..., given=...` is one name to biber.
 #[test]
@@ -593,7 +593,7 @@ fn biber_without_validation_only_notes_missing_fields_and_reads_extended_names()
     );
 }
 
-/// Intuition: "no entry declares `k`" is a claim about the whole database. A faulty entry still
+/// "no entry declares `k`" is a claim about the whole database. A faulty entry still
 /// names its key (BibTeX reads `@article{bad,` and then reports the fault), and the `\bibdata{e}`
 /// line `\bibliography{e}` writes names a file, never a citation, also when the job is called `e`
 /// too. A fault that swallows a later `@` loses the rest, so a key missing there is only a note. Bug pinned: C066 plus false C035s for `bad` and the database `e`.
@@ -627,7 +627,7 @@ fn a_faulty_database_declares_its_keys_and_names_no_citation() {
     assert!(matches!(undefined[..], [m] if m.contains("`zzz`") && !m.contains("`e`")), "{undefined:?}");
 }
 
-/// Intuition: BibTeX and biber skip a broken entry and read on, so one malformed entry must not
+/// BibTeX and biber skip a broken entry and read on, so one malformed entry must not
 /// hide the undefined citation of a key in no entry. When the break swallows the entries after it
 /// (an unclosed brace), a missing key may sit in the lost rest: a precision note, never silence,
 /// never a definite claim. A key inside the broken entry is the malformed entry's finding.
@@ -675,7 +675,7 @@ fn article(preamble: &str, body: &str) -> String {
 
 const OAK: &str = "@misc{oak, title = {On Oaks}}\n";
 
-/// Intuition: the run knows which databases a call names, however the source spells them: by a macro, a
+/// The run knows which databases a call names, however the source spells them: by a macro, a
 /// parameter, or a file `filecontents` writes. Each is judged as a literal name is.
 /// Bug: names were read from the call's text, so any of these switched every citation check off.
 #[test]
@@ -721,7 +721,7 @@ fn a_database_not_named_literally_is_judged_like_one_that_is() {
     }
 }
 
-/// Intuition: an entry of a database the document writes with `filecontents` stands in the document, and is
+/// An entry of a database the document writes with `filecontents` stands in the document, and is
 /// judged there. Bug: the file was looked for on the disk alone, so no field of it was checked.
 #[test]
 fn an_entry_written_by_the_document_is_judged_where_it_stands() {
@@ -734,7 +734,7 @@ fn an_entry_written_by_the_document_is_judged_where_it_stands() {
     }
 }
 
-/// Intuition: biber opens the name `\addbibresource` gives as it stands (biblatex manual § 3.8.1; biber: "Cannot find
+/// Biber opens the name `\addbibresource` gives as it stands (biblatex manual § 3.8.1; biber: "Cannot find
 /// 'more'!"), so `more` is not `more.bib`. Bug: BibTeX's extension was added for it, and nothing was said.
 #[test]
 fn biber_adds_no_extension_to_a_database() {
@@ -748,7 +748,7 @@ fn biber_adds_no_extension_to_a_database() {
     assert!(matches!(&told[..], [(2, m)] if m.contains("`more`")), "{found:#?}");
 }
 
-/// Intuition: in the body biblatex answers `\bibliography` with "Can be used only in preamble" and loads nothing, in a
+/// In the body biblatex answers `\bibliography` with "Can be used only in preamble" and loads nothing, in a
 /// macro too. Bug: the call in the macro counted as a second load, and the BibTeX command was not named.
 #[test]
 fn a_bibliography_call_biblatex_rejects_loads_nothing() {
@@ -762,7 +762,7 @@ fn a_bibliography_call_biblatex_rejects_loads_nothing() {
     assert_eq!(at(&found, "bibtex-command-under-biblatex").len(), 1, "{found:#?}");
 }
 
-/// Intuition: BibTeX compares keys without case (bibtex.web, `lower_case` before each hash), biber with it. So under
+/// BibTeX compares keys without case (bibtex.web, `lower_case` before each hash), biber with it. So under
 /// BibTeX a second spelling in the database is a repeated entry, a citation in another case uses the entry, and of two
 /// spellings cited the first stays ("Case mismatch error between cite keys"). Bug: only one comparison folded case.
 #[test]
@@ -787,7 +787,7 @@ fn keys_are_compared_as_the_tool_compares_them() {
     );
 }
 
-/// Intuition: `plain.bst` writes the year whole and BibTeX the `@preamble` above the entries, so the usual
+/// `plain.bst` writes the year whole and BibTeX the `@preamble` above the entries, so the usual
 /// `\noopsort` works (pdflatex: no error). Bug: the year was cut to `\noo` and the preamble left out.
 #[test]
 fn a_command_in_a_year_and_the_preamble_reach_the_bbl() {
@@ -802,7 +802,7 @@ fn a_command_in_a_year_and_the_preamble_reach_the_bbl() {
     assert!(found.iter().any(|r| r["message"].as_str().is_some_and(|m| m.contains("elm"))), "{found:#?}");
 }
 
-/// Intuition: biber takes each of an entry's `ids` for its key (biblatex manual § 2.2.3), BibTeX knows no such field.
+/// Biber takes each of an entry's `ids` for its key (biblatex manual § 2.2.3), BibTeX knows no such field.
 /// Bug: a citation by an alias was undefined, and its entry never cited.
 #[test]
 fn biber_answers_to_the_aliases_of_an_entry() {
@@ -817,7 +817,7 @@ fn biber_answers_to_the_aliases_of_an_entry() {
     }
 }
 
-/// Intuition: a key is the author's wherever its text stands, also in a macro of an `\input` file (pdflatex: "Citation
+/// A key is the author's wherever its text stands, also in a macro of an `\input` file (pdflatex: "Citation
 /// `elm' undefined"). Bug: only characters of the calling file made a citation.
 #[test]
 fn a_key_from_a_macro_of_another_file_is_cited() {
@@ -831,7 +831,7 @@ fn a_key_from_a_macro_of_another_file_is_cited() {
     assert!(matches!(&told[..], [(4, m)] if m.contains("`elm`")), "{found:#?}");
 }
 
-/// Intuition: babel writes the languages it loads or meets to the `.aux`, and reads names built from them. No name
+/// Babel writes the languages it loads or meets to the `.aux`, and reads names built from them. No name
 /// it had before the body is a document's key, and what one command only sometimes defines is no label.
 /// Bug: `ngerman` was an undefined citation, `french` a `\bibitem` never cited. A key that equals a class option is cited.
 #[test]
@@ -858,7 +858,7 @@ fn a_language_is_no_key_and_a_key_may_equal_an_option() {
     assert!(matches!(&at(&found, "undefined-citation")[..], [(4, m)] if m.contains("`draft`")), "{found:#?}");
 }
 
-/// Intuition: a `\let` copy of `\bibliography` names the database like the original. Bug pinned: only the spelled names
+/// A `\let` copy of `\bibliography` names the database like the original. Bug pinned: only the spelled names
 /// loaded one, so the rules on its entries never saw a database named through a copy.
 #[test]
 fn a_copy_of_bibliography_loads_the_database() {

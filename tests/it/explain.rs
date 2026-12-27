@@ -607,9 +607,7 @@ fn primitives_take_keywords_and_quantities() {
     );
 }
 
-/// Intuition: a macro whose body ends in an open scan takes no argument for it: TeX looks for `plus`
-/// after `\hskip 1pt`, but the glue is the macro's. What the scan cannot do without (a number, a
-/// group, a unit) is the caller's. Pins `\a [l] [minus ⟨dimen⟩|l]` for `\def\a{\hskip 1pt plus 1fil}`.
+/// Pins `\a [l] [minus ⟨dimen⟩|l]` for `\def\a{\hskip 1pt plus 1fil}`.
 #[test]
 fn a_scan_the_body_began_makes_its_lookahead_no_argument() {
     let analysis = analyze(
@@ -870,9 +868,8 @@ fn identical_redefinitions_in_different_environments_are_one_meaning() {
     assert_eq!(str_field(&records[0], "context"), Some("outside environments, in loud"));
 }
 
-/// Intuition: a definition site has one fact per nest of environments it ran in, however much is defined in between.
-/// Bug class pinned: a fact was made again once 256 others stood after it, so which ones a run held hung on
-/// what it had replayed, and a run after an edit held others than a fresh one.
+/// Bug class pinned: a fact was made again once 256 others stood after it, so which ones a run held hung on what it had
+/// replayed, and a run after an edit held others than a fresh one.
 #[test]
 fn a_context_fact_is_made_once() {
     let analysis = analyze_kernel(
@@ -1042,8 +1039,8 @@ fn description_for_a_primitive_and_a_kernel_macro() {
 
 #[test]
 fn every_builtin_primitive_has_a_description() {
-    use satex::project::config::Engine::{LuaTeX, PdfTeX, Tex, XeTeX};
-    let mut missing: Vec<&str> = [Tex, PdfTeX, LuaTeX, XeTeX]
+    use satex::project::config::Engine::{EUpTeX, LuaTeX, PdfTeX, Tex, XeTeX};
+    let mut missing: Vec<&str> = [Tex, PdfTeX, LuaTeX, XeTeX, EUpTeX]
         .into_iter()
         .flat_map(|e| satex::engine::builtins::primitive_names(e).keys().map(String::as_str))
         .filter(|n| satex::queries::query::describe(n).is_none())
@@ -1363,10 +1360,7 @@ fn an_empty_name_is_refused() {
     }
 }
 
-/// Intuition: a name's record says what documents it, as the hover does, so the site's card
-/// shows it too: the comment after a definition as `does`, and for a macro no source documents,
-/// the sources asked as `tried`. Bug pinned: `\tleapy` showed no documentation though `comment`
-/// held it, and a name nothing documents said nothing of why.
+/// Bug: `\tleapy` showed no documentation though `comment` held it, and a name nothing documents said nothing of why.
 #[test]
 fn explain_gives_the_comment_or_the_sources_asked() {
     let dir = crate::support::scratch_dir(
@@ -1411,8 +1405,6 @@ fn a_bare_active_character_is_the_active_one() {
     assert_ne!(str_field(&accent, "name"), Some("~"), "{accent:?}");
 }
 
-/// Intuition: a count that reads as exact must be one. `\sqrt` goes on to a primitive
-/// that fails outside a formula, so the probe learns nothing and "takes 0" was unchecked.
 #[test]
 fn a_probe_that_learns_nothing_claims_no_exact_count() {
     if !installed() {
@@ -1610,10 +1602,6 @@ fn definitions_and_explain_agree_on_takes() {
     assert_eq!(listed("\\more"), Some(json!({ "min": 2, "max": 2 })));
 }
 
-/// Intuition: `--at` asks what a name means at a place, and before its definition a user's macro means
-/// nothing. The fallback for names the run never defines (their kernel meaning holds throughout) also
-/// served a name defined later: line 1 answered the final body as "package kernel". A place is read as
-/// every `--at` reads it, so `2:1` is line 2, column 1, not line 1 of a file called `2`.
 #[test]
 fn explain_at_a_place_before_the_definition_has_no_meaning() {
     let analysis = analyze("\\relax\n\\def\\twice#1{#1#1}\n\\twice{a}\n");
@@ -1659,8 +1647,7 @@ fn a_robust_command_argument_is_no_definition_body() {
 /// Every query prints a value the run does not know by what it knows of it, a set of texts `{a|b}`, a number
 /// `⟨0 to 9⟩`, else `⟨?⟩` or `…`: never satex's own name for it, a debug form or JSON.
 ///
-/// Intuition: the reader asks what `\val` may be, and `\^^Bunknown digits:0..9#5.5.0` is no answer. Pins `explain`
-/// printing that name and the last arm of an undecided `\who` as its body, and `tagging` printing
+/// Pins `explain` printing that name and the last arm of an undecided `\who` as its body, and `tagging` printing
 /// `{"kind":"text","text":"active"}`. The document has each kind of unknown: a set, a number, a dimension, typed text,
 /// a name built around one, and a name one path alone defines.
 #[test]

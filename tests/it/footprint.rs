@@ -71,7 +71,7 @@ fn read<'a>(f: &'a Footprint, name: &str) -> Option<&'a satex::analysis::footpri
     f.reads.as_ref()?.iter().find(|(n, _)| n == name).map(|(_, parts)| parts)
 }
 
-/// Intuition: whether two packages clash on a name depends on what each knew of it when it wrote
+/// Whether two packages clash on a name depends on what each knew of it when it wrote
 /// it. `\def` knows nothing (the last load wins), `\newcommand` and `\providecommand` asked whether
 /// it was defined (one errors, one skips), a `\let\old\x` before `\def\x` read its text (a patch).
 /// The run notes this itself. Bug class pinned: the class was guessed from the defining command's
@@ -96,7 +96,7 @@ fn a_write_is_classed_by_what_the_file_had_read_of_the_name() {
     assert!(f.settled);
 }
 
-/// Intuition: an assignment changes a value, not what the name is. `\parindent=0pt` writes the
+/// An assignment changes a value, not what the name is. `\parindent=0pt` writes the
 /// value blindly, and `\ifdim\parskip>0pt` reads a value the package never writes: another
 /// package that sets `\parskip` before this one changes what it does.
 #[test]
@@ -111,7 +111,7 @@ fn values_assigned_and_tested_are_writes_and_reads_of_the_value() {
     assert!(guard(&f, "parskip").is_none());
 }
 
-/// Intuition: code a package defers runs after its load, in a state the load never saw. Its
+/// Code a package defers runs after its load, in a state the load never saw. Its
 /// write is known (the definition stands in the package's lines), what it had read is not.
 /// A generic `cmd` hook rewrites the command it hooks: that is a write of `\footnote`.
 #[test]
@@ -128,7 +128,7 @@ fn a_deferred_write_and_a_hooked_command_are_writes_made_later() {
     assert!(!f.mentions.iter().any(|m| m == "fpwold" || m == "fpwblind" || m.contains('@')), "{:?}", f.mentions);
 }
 
-/// Intuition: `\ProcessOptions` makes every declared option `\relax`, so the end state has none.
+/// `\ProcessOptions` makes every declared option `\relax`, so the end state has none.
 /// The footprint lists what the file declared. An allocated register is counted and is no name:
 /// its number differs in every document. Bug pinned: the TeX Live index held no option at all
 /// and listed `\count286` as a name two packages both define.
@@ -147,7 +147,7 @@ fn options_survive_their_processing_and_allocation_slots_are_no_names() {
     assert!(!f.reads.iter().flatten().any(|(name, _)| odd(name)));
 }
 
-/// Intuition: what a package asks about another is a read of the name that says it is loaded
+/// What a package asks about another is a read of the name that says it is loaded
 /// (`\ver@fpwrites.sty`): its footprint holds only beside the same answer. A local definition
 /// inside a group is gone at the group's end, so a test after it reads what was there before.
 #[test]
@@ -171,7 +171,7 @@ fn reads_of_names_the_file_never_writes_and_its_loads() {
     assert_eq!(inner.options, ["deep"]);
 }
 
-/// Intuition: a cache must not change an answer. A served load hands back the record its read
+/// A cache must not change an answer. A served load hands back the record its read
 /// noted, also for a file loaded inside another, whose line a later run stores as one segment
 /// with the load.
 #[test]
@@ -193,7 +193,7 @@ fn a_cold_run_and_served_runs_give_the_same_footprint() {
     }
 }
 
-/// Intuition: what a package reads does not depend on whether a cache was on.
+/// What a package reads does not depend on whether a cache was on.
 /// RED (tests/known-red.txt): a call replayed from its summary ([`satex::analysis::machine`]'s
 /// kept effects) notes the reads the call made as reads of the text, and none of its tests. A run
 /// that records a package cache replays fewer calls, so the two differ in the kernel's names
@@ -212,7 +212,7 @@ fn a_run_without_a_package_cache_gives_the_same_footprint() {
     assert!(cold == uncached, "{}", differences(&cold, &uncached));
 }
 
-/// Intuition: `satex lint mypkg.sty` runs the file alone, in a document made for it. An author
+/// `satex lint mypkg.sty` runs the file alone, in a document made for it. An author
 /// must get the footprint a user's document gives the package.
 #[test]
 fn a_package_alone_has_the_footprint_it_has_in_a_document_that_loads_only_it() {
@@ -242,7 +242,7 @@ fn a_package_alone_has_the_footprint_it_has_in_a_document_that_loads_only_it() {
     }
 }
 
-/// Intuition: a footprint says what is absent only if the run saw everything. After a fatal
+/// A footprint says what is absent only if the run saw everything. After a fatal
 /// stop the names seen so far are listed, and nothing may be concluded from what is missing.
 #[test]
 fn a_run_that_stops_early_settles_no_footprint() {

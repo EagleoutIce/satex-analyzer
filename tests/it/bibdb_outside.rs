@@ -3,7 +3,7 @@
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 
-/// Intuition: a finding now stands in the `.bib` file, and a file outside the project counts as a
+/// A finding now stands in the `.bib` file, and a file outside the project counts as a
 /// library, whose findings a plain `satex lint` leaves out. But the document is what cites the entry:
 /// BibTeX stops at the broken entry whoever owns the database ("I was expecting a `,' or a `}'",
 /// 1 error message), and the citation stays undefined. Pinned: with the database one directory up

@@ -124,17 +124,21 @@ fn none_yet() -> bool {
 }
 
 fn all() -> Vec<Case> {
+    of(&folder())
+}
+
+fn of(folder: &Path) -> Vec<Case> {
     let mut files: Vec<PathBuf> =
-        std::fs::read_dir(folder()).expect("the rules' cases").flatten().map(|e| e.path()).collect();
+        std::fs::read_dir(folder).expect("the rules' cases").flatten().map(|e| e.path()).collect();
     files.sort();
-    let of = |path: &PathBuf| {
+    let read = |path: &PathBuf| {
         let rule = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         cases(&rule, &std::fs::read_to_string(path).expect("a rule's cases"))
     };
-    files.iter().filter(|p| p.extension().is_some_and(|e| e == "txt")).flat_map(of).collect()
+    files.iter().filter(|p| p.extension().is_some_and(|e| e == "txt")).flat_map(read).collect()
 }
 
-/// Intuition: a rule is right when it speaks at the mistake and is quiet at what only looks like it.
+/// A rule is right when it speaks at the mistake and is quiet at what only looks like it.
 /// Pinned: for each rule, the places it must report and the look-alikes it must not.
 fn rules_speak_where_marked(k: usize) {
     if !crate::support::installed() || none_yet() {
@@ -145,7 +149,7 @@ fn rules_speak_where_marked(k: usize) {
 }
 parts!(each_rule_speaks_where_its_cases_say => rules_speak_where_marked);
 
-/// Intuition: a rule without cases is a rule nobody checks.
+/// A rule without cases is a rule nobody checks.
 /// Pinned: each rule has at least [`LEAST`] cases that report and as many that do not, and no two are the same.
 #[test]
 fn each_rule_has_its_cases() {
@@ -168,3 +172,15 @@ fn each_rule_has_its_cases() {
     }
     assert!(lacking.is_empty(), "{} rules lack cases:\n{}", lacking.len(), lacking.join("\n"));
 }
+
+/// As [`rules_speak_where_marked`], for the rules whose cases are accepted before the others' are.
+/// Pinned: `hand-set-ordinal`, `comment-eats-space`, `footnote-before-punctuation` and `count-mismatch`.
+fn new_rules_speak_where_marked(k: usize) {
+    if !crate::support::installed() {
+        return;
+    }
+    let cases = of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/rules"));
+    let rows: Vec<Case> = crate::part(crate::support::some(cases, "new rule case"), k).collect();
+    crate::support::table(&rows, |case| &case.id, wrong);
+}
+parts!(each_new_rule_speaks_where_its_cases_say => new_rules_speak_where_marked);

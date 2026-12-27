@@ -943,9 +943,7 @@ fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
     );
 }
 
-/// Intuition: TeX also reads a name's kind where it does not expand it: in skipped text, to find `\outer` or `#`, and in
-/// `\ifdefined`. Where a join left the name several meanings, each of them counts.
-/// Bug pinned: one meaning or none stood for all. A set past its limit was surely defined.
+/// Bug: one meaning or none stood for all. A set past its limit was surely defined.
 #[test]
 fn a_kind_read_sees_every_meaning_of_a_name() {
     let rows: [(&str, String, &[&str]); 8] = [
@@ -967,10 +965,7 @@ const ASKED: &str = r"\errorstopmode\endlinechar=-1 \read16 to\u \endlinechar=13
 /// The arms of an `\ifcase` in a macro, of two texts.
 const LISTED: &str = r"\chardef\k=2 \edef\l{\ifnum\n=0 \noexpand\or a\noexpand\or b\else\noexpand\or d\noexpand\or c\fi}\edef\R{\ifcase\expandafter\k\l\fi}";
 
-/// Intuition: a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494). A name of any meaning may
-/// be one, so what satex read as skipped or not rests on an assumption, and a row says so once per name.
-/// Fault pinned: the name counted for nothing, without a word. pdfTeX: `\x` is `\iftrue` in one of ten runs, and swallows
-/// the first `\fi`.
+/// a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494).
 #[test]
 fn a_skipped_name_of_any_meaning_is_a_row() {
     // no arm names `\x`: a skip past it would count the `\iftrue` it holds
@@ -996,10 +991,6 @@ fn a_skipped_name_of_any_meaning_is_a_row() {
     assert_eq!(text.len(), 1, "unknown text: {text:?}");
 }
 
-/// Intuition: an ε-TeX expression takes a `\relax` behind it (etex.ch `scan_expr`). Behind text that may be empty or go
-/// on the expression, that `\relax` goes or stays with the text.
-/// Fault pinned: the expression ended at the text, and the `\relax` stayed on every path. ε-TeX, pdfTeX, LuaTeX and
-/// XeTeX print these for `\u` empty, `+2` (`+2sp`) and `z`.
 #[test]
 fn an_expression_takes_the_relax_behind_text_that_may_be_empty() {
     let rows: [(&str, String, &[&str]); 5] = [
@@ -1012,10 +1003,8 @@ fn an_expression_takes_the_relax_behind_text_that_may_be_empty() {
     texts_stay_possible(ASKED, &rows);
 }
 
-/// Intuition: `\advance` does not check a sum of dimensions (tex.web § 1238), so a register holds up to twice `\maxdimen`
-/// and more. Reading it as a dimension gives `\maxdimen` for each such sum, a negative one too (§ 460).
-/// Fault pinned: an unknown dimension was held to `\maxdimen` everywhere, so what only a larger one does was ruled out.
-/// `\u` is 1pt, 16383pt or -16383pt in pdfTeX and LuaTeX.
+/// `\advance` does not check a sum of dimensions (tex.web § 1238), so a register holds up to twice `\maxdimen` and
+/// more. Reading it as a dimension gives `\maxdimen` for each such sum, a negative one too (§ 460).
 #[test]
 fn an_unknown_dimension_may_be_past_maxdimen() {
     let sum = |rest: &str| format!(r"\dimen0=\u\relax\advance\dimen0 by\dimen0 \edef\R{{{rest}}}");
@@ -1030,8 +1019,6 @@ fn an_unknown_dimension_may_be_past_maxdimen() {
     assert!(!may_be(ASKED, &sum(r"\ifdim\dimen0>0pt \ifdim\dimen0<0pt b\fi\fi"), "b"), "above and below zero");
 }
 
-/// Intuition: an action or destination without its type ends pdfTeX's run (pdftex.web `scan_action`), and the document
-/// has no PDF. Fault pinned: satex read on without a word. The texts are pdfTeX's.
 #[test]
 fn a_pdf_command_without_its_type_ends_the_run() {
     let rows = [
@@ -1076,9 +1063,7 @@ fn a_pdf_command_without_its_type_ends_the_run() {
     assert!(crate::support::maybe_defined(&asked, "On"), "an unknown action may be one");
 }
 
-/// Intuition: in an `\edef` a name of several meanings may take what stands behind it: arguments, or the token after
-/// `\noexpand`. Each meaning is then a path of its own.
-/// Bug pinned: the name became unknown text, or each text was expanded alone, and what it would have taken stayed.
+/// Bug: the name became unknown text, or each text was expanded alone, and what it would have taken stayed.
 #[test]
 fn an_expanding_scan_reads_on_with_each_meaning() {
     let rows: [(&str, String, &[&str]); 6] = [
@@ -1092,10 +1077,8 @@ fn an_expanding_scan_reads_on_with_each_meaning() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// Intuition: the text behind a glue's width may be the keyword `plus` (tex.web § 461 reads it on through expansion),
-/// so with unknown text there the stretch is anything.
-/// Fault pinned: the keyword scan ended at such text as at a known letter: the stretch was exactly 0pt. Each row lists what
-/// pdfTeX gives for the answers "", "plus1pt", "us1pt" and "2pt".
+/// the text behind a glue's width may be the keyword `plus` (tex.web § 461 reads it on through expansion), so with
+/// unknown text there the stretch is anything.
 #[test]
 fn unknown_text_may_go_on_with_a_keyword() {
     let stretch = r"\edef\R{\ifdim\gluestretch\skip3=0pt z\else s\fi}";
@@ -1112,7 +1095,6 @@ fn unknown_text_may_go_on_with_a_keyword() {
     texts_stay_possible(ASKED, &rows);
 }
 
-/// Intuition: digits cannot begin a keyword, so a known scan stays known before them.
 /// Bug a wide rule would make: every number before an unknown digit loses its value.
 #[test]
 fn unknown_digits_end_a_keyword_scan() {
@@ -1120,10 +1102,9 @@ fn unknown_digits_end_a_keyword_scan() {
     assert_eq!(crate::support::body(&analyze_plain(&source), "R"), "1.0pt");
 }
 
-/// Intuition: an `\ifcase` nobody can decide takes each arm some value picks, read as if the others were not there.
-/// Bugs pinned: the values that pick the letter arms were bounded by the last letter although they also pick `\else`;
-/// an arm was read with the categories from before its own `\catcode`; an `\else` of the conditional still open in the
-/// number counted as the `\ifcase`'s. Each row lists what pdfTeX gives over the seeds.
+/// Bug: the values that pick the letter arms were bounded by the last letter although they also pick `\else`; an arm
+/// was read with the categories from before its own `\catcode`; an `\else` of the conditional still open in the number
+/// counted as the `\ifcase`'s. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
     let rows: [(&str, String, &[&str]); 9] = [
@@ -1169,8 +1150,7 @@ fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
 }
 
-/// Intuition: `\meaning` of an active character is that of a name (tex.web § 296), so each meaning a join left is printed.
-/// Fault pinned: it was one unknown text without the word `undefined`. Each row lists what pdfTeX gives over the seeds.
+/// `\meaning` of an active character is that of a name (tex.web § 296), so each meaning a join left is printed.
 #[test]
 fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
     let setup = format!(r"\catcode`\~=13 \catcode`\?=13 {ZERO_OR_ONE}");
@@ -1203,10 +1183,9 @@ fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
     assert_eq!(read("?"), read(r"\c"));
 }
 
-/// Intuition: a token satex keeps for one of several texts is each of them to every command that reads it.
-/// Bugs pinned: `\uppercase` left such a token as it was; a delimiter that begins in one printed number and ends after
-/// the next was missed; the replays of `\ifcsname` over several names did not part as the first run did, so a name was
-/// never tested. Each row lists what pdfTeX gives over the seeds.
+/// Bug: `\uppercase` left such a token as it was; a delimiter that begins in one printed number and ends after the next
+/// was missed; the replays of `\ifcsname` over several names did not part as the first run did, so a name was never
+/// tested. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_token_of_several_texts_is_read_as_each_of_them() {
     let rows: [(&str, String, &[&str]); 10] = [
@@ -1264,9 +1243,7 @@ fn a_token_of_several_texts_is_read_as_each_of_them() {
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
 }
 
-/// Intuition: `\advance` on glue adds plain 32-bit words: neither `\maxdimen` nor an overflow is checked (tex.web § 1239).
-/// Fault pinned: an unknown sum was held to ±`\maxdimen`, so a test of its stretch beyond it was decided. Rows as pdfTeX, XeTeX and
-/// LuaTeX give them.
+/// `\advance` on glue adds plain 32-bit words: neither `\maxdimen` nor an overflow is checked (tex.web § 1239).
 #[test]
 fn advanced_glue_passes_maxdimen() {
     const MAX: &str = r"\dimendef\m=20 \m=16383.99998pt ";
@@ -1285,8 +1262,6 @@ fn advanced_glue_passes_maxdimen() {
     texts_stay_possible(MAX, &rows);
 }
 
-/// Intuition: a mark of a class satex does not know may be in every class, so each text TeX reads for some class
-/// must stay possible, in all commands that read marks. A row lists what pdfTeX gives as `\n` runs over 0 to 3.
 #[test]
 fn a_mark_of_unknown_class_may_be_in_every_class() {
     const SPLIT: &str = r"\setbox2\vsplit1 to 100pt ";
@@ -1322,9 +1297,8 @@ fn a_mark_of_unknown_class_may_be_in_every_class() {
     texts_stay_possible(r"\vsize=100pt \countdef\n=20 \n=\pdfuniformdeviate 4 ", &rows);
 }
 
-/// Intuition: the rows of an `\halign` on the page are boxes on it (tex.web § 812), so they freeze the page goal and
-/// a forced break after them fires the output routine. An alignment with no row and no box starts no page, and one
-/// in a `\vbox` is not on the page. Each row: the list, the pages pdfTeX fires, `\pagegoal` after the list.
+/// the rows of an `\halign` on the page are boxes on it (tex.web § 812), so they freeze the page goal and a forced
+/// break after them fires the output routine.
 #[test]
 fn the_rows_of_an_alignment_start_the_page() {
     const EMPTY: &str = "16383.99998pt";
@@ -1353,9 +1327,7 @@ fn the_rows_of_an_alignment_start_the_page() {
     );
 }
 
-/// Intuition: a forced break between the rows of an `\halign` ends the page once the alignment is on it (tex.web
-/// §§ 812, 1005). It ends no page that holds nothing yet, and the rows after it begin the next page. Each row: the
-/// list, the pages fired by a last forced break, and the text of the first page's marks.
+/// a forced break between the rows of an `\halign` ends the page once the alignment is on it (tex.web §§ 812, 1005).
 #[test]
 fn a_forced_break_between_rows_ends_the_page() {
     let rows = [
@@ -1386,8 +1358,8 @@ fn a_forced_break_between_rows_ends_the_page() {
     );
 }
 
-/// Intuition: whatever a paragraph holds, it adds a line to the page (tex.web § 1096), and a display adds its box
-/// (§ 1200), so a forced break after it ends a page. Only an empty paragraph adds none. Each row: the list, the pages.
+/// whatever a paragraph holds, it adds a line to the page (tex.web § 1096), and a display adds its box (§ 1200), so a
+/// forced break after it ends a page.
 #[test]
 fn every_line_reaches_the_page() {
     let rows = [
@@ -1415,10 +1387,9 @@ fn every_line_reaches_the_page() {
     );
 }
 
-/// Intuition: the first box on a page freezes its goal and largest depth (tex.web § 987): `\vsize` and `\maxdepth`
-/// set later are the next page's. Only `\pagegoal=` (§ 1245) and inserts (§ 1009) move the goal of this one, and
-/// inserts reach the box of their class when it ends (§ 1018). Each row: the page, what `\R` is, read in the output
-/// routine.
+/// the first box on a page freezes its goal and largest depth (tex.web § 987): `\vsize` and `\maxdepth` set later are
+/// the next page's. Only `\pagegoal=` (§ 1245) and inserts (§ 1009) move the goal of this one, and inserts reach the
+/// box of their class when it ends (§ 1018).
 #[test]
 fn a_page_keeps_the_goal_it_began_with() {
     const PUT: &str = r"\count5=1000 \skip5=2pt \dimen5=99pt ";
@@ -1456,8 +1427,20 @@ fn a_page_keeps_the_goal_it_began_with() {
     );
 }
 
-/// Intuition: an insert takes its size and its class's `\skip` off the page goal (tex.web § 1009), so the page is
-/// lower than `\vsize`. pdfTeX: 44.0pt. satex said 50.0pt.
+/// what an output routine puts back is boxes and glue still (tex.web § 1026), so the next routine finds them with
+/// `\lastbox` and `\lastskip` (§ 1081). Bug: the second `\box255` had an unknown end, so every figure in a paragraph
+/// left the page's height unknown.
+#[test]
+fn a_page_put_back_keeps_its_last_items() {
+    let source = r"\vsize=100pt \hsize=50pt \topskip=10pt \output={\ifnum\outputpenalty=-10002 \global\setbox3\vbox{\unvbox255
+        \setbox0\lastbox\xdef\R{\the\ht0,\the\lastskip}}\else\global\setbox3\box255 \fi \deadcycles=0 }
+        \noindent\kern1pt\vadjust{\penalty-10004\vbox{}\penalty-10002}\par";
+    let analysis = analyze_plain(source);
+    assert_eq!(crate::support::last_body(&analysis, "R"), "0.0pt,10.0pt");
+}
+
+/// an insert takes its size and its class's `\skip` off the page goal (tex.web § 1009), so the page is lower than
+/// `\vsize`. pdfTeX: 44.0pt. satex said 50.0pt.
 #[test]
 fn an_insert_lowers_the_page() {
     let source = r"\count5=1000 \skip5=2pt \dimen5=99pt \vsize=50pt \output={\xdef\R{\the\ht255}\setbox0\box255 \setbox0\box5 \deadcycles=0 }\hbox{}\insert5{\hrule height4pt}\penalty-10000
@@ -1465,9 +1448,7 @@ fn an_insert_lowers_the_page() {
     assert!(crate::support::maybe_defined(&analyze_plain(source), "Hit"));
 }
 
-/// Intuition: an insert taller than its class's `\dimen` is split (tex.web § 1010), and the rest is on the next page. So
-/// the box is not surely void there, though the page has no insert of its own, and `\end` may find one page more. One
-/// that fits leaves it void. Each row: the insert, and what pdfTeX's `\box5` is on the second page.
+/// an insert taller than its class's `\dimen` is split (tex.web § 1010), and the rest is on the next page.
 #[test]
 fn a_split_insert_goes_on_on_the_next_page() {
     let rows = [
@@ -1487,9 +1468,8 @@ fn a_split_insert_goes_on_on_the_next_page() {
     );
 }
 
-/// Intuition: what an output routine puts back is the next page (tex.web § 1026), so with a forced break in it the
-/// routine runs over the same material until it stops. A routine that never stops ends at `\maxdeadcycles` (§ 1024).
-/// Each row: the routine, its runs, and the width of the last `\box255`.
+/// what an output routine puts back is the next page (tex.web § 1026), so with a forced break in it the routine runs
+/// over the same material until it stops. A routine that never stops ends at `\maxdeadcycles` (§ 1024).
 #[test]
 fn an_output_routine_that_puts_its_page_back_runs_again() {
     let rows = [
@@ -1512,9 +1492,9 @@ fn an_output_routine_that_puts_its_page_back_runs_again() {
     );
 }
 
-/// Intuition: a forced break takes the page up to it (tex.web § 1005), and what a `\vadjust` has behind it is the next
-/// page, with its own size (§ 889). Bug pinned: that stood there as an empty box, so the next page was too short for sure.
-/// Each row: the pages and the second `\box255`'s natural height, as pdfTeX has it.
+/// a forced break takes the page up to it (tex.web § 1005), and what a `\vadjust` has behind it is the next page, with
+/// its own size (§ 889). Bug: that stood there as an empty box, so the next page was too short for sure. Each row: the
+/// pages and the second `\box255`'s natural height, as pdfTeX has it.
 #[test]
 fn the_adjusts_behind_a_forced_break_are_the_next_page() {
     let rows = [
@@ -1538,8 +1518,8 @@ fn the_adjusts_behind_a_forced_break_are_the_next_page() {
     );
 }
 
-/// Intuition: `\end` first empties the page (tex.web § 1054), so the output routine runs once more where anything is
-/// on it, and not at all on an empty one. Each row: the document's last page, the routine's runs.
+/// `\end` first empties the page (tex.web § 1054), so the output routine runs once more where anything is on it, and
+/// not at all on an empty one.
 #[test]
 fn the_end_empties_the_page() {
     let rows = [
@@ -1573,8 +1553,8 @@ fn the_end_empties_the_page() {
     );
 }
 
-/// Intuition: the space that ends a number is the line's own end (tex.web §§ 443, 348), and TeX reads the next line
-/// only when it needs a token of it. So what runs before that still sees the old line.
+/// the space that ends a number is the line's own end (tex.web §§ 443, 348), and TeX reads the next line only when it
+/// needs a token of it.
 #[test]
 fn a_number_at_the_end_of_a_line_reads_no_further() {
     let rows = [
@@ -1597,9 +1577,9 @@ fn a_number_at_the_end_of_a_line_reads_no_further() {
     );
 }
 
-/// Intuition: a list moved into another takes its forced breaks along, whichever way it goes: `\unvbox` (tex.web
-/// § 1110), `\noalign` (§ 785), and `\vadjust` behind its line, row or box (§§ 889, 796, 655). They end pages once they
-/// reach the page (§ 1005), and only in a box of its own does a break stay behind. Each row: the list, the pages.
+/// a list moved into another takes its forced breaks along, whichever way it goes: `\unvbox` (tex.web § 1110),
+/// `\noalign` (§ 785), and `\vadjust` behind its line, row or box (§§ 889, 796, 655). They end pages once they reach
+/// the page (§ 1005), and only in a box of its own does a break stay behind.
 #[test]
 fn a_forced_break_moves_with_its_list() {
     let rows = [
@@ -1644,10 +1624,8 @@ fn a_forced_break_moves_with_its_list() {
     );
 }
 
-/// Intuition: a forced break ends a page only where a box or rule is on it (tex.web § 1000). A box register that may be
-/// void, a list that ends in a paragraph without a line, and what a `\vsplit` leaves decide that as much as `\hbox{}`.
-/// Bug pinned: what may have come counted as there, and breaks satex had not recorded were none. Each row lists what
-/// pdfTeX gives over the seeds.
+/// a forced break ends a page only where a box or rule is on it (tex.web § 1000). Bug: what may have come counted as
+/// there, and breaks satex had not recorded were none. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_break_asks_whether_the_page_holds_a_box() {
     let pages = |list: &str| {
@@ -1715,17 +1693,17 @@ r"\vsize=100pt \def\r{\halign{##\cr\cr\noalign{\penalty-10000}\cr}}\output={\glo
     }
 }
 
-/// Intuition: `\vadjust` material goes behind its line as it is, with no interline glue (tex.web § 888). Bug pinned: the
-/// box between two forced breaks in it took some, so the page an output routine puts back was 12pt too long. pdfTeX: 10.0pt.
+/// `\vadjust` material goes behind its line as it is, with no interline glue (tex.web § 888). Bug: the box between two
+/// forced breaks in it took some, so the page an output routine puts back was 12pt too long. pdfTeX: 10.0pt.
 #[test]
 fn an_adjusted_box_takes_no_interline_glue() {
     let source = r"\vsize=100pt \hsize=50pt \topskip=10pt \parskip=0pt \baselineskip=12pt \output={\global\setbox9\vbox{\unvbox255 }\xdef\R{\the\ht9}\unvbox9 }x\vadjust{\penalty-10004 \vbox{}\penalty-10002 }\par";
     assert_eq!(crate::support::last_body(&analyze_plain(source), "R"), "10.0pt");
 }
 
-/// Intuition: an insert takes its size, and the first of its class the class's `\skip`, from the page (tex.web §§ 1009,
-/// 1010): a page with a small footnote is far from full. Bug pinned: satex read the bounds of what inserts take as
-/// unknown, so any footnote might have filled the page. pdfTeX: 87.0pt.
+/// an insert takes its size, and the first of its class the class's `\skip`, from the page (tex.web §§ 1009, 1010): a
+/// page with a small footnote is far from full. Bug: satex read the bounds of what inserts take as unknown, so any
+/// footnote might have filled the page. pdfTeX: 87.0pt.
 #[test]
 fn a_small_insert_leaves_the_page_its_room() {
     let source = r"\vsize=100pt \skip5=9pt plus4pt \count5=1000 \dimen5=80pt \hbox{}\insert5{\hrule height4pt}\ifdim\pagegoal<87pt \def\Less{}\fi\ifdim\pagegoal>87pt \else\def\Hit{}\fi";
@@ -1734,10 +1712,9 @@ fn a_small_insert_leaves_the_page_its_room() {
     assert!(crate::support::maybe_defined(&analysis, "Hit"));
 }
 
-/// Intuition: which box a register holds may depend on the path, and with it how many pages `\unvbox` ends and what a
-/// second use writes. Neither path's breaks may be forgotten, however many there are. Bug pinned: two boxes' breaks were
-/// joined one by one, so the longer list lost its end, and past seven runs the last one stood for all. A box taken out
-/// of a register was not seen as one before a break. Each row lists what pdfTeX gives over the seeds.
+/// Bug: two boxes' breaks were joined one by one, so the longer list lost its end, and past seven runs the last one
+/// stood for all. A box taken out of a register was not seen as one before a break. Each row lists what pdfTeX gives
+/// over the seeds.
 #[test]
 fn a_joined_box_keeps_the_breaks_of_either() {
     const COUNT: &str = r"\vsize=100pt \hsize=50pt \output={\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 }";
@@ -1768,8 +1745,6 @@ fn a_joined_box_keeps_the_breaks_of_either() {
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "page-breaks-cut"));
 }
 
-/// Intuition: a penalty nobody knows may force a break or not, so both page counts are possible, on the page and
-/// between rows. pdfTeX gives 1 or 2 with the number, which is 0 or -10000.
 #[test]
 fn an_unknown_penalty_may_end_the_page() {
     let rows = [
@@ -1793,9 +1768,9 @@ fn an_unknown_penalty_may_end_the_page() {
     );
 }
 
-/// Intuition: `\nullfont` has no character and only zero parameters (tex.web § 552), so text set in it measures nothing,
-/// whatever it is. TikZ sets stray text of a picture so. Bug pinned: the font had no metrics, so its text was of
-/// unknown size, and one stray word in a `\matrix` left the whole picture's size open. Values from pdfTeX.
+/// `\nullfont` has no character and only zero parameters (tex.web § 552), so text set in it measures nothing, whatever
+/// it is. Bug: the font had no metrics, so its text was of unknown size, and one stray word in a `\matrix` left the
+/// whole picture's size open. Values from pdfTeX.
 #[test]
 fn text_in_nullfont_measures_nothing() {
     const FONT: &str = r"\font\rm=cmr10 \rm ";
@@ -1827,10 +1802,10 @@ fn text_in_nullfont_measures_nothing() {
     );
 }
 
-/// Intuition: a colour or a `\write` in a line stays in it, and only marks, inserts and `\vadjust` material move out
-/// behind it (tex.web § 655), also out of a box that `\unhbox` opened. Bug pinned: the record of a box had one kind for
-/// all of them, so a `\special` left it open what a paragraph ends in, `\unskip` after it might take anything, and an
-/// inline list with coloured labels made a node's height unknown. Values from pdfTeX.
+/// a colour or a `\write` in a line stays in it, and only marks, inserts and `\vadjust` material move out behind it
+/// (tex.web § 655), also out of a box that `\unhbox` opened. Bug: the record of a box had one kind for all of them, so
+/// a `\special` left it open what a paragraph ends in, `\unskip` after it might take anything, and an inline list with
+/// coloured labels made a node's height unknown. Values from pdfTeX.
 #[test]
 fn a_whatsit_stays_in_its_line() {
     const START: &str = r"\hsize100pt \font\rm=cmr10 \rm \parindent0pt \parfillskip0pt plus1fil ";
@@ -1858,8 +1833,6 @@ fn a_whatsit_stays_in_its_line() {
     );
 }
 
-/// Intuition: a forced break ends the list it is in, whatever comes after it, so a split keeps what follows for the
-/// next one. A paragraph after the break, or an alignment around it, made the list look free of breaks.
 #[test]
 fn a_forced_break_is_not_forgotten() {
     let rows = [
@@ -1879,8 +1852,8 @@ fn a_forced_break_is_not_forgotten() {
     );
 }
 
-/// Intuition: an output routine reads the sizes of the page that fired it (tex.web § 421), not those of the empty page
-/// that comes next. pdfTeX: a goal of 100.0pt, a total of 2.0pt. satex read `\maxdimen` and 0pt.
+/// an output routine reads the sizes of the page that fired it (tex.web § 421), not those of the empty page that comes
+/// next. pdfTeX: a goal of 100.0pt, a total of 2.0pt. satex read `\maxdimen` and 0pt.
 #[test]
 fn an_output_routine_reads_the_page_that_fired_it() {
     let source = r"\vsize=100pt \topskip=0pt \output={\xdef\G{\the\pagegoal}\xdef\T{\the\pagetotal}\setbox0\box255 \deadcycles=0 }\hrule height2pt\penalty-10000 ";
@@ -2282,8 +2255,6 @@ const OPEN_RULES: &[Rule] = &[
     Rule("inputnormalization", XeTeX, "\\XeTeXinputnormalization1\n\\edef\\R{\\number`e\u{301} }", "233"),
 ];
 
-/// Intuition: engines differ by single rules, and a rule ported from memory is wrong in a corner no document shows at
-/// once. Each row is a corner satex had wrong, stated as sure, beside the plain case it must keep.
 #[test]
 fn single_engine_rules() {
     crate::support::table(
@@ -2331,8 +2302,8 @@ fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::ana
     Some(Machine::analyze(&format!("{}{source}{then}", crate::support::PRELUDE), None, &cfg))
 }
 
-/// Intuition: a file that ends inside a nested scan ends that scan only (tex.web § 362 closes the file, then
-/// inserts `}`). The bug pinned: a second `}` also ended the `\edef` around the `\input`, which leaked its group.
+/// a file that ends inside a nested scan ends that scan only (tex.web § 362 closes the file, then inserts `}`). Bug: a
+/// second `}` also ended the `\edef` around the `\input`, which leaked its group.
 #[test]
 fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
     let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-file-end-{}", std::process::id())));
@@ -2343,8 +2314,6 @@ fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
     assert_eq!(crate::support::last_body(&analysis, "R"), "[{a}]");
 }
 
-/// Intuition: `\the\everypar` of a loop that ran any number of times may hold any code, so a run past it assumed
-/// something. The row was an imprecision, and `satex lint` called the run complete.
 #[test]
 fn an_unknown_token_list_that_runs_is_an_assumption() {
     let source = r"\count1=\pdfuniformdeviate 1000 \def\r#1{\ifnum#1<\count1 \everypar\expandafter{\the\everypar\csname x#1\endcsname}\expandafter\r\expandafter{\the\numexpr#1+1\relax}\fi}\r{0}\noindent x";
@@ -2454,9 +2423,7 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
     }
 }
 
-/// Intuition: a group's end keeps what `\global` wrote (tex.web § 283). Where only some paths wrote globally, or one of
-/// several registers was, or `\globaldefs` is unknown, both the written and the saved value may be there after the group.
-/// Fault pinned: the save was always restored, or never. Each row lists what pdfTeX gives over the seeds.
+/// a group's end keeps what `\global` wrote (tex.web § 283).
 #[test]
 fn a_write_that_may_be_global_may_outlast_its_group() {
     let rows: [(&str, String, &[&str]); 17] = [
@@ -2605,8 +2572,7 @@ fn a_write_that_may_be_global_may_outlast_its_group() {
 /// `\n` is 0 or 1.
 const ZERO_OR_ONE: &str = r"\countdef\n=20 \n=\pdfuniformdeviate 2 \relax ";
 
-/// Intuition: `\countdef\c=⟨number⟩` gives a register one more name (tex.web § 1224), whatever is known of the number.
-/// Fault pinned: `\c` with an unknown number was a register of its own. Each row lists what pdfTeX gives over the seeds.
+/// `\countdef\c=⟨number⟩` gives a register one more name (tex.web § 1224), whatever is known of the number.
 #[test]
 fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
     let rows: [(&str, String, &[&str]); 9] = [
@@ -2647,10 +2613,8 @@ fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// Intuition: `\newcount\a \let\b\a` gives one new register two names (tex.web § 1221), also where the allocation
-/// counter is not known. Fault pinned: from the `\let` on, a write through either name was a write to any register the
-/// counter allows. So pgf's scratch counts took LaTeX's `\m@ne` with them once the counter was open. Each row lists what
-/// pdfTeX gives over the seeds, then what it never gives.
+/// `\newcount\a \let\b\a` gives one new register two names (tex.web § 1221), also where the allocation counter is not
+/// known.
 #[test]
 fn a_copy_of_an_allocated_register_is_that_register_and_no_other() {
     let setup = format!(
@@ -2693,9 +2657,6 @@ fn a_copy_of_an_allocated_register_is_that_register_and_no_other() {
     );
 }
 
-/// Intuition: after an undecided conditional the list, the formula and the files are those of one path or the other.
-/// Fault pinned: a join kept one path's (no mark, no script, a break, a line, a file), so what the other gave was ruled
-/// out. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_join_keeps_what_either_path_typeset() {
     const MARK: &str = r"\output={\xdef\R{\botmark}\setbox0\box255 \deadcycles=0 }";
@@ -2722,10 +2683,8 @@ fn a_join_keeps_what_either_path_typeset() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// Intuition: a `\vtop` is as high as its first item where that is a box or rule, else 0pt (tex.web § 1087), a penalty
-/// or mark included. Unboxing nothing or taking the item off again leaves the next one first.
-/// Fault pinned: a penalty or mark did not count as an item, and a list that may be empty counted as one of height 0,
-/// so the next box's height was ruled out. Each row lists what pdfTeX gives over the seeds. Heights are in sp.
+/// a `\vtop` is as high as its first item where that is a box or rule, else 0pt (tex.web § 1087), a penalty or mark
+/// included.
 #[test]
 fn a_vtop_is_as_high_as_the_item_that_is_first() {
     let rule = r"\hrule height5pt";
@@ -2746,9 +2705,9 @@ fn a_vtop_is_as_high_as_the_item_that_is_first() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// Intuition: of a number that may lie outside what TeX takes, the part outside is 0 (tex.web §§ 433-437, 1232), so
-/// entry 0 or the value 0 is one of the outcomes.
-/// Bug pinned: only the part inside was followed. `\catcode` never became 0 and `\count0` surely kept its number.
+/// of a number that may lie outside what TeX takes, the part outside is 0 (tex.web §§ 433-437, 1232), so entry 0 or the
+/// value 0 is one of the outcomes. Bug: only the part inside was followed. `\catcode` never became 0 and `\count0`
+/// surely kept its number.
 #[test]
 fn a_number_partly_out_of_range_may_be_zero() {
     let rows: [(&str, String, &[&str]); 4] = [

@@ -240,10 +240,8 @@ fn small(cfg: Config) -> Config {
     cfg
 }
 
-/// Intuition: nesting, recursion and growth past every bound must end at that bound, reported, on a
-/// quarter of the usual stack. Pins one crash class per shape: recursion per group, box, conditional,
-/// `\csname` or expansion level; one-of texts that fan out, nest or hold themselves; arithmetic past
-/// TeX's ranges; memory that doubles.
+/// Pins one crash class per shape: recursion per group, box, conditional, `\csname` or expansion level; one-of texts
+/// that fan out, nest or hold themselves; arithmetic past TeX's ranges; memory that doubles.
 #[test]
 fn hostile_shapes_end_in_order() {
     let sources: Vec<(String, String)> =
@@ -258,9 +256,7 @@ fn hostile_shapes_end_in_order() {
     runs_in_process("hostile", small(bare()), sources);
 }
 
-/// Intuition: an editor shows satex every half-typed state, so a text cut anywhere, or with a line
-/// or token too many, must still be analysed in order. Pins crashes on unbalanced input: `MUTANTS`
-/// seeded mutants of each small plain-TeX document.
+/// Pins crashes on unbalanced input: `MUTANTS` seeded mutants of each small plain-TeX document.
 #[test]
 fn mutants_of_plain_documents_end_in_order() {
     let mut sources = Vec::new();
@@ -276,8 +272,7 @@ fn mutants_of_plain_documents_end_in_order() {
     runs_in_process("plain", small(bare()), sources);
 }
 
-/// Intuition: the same on the real LaTeX kernel, where a cut lands inside expl3 loops and
-/// `\begin`/`\end` pairs. Pins crashes in the kernel's own error recovery on unbalanced input.
+/// Pins crashes in the kernel's own error recovery on unbalanced input.
 fn kernel_mutants(part: usize) {
     if !installed() {
         return;
@@ -313,10 +308,8 @@ fn on_thread(stack: usize, cfg: &Config, source: &str) -> (String, String, Vec<S
     std::thread::Builder::new().stack_size(stack).spawn(run).expect("a thread").join().expect("no panic")
 }
 
-/// Intuition: nesting depth is the configured `limits.nesting`, so every thread, shell and build reads
-/// a document the same way. The run brings its own stack (`limits.stack`) where the thread's is small.
-/// Pins the stack deciding: a 2 MiB thread gave up after about 80 levels with `nesting-widened`, where
-/// the command line followed 300, and a PGO build with larger frames followed a quarter of the tokens.
+/// Pins the stack deciding: a 2 MiB thread gave up after about 80 levels with `nesting-widened`, where the command line
+/// followed 300, and a PGO build with larger frames followed a quarter of the tokens.
 #[test]
 fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
     let cfg = bare();
@@ -335,10 +328,9 @@ fn a_run_nests_as_deep_on_a_small_stack_as_on_a_large_one() {
     }
 }
 
-/// Intuition: what stands behind the cut of a nest typed on one line is what the nest would take, so the line's rest is
-/// given up with it and the next line is read. Pins cuts that went on to the line's end, each rereading what the ones
-/// before left: 20000 `\numexpr` on a line took 3 GB and the process was killed without a word. Pins the rest run as
-/// commands: 4499 times "You can't use `\numexpr' in vertical mode", which TeX never says.
+/// Pins cuts that went on to the line's end, each rereading what the ones before left: 20000 `\numexpr` on a line took
+/// 3 GB and the process was killed without a word. Pins the rest run as commands: 4499 times "You can't use `\numexpr'
+/// in vertical mode", which TeX never says.
 #[test]
 fn a_nest_on_one_line_is_given_up_and_the_next_line_read() {
     /// How often the nest goes past `limits.nesting`: a run that reads on behind the cut meets it again.
@@ -361,8 +353,8 @@ fn a_nest_on_one_line_is_given_up_and_the_next_line_read() {
     }
 }
 
-/// Intuition: TeX has 255 group levels, the outermost one of them, and stops at one more (tex.web § 274); XeTeX and
-/// LuaTeX have 65535. Pins a run that went on 30000 groups deep, each command walking them all, and said nothing.
+/// TeX has 255 group levels, the outermost one of them, and stops at one more (tex.web § 274); XeTeX and LuaTeX have
+/// 65535. Pins a run that went on 30000 groups deep, each command walking them all, and said nothing.
 #[test]
 fn a_group_past_the_engines_levels_ends_the_run() {
     let run = |groups: usize, engine: Engine| {
@@ -381,9 +373,7 @@ fn a_group_past_the_engines_levels_ends_the_run() {
     }
 }
 
-/// Intuition: the stack backs up `limits.nesting` and says so: a run using a quarter of `limits.stack`
-/// is cut with `limit-reached` on `limits.stack`, which tells the user what to raise. Pins that the
-/// backstop no longer reports `nesting-widened`, which named a bound that was not the one reached.
+/// Pins that the backstop no longer reports `nesting-widened`, which named a bound that was not the one reached.
 #[test]
 fn the_stack_cuts_under_its_own_name() {
     let mut cfg = bare();
@@ -394,9 +384,8 @@ fn the_stack_cuts_under_its_own_name() {
     assert!(!reported.iter().any(|d| d.contains("nesting-widened")), "{reported:?}");
 }
 
-/// Intuition: `ulimit -s` is no satex setting, so a run reports the same bytes under 2 MiB and 256 MiB
-/// of stack, for a nest inside `limits.nesting` and for one it cuts. Pins the command line's main thread
-/// on the shell's stack: under `ulimit -s 2048` a 270-level nest took 9 GiB and was killed.
+/// Pins the command line's main thread on the shell's stack: under `ulimit -s 2048` a 270-level nest took 9 GiB and was
+/// killed.
 #[test]
 fn a_run_reports_the_same_under_any_ulimit() {
     if !installed() || !cfg!(unix) {
@@ -644,8 +633,7 @@ fn document_survives(tag: &str, from: Option<&Path>, text: &str, engine: &[&str]
     failed
 }
 
-/// Intuition: visitors edit the playground's examples first. Pins crashes of `lint` and the language
-/// server on them and on cut or unbalanced variants, on a 2 MiB stack.
+/// Pins crashes of `lint` and the language server on them and on cut or unbalanced variants, on a 2 MiB stack.
 fn site_examples_survive(k: usize) {
     if !installed() {
         return;
@@ -659,7 +647,6 @@ fn site_examples_survive(k: usize) {
 }
 parts!(the_site_examples_survive_lint_and_a_session => site_examples_survive);
 
-/// Intuition: a new document starts from a provider template, so each must survive from its first line.
 /// Pins crashes and hangs on every template the TeX installation ships (`satex new`), cut or unbalanced too.
 fn templates_survive(k: usize) {
     if !installed() {
@@ -674,7 +661,7 @@ fn templates_survive(k: usize) {
 }
 parts!(the_templates_survive_lint_and_a_session => templates_survive);
 
-/// Intuition: the benchmark documents cover the breadth of packages satex meets. Pins crashes of `lint` on each and on its mutants.
+/// Pins crashes of `lint` on each and on its mutants.
 fn benchmarks_survive(k: usize) {
     if !installed() {
         return;
@@ -748,11 +735,8 @@ const STATES: [State; 6] = [
     ("cut short", |at, ext| std::fs::write(at, beginning(ext)).expect("a file")),
 ];
 
-/// Intuition: a document names files that are not there, or not what they say they are, whenever its author adds a
-/// chapter, renames a picture or copies half a project. Each way of asking for a file meets each such file, as users
-/// run satex: on a cache, cold and then warm with the same report, and in an editor through edits. Bug pinned: the
-/// question whether a missing `\input` stands there in another case was asked while the run's log was held, so every
-/// such document ended in "satex hit a bug".
+/// Bug: the question whether a missing `\input` stands there in another case was asked while the run's log was held, so
+/// every such document ended in "satex hit a bug".
 fn unfound_files_survive(k: usize) {
     if !installed() {
         return;
@@ -792,9 +776,7 @@ fn unfound_files_survive(k: usize) {
 }
 parts!(files_that_are_not_what_they_are_asked_for_survive => unfound_files_survive);
 
-/// Intuition: what a cache holds may be what is wrong, so a run on it that hits a bug goes once more without it, and a
-/// run a bug ended is an answer to no later question. Bugs pinned: a run that crashed was stored and served again until
-/// the document changed, and what crashed it stayed in use.
+/// Bug: a run that crashed was stored and served again until the document changed, and what crashed it stayed in use.
 #[test]
 fn a_bug_met_on_a_cache_is_tried_without_it_and_never_stored() {
     use satex::analysis::machine::{Analysis, BUGS, RUN_CUT_AFTER};
@@ -838,4 +820,87 @@ fn a_bug_met_on_a_cache_is_tried_without_it_and_never_stored() {
     let states = of_document(&after);
     assert!(states.iter().any(|s| s == "stored") && !states.iter().any(|s| s == "cached"), "{states:?}");
     assert!(of_document(&run("three", LINES)).iter().any(|s| s == "cached"), "which is served");
+}
+
+/// A bibliography and a body as a user may leave them half typed, linted with every rule: no rule ends the run.
+/// Pins the class of `author={A and and B}`, at which a name lint ended the whole lint.
+#[test]
+fn a_broken_bibliography_is_linted_to_the_end() {
+    if !installed() {
+        return;
+    }
+    const VALUE: [&str; 24] = [
+        "and",
+        " and ",
+        " ",
+        ",",
+        "~",
+        "-",
+        "--",
+        "{\\'e}",
+        "{A}",
+        "é",
+        "\u{301}",
+        "😀",
+        "von",
+        "others",
+        "=",
+        "(",
+        "/",
+        "..",
+        "1999",
+        "99999999999999999999",
+        "https://x",
+        "10.1/x",
+        "$",
+        "\\_",
+    ];
+    const FIELDS: [&str; 12] =
+        ["author", "editor", "title", "year", "date", "pages", "doi", "url", "isbn", "month", "crossref", "keywords"];
+    const BODY: [&str; 16] = [
+        "\\cite{k1}",
+        "\\cite{k1,k2}",
+        " et al. ",
+        "\\cite{",
+        "~",
+        " and ",
+        "$x$",
+        "Figure 1",
+        "\n\n",
+        "é",
+        "😀",
+        "--",
+        "\\section{A}",
+        "\\label{a}",
+        "\\url{x}",
+        "1999",
+    ];
+    let mut bib = String::from("@string{s = \"and\"}\n");
+    for (i, value) in (0..200).map(|s| satex::util::scrambled(s, &VALUE, 6)).enumerate() {
+        let field = FIELDS[i % FIELDS.len()];
+        bib += &format!(
+            "@{}{{k{i}, {field} = {{{value}}}, author = {{{value} and {value}}}}}\n",
+            ["book", "article"][i % 2]
+        );
+    }
+    let cite: String = (0..200).map(|i| format!("\\cite{{k{i}}} ")).collect();
+    let body: String = (0..20).map(|s| satex::util::scrambled(s, &BODY, 8)).collect::<Vec<_>>().join("\n");
+    let dir = tmp_root().join(format!("crash-bib-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder");
+    std::fs::write(dir.join("refs.bib"), &bib).expect("the database");
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..config() };
+    for (name, preamble, end) in [
+        ("bibtex", "", "\\bibliographystyle{plain}\\bibliography{refs}"),
+        ("biblatex", "\\usepackage{biblatex}\\addbibresource{refs.bib}", "\\printbibliography"),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}{preamble}\n\\begin{{document}}\n{cite}\n{body}\n{end}\n\\end{{document}}\n"
+        );
+        let path = dir.join(format!("{name}.tex"));
+        std::fs::write(&path, &source).expect("the source");
+        let found = satex::linter::lint(&Machine::analyze(&source, Some(&path), &cfg));
+        let died: Vec<_> = found.iter().filter(|r| r["code"] == "internal-error").collect();
+        assert!(died.is_empty(), "satex hit a bug on {}: {died:?}", path.display());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

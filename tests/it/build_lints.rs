@@ -35,7 +35,9 @@ fn records(name: &str, rc: &str, document: &str) -> Vec<serde_json::Map<String, 
     }
     let main = directory.join("main.tex");
     std::fs::write(&main, document).unwrap();
-    let cfg = crate::support::discover(&directory);
+    let mut cfg = crate::support::discover(&directory);
+    // three exact runs show a build that takes turns; the default widens before the third
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (4, 2);
     let analysis = Machine::analyze(document, Some(&main), &cfg);
     let mut out = satex::linter::lint(&analysis);
     out.retain(|record| record["code"].as_str().is_some_and(|code| code.starts_with("build-")));

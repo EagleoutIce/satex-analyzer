@@ -215,7 +215,7 @@ fn a_project_repeating_a_user_setting_is_not_warned() {
     assert!(warned("plugins:\n  packages: true\n"));
 }
 
-/// Intuition: each package command is called once on unknown arguments, so an error certain for
+/// Each package command is called once on unknown arguments, so an error certain for
 /// every argument is reported at its definition. `\count0=#1` raises nothing: the text may be a
 /// number. Pins: package commands were checked only where the package called them.
 #[test]
@@ -229,7 +229,7 @@ fn a_package_command_failing_on_every_call_is_reported() {
     assert!(found[0].contains("\\\\bad") && found[0].contains("Undefined control sequence"), "{found:?}");
 }
 
-/// Intuition: a document never calls `\\endboxy` alone. latex.ltx's `\\end` runs it after `\\boxy`, in the group that opened,
+/// A document never calls `\\endboxy` alone. latex.ltx's `\\end` runs it after `\\boxy`, in the group that opened,
 /// so only an error it raises there as well is its own. Pins: every environment that closes a group or a list
 /// was reported with "Extra \\endgroup".
 #[test]
@@ -245,7 +245,7 @@ fn the_end_of_an_environment_is_called_after_its_beginning() {
     assert!(found[0].contains("\\\\endbroken") && found[0].contains("Undefined control sequence"), "{found:?}");
 }
 
-/// Intuition: the package check runs each command in one probe machine, each call with steps from
+/// The package check runs each command in one probe machine, each call with steps from
 /// zero. A call recorded for a kept effect (`\inner`'s second run, long enough to keep) that the probe
 /// left open at a prompt must not count its steps against the next call's: the count went down in
 /// between. Pins: a panic (step underflow) in `satex lint` on l3doc.dtx.
@@ -260,7 +260,7 @@ fn a_call_left_open_by_one_probe_ends_in_the_next() {
     assert!(findings.iter().any(|r| r["code"] == "package-call-error"), "{findings:?}");
 }
 
-/// Intuition: the package check calls every command a package defines on unknown arguments. One whose argument
+/// The package check calls every command a package defines on unknown arguments. One whose argument
 /// has no unknown spelling (delimited by `\relax`) is not called, so its certain error goes unseen: it must not
 /// pass as a command that raised nothing, and the gap rule names it. A command it called stays out of that list.
 /// Bug pinned: such commands were skipped without a word.
@@ -278,7 +278,7 @@ fn a_package_command_the_check_cannot_call_is_said_unchecked() {
     assert!(!said.iter().any(|m| m.contains("\\good")), "{said:?}");
 }
 
-/// Intuition: a comment is no code. A main file whose only class line sits in a comment is not a
+/// A comment is no code. A main file whose only class line sits in a comment is not a
 /// LaTeX document by that comment, and an l3build test is known by its extension. Pins: a note
 /// naming the class command in a wrapper made the profile `document` and hid the wrapper bug below.
 #[test]
@@ -291,7 +291,7 @@ fn comments_choose_no_profile_and_a_lvt_is_a_test() {
     assert_eq!(Profile::detect(Some(Path::new("t.lvt")), DOCUMENT), Profile::Test);
 }
 
-/// Intuition: an l3build test sets sentinels, programs in primitives and is built by l3build, so the
+/// An l3build test sets sentinels, programs in primitives and is built by l3build, so the
 /// rules that read it as a hand-built document are off; what a test can get wrong stays on.
 #[test]
 fn the_test_profile_turns_off_what_reads_a_test_as_a_document() {
@@ -306,7 +306,7 @@ fn the_test_profile_turns_off_what_reads_a_test_as_a_document() {
     }
 }
 
-/// Intuition: what a file is decides how its lines are linted, not which file the run started from.
+/// What a file is decides how its lines are linted, not which file the run started from.
 /// A document's `% TODO` is reported, the same note in a package it loads is not: the package
 /// profile turns `comment-marker` off. Pins: a document run linted the package's lines by the
 /// document rules (9 TODO notes in a loaded .sty that `satex lint -f the.sty` leaves alone).
@@ -334,7 +334,7 @@ fn a_package_a_document_loads_is_linted_by_the_package_rules() {
     assert!(!markers.iter().any(|p| p.ends_with("localpkg.sty")), "{markers:?}");
 }
 
-/// Intuition: a main file that sets a flag and `\input`s a whole document is a LaTeX run, whatever its
+/// A main file that sets a flag and `\input`s a whole document is a LaTeX run, whatever its
 /// own text looks like: pdflatex loads the class and packages the input names. Pins: the file was
 /// taken for plain TeX, whose profile stopped class and package loading, and the run reported
 /// "Unknown option `T1' for package `fontenc'" and "\normalsize is not defined" (67 errors on a

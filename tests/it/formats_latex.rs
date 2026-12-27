@@ -67,7 +67,7 @@ fn engine_error_lines(program: &str, dir: &std::path::Path) -> Vec<u32> {
     lines
 }
 
-/// Intuition: a document a real engine accepts must not get a false error, one it rejects must get exactly
+/// A document a real engine accepts must not get a false error, one it rejects must get exactly
 /// its errors, and neither may be cut short. Every row is a different class or syntax family the article
 /// tests never reach.
 #[test]
@@ -75,7 +75,7 @@ fn latex_families_agree_with_the_engine() {
     agree(ROWS);
 }
 
-/// Intuition: a loop variable that `\g@addto@macro` appends unexpanded is undefined once the loop ended. The
+/// A loop variable that `\g@addto@macro` appends unexpanded is undefined once the loop ended. The
 /// engine errors where the macro is used; missing that error is a soundness gap in the run of `\@for`.
 #[test]
 fn a_loop_variable_used_after_its_loop_is_an_error() {

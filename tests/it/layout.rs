@@ -202,7 +202,7 @@ fn a_too_wide_picture_gets_linewidth() {
     }
 }
 
-/// Intuition: with microtype pdfTeX breaks lines its own way, which satex does not follow, but no
+/// With microtype pdfTeX breaks lines its own way, which satex does not follow, but no
 /// way of breaking splits a word that has no breakpoint. A typewriter word wider than the line
 /// stays too wide however far font expansion shrinks it (`\pdffontexpand`, 2% here) and its ends
 /// hang into the margins (`\lpcode`, `\rpcode`): at least that much is reported (pdflatex:
@@ -228,7 +228,7 @@ fn a_word_wider_than_the_line_is_overfull_under_microtype_too() {
     assert_eq!(found("exact", &body).len(), 1, "without microtype the line is reported exactly");
 }
 
-/// Intuition: a braced part of a formula is a box; the breaks around it are the formula's. Bug class
+/// A braced part of a formula is a box; the breaks around it are the formula's. Bug class
 /// pinned: a break before a group (`= {}`), one after a `\\mathrel{…}` and one inside `\\begingroup` were
 /// weighed against the group's level and dropped, so a line that breaks there read as overfull. A
 /// relation inside braces or `\\left…\\right` gives no break: pdflatex says `Overfull` there.

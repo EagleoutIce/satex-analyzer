@@ -57,7 +57,7 @@ fn findings(analysis: &Analysis, code: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// Intuition: one mistake, one finding. `align` takes its body whole, so a missing `\end{align}` takes `\end{document}` with it, and the
+/// One mistake, one finding. `align` takes its body whole, so a missing `\end{align}` takes `\end{document}` with it, and the
 /// error stands at the `\begin`. Three findings once told the author to delete `\end{document}` and append one.
 #[test]
 fn an_align_without_its_end_is_told_to_close_it() {
@@ -158,7 +158,7 @@ fn an_entry_of_a_document_that_cites_nothing_is_no_label() {
     }
 }
 
-/// Intuition: `\\include{part}` writes `\\@setckpt{part}` to the `.aux`: the name of a file, not a key anyone cites.
+/// `\\include{part}` writes `\\@setckpt{part}` to the `.aux`: the name of a file, not a key anyone cites.
 /// Bug pinned: each `\\include` of a document that cites nothing was an unused `\\bibitem`.
 #[test]
 fn an_included_file_is_no_entry() {
@@ -194,7 +194,7 @@ fn every_unknown_key_of_one_cite_is_named() {
     cleanup("cites");
 }
 
-/// Intuition: LaTeX drops the blank before a key and keeps the one after it (latex.ltx `\\@citex`, `\\@firstofone`),
+/// LaTeX drops the blank before a key and keeps the one after it (latex.ltx `\\@citex`, `\\@firstofone`),
 /// so `\\cite{dye }` asks for `b@dye `, which no entry defines (pdflatex: "Citation `dye ' undefined"). A key and its
 /// use that both end in a blank agree.
 #[test]
@@ -248,7 +248,7 @@ fn an_unreadable_database_keeps_citations_unjudged() {
     cleanup("nodb");
 }
 
-/// Intuition: BibTeX reads a cited entry's `crossref` parent, so the parent is no unused entry. Deleting it breaks the child.
+/// BibTeX reads a cited entry's `crossref` parent, so the parent is no unused entry. Deleting it breaks the child.
 /// An entry nothing reaches is still reported.
 #[test]
 fn a_crossref_parent_of_a_cited_entry_is_cited() {
@@ -583,7 +583,7 @@ fn marked_content_left_open_is_reported_where_it_opens() {
     assert!(findings(&analysis, "undefined-optional-content").is_empty(), "no resources were observed");
 }
 
-/// Intuition: a site skipped again skips code each time but reports its row once. A `q` opened between two skips
+/// A site skipped again skips code each time but reports its row once. A `q` opened between two skips
 /// at one site may lose its `Q` to the later one, so that balance is unknown.
 /// Bug pinned: a `q` before a repeated skip was reported as never closed (`literals_around_skipped_code_have_unknown_balance`
 /// went red once kept effects stopped replaying a TikZ key handler and summarized its calls).
@@ -921,7 +921,7 @@ fn a_bbl_file_has_no_findings_of_its_own() {
     cleanup("bbl");
 }
 
-/// Intuition: a group end restores the categories saved inside it, so `@` stops being a letter where a group
+/// A group end restores the categories saved inside it, so `@` stops being a letter where a group
 /// that ran `\makeatletter` ends. A group that changed none notes nothing. Pins the group end's letter check
 /// (compared as one block, masks only when the categories differ).
 #[test]
@@ -940,7 +940,7 @@ fn a_group_end_restores_letters_it_changed_only() {
     assert_eq!(main, [(3, '@', true), (3, '@', false), (5, '@', true), (5, '@', false)], "{main:?}");
 }
 
-/// Intuition: hyperref's `\pdfstringdef` decides what a bookmark drops, so the finding names exactly the tokens its
+/// Hyperref's `\pdfstringdef` decides what a bookmark drops, so the finding names exactly the tokens its
 /// `Token not allowed in a PDF string` warnings name, at their heading. Plain text has none. The fix wraps each in
 /// `\texorpdfstring`. Pins: no rule told of a bookmark that silently lost the heading's math, and a heading of math
 /// alone, which hyperref names at the command, got no fix (2026-12-17).
@@ -965,7 +965,7 @@ fn a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix() {
     assert_eq!(replacement(3), "short \\texorpdfstring{$a$}{a}");
 }
 
-/// Intuition: a counter, a label and a citation of one name are told apart by the names their calls build
+/// A counter, a label and a citation of one name are told apart by the names their calls build
 /// (`c@item`, `r@item`, `b@item`). Bug pinned: beside a counter `item`, a label `item` was taken for the counter's use,
 /// so a second `\\label{item}` and a `\\ref` to no label went unreported, and `\\cite{item}` was no citation.
 #[test]
@@ -991,7 +991,7 @@ fn a_label_is_told_apart_from_a_counter_of_its_name() {
     assert_eq!(kinds("\\ref{}"), (vec!["key-use"], 0, 1));
 }
 
-/// Intuition: pdfTeX copies a plain PNG into the PDF, but unpacks and recompresses one with an alpha channel in every build.
+/// PdfTeX copies a plain PNG into the PDF, but unpacks and recompresses one with an alpha channel in every build.
 /// Only the header decides it, and only a large one costs anything. XeTeX recodes every PNG, so the rule is silent there.
 #[test]
 fn a_large_png_with_transparency_costs_every_build() {
@@ -1026,7 +1026,7 @@ fn a_large_png_with_transparency_costs_every_build() {
     assert!(found[1].0.contains("laced.png (3000 × 2000 pixels) is interlaced"), "{found:?}");
 }
 
-/// Intuition: inside `\ifdraft … \fi` a second `\ifdraft` goes the same way, unless something sets the switch in between.
+/// Inside `\ifdraft … \fi` a second `\ifdraft` goes the same way, unless something sets the switch in between.
 /// What a macro might set counts as set.
 #[test]
 fn a_switch_tested_inside_its_own_arm_is_redundant() {
@@ -1047,7 +1047,7 @@ fn a_switch_tested_inside_its_own_arm_is_redundant() {
     assert_eq!(found("test-let", "", "\\ifdraft a\\let\\ifdraft\\iffalse\\ifdraft b\\fi\\fi"), 0);
 }
 
-/// Intuition: a recursion's inner test runs once per round. A switch set after some rounds, directly, via a macro
+/// A recursion's inner test runs once per round. A switch set after some rounds, directly, via a macro
 /// redefined on the way, or by `\let`, makes the test go both ways, so it is not redundant. The rounds may be unknown.
 #[test]
 fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
@@ -1069,7 +1069,7 @@ fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
     }
 }
 
-/// Intuition: an environment begins with each `\begin`, also right inside one of its own name, and a group that only
+/// An environment begins with each `\begin`, also right inside one of its own name, and a group that only
 /// sets the name again begins none. Bug pinned: the kernel's name for the environment did not change there, so a list
 /// in a list was no fact of the run, and the fix that turns the outer one into an `enumerate` was called safe.
 #[test]

@@ -129,10 +129,6 @@ fn recorded_lists_past_their_limit_are_reported() {
     assert!(named(&cfg), "the reached limit was not named");
 }
 
-/// Intuition: the kernel's cache serves every later run, so a document's `limits.seconds` does not count
-/// its build: `limits.format_steps` bounds it. This test once pinned the opposite (the build stopped at
-/// the seconds limit), under which a limit shorter than the build cut it in every run and no run ever
-/// got a kernel.
 #[test]
 fn a_kernel_build_is_bounded_by_its_steps_not_by_the_seconds_limit() {
     // A kernel without expl3 (before 2020-02) is built well within the smallest limit, one second.
@@ -290,11 +286,8 @@ fn pgfmath_parse_of_typed_numbers() {
     }
 }
 
-/// Intuition: a `\pgfmathparse` met again in a loop, forking on an unknown number, reuses
-/// what its earlier runs left (`call-learned-effect`) instead of parsing again. Bug: the
-/// runs never taught their effect (the `rand` run wrote the seed, the forked run left
-/// `\pgfmathresult` vague), so TeX Live 2022 joined paths at different parser states:
-/// 506M tokens for two passes.
+/// Bug: the runs never taught their effect (the `rand` run wrote the seed, the forked run left `\pgfmathresult` vague),
+/// so TeX Live 2022 joined paths at different parser states: 506M tokens for two passes.
 #[test]
 fn a_parse_in_a_loop_learns_its_effect() {
     let analysis = budget(
@@ -355,10 +348,8 @@ fn tagpdf_warm() {
 /// Measured 2026-11-20: 4.6M of 57M, tagpdf and latex-lab replay from their caches.
 const WARM_TESTPHASE_LOADING: u64 = 4_620_000;
 
-/// Intuition: a tagged document loads tagpdf, latex-lab and the PDF management before
-/// `\\documentclass`, warm too, replayed from the package caches. Bug pinned: the warm
-/// `--stats` line showed 57M loading tokens, all credited by replays, read as if every
-/// run loaded them again. Cold and warm must find the same.
+/// Bug: the warm `--stats` line showed 57M loading tokens, all credited by replays, read as if every run loaded them
+/// again. Cold and warm must find the same.
 #[test]
 fn testphase_latest_loads_from_cache_warm() {
     // TeX Live 2022 has no `testphase=latest` ("LaTeX-lab package 'latest' not found"), 2019 no `\DocumentMetadata`.
@@ -486,12 +477,8 @@ fn a_build_run_holds_no_earlier_run() {
     assert!(two * 5 <= one * 7, "two runs peak at {two} MiB, one at {one} MiB");
 }
 
-/// Intuition: amsmath asks in every cell of a display whether its box is the largest so far. A fraction or matrix is
-/// of a size satex only bounds, so both answers are followed, and they meet at the `\fi`: a row parts as many paths on
-/// a page of any length. Choices are counted, not steps: amsmath writes the widths of all cells so far anew in every
-/// cell (`\field@lengths`), so TeX's own work grows with the square of the rows. Bug pinned: a display is one line of
-/// the document, so `limits.site_forks` ran out after some rows. The next ones ran on unknown text, for ten times the
-/// steps and with errors TeX never raises.
+/// Bug: a display is one line of the document, so `limits.site_forks` ran out after some rows. The next ones ran on
+/// unknown text, for ten times the steps and with errors TeX never raises.
 #[test]
 fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
     const ROWS: usize = 6;
@@ -554,11 +541,8 @@ fn a_build_stopped_in_its_second_run_reports_its_first() {
     assert!(analysis.facts.diagnostics.iter().any(said), "run 2 was not stopped: {:?}", analysis.limits);
 }
 
-/// Intuition: a build whose third run a budget stops reports its second run, which read
-/// the first run's `.aux`. Each run reads `\stage` from the `.aux` and writes it one higher;
-/// at stage 2 (run 3) the document loops past `limits.steps`. Bug pinned: run 2 is rerun
-/// for the report from the files as they were before it. Taking back only the files run 2
-/// changed (or none) reruns it from run 3's files, which loops again: no `\Second`.
+/// Bug: run 2 is rerun for the report from the files as they were before it. Taking back only the files run 2 changed
+/// (or none) reruns it from run 3's files, which loops again: no `\Second`.
 #[test]
 fn a_build_stopped_in_its_third_run_reports_its_second() {
     let dir = fresh("build-fallback-third");
@@ -581,6 +565,61 @@ fn a_build_stopped_in_its_third_run_reports_its_second() {
     assert_eq!(analysis.build_runs, 2);
     let said = |d: &satex::analysis::facts::Diagnostic| d.code == "budget-exhausted" && d.message.contains("run 3");
     assert!(analysis.facts.diagnostics.iter().any(said), "run 3 was not stopped: {:?}", analysis.limits);
+}
+
+/// A plain document whose `.aux` holds a counter each run writes one higher: no run finds what it wrote. Above 7
+/// it defines `\Big`, else `\Small`. Returns its build under `runs` runs (`None`: the default).
+fn counting_build(name: &str, runs: Option<u16>) -> Analysis {
+    let dir = fresh(name);
+    let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6\n\
+        \\def\\k{0}\\openin1=\\jobname.aux \\ifeof1 \\else\\closein1 \\input \\jobname.aux \\fi\n\
+        \\ifnum\\k>7 \\def\\Big{}\\else\\def\\Small{}\\fi\n\
+        \\count2=\\k \\advance\\count2 1\n\
+        \\immediate\\openout2=\\jobname.aux \\immediate\\write2{\\def\\noexpand\\k{\\the\\count2}}\\immediate\\closeout2\n";
+    let main = dir.join("doc.tex");
+    std::fs::write(&main, source).expect("write document");
+    let mut cfg = satex::project::config::Config {
+        cache: Cache { dir: Some(dir.clone()), document: false, ..Default::default() },
+        load: Load { format: false, ..Default::default() },
+        ..crate::support::config()
+    };
+    cfg.limits.build_runs = runs.unwrap_or(cfg.limits.build_runs);
+    let analysis = Machine::analyze_build(source, Some(&main), &cfg);
+    let _ = std::fs::remove_dir_all(&dir);
+    analysis
+}
+
+/// Bug: the last run read the hull of the two values it had seen (1..2), decided the test, and the report was cut as
+/// "approximated" without holding for run 9, where the counter passes 7. Five runs were the default.
+#[test]
+fn a_build_that_never_settles_ends_at_its_bound_widened_and_sound() {
+    let build = counting_build("build-bound-counter", None);
+    assert_eq!(satex::project::config::Config::default().limits.build_runs, 4, "the default bound");
+    assert_eq!(build.build_runs, 4);
+    let widened = |d: &satex::analysis::facts::Diagnostic| d.code == "build-widened" && d.message.contains("doc.aux");
+    assert!(build.facts.diagnostics.iter().any(widened), "the report does not say that it widened");
+    // The run adds one to a number it read as any number: the sum wraps in the interval domain, so what it writes
+    // is not within what it read, and the report says that the bound cut the build.
+    assert!(!build.stopped() && build.limits.iter().all(|l| l.key == "build_runs"), "{:?}", build.limits);
+    let aux = build.build_files.iter().find(|(at, _)| at.extension().is_some_and(|e| e == "aux"));
+    let joined = |t: &str| t.chars().any(satex::engine::tex::written_join);
+    assert!(aux.is_some_and(|(_, text)| joined(text)), "the counter is no typed value: {aux:?}");
+    // Either arm may have run: a later run's counter is past 7, the second's was not.
+    let arms = ["Big", "Small"].map(|name| crate::support::presence(&build, name));
+    assert_eq!(arms, ["?", "?"], "the test on the counter was decided");
+}
+
+#[test]
+fn the_bound_on_build_runs_is_configurable() {
+    let one = counting_build("build-bound-one", Some(1));
+    assert_eq!((one.build_runs, crate::support::presence(&one, "Small")), (1, "1"));
+    let two = counting_build("build-bound-two", Some(2));
+    assert_eq!(two.build_runs, 2);
+    assert!(two.limits.iter().any(|l| l.key == "build_runs" && l.value == 2), "the cut is not said: {:?}", two.limits);
+    let many = counting_build("build-bound-many", Some(9));
+    assert!((4..9).contains(&many.build_runs), "{} runs", many.build_runs);
+    assert!(many.limits.is_empty(), "{:?}", many.limits);
+    assert_eq!(["Big", "Small"].map(|name| crate::support::presence(&many, name)), ["?", "?"]);
 }
 
 /// A document making only small things (a name and a one-token body per round) still
@@ -684,9 +723,7 @@ fn stats_hotspots_show_the_loop_line() {
     assert!(steps.contains("loop.tex:3"), "the loop's line is not a hotspot: {steps}");
 }
 
-/// Intuition: a benchmark may compare only runs that did the same, so `--stats-json` names
-/// "the same" beyond the steps: the build's runs and the pages shipped. Pins that
-/// `scripts/bench.py` had only the steps to tell a faster run from one that did less.
+/// Pins that `scripts/bench.py` had only the steps to tell a faster run from one that did less.
 #[test]
 fn stats_json_names_what_a_benchmark_compares() {
     let dir = fresh("stats-json");

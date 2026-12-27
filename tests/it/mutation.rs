@@ -59,7 +59,7 @@ fn corpus() -> satex_oracle::mutate::Corpus {
         .expect("the operators and the ledger")
 }
 
-/// Intuition: a clean document with one known mistake (an operator of `tests/mutants/operators.yaml`) must report that
+/// A clean document with one known mistake (an operator of `tests/mutants/operators.yaml`) must report that
 /// mistake there and nothing else, have an error where TeX has one and none where it has none; and what TeX does not read
 /// (a comment, a second space, a name) must change nothing. TeX's word was recorded once (`tests/mutants/truth`).
 /// Pinned: every blind spot, false alarm and misplaced finding such an edit shows, at any place of the documents.
@@ -88,7 +88,7 @@ fn mutants(k: usize) {
 }
 parts!(mutants_say_what_their_operator_says => mutants);
 
-/// Intuition: rules read files as well as the run, so a mutant's lint has to see the mutant's files. Pins the main
+/// Rules read files as well as the run, so a mutant's lint has to see the mutant's files. Pins the main
 /// file's lint reading the document as it was, which hid a `%` typed in (`unescaped-percent`).
 #[test]
 fn a_mutant_is_linted_with_its_own_text() {
@@ -111,7 +111,7 @@ fn a_mutant_is_linted_with_its_own_text() {
     assert!(step.found.iter().any(|f| f.code == "unescaped-percent"), "{:?}", step.found);
 }
 
-/// Intuition: an operator that finds no place in any document tests nothing.
+/// An operator that finds no place in any document tests nothing.
 /// Guards the list against words that match no fact any more.
 #[test]
 fn every_operator_has_places_with_truth() {
@@ -122,7 +122,7 @@ fn every_operator_has_places_with_truth() {
     assert!(idle.is_empty(), "no place with truth: {idle:?}");
 }
 
-/// Intuition: a fault of soundness is parked only beside a red test that keeps saying so.
+/// A fault of soundness is parked only beside a red test that keeps saying so.
 #[test]
 fn every_ledger_entry_of_soundness_names_its_test() {
     let tests: String = walkdir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it"));
@@ -139,7 +139,7 @@ fn walkdir(dir: std::path::PathBuf) -> String {
     files.filter(|p| p.extension().is_some_and(|e| e == "rs")).filter_map(|p| std::fs::read_to_string(p).ok()).collect()
 }
 
-/// Intuition: a document whose comments mark its faults (`tests/truth/AREA/NAME.tex`) is a mutant made by hand: each
+/// A document whose comments mark its faults (`tests/truth/AREA/NAME.tex`) is a mutant made by hand: each
 /// marked fault is found at its line, and no error or warning stands where no mark does.
 /// Pinned: faults of all areas SaTeX missed or saw where there are none.
 fn marked(k: usize) {

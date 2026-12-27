@@ -96,7 +96,7 @@ fn line_formats_lint_every_root() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Intuition: the documents of a folder are found under the settings the run itself gets. Pins:
+/// The documents of a folder are found under the settings the run itself gets. Pins:
 /// without `-f`, the search read the folder's `satex.yaml` whatever the command line said, so
 /// `--no-config` still warned about that file, and `--set project.root=…` named no root.
 #[test]
