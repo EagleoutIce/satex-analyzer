@@ -400,3 +400,76 @@ Two tests gave four effects:
 \item Thing b.
 \item Thing c.
 \end{itemize}
+
+### fire : an environment of the document
+\newenvironment{steps}{\begin{enumerate}}{\end{enumerate}}
+\begin{document}
+There are ⟦!⟧four steps:
+\begin{steps}
+\item Take it.
+\item Turn it.
+\item Leave it.
+\end{steps}
+\end{document}
+
+### fire : a list enumitem makes
+\usepackage{enumitem}
+\newlist{steps}{enumerate}{1}
+\setlist[steps]{label=\arabic*.}
+\begin{document}
+There are ⟦!⟧four steps:
+\begin{steps}
+\item Take it.
+\item Turn it.
+\item Leave it.
+\end{steps}
+\end{document}
+
+### quiet : an environment of the document with the right number
+\newenvironment{steps}{\begin{enumerate}}{\end{enumerate}}
+\begin{document}
+There are three steps:
+\begin{steps}
+\item Take it.
+\item Turn it.
+\item Leave it.
+\end{steps}
+\end{document}
+
+### quiet : an environment that adds an item of its own
+\newenvironment{steps}{\begin{enumerate}\item Read this.}{\end{enumerate}}
+\begin{document}
+There are four steps:
+\begin{steps}
+\item Take it.
+\item Turn it.
+\item Leave it.
+\end{steps}
+\end{document}
+
+### quiet : a list inside another environment
+\begin{document}
+There are four rooms:
+\begin{center}
+\begin{itemize}
+\item A hall.
+\item A loft.
+\end{itemize}
+\begin{itemize}
+\item A shed.
+\item A barn.
+\end{itemize}
+\end{center}
+\end{document}
+
+### quiet : an environment that adds an item through another one
+\newenvironment{first}{\begin{enumerate}\item Read this.}{\end{enumerate}}
+\newenvironment{steps}{\begin{first}}{\end{first}}
+\begin{document}
+There are four steps:
+\begin{steps}
+\item Take it.
+\item Turn it.
+\item Leave it.
+\end{steps}
+\end{document}

@@ -38,9 +38,9 @@ const SPLIT_BOX_PATHS: usize = 16;
 /// (soul's word loop); room for scrbook's page code.
 const SOUL_CLEARPAGE_FORKS: u64 = 2_000;
 
-/// Pointer fixture forks: 293 measured on 2026-12-26, with room (target 50: 14 on 2026-12-12). They come from
+/// Pointer fixture forks: 293 measured on 2026-12-26 and 358 with CI's newer packages, with room (target 50: 14 on 2026-12-12). They come from
 /// expl3's file name code, which takes `font` and one unknown letter apart. An unknown file name storms to the line budget.
-const CUT_POINTER_FORKS: u64 = 350;
+const CUT_POINTER_FORKS: u64 = 450;
 
 /// Diagnostics that mean the run was cut short.
 const CUT_CODES: [&str; 3] = ["limit-reached", "budget-exhausted", "analysis-ended-early"];

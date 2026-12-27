@@ -407,3 +407,64 @@ fn verify_removes_a_cut_cache_and_keeps_the_sound_ones() {
     // The stored run read that package's file, which is unchanged: it stands without the cache.
     assert_eq!(lint(&dir, &cache, &[]).0, first);
 }
+
+/// A package reads a file whose name it computes, so the load stands in no text that names it. pdfLaTeX stops on the
+/// error raised in that file, and the document's `\usepackage` is where it stands, cold and cached.
+/// Bug: the load stood at expl3's own `\input`, from which none leads back, and the run was called complete (ctex's fontsets).
+#[test]
+fn an_error_in_a_file_a_package_computes_stands_at_the_documents_request() {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = scratch("deep");
+    let tree = root.join("tree");
+    let at = tree.join("tex/latex/deep");
+    std::fs::create_dir_all(&at).unwrap();
+    let raw = "\\cs_new_protected:Npn \\deep_input:n #1 { \\tex_input:D #1 \\scan_stop: }";
+    let kernel = "\\cs_new_protected:Npn \\deep_input:n #1 { \\file_input:n {#1} }";
+    let latex = "\\cs_new_protected:Npn \\deep_input:n #1 { \\InputIfFileExists {#1} { } { } }";
+    let critical = "\\msg_critical:nn { deep } { fault }";
+    let rows = [
+        ("critical", kernel, critical),
+        ("plain", kernel, "\\errmessage{Deep~fault}"),
+        ("raw", raw, critical),
+        ("latex", latex, critical),
+        ("quiet", kernel, "\\bool_if:nT { \\c_false_bool } { \\errmessage{Deep~fault} }"),
+    ];
+    let env = [("TEXMFHOME", tree.as_path())];
+    for (name, input, fault) in rows {
+        let package = format!(
+            "\\ProvidesExplPackage{{deep{name}}}{{2024-01-01}}{{1.0}}{{}}\n\
+             \\msg_new:nnn {{ deep }} {{ fault }} {{ Deep~fault\\\\below }}\n\\tl_new:N \\g_deep_tl\n\
+             \\tl_gset:Nn \\g_deep_tl {{ {name} }}\n{input}\n\
+             \\cs_new_protected:Npn \\deep_load: {{ \\deep_input:n {{ part- \\g_deep_tl .def }} }}\n\\deep_load:\n"
+        );
+        std::fs::write(at.join(format!("deep{name}.sty")), package).unwrap();
+        std::fs::write(at.join(format!("part-{name}.def")), format!("{fault}\n")).unwrap();
+        let main = format!(
+            "\\documentclass{{article}}\n\\usepackage{{deep{name}}}\n\\begin{{document}}\nx\n\\end{{document}}\n"
+        );
+        let dir = project(&root.join(name), &main);
+        if let Ok(pdflatex) = satex::project::paths::which("pdflatex") {
+            let mut run = std::process::Command::new(pdflatex);
+            run.args(["-interaction=nonstopmode", "main.tex"]).env("TEXMFHOME", &tree).current_dir(&dir);
+            run.stdin(Stdio::null()).output().unwrap();
+            let log = std::fs::read(dir.join("main.log")).unwrap_or_default();
+            let stops = String::from_utf8_lossy(&log).lines().any(|l| l.starts_with('!'));
+            assert_eq!(stops, name != "quiet", "{name}: pdfLaTeX");
+        }
+        let cache = crate::support::own_cache(root.join(format!("cache-{name}")));
+        for read in ["cold", "cached"] {
+            let (json, _) = lint(&dir, &cache, &env);
+            let rows: Vec<satex::queries::query::Record> = serde_json::from_str(&json).unwrap();
+            let raised: Vec<_> = rows.iter().filter(|r| r["code"] == "raised-error").collect();
+            assert_eq!(raised.is_empty(), name == "quiet", "{name}, {read}: {json}");
+            assert!(raised.iter().all(|r| !r["message"].as_str().unwrap().contains("(deep)")), "{name}: {raised:?}");
+            assert!(raised.iter().all(|r| r["line"] == 2 && r["severity"] == "error"), "{name}, {read}: {raised:?}");
+        }
+        // the document changed: only the package is served now
+        std::fs::write(dir.join("main.tex"), main.replace("\nx\n", "\nxy\n")).unwrap();
+        let (json, _) = lint(&dir, &cache, &env);
+        assert_eq!(json.contains("raised-error"), name != "quiet", "{name}, served package: {json}");
+    }
+}

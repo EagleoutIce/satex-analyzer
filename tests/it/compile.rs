@@ -2166,3 +2166,36 @@ fn a_failed_tool_fails_the_build_and_is_not_rerun_on_the_same_input() {
     let runs = std::fs::read_to_string(bin.join("count")).unwrap_or_default().lines().count();
     assert_eq!(runs, 1, "biber reran on unchanged input\n{said}");
 }
+
+/// PTeX's formats write DVI, so the PDF is dvipdfmx's work, whichever of satex's builds runs. Pins that a
+/// pLaTeX document "failed: no PDF" though platex ended well, and that an `ujarticle` was built with pdflatex.
+#[test]
+fn a_japanese_document_builds_through_dvipdfmx() {
+    if !crate::support::installed() || !["platex", "uplatex", "dvipdfmx"].iter().all(|p| which(p)) {
+        return;
+    }
+    for (class, system) in [("jsarticle", "satex"), ("ujarticle", "satex"), ("utarticle", "engine")] {
+        let source =
+            format!("\\documentclass{{{class}}}\n\\begin{{document}}\n日本語の文書です。\n\\end{{document}}\n");
+        if !crate::support::ships_what_it_loads(std::path::Path::new("."), &source) {
+            continue;
+        }
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-compile-{class}")));
+        std::fs::write(dir.join("doc.tex"), source).unwrap();
+        let out = crate::support::satex()
+            .args(["compile", "-f", "doc.tex", "--set", "limits.seconds=0", "--set", "compile.wait=true"])
+            .args(["--set", &format!("compile.system={system}")])
+            .current_dir(&dir)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && dir.join("doc.pdf").is_file(), "{class}: {said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn which(program: &str) -> bool {
+    satex::project::paths::which(program).is_ok()
+}

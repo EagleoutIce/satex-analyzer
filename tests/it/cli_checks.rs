@@ -225,3 +225,76 @@ fn settings_are_lenient_in_files_and_exact_in_hints() {
         assert!(code == 1 && err.contains("`limits.memory`"), "{typo}: {code} {err}");
     }
 }
+
+/// Bug pinned: `satex lint geometry` said `No such file or directory` for a package of the installation.
+#[test]
+fn lint_takes_an_installed_package_by_name() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = folder("by-name", &[]);
+    let (code, out, err) = satex(&dir, &["lint", "gettitlestring", "--format", "json"]);
+    assert!(code < 2 && err.contains("gettitlestring.sty"), "{code} {out}{err}");
+    let (code, _, err) = satex(&dir, &["lint", "no-such-package-here"]);
+    assert!(code == 1 && err.contains("name of an installed package or class"), "{code} {err}");
+    // a file of that name wins
+    std::fs::write(dir.join("gettitlestring"), UNDEFINED).unwrap();
+    let (_, out, err) = satex(&dir, &["lint", "gettitlestring"]);
+    assert!(out.contains("undefinedthing") && !err.contains("gettitlestring.sty"), "{out}{err}");
+}
+
+/// Bug pinned: two long lines on a limit held back on every command, `-V` and `--explain` among them.
+#[test]
+fn a_held_limit_is_said_once_and_only_for_a_run() {
+    let project = "limits:\n  build_runs: 200\n  build_widen_after: 200\n";
+    let dir = folder("held", &[("satex.yaml", project), ("a.tex", DOCUMENT)]);
+    for args in [&["-V"][..], &["--help"], &["lint", "--explain", "unused-label"], &["lint", "--rules"]] {
+        let (_, _, err) = satex(&dir, args);
+        assert!(!err.contains("ignored"), "{args:?}: {err}");
+    }
+    let (_, _, err) = satex(&dir, &["lint", "-f", "a.tex", "--set", "kernel=plain"]);
+    let said: Vec<&str> = err.lines().filter(|l| l.contains("ignored")).collect();
+    assert_eq!(said.len(), 1, "{err}");
+    assert!(said[0].contains("limits.build_runs") && said[0].contains("limits.build_widen_after"), "{err}");
+}
+
+/// Bug pinned: the text counted `suggestions`, every other format says `info`. And `--format dot`, which
+/// `--help` lists, named no command that takes it.
+#[test]
+fn the_text_names_severities_and_formats_as_the_rest_does() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:unused}\n\\end{document}\n";
+    let dir = folder("words", &[("a.tex", text)]);
+    let (_, out, err) = satex(&dir, &["lint", "-f", "a.tex", "--format", "dot"]);
+    assert!(err.contains("query dependency-graph"), "{out}{err}");
+    if !crate::support::installed() {
+        return;
+    }
+    let (_, out, _) = satex(&dir, &["lint", "-f", "a.tex"]);
+    assert!(out.contains(" info") && !out.contains("suggestion"), "{out}");
+}
+
+/// Bug pinned: S038 named the `\section` around the first accented letter, not the letter.
+#[test]
+fn an_ot1_accent_is_named_where_it_is_written() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{Grüße}\n\\end{document}\n";
+    let dir = folder("accent", &[("a.tex", text)]);
+    let (_, out, err) = satex(&dir, &["lint", "-f", "a.tex", "--format", "json"]);
+    assert!(out.contains("first at a.tex:3:12"), "{out}{err}");
+}
+
+/// Bug pinned: `--stats` counted billions of source lines, the place an `.aux` line was copied from for its line.
+#[test]
+fn stats_count_the_lines_read_of_each_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\n\\end{document}\n";
+    let dir = folder("lines", &[("a.tex", text)]);
+    let (_, _, err) = satex(&dir, &["lint", "-f", "a.tex", "--stats-json"]);
+    let stats = err.lines().find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let lines = stats.as_ref().and_then(|s| s["lines"].as_u64()).unwrap_or_else(|| panic!("{err}"));
+    assert!((4..10_000_000).contains(&lines), "{lines}");
+}

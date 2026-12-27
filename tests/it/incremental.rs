@@ -1715,6 +1715,38 @@ fn an_edit_of_one_line_runs_few_rules_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whether each name was tokenized before it ran is said after an edit as a build from nothing says it: which calls a
+/// run replays, and which tier runs them, changes no row. Bug: both said yes where a file followed the call.
+#[test]
+fn an_edit_leaves_every_name_tokenized_as_a_full_build_does() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("incremental-tokenized"));
+    for (name, text) in report(4, 3) {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let (main, last) = (dir.join("main.tex"), dir.join("ch2.tex"));
+    let cfg = crate::support::config();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+    let rows = |a: &Analysis| -> std::collections::HashSet<_> {
+        a.facts.expansions.iter().map(|e| (a.interner.name(e.name).to_string(), e.span, e.tokenized)).collect()
+    };
+    let mut checkpoints = Checkpoints::new(&cfg).every(64);
+    Machine::build(&mut checkpoints, &read(&main), &main, &cfg, true);
+    for (was, typed) in
+        [("the page here\n", "the page here typed\n"), ("\n\n", "% typed\n\n"), ("\\item second", "\\item 2nd")]
+    {
+        std::fs::write(&last, read(&last).replacen(was, typed, 1)).unwrap();
+        let text = read(&main);
+        let edited = rows(&Machine::build(&mut checkpoints, &text, &main, &cfg, true));
+        let full = rows(&Machine::build(&mut Checkpoints::new(&cfg), &text, &main, &cfg, false));
+        let apart: Vec<_> = full.symmetric_difference(&edited).take(6).collect();
+        assert!(apart.is_empty(), "{typed:?}: {apart:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A book of about 500 pages of generated paragraphs in sections (`doc/site/e2e/kinds/big.mjs` builds the same
 /// for the playground). A word typed in its middle must not cost a run of the book: the run resumes at the edit,
 /// meets the last run a page on and takes that run's rest. Counted in steps, so the bound holds on a loaded
@@ -5217,6 +5249,50 @@ fn a_word_typed_in_a_long_document_runs_its_paragraph() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A rerun of the build numbers its vertices anew, and so does every key after it. Bug: each key wrote the numbers of the
+/// whole document. It writes those of its paragraph, and of what the end of a run makes anew (two per label), so as many
+/// in a document with twice the text.
+#[test]
+fn a_word_typed_in_a_document_built_again_numbers_what_it_changed() {
+    if !installed() {
+        return;
+    }
+    const PARAGRAPHS: usize = 200;
+    /// What two counts of one key may differ by: a few chunks end elsewhere.
+    const MARGIN: u64 = 20;
+    /// A key writes at most this share of the vertices.
+    const SHARE: u64 = 20;
+    let document = |paragraphs: usize| {
+        let sections: String = (0..10)
+            .map(|i| format!("\\section{{Part}}\\label{{s{i}}}\nSome words{i} of \\emph{{it}}, see \\ref{{s{i}}}.\n\n"))
+            .collect();
+        let rest: String = (0..paragraphs).map(|i| format!("More \\textbf{{text}} and $x_{i}$ here.\n\n")).collect();
+        let head = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n";
+        format!("{head}{sections}{rest}\\end{{document}}\n")
+    };
+    let dir = crate::support::tmp_root().join("incremental-numbered");
+    let cfg = crate::support::config();
+    let [(short, _), (long, vertices)] = [PARAGRAPHS, 2 * PARAGRAPHS].map(|paragraphs| {
+        let main = dir.join(paragraphs.to_string()).join("main.tex");
+        std::fs::create_dir_all(main.parent().unwrap()).unwrap();
+        let text = document(paragraphs);
+        std::fs::write(&main, &text).unwrap();
+        let mut checkpoints = Checkpoints::new(&cfg).checked();
+        Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+        let mut vertices = 0;
+        let written = ["x", "xy", "xyz"].map(|typed| {
+            let (run, _) = typed_behind(&mut checkpoints, &main, &text, "words5", typed);
+            vertices = run.graph.len() as u64;
+            checkpoints.renumbered
+        });
+        (written, vertices)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    let said = format!("numbered anew per key: {short:?}, with twice the text {long:?}, of {vertices} vertices");
+    assert!(long.iter().all(|&n| n > 0 && n * SHARE <= vertices), "{said}");
+    assert!(short.iter().zip(&long).all(|(a, b)| a.abs_diff(*b) <= MARGIN), "{said}");
+}
+
 /// Bug: `\section` ends the paragraph before it and reads on into the next one, so no line start lay between
 /// paragraphs: a key ran the sections after it too, a thesis's to its end.
 #[test]
@@ -5305,6 +5381,164 @@ fn a_rerun_goes_on_right_behind_the_contents_it_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A report of `chapters` `\include`d files of sections, each referring to its own labels and to pages of the file
+/// before it. `moved` starts the last file: what it does once the `.aux` is read reaches no other file. With `word`,
+/// the build is kept and run again after that word replaced `Words` once in file 2. Returns the last build, and of
+/// its last pass the steps run and the steps it has.
+fn chaptered(chapters: usize, moved: &str, word: Option<&str>, rejoin: bool) -> (Analysis, (u64, u64)) {
+    let name = format!(
+        "incremental-chaptered-{chapters}-{}-{}-{}-{}",
+        moved.len(),
+        word.is_some(),
+        std::process::id(),
+        THREAD.with(|t| *t)
+    );
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(name));
+    let words = "Words fill this paragraph so that it has a line or two of text. ".repeat(3);
+    let file = |c: usize| {
+        let before = c.max(2) - 1;
+        let part = |i: usize| {
+            format!(
+                "\\section{{Part {i}}}\\label{{s{c}.{i}}}\n{words}See Section~\\ref{{s{c}.{i}}} and page~\\pageref{{s{before}.{i}}}.\n\n{words}\n\n"
+            )
+        };
+        let start = if c == chapters { moved } else { "" };
+        format!("{start}\\chapter{{Chapter {c}}}\\label{{c{c}}}\n{}", (1..=6).map(part).collect::<String>())
+    };
+    for c in 1..=chapters {
+        std::fs::write(dir.join(format!("p{c}.tex")), file(c)).unwrap();
+    }
+    let includes: String = (1..=chapters).map(|c| format!("\\include{{p{c}}}\n")).collect();
+    let text =
+        format!("\\documentclass{{report}}\n\\begin{{document}}\n\\tableofcontents\n{includes}\\end{{document}}\n");
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let mut a = Machine::build(&mut checkpoints, &text, &main, &cfg, word.is_some());
+    if let Some(word) = word {
+        std::fs::write(dir.join("p2.tex"), file(2).replacen("Words", word, 1)).unwrap();
+        a = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+    }
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    (a, checkpoints.ran)
+}
+
+/// What a pass ran of its steps, in thousandths.
+fn share((ran, all): (u64, u64)) -> u64 {
+    ran * 1000 / all.max(1)
+}
+
+/// The last file breaks one page more once the `.aux` is there: its labels and the page total move.
+const PAGE_MORE: &str = "\\makeatletter\\@ifundefined{r@c1}{}{\\null\\newpage}\\makeatother\n";
+
+/// Bug: the third pass of a build ran every chapter again where the second moved the last one's pages: each forced
+/// page break compares the page total, which had changed, and that counted as a read of its value.
+#[test]
+fn a_late_pass_runs_only_the_chapters_that_read_what_moved() {
+    if !installed() {
+        return;
+    }
+    let mut shares = Vec::new();
+    for chapters in [3, 6, 12] {
+        let (full, all) = chaptered(chapters, PAGE_MORE, None, false);
+        let (a, ran) = chaptered(chapters, PAGE_MORE, None, true);
+        assert_eq!((a.build_runs, full.build_runs), (3, 3));
+        assert!(ran.0 < all.0, "the third pass of {chapters} ran {ran:?}, in full {all:?}");
+        assert_eq!(first_difference(&said_but_steps(&a), &said_but_steps(&full)), None, "of {chapters}");
+        assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "graph and facts of {chapters}");
+        shares.push(share(ran));
+    }
+    assert!(shares.is_sorted_by(|a, b| a >= b), "the share run grows with the chapters: {shares:?}");
+    assert!(shares[0] < 300, "the third pass ran {shares:?} thousandths of 3, 6 and 12 chapters");
+}
+
+/// A changed page number that does reach a chapter is seen there, and a counter that moves every later number.
+#[test]
+fn a_late_pass_runs_the_chapters_a_moved_number_reaches() {
+    if !installed() {
+        return;
+    }
+    let numbered = "\\makeatletter\\@ifundefined{r@c1}{}{\\stepcounter{chapter}}\\makeatother\n";
+    for moved in [PAGE_MORE, numbered] {
+        // The first file reads the last one's page and number.
+        let reads = format!("{moved}See page~\\pageref{{c1}}.\n\n");
+        let build = |rejoin| {
+            let (a, ran) = chaptered(6, &reads, None, rejoin);
+            (a.build_runs, said_but_steps(&a), graph_and_facts(&a), a.written.clone(), ran)
+        };
+        let (a, full) = (build(true), build(false));
+        assert_eq!((a.0, first_difference(&a.1, &full.1)), (full.0, None));
+        assert_eq!((a.2, a.3), (full.2, full.3), "graph, facts and files written");
+        assert!(a.4.0 < full.4.0, "the last pass ran all of its {} steps", a.4.1);
+    }
+}
+
+/// An edit is a pass with one changed line: it runs a small share of the document, whatever its size.
+#[test]
+fn an_edit_of_a_word_runs_a_small_share_of_any_number_of_chapters() {
+    if !installed() {
+        return;
+    }
+    let mut shares = Vec::new();
+    for chapters in [3, 6, 12] {
+        let (a, ran) = chaptered(chapters, "", Some("Other words"), true);
+        let (full, _) = chaptered(chapters, "", Some("Other words"), false);
+        assert_eq!(first_difference(&said_but_steps(&a), &said_but_steps(&full)), None, "of {chapters}");
+        shares.push(share(ran));
+    }
+    assert!(shares.iter().all(|&s| s < 150), "the edit ran {shares:?} thousandths of 3, 6 and 12 chapters");
+}
+
+/// A count the `.aux` hands on, one more each pass, and a body that writes `seen` back: what each pass wrote, and
+/// the steps the last pass skipped.
+fn counted(seen: &str, rejoin: bool) -> (Vec<String>, u64) {
+    let name = format!("incremental-counted-{}-{}-{}", seen.len(), std::process::id(), THREAD.with(|t| *t));
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(name));
+    let words = "Words fill this paragraph so that it has a line or two of text.\n\n".repeat(6);
+    let counts = r"\makeatletter\providecommand\runs{0}\AtEndDocument{\immediate\write\@auxout{\gdef\string\runs{\the\numexpr\runs+1\relax}}}";
+    let text = format!(
+        "\\documentclass{{article}}\n{counts}\n\\begin{{document}}\n{words}\\immediate\\write\\@auxout{{\\gdef\\string\\seen{{{seen}}}}}\n\n{words}\\end{{document}}\n"
+    );
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    // Four passes read the count as it stands, the fifth every count: no line is widened before.
+    (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 5);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    (a.written_runs.iter().map(|run| format!("{run:?}")).collect(), checkpoints.skipped)
+}
+
+/// A name compared and nothing else is read as the comparison's outcome. Compared and then typeset, written before
+/// it is compared, or compared with another outcome, it is read whole: each pass writes what a pass in full writes.
+#[test]
+fn a_compared_number_is_read_whole_where_more_than_its_outcome_counts() {
+    if !installed() {
+        return;
+    }
+    let bodies = [
+        r"\ifnum\runs<9 few\else many\fi",
+        r"\ifnum\runs=2 two\else other\fi",
+        r"\ifnum\runs<9 few\fi\runs",
+        r"\runs\ifnum\runs<9 few\fi",
+        r"\def\runs{7}\ifnum\runs<9 few\fi",
+        r"\ifnum\runs<9 \edef\runs{\runs\runs}\fi\ifnum\runs<9 few\else many\fi",
+        r"\ifnum\numexpr\runs*2\relax<5 few\else many\fi",
+        r"\ifnum 3<\runs\relax more\else few\fi",
+    ];
+    for seen in bodies {
+        let (written, _) = counted(seen, true);
+        assert_eq!(written, counted(seen, false).0, "{seen}");
+    }
+    assert!(counted(bodies[0], true).1 > 0, "a pass whose comparison came out alike ran its body again");
+}
+
 /// A short article built from nothing with `start` at its top: the passes taken, whether the last read a join of the
 /// passes before, and whether the bound on passes was hit.
 fn settled(start: &str) -> (u32, bool, bool) {
@@ -5358,7 +5592,7 @@ fn a_build_that_moves_on_ends_on_a_join() {
 }
 
 /// Bug: a kept state held where its run's stack began. The run resumed from it put that back at its end, so what expands
-/// there (a `\write` still held) was measured against another run's stack and cut as nested too deeply.
+/// there (a listing the document's end cuts) was measured against another run's stack and cut as nested too deeply.
 #[test]
 fn a_run_deeper_on_the_stack_than_the_one_it_resumes_ends_alike() {
     if !installed() {
@@ -5372,9 +5606,8 @@ fn a_run_deeper_on_the_stack_than_the_one_it_resumes_ends_alike() {
         std::hint::black_box(&used);
         done
     }
-    let text = "\\documentclass{article}\n\\newwrite\\notes\n\\immediate\\openout\\notes=\\jobname.txt\n\
-                \\newcommand\\said[1]{\\ifnum1=1 (#1)\\fi}\n\\begin{document}\nSome words.\n\n\
-                More text.\\write\\notes{\\said{held}}\n\\csname @@end\\endcsname\n";
+    let text = "\\documentclass{article}\n\\usepackage{listings}\n\\section{Data layout}\nSome words.\n\n\
+                More text.\n\n\\begin{lstlisting}[style=c-style,morecomment={[l]\\%}]\n";
     let dir = crate::support::tmp_root().join("incremental-deeper");
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
@@ -5459,4 +5692,52 @@ fn a_second_pass_meets_the_first_behind_a_file_only_it_finds() {
     assert_eq!(said(&a), said(&full));
     // the rest behind the file is the first pass's: without its states the pass skips nothing
     assert!(skipped > 0 && ran.0 * 2 < ran.1, "the second pass ran {ran:?} steps and skipped {skipped}");
+}
+
+/// `paragraphs` labelled ones behind `first`, built in `passes` that each read the count of passes: what each pass
+/// wrote, and the steps the last one ran of its steps.
+fn held_behind(first: &str, paragraphs: usize, passes: u16, rejoin: bool) -> (Vec<String>, (u64, u64)) {
+    let name = format!("incremental-held-{}-{paragraphs}-{}-{}", first.len(), std::process::id(), THREAD.with(|t| *t));
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(name));
+    let counts = r"\makeatletter\providecommand\runs{0}\AtEndDocument{\immediate\write\@auxout{\gdef\string\runs{\the\numexpr\runs+1\relax}}}";
+    let words = |i| format!("Words fill this paragraph so that it has a line or two.\\label{{p{i}}}\n\n");
+    let body: String = (0..paragraphs).map(words).collect();
+    let text =
+        format!("\\documentclass{{article}}\n{counts}\n\\begin{{document}}\n{first}\n\n{body}\\end{{document}}\n");
+    let main = dir.join("main.tex");
+    std::fs::write(&main, &text).unwrap();
+    let mut cfg = crate::support::config();
+    (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
+    (cfg.limits.build_runs, cfg.limits.build_widen_after) = (passes, passes);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+    (a.written_runs.iter().map(|run| format!("{run:?}")).collect(), checkpoints.ran)
+}
+
+/// Bug: a pass that held one `\write` more for the next page than the pass before met none of its states again, as
+/// the held lists differ until a page ships. A stretch that only adds to the list is taken over with what it added
+/// (the fourth pass ran 36 % of its steps, now 24 %); one that ships the page runs.
+#[test]
+fn a_stretch_that_only_adds_to_the_held_writes_is_taken_over() {
+    if !installed() {
+        return;
+    }
+    // the third pass holds a write more from inside a paragraph, the fourth one less again
+    let more = r"Start \ifnum\runs=2 \write\@auxout{\relax}\fi here.";
+    let (written, ran) = held_behind(more, 400, 4, true);
+    assert_eq!(written, held_behind(more, 400, 4, false).0);
+    assert!(ran.0 * 2 < ran.1, "the fourth pass ran {ran:?} steps behind one more held write");
+    let firsts = [
+        // between paragraphs, where it is an item of the page too
+        r"\ifnum\runs=2 \write\@auxout{\relax}\fi Start.",
+        // each pass another one
+        r"Start \write\@auxout{\gdef\string\was{\runs}}here.",
+        // a page ships in the middle of what follows
+        r"Start \ifnum\runs=2 \write\@auxout{\relax}\fi here.\par\vbox to 2\textheight{}\clearpage",
+    ];
+    for first in firsts {
+        assert_eq!(held_behind(first, 60, 5, true).0, held_behind(first, 60, 5, false).0, "{first}");
+    }
 }

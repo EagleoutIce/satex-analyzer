@@ -397,9 +397,17 @@ fn a_write_to_a_stream_that_is_not_open_is_reported() {
         (format!("{open}\\immediate\\write\\notes{{the draft}}"), 0),
         (format!("{open}\\immediate\\closeout\\notes\n\\immediate\\write\\notes{{the draft}}"), 1),
         ("\\immediate\\write16{the draft}\\immediate\\write-1{x}\\typeout{y}".to_string(), 0),
+        // the run knows the stream, however the write is spelled
+        ("\\newwrite\\notes\n\\newcommand\\note[1]{\\immediate\\write\\notes{#1}}\n\\note{the draft}".into(), 1),
+        ("\\newwrite\\notes\n\\let\\out\\write\\immediate\\out\\notes{the draft}".into(), 1),
+        (format!("{open}\\newcommand\\note[1]{{\\immediate\\write\\notes{{#1}}}}\n\\note{{the draft}}"), 0),
+        ("\\chardef\\nine=9 \\immediate\\write9{the draft}".into(), 0),
+        // `\typeout` writes on a low stream, and a boolean is a low number too
+        ("\\ExplSyntaxOn\\bool_new:N\\l_my_bool\\bool_new:N\\l_our_bool\\bool_set_true:N\\l_our_bool\\ExplSyntaxOff\n\\typeout{y}\\PackageWarning{a}{b}".into(), 0),
+        ("\\makeatletter\\let\\zero\\z@\\count@=\\zero\\typeout{y}".into(), 0),
     ];
     for (i, (body, expected)) in rows.into_iter().enumerate() {
-        let found = of(&format!("write-{i}"), Engine::PdfTeX, &["write-without-open"], &body);
+        let found = of(&format!("stream-{i}"), Engine::PdfTeX, &["write-without-open"], &body);
         assert_eq!(found.len(), expected, "{body}: {found:?}");
     }
 }

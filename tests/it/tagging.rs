@@ -68,7 +68,7 @@ fn the_run_says_what_tagging_it_set_up() {
     }
     let a = analyze(&metadata("lang=de-DE,pdfstandard=ua-2,tagging=on", "", "x"));
     let t = tagging::of(&a).expect("tagging facts");
-    assert!(t.active(), "{:?}", t.tagging);
+    assert_eq!(t.active(), Some(true), "{:?}", t.tagging);
     assert_eq!(t.standards, ["UA-2"]);
     assert_eq!(t.lang, Val::Text("de-DE".into()));
     assert_eq!(t.lang_set, Val::Text("de-DE".into()));
@@ -572,12 +572,12 @@ fn the_tagging_code_says_whether_it_tags() {
     let t = tagging::of(&a).expect("tagging facts");
     assert_eq!(t.tagging, Val::Text("active".into()));
     assert_eq!(t.running, Val::Text("0".into()));
-    assert!(!t.active());
+    assert_eq!(t.active(), Some(false));
     assert_eq!(found(&a, "tagging-incompatible-package"), Vec::<String>::new());
     let on = analyze(&metadata("lang=en,tagging=on", "", BODY));
     let t = tagging::of(&on).expect("tagging facts");
     assert_eq!(t.running, Val::Text("1".into()));
-    assert!(t.active());
+    assert_eq!(t.active(), Some(true));
 }
 
 /// Four graphics without `alt`: one under `\SuspendTagging`, one tagged, one in a group after
@@ -775,4 +775,147 @@ fn a_ref_to_no_label_leaves_the_marks_of_a_tagged_page_whole() {
     let limits: Vec<&str> =
         a.facts.diagnostics.iter().filter(|d| d.code == "limit-reached").map(|d| d.message.as_str()).collect();
     assert!(limits.is_empty(), "{limits:?}");
+}
+
+/// A rule must know who says a thing. `\typeout` with latex-lab's or acmart's own words is the author's
+/// text, and an empty `alt` is no author's text at all. Fault pinned: the rules looked for the words alone.
+#[test]
+fn a_message_the_document_types_is_not_the_tagging_codes() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let graphicx = "\\usepackage{graphicx}\n";
+    let own = "\\newcommand\\say[1]{\\typeout{#1}}\n";
+    let lost = "Alternative text for graphic is missing";
+    let rows = [
+        (format!("\\typeout{{{lost}}}"), 0),
+        (format!("\\say{{{lost}}}"), 0),
+        (format!("\\edef\\x{{{lost}: `a.png'}}\\typeout{{\\x}}"), 0),
+        (format!("\\PackageWarning{{mine}}{{{lost}}}"), 0),
+        ("\\includegraphics{a}".into(), 1),
+        ("\\includegraphics[alt=]{a}".into(), 1),
+        ("\\includegraphics[alt={A duck}]{a}".into(), 0),
+        ("\\newcommand\\pic[1]{\\includegraphics{#1}}\\pic{a}".into(), 1),
+    ];
+    for (body, expected) in rows {
+        let a = analyze(&metadata("lang=en,tagging=on", &format!("{graphicx}{own}"), &format!("Ducks.\n\n{body}")));
+        assert_eq!(found(&a, "graphic-without-alt").len(), expected, "{body}");
+    }
+    let a = analyze(
+        "\\documentclass{article}\n\\begin{document}\nx\\typeout{A possible image without description}\n\\end{document}\n",
+    );
+    assert_eq!(found(&a, "figure-without-description"), Vec::<String>::new());
+}
+
+/// What counts is the language the PDF names, whichever code wrote it there. Fault pinned: only the `lang`
+/// key was read, so a catalog entry of the document's own was missed and an empty key was taken for a language.
+#[test]
+fn the_language_is_the_one_the_pdf_catalog_names() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let catalog = "\\ExplSyntaxOn\\pdfmanagement_add:nnn{Catalog}{Lang}{(de)}\\ExplSyntaxOff\n";
+    let rows = [
+        ("tagging=on", catalog, 0),
+        ("tagging=on", "", 1),
+        ("lang=,tagging=on", "", 1),
+        ("lang=\\mylang,tagging=on", "", 0),
+    ];
+    for (options, preamble, expected) in rows {
+        let a = analyze(&format!("\\newcommand\\mylang{{de}}\n{}", metadata(options, preamble, "x")));
+        assert_eq!(found(&a, "tagging-without-language").len(), expected, "{options} {preamble}");
+        if expected == 0 {
+            assert_eq!(tagging::of(&a).expect("tagging facts").lang, Val::Text("de".into()), "{options} {preamble}");
+        }
+    }
+}
+
+/// A document that tags on one path only may be tagged, so its faults may be there, and the rule says so.
+/// Fault pinned: a state the run could not decide was taken for "not tagged", and every tagging rule was silent.
+#[test]
+fn a_tagging_state_the_run_cannot_decide_is_said_as_such() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let undecided = "\\ifnum\\pdfuniformdeviate2=0 \\def\\state{on}\\else\\def\\state{off}\\fi\n";
+    for (state, sure) in [("\\state", None), ("on", Some(true)), ("off", Some(false))] {
+        // l3keys expands no choice, so an `\edef` does
+        let call = format!("\\edef\\call{{\\noexpand\\DocumentMetadata{{lang=en,tagging={state}}}}}\\call\n");
+        let rest = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\nx\n\\end{document}\n";
+        let a = analyze(&format!("{undecided}{call}{rest}"));
+        let t = tagging::of(&a).expect("tagging facts");
+        assert_eq!(t.active(), sure, "{state}: {:?}", t.tagging);
+        let said = found(&a, "tagging-incompatible-package");
+        assert_eq!(said.is_empty(), sure == Some(false), "{state}: {said:?}");
+        assert!(said.iter().all(|m| m.contains("could not decide") == sure.is_none()), "{state}: {said:?}");
+    }
+}
+
+/// A value known on two paths is one of two values, which is more than nothing. Pinned: the join of
+/// [`Val`]: idempotent, commutative, `Unknown` on top, and `Unknown` past the bound.
+#[test]
+fn the_values_of_a_property_join_to_their_set() {
+    let text = |s: &str| Val::Text(s.into());
+    let all = [Val::Empty, text("on"), text("off"), text("on").join(text("off"), 4), Val::Unknown];
+    for a in &all {
+        assert_eq!(a.clone().join(a.clone(), 4), *a);
+        assert_eq!(a.clone().join(Val::Unknown, 4), Val::Unknown);
+        for b in &all {
+            let (ab, ba) = (a.clone().join(b.clone(), 4), b.clone().join(a.clone(), 4));
+            assert!(all.iter().all(|v| ab.clone().join(v.clone(), 4) == ba.clone().join(v.clone(), 4)), "{a:?} {b:?}");
+        }
+    }
+    let two = text("on").join(text("off"), 4);
+    assert_eq!((two.is("on"), two.is("x"), two.empty()), (None, Some(false), Some(false)));
+    assert_eq!((text("on").is("on"), Val::Unknown.is("on"), Val::Empty.empty()), (Some(true), None, Some(true)));
+    assert_eq!(two.join(text("draft"), 2), Val::Unknown);
+}
+
+/// TeX meets the class first or it does not, whichever file holds either call. Fault pinned: two line
+/// numbers of one file were compared.
+#[test]
+fn metadata_after_a_class_in_another_file_is_reported() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (class, call) = ("\\documentclass{article}\n", "\\DocumentMetadata{tagging=on}\n");
+    let body = "\\begin{document}\nx\n\\end{document}\n";
+    let rows = [
+        (format!("\\input{{part}}\n{call}{body}"), class, 1),
+        (format!("{class}\\input{{part}}\n{body}"), call, 1),
+        (format!("{call}\\input{{part}}\n{body}"), class, 0),
+        (format!("\\input{{part}}\n{class}{body}"), call, 0),
+    ];
+    for (i, (main, part, expected)) in rows.iter().enumerate() {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("metadata-order-{i}")));
+        std::fs::write(dir.join("part.tex"), part).unwrap();
+        std::fs::write(dir.join("main.tex"), main).unwrap();
+        let cfg = crate::support::config();
+        let a = satex::analysis::machine::Machine::analyze(main, Some(&dir.join("main.tex")), &cfg);
+        assert_eq!(found(&a, "metadata-after-class").len(), *expected, "{main}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What a screen reader gets is in the PDF, so the run's own structure elements decide, not who made them.
+/// Fault pinned: only `\includegraphics` warns, so a figure tagged by hand without a text passed in silence.
+#[test]
+fn a_figure_tagged_by_hand_needs_a_text() {
+    if !crate::support::tagging_installed() {
+        return;
+    }
+    let rows = [
+        ("tag=Figure", 1),
+        ("tag=\\kind", 1),
+        ("tag=Figure,alt={A duck}", 0),
+        ("tag=Figure,actualtext={A duck}", 0),
+        ("tag=Div", 0),
+    ];
+    for (keys, expected) in rows {
+        let body = format!(
+            "Text.\n\n\\tagstructbegin{{{keys}}}\\tagmcbegin{{tag=Figure}}\\rule{{1cm}}{{1cm}}\\tagmcend\\tagstructend\n\nText."
+        );
+        let a = analyze(&metadata("lang=en,tagging=on", "\\newcommand\\kind{Figure}\n", &body));
+        assert_eq!(found(&a, "graphic-without-alt").len(), expected, "{keys}");
+    }
 }

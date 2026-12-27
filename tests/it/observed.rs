@@ -600,6 +600,7 @@ fn a_skip_met_again_counts_where_it_is_met() {
         origin: None,
         opened: None,
         after,
+        uses: 0,
     };
     facts.diagnostics.push(row("site-forks-widened", 2));
     facts.skips = vec![2, 9].into();

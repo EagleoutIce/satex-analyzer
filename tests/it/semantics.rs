@@ -475,6 +475,89 @@ fn document_command_signature_is_parsed() {
     assert_eq!(spec.items.len(), 3);
 }
 
+/// `\x`, `\x[]` and `\x[a]` are three calls where an argument may have no value (usrguide § 2.1), so `left_out` tells
+/// "no value" from a default, and an empty default from both. The signature keeps its short letters. Pins: nothing told
+/// `o` from `O{}`, nor `e{^_}` from `E{^_}{{a}{}}`, and the processors `={key}` and `!` were lost.
+#[test]
+fn a_signature_tells_no_value_from_a_default() {
+    if !crate::support::kernel_has("\\NewDocumentCommand") {
+        return;
+    }
+    let mut forms = vec![
+        ("o", "o", "#1 no value"),
+        ("O{}", "o", "#1 {}"),
+        ("O{dd}m", "O{dd}m", "#1 {dd}"),
+        ("d<>", "d<>", "#1 no value"),
+        ("D<>{}", "d<>", "#1 {}"),
+        ("m", "m", ""),
+        ("som", "som", "#1 no value"),
+        ("e{^_}", "e{^}e{_}", "#1 no value, #2 no value"),
+        ("E{^_}{{a}{}}", "e{^}e{_}", "#1 {a}, #2 {}"),
+        ("O{#2}m", "om", "#1 {#2}"),
+        ("O{x#2}m", "om", "#1 {x#2}"),
+        ("sO{#3}m", "som", "#1 {#2}"),
+        ("m!o", "mo", "#2 no value (!)"),
+    ];
+    if crate::support::kernel_has("__cmd_normalize_type_=:w") {
+        forms.push(("={cap}O{}m", "om", "#1 {} (={cap})"));
+    }
+    let name = |i: usize| format!("q{}", char::from(b'a' + i as u8));
+    let source: String = (forms.iter().enumerate())
+        .map(|(i, (spec, ..))| {
+            let used: String = (1..=if spec.starts_with('m') && spec.len() == 1 { 1 } else { 2 })
+                .filter(|n| n <= &spec.matches(['o', 'O', 'd', 'D', 'm', 's', '^', '_']).count())
+                .map(|n| format!("(#{n})"))
+                .collect();
+            format!("\\NewDocumentCommand\\{}{{{spec}}}{{{used}}}\n", name(i))
+        })
+        .collect();
+    let analysis = analyze_kernel(&source);
+    for (i, (spec, signature, left_out)) in forms.iter().enumerate() {
+        let (rows, _) = query::explain(&analysis, &[name(i)], false).expect("explained");
+        let row = &rows[0];
+        let holds: Vec<&str> =
+            row.get("left_out").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()).collect();
+        let shown = row.get("signature").and_then(|v| v.as_str()).unwrap_or_default();
+        assert_eq!((shown, holds.join(", ").as_str()), (*signature, *left_out), "{spec}");
+    }
+}
+
+/// `\newcommand` has no "no value": its optional argument is its default, an empty one for `[]`.
+#[test]
+fn newcommand_with_an_empty_default_is_no_missing_value() {
+    let analysis = analyze_kernel(r"\newcommand\qa[2][]{#1:#2}\newcommand\qb[1][x y]{#1}");
+    for (name, signature) in [("qa", "om"), ("qb", "O{x y}")] {
+        let definition = definition(&analysis, name).expect("defined");
+        assert_eq!(query::signature(&analysis, definition.name).expect("signature").raw, signature);
+    }
+}
+
+/// Soundness: LaTeX decides `\IfNoValueTF` on a call by whether the argument stands there, `\IfBlankTF` by its text:
+/// `\x` has no value, `\x[]` has an empty one. After a branch the run cannot decide, each branch may run.
+#[test]
+fn no_value_and_an_empty_value_are_two_values() {
+    if !crate::support::kernel_has("\\NewDocumentCommand") {
+        return;
+    }
+    let analysis = analyze_kernel(
+        r"\NewDocumentCommand\x{m o}{\IfNoValueTF{#2}{\gdef#1{none}}{\IfBlankTF{#2}{\gdef#1{blank}}{\gdef#1{text}}}}
+          \x\ra \x\rb[] \x\rc[ ] \x\rd[a]
+          \NewDocumentCommand\y{o}{\IfNoValueTF{#1}{\gdef\none{}}{\gdef\some{}}}
+          \def\z{\ifnum\pdfuniformdeviate2=0 \y\else\y[]\fi}\z
+          \NewDocumentCommand\give{o}{\ifnum\pdfuniformdeviate2=0 \def\arg{#1}\else\def\arg{}\fi}\give
+          \edef\test{\noexpand\IfNoValueTF{\unexpanded\expandafter{\arg}}}\test{\gdef\joined{}}{\gdef\other{}}",
+    );
+    let body = |name: &str| {
+        let symbol = analysis.interner.lookup(name).expect(name);
+        let meaning = analysis.env.meaning(symbol);
+        analysis.spelled(&meaning.as_macro().expect(name).replacement_text)
+    };
+    assert_eq!(["ra", "rb", "rc", "rd"].map(body), ["none", "blank", "blank", "text"]);
+    for name in ["none", "some", "joined", "other"] {
+        assert!(crate::support::maybe_defined(&analysis, name), "{name}");
+    }
+}
+
 #[test]
 fn environments_define_both_halves() {
     let analysis = analyze_kernel(r"\newenvironment{qbox}[1][plain]{begin #1}{end}");
@@ -2334,6 +2417,33 @@ fn a_name_that_is_one_of_several_may_be_relax_after() {
                 assert!(crate::support::maybe_defined(&analysis, name), "\\{name} after {source}, {paths} paths");
             }
         }
+    }
+}
+
+/// `\csname` over an unknown number touches only the names the number spells. `\foo12` (digits read as letters) stays
+/// undefined for certain, `\foo2` is `\relax` in some runs and undefined in the others: both are said. pdfTeX: "Undefined
+/// control sequence" for `\foo12` in every run, for `\foo2` unless `\count1` is 2.
+#[test]
+fn a_name_a_csname_cannot_have_made_stays_undefined() {
+    use satex::analysis::facts::MeaningKind;
+    // Few names, one digit, and an interval too wide for a path each.
+    let numbers = [("4", "2", "12"), ("10", "2", "12"), ("60", "12", "112")];
+    for ((below, in_it, beyond), paths) in numbers.into_iter().flat_map(|row| [(row, 1), (row, 64)]) {
+        let mut cfg = crate::support::bare();
+        cfg.limits.site_forks = paths;
+        let source = format!(
+            r"{PRELUDE}\count1=\pdfuniformdeviate {below} \relax\csname foo\the\count1\endcsname
+              \catcode`\2=11 \catcode`\1=11 \foo{beyond} \foo{in_it} "
+        );
+        let analysis = Machine::analyze(&source, None, &cfg);
+        let kinds = |name: &str| -> Vec<MeaningKind> {
+            let uses = analysis.facts.expansions.iter();
+            uses.filter(|e| analysis.interner.name(e.name) == name).map(|e| e.meaning).collect()
+        };
+        let (beyond, in_it) = (kinds(&format!("foo{beyond}")), kinds(&format!("foo{in_it}")));
+        let certain = |k: &MeaningKind| *k == MeaningKind::Undefined;
+        assert!(!beyond.is_empty() && beyond.iter().all(certain), "below {below}, {paths} paths: {beyond:?}");
+        assert!(in_it.iter().any(|k| k.undefined()), "below {below}, {paths} paths: {in_it:?}");
     }
 }
 

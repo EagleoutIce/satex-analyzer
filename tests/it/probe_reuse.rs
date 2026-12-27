@@ -7,7 +7,7 @@ use satex::analysis::probe::{self, State};
 use satex::engine::tex::Sym;
 
 /// The process has one store of answers: a test that empties it runs beside no other that uses it.
-static STORE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub(crate) static STORE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Settings under which each run finds its own answers: what these tests ask of one run, no other process's store says.
 fn config() -> satex::project::config::Config {
@@ -568,6 +568,7 @@ fn idle_trials_are_of_the_text_s_commands_bounded_and_kept() {
     if !installed() {
         return;
     }
+    let _store = satex::util::lock(&STORE);
     let source = "\\documentclass{article}\n\\begin{document}\n\\textbf{a}\\emph{b}\\underline{c}\n\\end{document}\n";
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("probes-idle"));
     let mut cfg = config();

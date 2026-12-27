@@ -11044,3 +11044,120 @@ fn an_open_documented_source_shows_the_findings_of_its_package() {
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// Pins V14: a document never saved got no findings, hover or completion, and the editor said nothing.
+#[test]
+fn an_unsaved_document_gets_findings_under_its_own_uri() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-untitled-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut server = serve(&dir, true);
+    let uri = "untitled:Untitled-1";
+    let text = "\\documentclass{article}\n\\begin{document}\n\\undefinedthing\n\\end{document}\n";
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } }),
+    );
+    let published = loop {
+        let p = server.published();
+        if p["params"]["diagnostics"].to_string().contains("undefinedthing") {
+            break p;
+        }
+    };
+    assert_eq!(published["params"]["uri"], uri);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `\newaliascnt{twin}{main}` makes two names of one counter, so who asks where the counter is used wants
+/// both. Pins that hover and completion named no alias and that the references held only the one name.
+#[test]
+fn a_counter_alias_is_one_counter_to_the_editor() {
+    let text = "\\documentclass{article}\n\\usepackage{aliascnt}\n\\newcounter{main}\n\\newaliascnt{twin}{main}\n\
+                \\begin{document}\n\\stepcounter{main}\\stepcounter{twin}\\thetwin\n\\end{document}\n";
+    if !crate::support::ships_what_it_loads(std::path::Path::new("."), text) {
+        return;
+    }
+    let (mut server, uri, _, dir) = open_loaded("counter-alias", text);
+    for (line, character, other) in [(5, 14, "twin"), (5, 32, "main"), (3, 20, "twin")] {
+        let hover = ask_at(&mut server, "textDocument/hover", &uri, line, character);
+        let hover = hover["contents"]["value"].as_str().unwrap_or_default().to_string();
+        assert!(hover.contains(&format!("the same counter as `{other}`")), "{line}:{character}: {hover}");
+    }
+    let items = ask_at(&mut server, "textDocument/completion", &uri, 5, 13);
+    let items = items["items"].as_array().or(items.as_array()).cloned().unwrap_or_default();
+    let twin = items.iter().find(|i| i["label"] == "twin").unwrap_or_else(|| panic!("{items:?}"));
+    assert!(twin["detail"].as_str().is_some_and(|d| d.contains("the same counter as `main`")), "{twin}");
+    let id = server.request(
+        "textDocument/references",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 5, "character": 14 },
+                "context": { "includeDeclaration": true } }),
+    );
+    let found = server.response(id)["result"].clone();
+    let mut at: Vec<(u64, u64)> = (found.as_array().into_iter().flatten())
+        .map(|l| &l["range"]["start"])
+        .map(|p| (p["line"].as_u64().unwrap_or(99), p["character"].as_u64().unwrap_or(99)))
+        .collect();
+    at.sort_unstable();
+    at.dedup();
+    assert_eq!(at, [(2, 12), (3, 13), (3, 19), (5, 13), (5, 31)], "{found}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pins V13: `\begin{abstract}` came with an `\item`, as `quotation` makes it a list that sets its own item.
+#[test]
+fn only_a_list_the_author_fills_comes_with_an_item() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\newenvironment{steps}{\\list{-}{}}{\\endlist}\n\\begin{document}\nx\n\\begin{\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("list-items", text);
+    let items = complete(&mut server, &uri, 4, "\\begin{".len() as u32);
+    let body = |name: &str| {
+        let item = items.iter().find(|i| i["label"] == name).unwrap_or_else(|| panic!("{name}: {:?}", labels(&items)));
+        item["textEdit"]["newText"].as_str().unwrap_or_default().contains("\\item")
+    };
+    for name in ["itemize", "enumerate", "description", "steps"] {
+        assert!(body(name), "{name} is a list");
+    }
+    for name in ["abstract", "quotation", "center"] {
+        assert!(!body(name), "{name} sets its own item");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pins V13: behind a model the argument is that model's value, and color names were offered in it.
+#[test]
+fn a_value_behind_a_color_model_completes_no_names() {
+    let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{mine}{rgb}{0,0,1}\n\\begin{document}\n\\textcolor[HTML]{}{a}\n\\textcolor[named]{}{b}\n\\textcolor{}{c}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("color-model", text);
+    let mut offers = |line: u32, before: &str| {
+        complete(&mut server, &uri, line, before.len() as u32).iter().any(|i| i["label"] == "mine")
+    };
+    if crate::support::installed() {
+        assert!(!offers(4, "\\textcolor[HTML]{"), "a value, not a name");
+        assert!(offers(5, "\\textcolor[named]{"), "the named model takes names");
+        assert!(offers(6, "\\textcolor{"), "no model: a name");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pins V12: under OT1 the hover's "Typesets" lost the umlaut `\accent` builds.
+#[test]
+fn a_hover_shows_the_letter_an_accent_builds() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\section{Einführung}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("hover-accent", text);
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 4 } }),
+    );
+    let shown = server.response(id)["result"].to_string();
+    assert!(shown.contains("1 Einführung"), "{shown}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}

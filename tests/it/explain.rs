@@ -432,9 +432,28 @@ fn expl3_signature_mismatch_reports_a_function_that_takes_fewer() {
         r"\ExplSyntaxOn
 \cs_new:Npn \my_short:nn #1 { #1 }
 \cs_new:Npn \my_right:nn #1#2 { #1#2 }
+\cs_new:Npn \my_after:nn #1#2 { \my_four:nnnn {#1} {#2} }
+\cs_new:Npn \my_four:nnnn #1#2#3#4 { #1#2#3#4 }
 \ExplSyntaxOff",
     );
     assert_eq!(found, vec![r"\my_short:nn".to_string()]);
+}
+
+/// siunitx hands on a text of several groups as `#1` without braces: how many arguments that is, no definition tells.
+/// One token (`N`) is one argument, and a group is one. Bug: `\my_open:nnN` was said to take 4.
+#[test]
+fn a_parameter_without_braces_may_be_many_arguments() {
+    let found = expl3_mismatches(
+        r"\ExplSyntaxOn
+\cs_new:Npn \my_all:nnnN #1#2#3#4 { [#1#2#3#4] }
+\cs_new:Npn \my_open:nnN #1 { \my_all:nnnN #1 }
+\cs_new:Npn \my_group:nnN #1 { \my_all:nnnN {#1} }
+\cs_new:Npn \my_token:NnN #1 { \my_all:nnnN #1 }
+\cs_new:Npn \my_more:n #1#2 { #1#2 }
+\ExplSyntaxOff",
+    );
+    let names = [r"\my_group:nnN", r"\my_token:NnN", r"\my_more:n"].map(str::to_string);
+    assert_eq!(std::collections::BTreeSet::from_iter(found), std::collections::BTreeSet::from(names));
 }
 
 #[test]
@@ -644,10 +663,30 @@ fn forms_a_lookahead_leads_to() {
 \def\st{\@ifstar\sta\stb}\def\sta#1#2{}\def\stb#1{}
 \makeatother",
     );
-    assert_calls(&analysis, &[("brace", r"\brace{1}{2}", "lm"), ("nx", r"\nx[1]", "o"), ("st", r"\st*?{1}", "sm")]);
+    assert_calls(&analysis, &[("brace", r"\brace1{2}", "lm"), ("nx", r"\nx[1]", "o"), ("st", r"\st*?{1}", "sm")]);
     let forms = |name: &str| explain_one(&analysis, name).get("forms").cloned();
     assert_eq!(forms("nx"), Some(json!(["u{.}"])));
     assert_eq!(forms("st"), Some(json!(["smm"])));
+}
+
+/// What stands before a group is one text (color.sty's `[model]`, a `\def`'s parameter text), and what is read behind
+/// the group counts.
+#[test]
+fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_kernel(
+        r"\makeatletter
+\def\mine#1#{\@mine{#1}}\def\@mine#1#2#3{(#1)(#2)(#3)}
+\def\two#1#{\@two{#1}}\def\@two#1#2{(#1)(#2)}
+\newcommand\cdef[1]{\expandafter\def\csname#1\endcsname}
+\makeatother",
+    );
+    assert_calls(
+        &analysis,
+        &[("mine", r"\mine1{2}{3}", "lmm"), ("two", r"\two1{2}", "lm"), ("cdef", r"\cdef{1}2{3}", "mlm")],
+    );
 }
 
 #[test]
@@ -1572,7 +1611,9 @@ fn colors_read_as_color_names() {
     assert!(line("usage", "colorlet").ends_with("{⟨color name⟩}"), "{text}");
     assert!(line("types", "colorlet") == "#4 color name", "{text}");
     assert!(line("usage", "color").ends_with("{⟨color name⟩}"), "{text}");
-    assert!(line("usage", "textcolor").starts_with(r"\textcolor{⟨color name⟩}"), "{text}");
+    // xcolor.sty: `\def\textcolor#1#{\@textcolor{#1}}`, so the text up to the brace is an argument, and the name the next
+    assert!(line("usage", "textcolor").starts_with(r"\textcolor⟨arg1⟩{⟨color name⟩}"), "{text}");
+    assert_eq!(line("types", "textcolor"), "#2 color name", "{text}");
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
 
@@ -1764,5 +1805,32 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     {
         let text = explained(name);
         assert!(text.contains(expected), "\\{name}: {expected} in {text}");
+    }
+}
+
+/// Two names that stand for one register are one counter, whichever code made the second: aliascnt, a
+/// `\let`, or the 2026 kernel's `\newcounteralias`. Pins that nothing said so.
+#[test]
+fn a_counter_names_the_others_of_its_register() {
+    if !installed() {
+        return;
+    }
+    let mut made = vec![
+        "\\let\\c@twin\\c@main",
+        "\\expandafter\\let\\csname c@twin\\expandafter\\endcsname\\csname c@main\\endcsname",
+    ];
+    if crate::support::kernel_has("\\newcounteralias") {
+        made.push("\\newcounteralias{twin}{main}");
+    }
+    for alias in made {
+        let source = format!(
+            "\\documentclass{{article}}\\makeatletter\\newcounter{{main}}\\newcounter{{lone}}{alias}\\makeatother\n\
+             \\begin{{document}}\\stepcounter{{twin}}\\stepcounter{{lone}}\\end{{document}}"
+        );
+        let analysis = analyze_latex(&source);
+        let same = |name: &str| explain_one(&analysis, name).get("same_counter").cloned();
+        assert_eq!(same("c@main"), Some(json!(["twin"])), "{alias}");
+        assert_eq!(same("c@twin"), Some(json!(["main"])), "{alias}");
+        assert_eq!(same("c@lone"), None, "{alias}");
     }
 }

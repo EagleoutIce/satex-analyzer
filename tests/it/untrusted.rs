@@ -25,6 +25,8 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
 fn satex(root: &Path) -> Command {
     let mut command = crate::support::satex();
     command.current_dir(root.join("project")).env("SATEX_CACHE", root.join("cache")).env("HOME", root.join("home"));
+    // a fixed clock: else a second build that starts in the next minute runs again (`compile.clock`)
+    command.env("SOURCE_DATE_EPOCH", "0").env("FORCE_SOURCE_DATE", "1");
     command
 }
 
@@ -243,6 +245,37 @@ fn a_build_leaves_no_variable_of_the_shell_in_the_project() {
         assert!(!held, "{} holds the value", file.path().display());
     }
     assert!(!build("other-value").contains("up to date"), "another value is another build");
+}
+
+/// A format still being built parts no build: the second one is up to date while the format's lock is held and it
+/// has no key yet.
+#[cfg(unix)]
+#[test]
+fn a_format_being_built_parts_no_build() {
+    if missing(&["pdflatex"]) {
+        return;
+    }
+    let root = project("format-held", &[("doc.tex", DOC)]);
+    let first = compile(&root, "doc.tex", &[]);
+    let locks: Vec<PathBuf> = walkdir::WalkDir::new(root.join("cache"))
+        .into_iter()
+        .flatten()
+        .map(|e| e.into_path())
+        .filter(|p| p.extension().is_some_and(|x| x == "dumping"))
+        .collect();
+    assert!(!locks.is_empty(), "no format was started: {first}");
+    // waits for the dump that runs, then stands in for one
+    let _held: Vec<std::fs::File> = locks
+        .iter()
+        .map(|p| {
+            let file = std::fs::File::open(p).unwrap();
+            file.lock().unwrap();
+            let _ = std::fs::remove_file(p.with_extension("key"));
+            file
+        })
+        .collect();
+    let again = compile(&root, "doc.tex", &[]);
+    assert!(again.contains("up to date"), "{again}");
 }
 
 /// The state folders a build set aside in `project`.

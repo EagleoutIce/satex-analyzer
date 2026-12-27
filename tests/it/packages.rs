@@ -500,6 +500,86 @@ fn a_theme_is_read_after_the_class_it_expects() {
     assert!(undefined(&Machine::analyze(source, Some(&path), &off)) > 0);
 }
 
+/// The run of the installed package `name` alone, and what it was read after.
+#[cfg(test)]
+fn alone(name: &str) -> Option<(Analysis, Vec<String>)> {
+    let request = crate::support::config().distribution_request();
+    let kind = satex::engine::builtins::LoadKind::Package;
+    let path =
+        satex::engine::loader::Resolver::new(Vec::new(), request).resolve(name, kind, std::path::Path::new("."))?;
+    let source = satex::engine::source::decode(&std::fs::read(&path).ok()?);
+    let mut cfg = crate::support::config();
+    cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
+    let analysis = Machine::analyze(&source, Some(&path), &cfg);
+    let said = analysis.facts.diagnostics.iter().filter(|d| d.code == "expected-load");
+    let said = said.map(|d| d.message.clone()).collect();
+    Some((analysis, said))
+}
+
+/// The classes `analysis` loaded.
+#[cfg(test)]
+fn classes(analysis: &Analysis) -> Vec<&str> {
+    let class = |l: &&satex::analysis::facts::Load| l.kind == satex::engine::builtins::LoadKind::Class;
+    analysis.facts.loads.iter().filter(class).map(|l| l.name.as_str()).collect()
+}
+
+/// That a class loads a package is no need of the package: hu-berlin-letter loads fontspec and with it luaotfload,
+/// unigrazpub loads doclicense, and fancyslides loads tikz, whose commands tikz-3dplot uses.
+#[test]
+fn a_package_is_not_read_under_a_class_that_only_loads_it() {
+    if !installed() {
+        return;
+    }
+    for name in ["luamplib", "luaotfload", "luakeys", "doclicense", "tikz-3dplot"] {
+        let Some((analysis, said)) = alone(name) else { continue };
+        assert_eq!(classes(&analysis), ["article"], "{name}: {said:?}");
+        match name {
+            "tikz-3dplot" => assert!(said.iter().any(|m| m.starts_with("read after tikz,")), "{name}: {said:?}"),
+            "doclicense" => assert!(said.is_empty(), "{name}: {said:?}"),
+            // `\directlua` is no name a file defines
+            _ => assert!(
+                said.iter().all(|m| m.starts_with("read with lualatex,")) && !said.is_empty(),
+                "{name}: {said:?}"
+            ),
+        }
+    }
+}
+
+/// envlab raises an error unless `\makelabels` is defined, and the error names a letter class.
+#[test]
+fn a_package_that_stops_without_a_class_is_read_under_it() {
+    if !installed() {
+        return;
+    }
+    let Some((analysis, said)) = alone("envlab") else { return };
+    assert_eq!(classes(&analysis), ["letter"], "{said:?}");
+    assert!(said.iter().any(|m| m.contains("raises an error")), "{said:?}");
+}
+
+/// A test with an error behind it needs what it tests, and one without does not.
+#[test]
+fn a_test_needs_a_class_only_where_an_error_follows() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("satex-expect-test-{}", std::process::id())),
+    );
+    let read = |source: &str| {
+        let path = dir.join("needsdemo.sty");
+        std::fs::write(&path, source).unwrap();
+        Machine::analyze(source, Some(&path), &crate::support::config())
+    };
+    let error = "\\PackageError{needsdemo}{Load another class}{}";
+    let chapters = read(&format!("\\ifx\\chapter\\undefined{error}\\fi\n"));
+    assert!(defined(&chapters, "chapter"), "{:?}", classes(&chapters));
+    let said = chapters.facts.diagnostics.iter().find(|d| d.code == "expected-load").map(|d| d.message.as_str());
+    assert!(said.is_some_and(|m| m.contains("It may also be")), "{said:?}");
+    assert_eq!(classes(&read(&format!("\\@ifclassloaded{{memoir}}{{}}{{{error}}}\n"))), ["memoir"]);
+    assert_eq!(classes(&read("\\ifx\\chapter\\undefined\\def\\needsdemo{}\\fi\n")), ["article"]);
+    assert_eq!(classes(&read("\\@ifclassloaded{memoir}{\\def\\needsdemo{}}{}\n")), ["article"]);
+}
+
 /// A package analyzed alone is read as a document loads it (`load.alone`): under a class, by `\usepackage`,
 /// before an empty body. Read bare, it ran outside every package, which LaTeX never does: `\ProcessOptions`
 /// and `\@currname` had no package (todonotes: `Unknown option \opt@.`), no class set the page (geometry:

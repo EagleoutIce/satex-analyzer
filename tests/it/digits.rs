@@ -30,6 +30,7 @@ const ROWS: &[(&str, &str, [&str; 4])] = &[
         ["0", "2.645751311064591", "3.162277660168379", "255.9980468675494"],
     ),
     ("xint", "\\xintiiAdd{\\the\\u}{5}", ["5", "12", "15", "65540"]),
+    ("xint", "\\xintiiAdd{\\the\\v}{5}", ["5", "12", "5", "10"]),
     ("xint", "\\xintiiCmp{\\the\\u}{5}", ["-1", "1", "1", "1"]),
     ("xint", "\\xintiiMul{\\the\\u}{123456789012}", ["0", "864197523084", "1234567890120", "8090740667901420"]),
     ("bigintcalc", "\\bigintcalcAdd{\\the\\u}{5}", ["5", "12", "15", "65540"]),
@@ -114,6 +115,72 @@ fn a_cut_scan_keeps_the_text_behind_it() {
     }
     let source = document("bigintcalc", "\\bigintcalcAdd{\\the\\u}{5} z\\def\\after{kept}");
     assert_eq!(crate::support::last_body(&crate::support::analyze_latex(&source), "after"), "kept");
+}
+
+/// A body scan given up still ends at its own `}`: a brace `\expandafter` read and put back is one of the body's, and one
+/// in the lists dropped closes what the body holds. Bug (str conversion of l3kernel): the `}` went with the lists, and the
+/// file was read to its end as the definition.
+#[test]
+fn a_body_scan_given_up_ends_at_its_own_brace() {
+    let bodies = [r"\expandafter\m", r"\expandafter\m{a}b", r"\expandafter\z{\m c}b", r"\w b", r"{\expandafter\m}b"];
+    for body in bodies {
+        let mut cfg = crate::support::bare();
+        cfg.limits.scan_forks = 1;
+        let source = format!(
+            r"{}\count1=\pdfuniformdeviate 100 \def\d#1{{\ifnum\count1>#1 1\else 2\fi}}\def\z{{}}
+              \def\m{{\number\d5\d6\d7\d8 }}\def\w{{{{\m}}}}\edef\x{{{body}}}\edef\y{{y}}\def\After{{}}",
+            crate::support::PRELUDE
+        );
+        let analysis = satex::analysis::machine::Machine::analyze(&source, None, &cfg);
+        assert_eq!(crate::support::presence(&analysis, "After"), "1", "after {body}");
+        assert_eq!(crate::support::last_body(&analysis, "y"), "y", "after {body}");
+        let text = crate::support::last_body(&analysis, "x");
+        assert_eq!(text.matches('{').count(), text.matches('}').count(), "{body} gives {text}");
+        let raised = |code| !crate::support::diagnosed(&analysis, code).is_empty();
+        assert!(raised("undecided-number") && !raised("too-many-braces") && !raised("file-ended"), "after {body}");
+    }
+}
+
+/// A literal of a definition uses up the digit it matches: `\s1#1!` on 100 to 109 leaves the two digits after the 1, and
+/// a digit that is certainly another one does not match.
+#[test]
+fn a_literal_uses_up_the_digit_it_matches() {
+    let source = r"\def\two#1#2#3!{\ifnum#1=0 \def\zero{}\else\def\bad{}\fi
+        \ifnum#2=0 \def\low{}\fi \ifnum#2=9 \def\high{}\fi}
+        \def\s1#1!{\two#1!}\def\t2#1!{\def\wrong{}}\count2=\pdfuniformdeviate 10 \relax
+        \expandafter\s\the\numexpr100+\count2\relax!\expandafter\t\the\numexpr100+\count2\relax!";
+    let source = format!("{}{source}", crate::support::PRELUDE);
+    let analysis = satex::analysis::machine::Machine::analyze(&source, None, &crate::support::bare());
+    let presence = |name| crate::support::presence(&analysis, name);
+    assert_eq!(["zero", "bad", "low", "high", "wrong"].map(presence), ["1", "0", "?", "?", "0"]);
+}
+
+/// A digit that cannot be the delimiter does not end an argument: of 200000005 to 14 the first is a 2. pdfTeX: `#2` is
+/// `;` in every run. Bug (`\xintiiAdd`): one arm took the 2 for the 1.
+#[test]
+fn a_digit_that_is_no_delimiter_stays_in_the_argument() {
+    let source = r"\def\d#11#2#3!#4!{\ifnum#1=2 \def\two{}\fi\ifx;#2\def\semi{}\else\def\bad{}\fi}\def\c#1#2;{\d#11;!1;!}
+        \count1=\pdfuniformdeviate 10 \expandafter\c\the\numexpr200000005+\count1\relax;";
+    let source = format!("{}{source}", crate::support::PRELUDE);
+    let analysis = satex::analysis::machine::Machine::analyze(&source, None, &crate::support::bare());
+    assert_eq!(["two", "semi", "bad"].map(|name| crate::support::presence(&analysis, name)), ["1", "1", "0"]);
+}
+
+/// A call in the operand of a test, there on some runs only, may take the `\fi`: the skip of the false arm then stays in
+/// the `\edef` it stands in. Bug: it read on to the end of the file. pdfLaTeX reads both conversions and what follows.
+#[test]
+fn a_skip_past_an_approximation_stays_in_its_text() {
+    if !installed() {
+        return;
+    }
+    let hex = r"\int_to_Hex:n{\int_rand:n {16777215}}";
+    let source = format!(
+        "\\documentclass{{article}}\\ExplSyntaxOn\n\\tl_gset:Ne\\g__str_result_tl{{{hex} {hex}}}\n\\use:c{{__str_convert_decode_:}}\n\
+         \\use:c{{__str_convert_encode_utf8:}}\n\\def\\After{{}}\\ExplSyntaxOff\\begin{{document}}x\\end{{document}}\n"
+    );
+    let analysis = crate::support::analyze_latex(&source);
+    assert_eq!(crate::support::presence(&analysis, "After"), "1");
+    assert_eq!(crate::support::diagnosed(&analysis, "file-ended"), Vec::<String>::new());
 }
 
 /// Calls `\g` for each digit of a number, up to `\q`. A digit `0` makes the name `\named`.

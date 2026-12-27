@@ -1210,3 +1210,55 @@ if dir == '' then tex.sprint('\string\\def\string\\yes{}') else tex.sprint('\str
     let analysis = Machine::analyze(source, None, &cfg);
     assert!(defined(&analysis, "yes") && undefined(&analysis, "no"));
 }
+
+/// Packages whose Lua registers callbacks on typeset lists or asks for what satex does not follow load to their end.
+/// Bugs pinned: the run of the module stopped there, all it had set was unknown, and luacolor's own check then said
+/// "Wrong version of lua module", lua-ul and luamplib ended in errors of names no one knew. An older luamplib looks for its
+/// cache folder while it loads, whose place is not known.
+#[test]
+fn packages_with_a_lua_module_load_without_an_error() {
+    for (package, module, has) in [
+        ("luacolor", "luacolor.lua", ""),
+        ("lua-ul", "lua-ul.lua", ""),
+        ("luamplib", "luamplib.lua", "return cachedir"),
+    ] {
+        if !crate::support::installed_file_has(module, has) {
+            continue;
+        }
+        let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\begin{{document}}\nText.\n\\end{{document}}\n"
+        );
+        let analysis = Machine::analyze(&source, None, &cfg);
+        assert!(!analysis.stopped(), "{package}");
+        let codes = crate::support::codes(&analysis);
+        assert!(!codes.iter().any(|c| c == "raised-error" || c == "unresolved-file"), "{package}: {codes:?}");
+    }
+}
+
+/// Checked with `lualatex` (TeX Live 2025 and 2026): each of these runs to its end and answers so. Bug pinned: each
+/// stopped the chunk.
+#[test]
+fn the_libraries_answer_what_packages_ask_first() {
+    for (what, code) in [
+        ("a callback on lists", "callback.register('hpack_filter', function(h) return h end)"),
+        ("taken back", "callback.register('hpack_filter', nil)"),
+        ("the properties", "assert(node.direct.get_properties_table() == node.get_properties_table())"),
+        ("a subtype", "assert(node.subtypes('kern')[3] == 'italiccorrection')"),
+        ("a subtype by number", "assert(node.subtypes(node.id('kern'))[3] == 'italiccorrection')"),
+        ("another program's search", "local mp = kpse.new('luatex', 'mpost')"),
+        ("a seed of the clock", "math.randomseed(os.time())"),
+    ] {
+        let end = r"tex.sprint('\string\\def\string\\ended{}')";
+        let analysis = primitives(&format!(r"\directlua{{{code} {end}}}"));
+        assert!(defined(&analysis, "ended"), "{what}");
+    }
+    // What follows an unknown seed is unknown, and what a callback may do to TeX may have been done.
+    let analysis = primitives(
+        r"\directlua{math.randomseed(os.time()) if math.random(2) == 1 then tex.sprint('\string\\def\string\\one{}') end}
+\count1=1 \directlua{callback.register('hpack_filter', function(h) tex.setcount(1, 2) return h end)}
+\ifnum\count1=1 \def\same{}\fi",
+    );
+    assert!(!defined(&analysis, "one") && !undefined(&analysis, "one"));
+    assert!(!defined(&analysis, "same") && !undefined(&analysis, "same"));
+}

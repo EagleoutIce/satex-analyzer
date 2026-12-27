@@ -155,6 +155,23 @@ fn a_counter_moves_with_the_names_it_allocates() {
     }
 }
 
+/// Pins: `\newcounter{step}` was renamed and `\c@step` in `\let` and `\advance` was not, so the document no longer ran.
+/// A name in a comment, in `\verb` or as the start of a longer one stays.
+#[test]
+fn a_name_a_primitive_reads_moves_too() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let source = "\\documentclass{article}\n\\newcounter{step}\n\\makeatletter\n\\let\\c@other\\c@step \\advance\\c@step by 1 \\c@steps\n\\makeatother\n\\begin{document}\n\\stepcounter{step}\\the\\value{step} \\verb|\\thestep| % \\thestep\n\\end{document}\n";
+    let fixture = write("primitive", source, cfg);
+    let sites = rename(&fixture, 2, 13, "step", false, "phase").expect("a rename");
+    assert_eq!(sites, ["2:13=phase", "4:16=phase", "4:32=phase", "7:14=phase", "7:30=phase"]);
+    let fixture = plain("register", "\\countdef\\kk=20 \\advance\\kk by 1 \\the\\kk\n");
+    let sites = rename(&fixture, 2, 11, "kk", true, "nn").expect("a rename");
+    assert_eq!(sites, ["2:11=nn", "2:26=nn", "2:39=nn"], "a register");
+}
+
 /// An environment the kernel defines is no project key: a rename would change
 /// only its uses, so it is refused, naming its definer.
 #[test]
@@ -269,4 +286,18 @@ fn a_name_with_an_at_needs_it_to_be_a_letter_at_every_site() {
     assert!(error.contains("not a valid name"), "{error}");
     let inside = plain("at-inside", "\\catcode`\\@=11 \\def\\two{y}\\two\n");
     assert!(rename(&inside, 2, 29, "two", true, "a@b").is_ok(), "`@` is a letter at both sites");
+}
+
+/// The reset list `\newcounter{sub}[main]` names the counter as `\stepcounter{main}` does. Pins that a
+/// rename refused: "`main` is built by `\newcounter`, where a rename cannot reach it".
+#[test]
+fn a_counter_renames_in_the_reset_list_it_is_named_in() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcounter{main}\n\\newcounter{sub}[main]\n\\begin{document}\n\
+                  \\stepcounter{main}\\themain\n\\end{document}\n";
+    let fixture = write("reset-list", source, crate::support::config());
+    let sites = rename(&fixture, 2, 13, "main", false, "top").expect("renamed");
+    assert_eq!(sites, ["2:13=top", "3:18=top", "5:14=top", "5:23=top"]);
 }

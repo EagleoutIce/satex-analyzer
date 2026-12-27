@@ -1385,8 +1385,14 @@ fn a_request_tex_only_warns_about_is_a_finding() {
              \\documentclass{{article}}\n\\usepackage{{ownbox}}\n"
         )
     };
-    let rows: [(String, &str, &[(u64, &str)]); 10] = [
+    let rows: [(String, &str, &[(u64, &str)]); 11] = [
         ("\\documentclass[a4,twocolumn]{article}\n".into(), "Text.", &[(1, "[a4]")]),
+        // the document's own words
+        (
+            "\\documentclass{article}\n".into(),
+            "\\typeout{LaTeX Font Warning: Font shape `OT1/cmr/bx/sc' undefined, using `OT1/cmr/bx/n' instead}",
+            &[],
+        ),
         ("\\documentclass[a4paper,twocolumn]{article}\n".into(), "Text~\\cite{later}.", &[]),
         (
             "\\documentclass{article}\n".into(),
@@ -1438,12 +1444,60 @@ fn a_link_to_a_place_nothing_makes_is_reported() {
         ("See \\hyperlink{atls}{it}. \\hypertarget{atlas}{Here}.", 1),
         ("\\section{A} See \\hyperlink{section.1}{it}.", 0),
         ("See \\hyperlink{atlas}{it}. \\place{atlas}.", 0),
+        // whichever command makes the link, with a name the document typed
+        ("See \\jump{atlas}. \\hypertarget{maps}{Here}.", 1),
+        ("See \\jump[y]{atls}. \\hypertarget{atlas}{Here}.", 1),
+        ("See \\jump{atlas}. \\hypertarget{atlas}{Here}.", 0),
+        ("See \\made{x}. \\hypertarget{maps}{Here}.", 1),
+        ("See \\made{x}. \\hypertarget{sec-x}{Here}.", 0),
+        ("\\let\\link\\hyperlink See \\link{atlas}{it}. \\hypertarget{maps}{Here}.", 1),
+        ("\\label{a} See \\pageref{a}, \\hyperpage{3} and \\ref{a}.", 0),
+        ("See \\href{other.pdf}{it}.", 0),
     ];
     for (i, (body, expected)) in rows.into_iter().enumerate() {
-        let preamble = "\\usepackage{hyperref}\n\\newcommand\\place[1]{#1}\n";
+        let preamble = "\\usepackage{hyperref}\n\\newcommand\\place[1]{#1}\n\\newcommand\\jump[2][x]{\\hyperlink{#2}{there}}\n\\newcommand\\made[1]{\\hyperlink{sec-#1}{there}}\n";
         let found = told(&format!("anchor-{i}"), preamble, body, "missing-anchor");
         assert_eq!(found.len(), expected, "{body}: {found:?}");
         assert!(expected == 0 || body.contains("atls") == found[0].1.contains("did you mean `atlas`"), "{found:?}");
+    }
+}
+
+/// A rule that reads TeX's messages must know who wrote them. The same words in the document's own
+/// `\typeout`, `\message` or `\PackageWarning` are no fault of the document. Fault pinned: the words alone decided.
+#[test]
+fn a_message_the_document_types_is_no_finding() {
+    if !installed() {
+        return;
+    }
+    let heads = "\\usepackage{hyperref}\n\\usepackage{graphicx}\n\\usepackage{cleveref}\n\\usepackage{glossaries}\n\
+                 \\newcommand\\say[1]{\\typeout{#1}}\n";
+    let rows = [
+        ("undefined-glossary-entry", "Glossary entry `duck' has not been defined.", "\\gls{duck}"),
+        ("missing-graphic", "LaTeX Error: File `duck' not found.", "\\includegraphics{duck}"),
+        (
+            "pdf-string-drops",
+            "Token not allowed in a PDF string (Unicode): removing `duck'",
+            "\\section{The $\\alpha$ case}",
+        ),
+        (
+            "undefined-cref-format",
+            "cref reference format for label type `duck' undefined",
+            "\\crefalias{section}{duck}\\section{A}\\label{a}\\cref{a}",
+        ),
+        ("undefined-environment", "LaTeX Error: Environment duck undefined.", "\\begin{duck}x\\end{duck}"),
+    ];
+    for (i, (code, words, fault)) in rows.into_iter().enumerate() {
+        let bodies = [
+            (format!("\\typeout{{{words}}}x"), 0),
+            (format!("\\say{{{words}}}x"), 0),
+            (format!("\\message{{{words}}}x"), 0),
+            (format!("\\PackageWarningNoLine{{mine}}{{{words}}}x"), 0),
+            (fault.to_string(), 1),
+        ];
+        for (body, expected) in bodies {
+            let found = told(&format!("typed-message-{i}"), heads, &body, code);
+            assert_eq!(!found.is_empty() as usize, expected, "{code} {body}: {found:?}");
+        }
     }
 }
 

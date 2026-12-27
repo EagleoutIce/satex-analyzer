@@ -481,6 +481,75 @@ fn a_file_that_cannot_be_read_is_not_an_absent_one() {
     }
 }
 
+/// A name that is one of two has no size if the engine finds neither file, and may have one if it finds one of them.
+/// pdfTeX: empty in every run for `gone`, for `part` unless `\count1` is 1.
+#[test]
+fn a_file_that_is_one_of_two_absent_ones_is_absent() {
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-one-of-{}", std::process::id())));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("partB.dat"), "data\n").unwrap();
+    let seen = |name: &str| {
+        let source = format!(
+            r"{}\def\empty{{}}\count1=\pdfuniformdeviate 2 \edef\n{{{name}\ifnum\count1=0 A\else B\fi.dat}}
+              \edef\Size{{\pdffilesize{{\n}}}}\ifx\Size\empty \def\absent{{}}\fi",
+            crate::support::PRELUDE
+        );
+        let doc = dir.join("doc.tex");
+        std::fs::write(&doc, &source).unwrap();
+        crate::support::presence(&Machine::analyze(&source, Some(&doc), &crate::support::bare()), "absent")
+    };
+    let (gone, part) = (seen("gone"), seen("part"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!((gone, part), ("1", "?"));
+}
+
+/// A name the run does not know may name no file: size, date and sum are empty or not, which a test decides either way
+/// and a run that only stores them parts no path for. A known name is decided. pdfTeX: empty if the file is absent.
+#[test]
+fn a_file_of_an_unknown_name_may_be_absent() {
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join(format!("satex-any-of-{}", std::process::id())));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("there.dat"), "data\n").unwrap();
+    let run = |name: &str, code: &str| {
+        let source = format!(
+            r"{}\def\empty{{}}\count1=\pdfuniformdeviate 100000 \edef\n{{{name}.dat}}{code}",
+            crate::support::PRELUDE
+        );
+        let doc = dir.join("doc.tex");
+        std::fs::write(&doc, &source).unwrap();
+        Machine::analyze(&source, Some(&doc), &crate::support::bare())
+    };
+    let mut wrong = Vec::new();
+    for of in [r"\pdffilesize", r"\pdffilemoddate", r"\pdfmdfivesum file"] {
+        let arms = r"\def\absent{}\else\def\there{}\fi";
+        let stored = format!(r"\edef\S{{{of}{{\n}}}}");
+        for test in [
+            format!(r"{stored}\ifx\S\empty{arms}"),
+            format!(r"{stored}\expandafter\ifx\expandafter\relax\S\relax{arms}"),
+            format!(r"\expandafter\ifx\expandafter\relax{of}{{\n}}\relax{arms}"),
+        ] {
+            let either = r"\ifnum\count1<9 there\else\the\count1\fi";
+            for (name, want) in [(r"\the\count1", ("?", "?")), (either, ("?", "?")), ("there", ("0", "1"))] {
+                let analysis = run(name, &test);
+                let seen = |name| crate::support::presence(&analysis, name);
+                let got = (seen("absent"), seen("there"));
+                if got != want {
+                    wrong.push(format!("{name} in {test}: absent {}, there {}", got.0, got.1));
+                }
+                if name == "there" && analysis.forks > 0 {
+                    wrong.push(format!("{name} in {test}: {} forks", analysis.forks));
+                }
+            }
+        }
+        let forks = run(r"\the\count1", &stored).forks;
+        if forks > 0 {
+            wrong.push(format!("{stored}: {forks} forks"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What a project's `//` names is searched up to `limits.search_entries`, links out of it included, and the run says
 /// where it stopped. The user's own `TEXINPUTS` is searched whole.
 #[cfg(unix)]

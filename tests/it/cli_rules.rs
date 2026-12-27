@@ -284,6 +284,23 @@ fn a_broken_config_warns_once() {
     assert!(stderr.contains("expected a whole number"), "{stderr}");
 }
 
+/// A setting that takes one of a few names says them, whatever else stands there.
+/// Bug pinned: `cache.background: false` said `expected a Value::Tagged enum`.
+#[test]
+fn a_setting_that_takes_a_name_says_the_names() {
+    for value in ["false", "3", "nope"] {
+        let out = crate::support::satex()
+            .args(["lint", "-f", "main.tex", "--set", &format!("cache.background={value}")])
+            .current_dir(project("named-config"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && !stderr.contains("Tagged"), "{stderr}");
+        assert!(["ask", "yes", "no"].iter().all(|name| stderr.contains(name)), "{stderr}");
+    }
+}
+
 /// A setting of the wrong type is dropped alone, as an unknown key is, and the rest of the file applies.
 /// Bug pinned: `limits: {memory: abc, steps: 5}` threw the whole file away, `steps` with it.
 #[test]

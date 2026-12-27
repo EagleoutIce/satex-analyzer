@@ -42,12 +42,13 @@ fn indexed(analysis: &Analysis) {
 
 /// The items offered after `typed`, on a line of its own at the body's end, and whether more would come.
 fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
-    // another test's run with a definer of its own drops the index in between: the list is then empty and says it
-    // is not all, and an editor asks again
+    // another test's run with a definer of its own drops the index in between: the list then lacks its names and says
+    // it is not all, and an editor asks again
     for _ in 0..3 {
         indexed(analysis);
         let (items, more) = offers_now(analysis, path, text, typed, after);
-        if !(items.is_empty() && more) {
+        let lacks = items.is_empty() || !items.iter().any(|i| Some(i.label.as_str()) == typed.strip_prefix('\\'));
+        if !(more && lacks) {
             return (items, more);
         }
     }

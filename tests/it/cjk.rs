@@ -171,3 +171,125 @@ fn luahbtex_says_what_it_is() {
         assert_eq!(crate::support::body(&analysis, "out"), want);
     }
 }
+
+/// A document that names no engine runs on the one its class is written for. Pins that jsarticle, ujarticle,
+/// utarticle and jlreq were read as pdfLaTeX's, with an error per kanji.
+#[test]
+fn a_japanese_class_chooses_its_engine() {
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join("satex-cjk-classes"));
+    for (class, engine) in [
+        ("{jsarticle}", Engine::EPTeX),
+        ("[uplatex]{jsarticle}", Engine::EUpTeX),
+        ("{tarticle}", Engine::EPTeX),
+        ("{ujarticle}", Engine::EUpTeX),
+        ("{utarticle}", Engine::EUpTeX),
+        ("{jlreq}", Engine::EUpTeX),
+        ("{article}", Engine::PdfTeX),
+    ] {
+        let text = if class == "{article}" { "text" } else { "これは日本語の文書です。" };
+        let source = format!("\\documentclass{class}\n\\begin{{document}}\n{text}\n\\end{{document}}\n");
+        if !crate::support::installed() || !crate::support::ships_what_it_loads(std::path::Path::new("."), &source) {
+            continue;
+        }
+        let cfg = Config {
+            engine: None,
+            cache: Cache { dir: Some(dir.clone()), ..Default::default() },
+            load: Load { packages: true, classes: true, ..Default::default() },
+            ..crate::support::config()
+        };
+        crate::support::seed_kernel(&Config { engine: Some(engine), ..cfg.clone() });
+        let analysis = Machine::analyze(&source, None, &cfg);
+        assert_eq!(analysis.plugins.engine, engine, "{class}");
+        let errors: Vec<_> = satex::linter::lint(&analysis).into_iter().filter(|r| r["severity"] == "error").collect();
+        assert!(errors.is_empty(), "{class}: {errors:#?}");
+    }
+}
+
+/// A finding stands where the reader looks for it, in a run made now and in one read from the cache. Pins
+/// that the stored run of a document whose class chose upLaTeX counted columns in bytes: `\ref` stood at 9, not at 23.
+#[test]
+fn a_stored_japanese_run_keeps_its_columns() {
+    let source = "\\documentclass{ujarticle}\n\\begin{document}\n\\section{序論}\\label{s}\n\
+                  日本語の文章と English を混ぜる。第\\ref{s}節を見よ。\n\\end{document}\n";
+    if !crate::support::installed() || !crate::support::ships_what_it_loads(std::path::Path::new("."), source) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(std::env::temp_dir().join("satex-cjk-stored"));
+    std::fs::write(dir.join("doc.tex"), source).expect("doc.tex");
+    let columns = || {
+        let out = crate::support::satex()
+            .args(["query", "occurrences", "--format", "json", "-f", "doc.tex", "--set", "limits.seconds=0"])
+            .env("SATEX_CACHE", dir.join("cache"))
+            .current_dir(&dir)
+            .output()
+            .expect("satex runs");
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("rows");
+        let of = |kind: &str| rows.iter().find(|r| r["kind"] == kind).and_then(|r| r["col"].as_u64());
+        (of("label"), of("ref"))
+    };
+    assert_eq!((columns(), columns()), ((Some(13), Some(23)), (Some(13), Some(23))));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ptex-base.ch: a direction set in a group is the list's, and the list's end or the alignment entry's gives it back;
+/// an entry itself may set none. Each row as eptex writes it.
+#[test]
+fn a_direction_set_in_a_group_holds_to_the_end_of_its_list() {
+    let source = [
+        crate::support::PRELUDE,
+        r"\catcode38=4 \def\d#1{\expandafter\xdef\csname r#1\endcsname{\iftdir t\fi\ifydir y\fi}}
+\setbox1\vbox{\halign{#&#\cr\d a\tate\d b&\d c\cr{\tate\d d}\d e&\d f\cr}\d g}
+\setbox1\hbox{\begingroup\tate\endgroup\d h\hbox{\d i\begingroup\yoko\endgroup\d j}\d k}\d l",
+    ]
+    .concat();
+    let cfg = Config { engine: Some(Engine::EPTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let analysis = Machine::analyze(&source, None, &cfg);
+    let got: String =
+        ('a'..='l').map(|c| crate::support::body(&analysis, &format!("r{c}"))).collect::<Vec<_>>().concat();
+    assert_eq!(got, "yyyttyyttyty");
+}
+
+/// PTeX turns a box set in a list of another direction, so its size depends on who asks (ptex-manual.pdf,
+/// "Directions"). The values are those of `ptex -ini` (TeX Live 2026). Pins that one `\tate` anywhere made the size
+/// and the direction of every box unknown, and that `{\tate}` ended with its group.
+#[test]
+fn a_box_is_read_in_the_direction_of_the_list_around_it() {
+    if !crate::support::installed() || satex::project::paths::which("eptex").is_err() {
+        return;
+    }
+    let source = [
+        crate::support::PRELUDE,
+        r"\def\mk#1{\setbox0\hbox to10pt{#1}\ht0=3pt \dp0=2pt }
+\def\rd#1{\setbox8\hbox{#1\global\edef\x{\the\wd0,\the\ht0,\the\dp0}}}
+\def\is{\ifybox0 y\fi\iftbox0 t\fi\ifdbox0 d\fi}
+\setbox9\hbox{\tate}
+\mk\yoko \edef\yy{\the\wd0,\the\ht0,\the\dp0,\is}\rd\tate\let\yt\x \rd\dtou\let\yd\x
+\setbox1\copy0 \edef\copied{\the\wd1,\ifybox1 y\fi}
+\setbox0\hbox{\tate\mk\relax\global\setbox2\box0}
+\setbox0\hbox to10pt{\tate}\edef\tw{\is,\the\dp0}
+\setbox0\hbox{\tate{\yoko}\global\edef\inner{\iftdir t\fi\ifydir y\fi}}
+\setbox0\vbox{\tate\hbox{\global\edef\inherited{\iftdir t\fi}}}
+\edef\void{\ifybox7 y\fi\iftbox7 t\fi.}
+\setbox3\hbox{\hbox to10pt{\dtou}}\edef\holds{\the\ht3,\the\dp3}
+{\tate}\edef\main{\iftdir t\fi}
+\edef\bytes{\the\kcatcode65 \the\kcatcode226 }",
+    ]
+    .concat();
+    let cfg = Config { engine: Some(Engine::EPTeX), kernel: Some(Kernel::None), ..crate::support::config() };
+    let analysis = Machine::analyze(&source, None, &cfg);
+    let rows = [
+        ("yy", "10.0pt,3.0pt,2.0pt,y"),
+        ("yt", "5.0pt,5.0pt,5.0pt"),
+        ("yd", "5.0pt,10.0pt,0.0pt"),
+        ("copied", "10.0pt,y"),
+        ("tw", "t,0.0pt"),
+        ("inner", "y"),
+        ("inherited", "t"),
+        ("void", "."),
+        ("holds", "10.0pt,0.0pt"),
+        ("main", "t"),
+        ("bytes", "1818"),
+    ];
+    let got = rows.map(|(name, _)| (name, crate::support::body(&analysis, name)));
+    assert_eq!(got, rows.map(|(name, want)| (name, want.to_string())));
+}

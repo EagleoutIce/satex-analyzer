@@ -109,6 +109,41 @@ fn a_reference_by_number_is_one_under_any_spelling() {
     }
 }
 
+/// A theorem-like environment prints the name the document gave it, so its bare number says too little,
+/// whatever the environment is called. A list item has no such name. Fault pinned: every counter whose name starts
+/// with `enum` was taken for a list's.
+#[test]
+fn a_theorem_is_no_list_item_whatever_its_name() {
+    for (name, kind) in [("lemma", "lemma"), ("enumeration", "enumeration"), ("item", "enumerate")] {
+        let new = if kind == "enumerate" { "" } else { &format!("\\newtheorem{{{kind}}}{{Name}}\n") };
+        let item = if kind == "enumerate" { "\\item" } else { "" };
+        let source = format!(
+            "\\documentclass{{article}}\n{new}\\begin{{document}}\n\\begin{{{kind}}}{item}\\label{{a}} Text.\\end{{{kind}}}\n\\newpage\nWe use~\\ref{{a}} here.\n\\end{{document}}\n"
+        );
+        let Some(analysis) = run(name, &source) else { return };
+        assert_eq!(found(&analysis, "bare-reference"), usize::from(kind != "enumerate"), "{kind}");
+    }
+}
+
+/// What goes into the table of contents with a number is a heading, so its bare number says too little.
+/// Fault pinned: only LaTeX's seven units were headings, not one the document makes.
+#[test]
+fn a_heading_of_the_document_is_a_heading() {
+    let new = "\\newcounter{unit}\n\\newcommand\\unit[1]{\\par\\refstepcounter{unit}\\addcontentsline{toc}{unit}{\\protect\\numberline{\\theunit}#1}\\textbf{#1}\\par}\n";
+    for (name, toc, hits) in [("unit", true, 1), ("counter", false, 0)] {
+        let new = if toc {
+            new.to_string()
+        } else {
+            new.replace("\\addcontentsline{toc}{unit}", "\\csname @gobble\\endcsname")
+        };
+        let source = format!(
+            "\\documentclass{{article}}\n{new}\\begin{{document}}\n\\unit{{First}}\\label{{a}}\nText.\n\\newpage\nWe use~\\ref{{a}} here.\n\\end{{document}}\n"
+        );
+        let Some(analysis) = run(name, &source) else { return };
+        assert_eq!(found(&analysis, "bare-reference"), hits, "{name}");
+    }
+}
+
 /// A label without a number is a problem for the references that would print the number, not for one
 /// that prints the page, under whatever name. Bug pinned: the rule read the command's name off the source, so a
 /// `\pageref` wrapper counted as printing the (empty) number.

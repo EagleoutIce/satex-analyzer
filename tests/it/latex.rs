@@ -3413,6 +3413,56 @@ fn a_replayed_call_makes_its_catcode_occurrence_at_its_own_line() {
     assert_eq!(occs(&kept), occs(&ran));
 }
 
+/// What a package call says inside a group of its own (a category of an ordinary character, a message, a
+/// line written, a counter stepped, a colour) is said where the call is replayed as where it ran: the
+/// occurrences of a run with kept effects are those of a run without, row for row.
+#[test]
+fn a_replayed_call_says_what_a_run_of_it_says() {
+    if !installed() {
+        return;
+    }
+    let root = crate::support::tmp_root().join(format!("memo-says-{}", std::process::id()));
+    let (lib, doc) = (root.join("lib"), root.join("doc"));
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&doc).unwrap();
+    let work = "\\advance\\count@ 1 ".repeat(100);
+    let bodies = [
+        "\\catcode`\\<=13 \\catcode`\\-=12 ",
+        "\\message{said}",
+        "\\immediate\\write\\@auxout{\\string\\relax}",
+        "\\global\\advance\\c@page 0 \\stepcounter{says}",
+        "\\color{red}",
+    ];
+    for (i, body) in bodies.iter().enumerate() {
+        let sty = format!(
+            "\\RequirePackage{{xcolor}}\\newcounter{{says}}\n\\def\\mk{{\\begingroup {body}{work}\\endgroup\\global\\let\\done\\relax}}\n"
+        );
+        std::fs::write(lib.join("saysmk.sty"), sty).unwrap();
+        let analyze = |steps: u32| {
+            let source = format!(
+                "\\documentclass{{article}}\n\\usepackage{{saysmk}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+                "\\mk\n".repeat(5)
+            );
+            let path = doc.join(format!("{i}.tex"));
+            std::fs::write(&path, &source).unwrap();
+            let mut cfg = crate::support::config();
+            cfg.search_paths.push(lib.clone());
+            cfg.limits.call_memo_steps = steps;
+            Machine::analyze(&source, Some(&path), &cfg)
+        };
+        let rows = |a: &Analysis| -> Vec<String> {
+            let row = |o: &satex::analysis::facts::Occurrence| {
+                format!("{:?} {} {:?} {:?} {:?}", o.kind, o.key, o.detail, o.span, o.expanded)
+            };
+            a.facts.occurrences.iter().map(row).collect()
+        };
+        let (kept, ran) = (analyze(50), analyze(0));
+        assert!(kept.call_memo[1] > 0, "{body}: a call was replayed: {:?}", kept.call_memo);
+        assert_eq!(crate::coldwarm::difference(&rows(&ran), &rows(&kept)), "", "{body}: run against replayed");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A package call whose text ends in a call that reads its argument
 /// past that text (`\hd` ends in `\tl`, which reads the document's `{n}`) is
 /// kept up to that hop. A replay makes the kept effect and leaves `\tl` to
@@ -4398,6 +4448,21 @@ fn a_group_a_cut_leaves_open_is_no_finding() {
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == "line-budget-cut"), "nothing was cut");
     let lints = satex::linter::lint(&analysis);
     assert!(!lints.iter().any(|r| r["code"] == "open-at-end"), "{lints:?}");
+}
+
+/// Text on the line of `\begin{document}` has the text's budget, not the one of a line that loads packages. Bug:
+/// `\begin{document}x\end{document}` ran the end-of-document hooks (depp lists the files loaded) for minutes.
+#[test]
+fn text_beside_the_begin_of_the_document_has_the_budget_of_text() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcount\\n\n\\begin{document}{\\loop\\ifnum\\n<90000 \\advance\\n1 \\repeat}\n\\end{document}\n";
+    let mut cfg = crate::support::config();
+    cfg.limits.text_line_steps = 100_000;
+    let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let cut = analysis.facts.diagnostics.iter().find(|d| d.code == "line-budget-cut").expect("cut");
+    assert_eq!(cut.span.line, 3);
 }
 
 /// Each cut at the line budget halves what later lines may take, so a run of heavy lines ends in about two
@@ -6994,21 +7059,17 @@ fn a_learned_effect_keeps_the_text_its_call_adds_to() {
     if !installed() {
         return;
     }
-    let analysis = analyze(
-        r"\documentclass{article}
-\newdimen\uh \setbox0\vbox{\input{no-such-file}}\uh=\ht0
-\newdimen\low \newdimen\high \newdimen\last
-\def\size#1{\global\last#1\ifdim#1<\low\global\low#1\fi\ifdim#1>\high\global\high#1\fi}
-\def\trail{}\let\point\relax
-\def\add#1{\global\last#1\size{#1}\edef\coord{{\the#1}}\xdef\trail{\trail\point\coord}}
-\begin{document}
-\dimen1=\uh \dimen2=\dimexpr\uh-9pt\relax \dimen3=\dimexpr\uh-7pt\relax \dimen4=\dimexpr\uh-5pt\relax
-\add{\dimen1}\add{\dimen2}\add{\dimen3}\add{\dimen4}
-\def\first#1#2\stop{\ifx#1\point\else\gdef\Lost{}\fi}
+    let source = format!(
+        r"{WALKER}\relax\walk{{12}}\walk{{345}}\walk{{678}}
+\def\trail{{}}\let\point\relax
+\def\add#1{{\walk{{#1}}\edef\coord{{{{\walkresult}}}}\xdef\trail{{\trail\point\coord}}}}
+\add{{12}}\add{{\the\wd0}}\add{{\the\wd0}}\add{{34}}
+\def\first#1#2\stop{{\ifx#1\point\else\gdef\Lost{{}}\fi}}
 \expandafter\first\trail\stop
-\gdef\Done{}
-\end{document}",
+\gdef\Done{{}}
+\end{{document}}"
     );
+    let analysis = analyze(&source);
     assert!(learned(&analysis) > 0, "no call ended early, so the test shows nothing");
     assert!(undefined(&analysis, "Lost"), "the text \\add adds to was lost");
     assert!(defined(&analysis, "Done"));
@@ -8020,6 +8081,35 @@ fn a_remade_expansion_site_stands_where_a_run_makes_it() {
         (user_macro_doc(6, 200, "mg"), user_macro_doc(6, 0, "mge"), user_macro_doc(7, 0, "mge"));
     let (last, line) = (kept.steps - six.steps, empty.steps - empty_six.steps);
     assert!(last <= line + 1, "the seventh call took {last} steps, its line {line}: {:?}", kept.call_memo);
+}
+
+/// Whether a name was tokenized before it ran hangs on what follows the call: the file behind `\begin{itemize}`, or
+/// the rest of an argument it stands in. Bug: a replay said yes for every name, so an edit that made one more call run
+/// or replay changed a row off its line, and every rule that reads the expansions ran again.
+#[test]
+fn a_replayed_call_says_whether_its_name_was_tokenized_as_a_run_does() {
+    if !installed() {
+        return;
+    }
+    let list = r"\begin{itemize}\item a\end{itemize}";
+    let row = format!("{list}\n\\both{{{list} b}}\n");
+    let source = format!(
+        "\\documentclass{{article}}\\newcommand\\both[1]{{#1}}\n\\begin{{document}}\n{}\\end{{document}}\n",
+        row.repeat(6)
+    );
+    let rows = |steps: u32| {
+        let mut cfg = crate::support::config();
+        cfg.limits.call_memo_steps = steps;
+        let a = Machine::analyze(&source, None, &cfg);
+        let own = a.facts.expansions.iter().filter(|e| e.span.file == a.main_file);
+        let rows: Vec<_> = own.map(|e| (a.interner.name(e.name).to_string(), e.span, e.tokenized)).collect();
+        (rows, a.call_memo[1])
+    };
+    let ((kept, replayed), (ran, _)) = (rows(5), rows(0));
+    assert!(replayed > 0, "nothing is replayed");
+    assert_eq!(kept, ran);
+    let lists: Vec<bool> = ran.iter().filter(|r| r.0 == "itemize").map(|r| r.2).collect();
+    assert!(lists.contains(&true) && lists.contains(&false), "{lists:?}");
 }
 
 /// Hooks with arguments are LaTeX's own code run as it is: a body gets the

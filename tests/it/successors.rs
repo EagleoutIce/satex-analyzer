@@ -186,6 +186,16 @@ fn intended_patches_and_unused_names_stay_quiet() {
     assert!(load_order("unused", "\\def\\greet{A}", "\\def\\greet{B}", "x").is_empty());
 }
 
+/// Only code adapts to a package. Fault pinned: a comment that named the other package silenced the rule.
+#[test]
+fn a_comment_that_names_a_package_adapts_nothing() {
+    if !installed() {
+        return;
+    }
+    let found = load_order("comment", "\\def\\greet{A}", "% unlike pkga\n\\def\\greet{B}", "\\greet");
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
 /// A definition made only where the later package is absent is not made in the other order, so that order keeps
 /// nothing. Bug pinned: amsmath after hyperref was to be loaded first to keep hyperref's `equation`, which hyperref
 /// patches only without amsmath.
