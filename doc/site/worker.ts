@@ -25,7 +25,8 @@ interface Engine {
   bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<unknown>;
   bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<unknown>; ahead(base: string, entries: Entry[]): Promise<unknown>;
   /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
-  project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[]): unknown;
+  /** `refused` is filled with the files that could not be written, each with why. */
+  project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[], refused?: Record<string, string>): unknown;
   read(path: string): Promise<{ path: string; data: Uint8Array | null }> | { path: string; data: Uint8Array | null };
   caches(): { path: string; size: number }[]; uncache(paths: string[]): Promise<unknown>;
 }
@@ -482,13 +483,14 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     ahead: async () => {},
     /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. A whole project
      * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
-    async project(at: string, given: Record<string, any>, replace = false, removed: string[] = []) {
+    async project(at: string, given: Record<string, any>, replace = false, removed: string[] = [], refused: Record<string, string> = {}) {
       for (const name of removed) await call('file', { method: 'DELETE' }, { path: `${at}/${name}` }).catch(() => {});
       // a file changed on disk since it was read is not overwritten: the server answers its text (409)
       const changed: Record<string, string> = {};
       if (!replace) for (const [name, data] of Object.entries(given)) {
         const r = await fetch(url('file', { path: `${at}/${name}` }), { method: 'PUT', body: data }).catch(() => null);
         if (r?.status === 409) changed[name] = await r.text();
+        else if (!r?.ok) refused[name] = (r?.status === 422 && await r.text()) || (r ? `error ${r.status}` : 'satex gui does not answer');
       }
       return changed;
     },
@@ -636,7 +638,9 @@ if (typeof cjs === 'object' && cjs.exports) {
         await engine!.ahead(data.base, data.entries);
         answer({ type: 'bundle' });
       } else if (data.type === 'project') {
-        const changed = (await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed)) as Record<string, string> | undefined;
+        const refused: Record<string, string> = {};
+        const changed = (await engine!.project(data.dir, data.files ?? {}, data.replace, data.removed, refused)) as Record<string, string> | undefined;
+        if (Object.keys(refused).length) self.postMessage({ type: 'unsaved', files: refused });
         if (changed && Object.keys(changed).length) self.postMessage({ type: 'changed', files: changed });
         answer({ type: 'done' });
       } else if (data.type === 'read') {

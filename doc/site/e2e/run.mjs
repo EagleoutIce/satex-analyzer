@@ -8,6 +8,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { browser, page } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
+import { cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
 import { foot } from './kinds/foot.mjs';
 import { echo } from './kinds/echo.mjs';
@@ -21,6 +22,7 @@ import { crash } from './kinds/crash.mjs';
 import { gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys } from './kinds/editor.mjs';
 import { scratch } from './kinds/scratch.mjs';
 import { landing } from './kinds/landing.mjs';
+import { season } from './kinds/season.mjs';
 import { insert } from './kinds/insert.mjs';
 import { pf1 } from './kinds/pf1.mjs';
 import { pf4 } from './kinds/pf4.mjs';
@@ -66,7 +68,7 @@ const REPORTED = new Set(PINS.flat());
 // the push check holds every reported fault
 for (const pins of PINS) if (!pins.some((n) => TIERS.quick.includes(n))) throw new Error(`tests/reports.yaml: none of ${pins.join(', ')} is in the quick tier`);
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, user, big, swap, menus, cold, offline, offers, shown, start, layout, motion, texlive };
+const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, offers, shown, start, layout, motion, texlive };
 
 // The kinds whose scenarios run beside others. The rest (timing, heavy documents, a stopped server) runs alone.
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);
@@ -85,7 +87,8 @@ for (const n of only) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(
 async function ready(url) {
   try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); }
   catch (e) { console.error(`no playground at ${url} (${e.message}): start one with scripts/e2e.sh or satex-playground --dev --port N`); process.exit(2); }
-  const t0 = Date.now(), status = () => fetch(new URL('/__satex/compile', url)).then((r) => r.json()).catch(() => ({}));
+  const { name, value } = cookie(url), headers = { cookie: `${name}=${value}` };
+  const t0 = Date.now(), status = () => fetch(new URL('/__satex/compile', url), { headers }).then((r) => r.json()).catch(() => ({}));
   let said = false;
   while ((await status()).warming) {
     if (Date.now() - t0 > +(process.env.E2E_WARM_MS ?? 1800000)) { console.error('the server still builds its TeX caches: E2E_WARM_MS'); process.exit(2); }

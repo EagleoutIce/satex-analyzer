@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { driver, PROBE } from '../e2e/page.mjs';
 import { siteBody } from '../e2e/lib.mjs';
+import { cookie } from '../e2e/token.mjs';
 import { scratchDir } from '../profile.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -57,6 +58,7 @@ async function open(file, config = null) {
   await raw('Page.navigate', { url: 'about:blank' }); await sleep(500); // the old page's last draft write lands before the clear
   // each entry starts from the example as shipped: no draft, no kept view
   await raw('Storage.clearDataForOrigin', { origin: new URL(base).origin, storageTypes: 'local_storage,indexeddb' });
+  await raw('Network.setCookie', cookie(base));
   await raw('Page.navigate', { url: `${base}play/index.html#${file}` });
   const ready = () => drive.until({ sel: '#play-status[data-done=ready]' }, 240000);
   if (!await ready()) throw Object.assign(new Error(`the playground never started; the page: ${await drive.state()}`), { wait: true });

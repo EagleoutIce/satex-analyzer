@@ -1,11 +1,4 @@
 {
-  "table-span-typed": {
-    "kind": "ux",
-    "owner": "tablelive (landing caret, playground.js pdfTypeDraw)",
-    "since": "2026-11-22",
-    "match": "caret moved [\\d.]+ -> [\\d.]+ px when the build landed$",
-    "why": "the echo of a typed \\multicolumn span matches the build (words, chips), but once the build lands the caret after the span's last letter is put before the next cell's word (`top`), 13 px right"
-  },
   "demo-garble": {
     "kind": "ux",
     "owner": "playground echo layout (ui-48 echo helper)",
@@ -40,13 +33,6 @@
     "since": "2026-11-19",
     "why": "a click after a ligature (`fi` in `fine`) lands one character early, the typed word is not set where expected; the landing jump as the others"
   },
-  "tikz-node": {
-    "kind": "ux",
-    "owner": "playground echo layout (ui-48 echo helper)",
-    "since": "2026-11-19",
-    "match": "^(caret jumped|caret stepped back|pages scrolled|echo [\\d.]+px past|echo font|final caret at|echo rows overlap|echo wrapped)",
-    "why": "the echo's rows and font differ from the landed build: the caret jumps when the build lands, the echo runs past the margin, its font is not the page's width"
-  },
   "tc-type-begin-arg": {
     "kind": "ux",
     "owner": "server (Rust: environment effects for the echo) + Type-mode echo",
@@ -74,13 +60,6 @@
     "why": "a listing typed into from the PDF: the echo measures its row in the text font, the landed build's glyphs sit up to 6 px left, so the caret jumps on landing (the click and the typing work since 2026-11-21: verbatim characters are no macro output)",
     "since": "2026-11-21",
     "match": "caret jumped"
-  },
-  "u-tikz-drag-node-text": {
-    "kind": "ux",
-    "owner": "preview (TikZ on the page)",
-    "since": "2026-11-21",
-    "match": "^the text has",
-    "why": "Type mode on (default): a drag that starts on a node's text does nothing, no move, no ghost, no selection"
   },
   "u-edit-latency-slides": {
     "kind": "speed",
@@ -130,13 +109,6 @@
     "since": "2026-11-23",
     "match": ".",
     "why": "pre-existing: echo 10.5px past the text's right edge (the click went to `Sentence 0`, not the hyphenated `Sen-` of Sentence 1; fixed by e2e-caret). Now: the echo of `SenQtence` and the landed caret stand rows below the clicked one (caret jumped 25px when the build landed)"
-  },
-  "tikz-drawing": {
-    "kind": "ux",
-    "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",
-    "since": "2026-11-23",
-    "match": "^node\\-shape\\-cloud\\-lib:\\ text:\\ want\\ /\\\\\\\\uset",
-    "why": "pre-existing: node-shape-cloud-lib: text: want /\\\\usetikzlibrary\\{arrows\\.meta,positioning,backgrounds\\}\\n\\\\usetikzlibrary\\{shapes\\.symbols\\}\\n[^]*\\\\node\\[cloud, box, right=o"
   },
   "fz-pdf-caret-after-end": {
     "kind": "ux",

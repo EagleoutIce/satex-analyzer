@@ -2762,7 +2762,7 @@ declare global {
   /** A statement's frame: `tf` takes its cm (bare numbers times the units `x`, `y`) to the page's cm from the picture's
    * origin, `[a, b, c, d, e, f]`: (x, y) to (a x + c y + e, b x + d y + f), y up; null with the reason `why` where a key
    * is not followed. `scale` its size factor, `root` the picture's own frame; the keys its `every node/.style` gives each node. */
-  type TikzPic = { scale: number; x: number; y: number; tf?: number[] | null; why?: string; root?: TikzFrame; node?: string[]; at?: number; dist?: [number, number]; shape?: boolean; conv?: TikzConv };
+  type TikzPic = { scale: number; x: number; y: number; tf?: number[] | null; why?: string; root?: TikzFrame; node?: string[]; at?: number; dist?: [number, number]; shape?: boolean; conv?: TikzConv; given?: TikzConv | null };
   /** The node names a text may declare: `names`, and `pre` the stems of names a macro completes (`n\i`). */
   type TikzNames = { names: Set<string>; pre: string[] };
   type TikzFrame = { tf: number[] | null; x: number; y: number; why?: string; shape?: boolean };
@@ -3013,7 +3013,10 @@ declare global {
       /** The keys of an option list at `k`, `k` past it. */
       const opts = () => { ws(); if (t[k] !== '[') return []; const e = close(t, k); const o = e < 0 ? '' : t.slice(k + 1, e); k = e < 0 ? end : e + 1; return keys(o); };
       const own = opts(), root = frame({ tf: ID, x: 1, y: 1 }, ['every picture', ...own], styles), stack = [root];
-      const base = { ...picOf(own.join(',')), at: m.index, conv: convention(t.slice(k, end), true)! };
+      // lengths in its options (`node distance=1.2cm`): the unit of a new shift where its body has none (`x=2cm` is a unit of
+      // its coordinates, no length)
+      const given = convention(own.filter((o) => !/^[xyz]\s*=/.test(o)).join(','), false, true);
+      const base = { ...picOf(own.join(',')), at: m.index, conv: convention(t.slice(k, end), true)!, given };
       const picIn = (f: TikzFrame): TikzPic => ({ ...base, ...f, shape: base.shape || !!f.shape, scale: f.tf ? Math.sqrt(Math.abs(f.tf[0]! * f.tf[3]! - f.tf[1]! * f.tf[2]!)) : 1, root });
       while (k < end) {
         ws();
@@ -3120,13 +3123,14 @@ declare global {
       return out(opts, `(${c.join(',')})`, `at (${c.join(',')})`, lin(c.map((s, j) => cm(len(s)!, units[j]) - cm(at[j], units[j])))!);
     }
     // the shifts that put the centre at page offset `want` from its point: written before the node's own turns and
-    // scales where it has some, as written (a bare one is in pt), else new in the convention's unit (mm); zero goes
+    // scales where it has some, as written (a bare one is in pt), else new in the unit of the body's lengths, else the
+    // options' (else mm); zero goes
     const was = off(ks), want = was && [was[0]! + m.by![0], was[1]! + m.by![1]], P = nodeFrame(pic.node ?? []), R = frame({ tf: ID, x: pic.x, y: pic.y }, ks.filter((k) => !SHIFTS.test(k)), NONE).tf;
     const Pl = P && { ...pic, tf: P }, aim = want && Pl && R && fromPage(Pl, want);
     if (!aim) return null;
     const set: [string, string][] = [], gone: string[] = [], said: string[] = [], s: number[] = [];
     ['xshift', 'yshift'].forEach((n, j) => {
-      const k = ks.find((x) => x.split('=')[0].trim() === n), l = (k && len(k.split('=')[1])) || { v: 0, unit: pic.conv?.unit || 'mm', dec: pic.conv?.unit ? pic.conv.dec : 0 };
+      const k = ks.find((x) => x.split('=')[0].trim() === n), used = pic.conv?.unit ? pic.conv : pic.given, l = (k && len(k.split('=')[1])) || { v: 0, unit: used?.unit || 'mm', dec: used?.dec ?? 0 };
       const v = write(l.unit ? l : { ...l, unit: 'pt' }, aim[j]! - R![4 + j]!, 1, step(j));
       s.push(cm(len(v)!, 1));
       if (cm(len(v)!, 1) === 0) gone.push(n); else { set.push([n, v]); said.push(`${n}=${v}`); }

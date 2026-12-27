@@ -17,6 +17,8 @@ declare global {
   /** What the playground hands a plugin: the text the menu opened on, writes, a prompt, the run's facts. */
   interface PaCtx {
     text: string; all: string; x: number; y: number; facts: Rec | null;
+    /** Some file of the project opens a document: a preamble to add a line to. */
+    preamble?: boolean;
     write(edits: (PaEdit | null)[]): Promise<boolean> | void; toast(msg: string): void; caret?(at: number): void;
     pick(prompt: string, done: (n: TikzNode) => void): void;
     /** A line from forest node target `f` to the node clicked next, drawn after its tree. */
@@ -467,14 +469,15 @@ declare global {
   const DASHES: [string, string][] = [['solid', ''], ['dashed', 'dashed'], ['dotted', 'dotted'], ['densely dashed', 'densely dashed'], ['loosely dashed', 'loosely dashed'], ['densely dotted', 'densely dotted'], ['dash dot', 'dash dot']];
   /** The value of key `name=` among `ks`. */
   const val = (ks: string[], name: string) => ks.map((k) => /^([^=]+?)\s*=\s*(.*)$/.exec(k)).find((m) => m?.[1] === name)?.[2];
-  /** A loaded library or its load: the edits to add with the change, null when it cannot be added (the toast says the line). */
+  /** A loaded library or its load: the edits to add with the change. Where another file holds the preamble (a chapter) the
+   * change is written and the toast says the line; with no preamble at all (plain TeX) nothing is (null). */
   function needs(ctx: PaCtx, lib: string | null, what: string): PaEdit[] | null {
     if (!lib) return [];
     const r = libEdit(ctx.text, ctx.all, ctx.facts?.libraries ?? [], lib);
     if ('have' in r) return [];
     if ('edit' in r) return [r.edit];
     ctx.toast(`${what} needs ${r.line} in the preamble: add that line where tikz is loaded`);
-    return null;
+    return ctx.preamble ? [] : null;
   }
   /** The named styles `text` defines (`\tikzset{box/.style={…}}`, a picture's options, `\forestset`, `\tikzstyle{box}=[…]`):
    * name, body, 1-based line, and the comment lines right above the definition. `every …` styles are no names to apply. */

@@ -1036,9 +1036,15 @@
     }
     toast(`${Object.keys(files).join(', ')} changed on disk: shown as it is there, Ctrl+Z brings back this page's text`);
   }
+  /** Under `satex gui`: files that could not be written. Said until the next note; the page's text stays. */
+  const refused = new Set();
+  function diskRefused(files) {
+    for (const name of Object.keys(files)) refused.add(name);
+    toast(`NOT SAVED: ${Object.entries(files).map(([name, why]) => `${name} (${why})`).join(', ')}. Your text is only on this page: copy it before closing.`, null);
+  }
   // back from another editor: the file shown as it is on disk, unless this page has text not yet saved
   if (manifest.local) window.addEventListener('focus', async () => {
-    if (!state.file || state.file in state.ro || saved !== version) return;
+    if (!state.file || state.file in state.ro || saved !== version || refused.has(state.file)) return;
     const [file, at] = [state.file, version];
     const got = await ask({ type: 'read', path: `${state.dir}/${file}` }).catch(() => null);
     const text = got?.data ? new TextDecoder().decode(got.data).replace(/\r\n/g, '\n') : null;
@@ -3458,7 +3464,9 @@
   const typingRest = () => play.check_delay;
   async function show(target, ds, of = null) {
     const actions = await lsp('textDocument/codeAction', { textDocument: { uri: target },
-      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } }, context: { diagnostics: [] } }).catch(() => []);
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+      // the server offers the fixes of the findings a request lists, by the code it gave them (`publish` swapped it)
+      context: { diagnostics: ds.map((d) => ({ range: d.range, message: d.message, code: d.number ?? d.code })) } }).catch(() => []);
     // a newer text was sent while the fixes were asked for
     if (outdated({ uri: target, version: of })) return;
     diagnosticVersions[target] = of;
@@ -3530,7 +3538,7 @@
     lspStatus.textContent = state.file in state.ro ? 'read-only file' : provisionalRun?.stored ? 'found when this page was built: the analyzer is starting' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : listed.length ? '' : 'none';
     list.classList.toggle('loading', !!loadingFor);
     markStale();
-    if (pdfOverlayOn?.findings) pdfOverlay();
+    if (pdfOverlayOn?.findings) { pdfOverlay(); pdfFindingAgain(); }
     typesetFindings();
     // a finding's other ways to repair it come after its fix, each a button of its own
     const fixButton = (f, j) => `<button class="small apply fix-${f.safety}" data-j="${j}" title="${escape(f.title)}">${j ? 'Other fix' : 'Fix'} (${f.safety})</button>`;
@@ -6380,7 +6388,9 @@
   let manualKernel = false, following = false;
   /** `Engine::PROGRAMS` (crates/tex/src/project/config.rs): a program's engine, ConTeXt's programs its kernel. */
   const ENGINES = Object.fromEntries([['pdftex', 'pdflatex latex pdftex etex amstex latex-dev pdflatex-dev'],
-    ['luatex', 'lualatex luatex lualatex-dev dvilualatex dvilualatex-dev dviluatex'], ['xetex', 'xelatex xetex xelatex-dev'],
+    ['luatex', 'lualatex luatex lualatex-dev dvilualatex dvilualatex-dev dviluatex luahbtex luajittex luajithbtex'], ['xetex', 'xelatex xetex xelatex-dev'],
+    // known, though no bundle of the playground holds their formats
+    ['eptex', 'platex platex-dev eptex ptex'], ['euptex', 'uplatex uplatex-dev euptex uptex'],
     ['plain', 'tex plain'], ['context', 'context contextjit luametatex mtxrun']].flatMap(([e, ps]) => ps.split(' ').map((p) => [p, e])));
   /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default', the program named]`. */
   function engineWhy(text = '') {
@@ -6397,7 +6407,8 @@
   const kernelWhy = () => {
     const root = state.root ?? state.file, [, why, program] = engineWhy(state.texts[state.root]);
     const names = program && why !== 'magic comment' ? `names ${program} in % !TeX program, which SaTeX does not know` : 'names no % !TeX program';
-    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} ${names})` : `from ${root}'s ${why}${program && why !== 'magic comment' ? ` (it ${names})` : ''}`}`;
+    const missing = manifest.kernels.some((k) => (k.engine ?? k.id) === engineOf(state.texts[root])) ? '' : `. The playground has no ${program} format: this one stands in`;
+    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} ${names})` : `from ${root}'s ${why}${program && why !== 'magic comment' ? ` (it ${names})` : ''}`}${missing}`;
   };
   /** Loads and selects the engine the root asks for, unless the selector was used; true if it changed. */
   async function followRoot() {
@@ -6959,7 +6970,7 @@
     return true;
   }
   /** What a page-action plugin's context has for refactorings across files. */
-  const projectCtx = () => { const base = editor.text(); return { has: scopeHas(), project: projectNow, apply: (plan, fresh = false) => projectApply(plan, fresh ? editor.text() : base), renameFile, files: projectFiles(), file: state.file }; };
+  const projectCtx = () => { const base = editor.text(); return { has: scopeHas(), project: projectNow, apply: (plan, fresh = false) => projectApply(plan, fresh ? editor.text() : base), renameFile, files: projectFiles(), file: state.file, preamble: Object.values(state.texts).some((t) => /^[^%\n]*\\begin\s*\{document\}/m.test(t)) }; };
   /** A new, empty file in the project, opened. */
   function newFile(dir = '') {
     let n = 1;
@@ -8296,13 +8307,13 @@
     pdfLine = '';
     pdfBack.length = 0;
     pdfBackButton.hidden = true;
-    const records = (pdf.records ?? []).sort(pdfOrder), file = (n) => pdf.blobs?.[n] ?? `${COMPILE}/${pdf.base}${n}`, pages = pdfViewer?.sizes ?? pdf.pages ?? [];
+    const records = (pdf.records ?? []).sort(pdfOrder), file = (n) => pdf.blobs?.[n] ?? `${COMPILE}/${pdf.base}${n.split('/').map(encodeURIComponent).join('/')}`, pages = pdfViewer?.sizes ?? pdf.pages ?? [];
     const errors = records.filter((r) => r.severity === 'error').length, all = pdfRuns();
     const runs = all.filter(pdfBuilds), shows = all.filter((r) => !pdfBuilds(r));
     // the title line: what the build gave, its views, its files as one zip
     $('play-pdf').classList.toggle('pdf-is-slice', !!pdf.slice);
     pdfStatus.innerHTML = (pdf.slice ? '<b class="pdf-badge" title="Only what the cursor\'s line needs, built alone. Its lines are not the file\'s.">slice</b> ' : '') + (pdf.error ? `<span class="x-err" title="${escape(pdf.error)}">${escape(pdf.error)}</span>`
-      : `${pdf.kept ? `<span class="x-err">no PDF</span> <span class="muted">· the pages are ${pdfWhose()}</span>` : pdf.pdf ? `<a class="pdf-open" href="${file(pdf.pdf)}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">PDF &#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
+      : `${pdf.kept ? `<span class="x-err">no PDF</span> <span class="muted">· the pages are ${pdfWhose()}</span>` : pdf.pdf ? `<a class="pdf-open" href="${escape(file(pdf.pdf))}" target="_blank" rel="noopener" title="open ${escape(pdf.pdf)} in a new tab" aria-label="open ${escape(pdf.pdf)}">PDF &#x2197;</a>` : '<span class="x-err">no PDF</span>'}`
       + [errors && `<span class="x-err">${plural(errors, 'error')}</span>`, records.length - errors && plural(records.length - errors, 'warning')].filter(Boolean).map((t, i) => (i ? ', ' : ' · ') + t).join('') + `${pdfSummary ? ` <span class="muted">· ${escape(pdfSummary)}</span>` : ''}`);
     const zip = /** @type {HTMLAnchorElement} */ ($('pdf-zip'));
     zip.hidden = !pdf.base;
@@ -8341,10 +8352,10 @@
     const fail = pdfFailed(records, runs);
     pdfBody.classList.toggle('pdf-none', !!fail && !pages.length);
     made.innerHTML = fail + (pdf.note && !fail ? `<p class="pdf-head pdf-note">${pdf.note}</p>` : '')
-      + `<div class="pdf-pages" data-view="pages">${pdf.slice ? '<div class="pdf-sep" role="separator"><b class="pdf-badge">slice</b><span>not the full build</span></div>' : ''}${pdfFrames(pages).map((g, frame) => { frame += 1; const html = g.map((i) => `<div class="pdf-page" data-page="${i + 1}"${pdfViewer ? ` style="aspect-ratio:${pages[i][0]}/${pages[i][1]}"` : ''}><img src="${pdfViewer ? pdfBlank(pages[i]) : file(pages[i])}"${pdfViewer ? ` width="${pages[i][0]}" height="${pages[i][1]}"` : ''} alt="page ${i + 1}" draggable="false">${pdfLinks(i + 1)}</div>`).join(''); return g.length < 2 ? html : `<div class="pdf-frame" data-step="${g.length - 1}"><div class="pdf-frame-bar" role="group" aria-label="overlay steps"><span><b>frame ${frame}</b> · step <b class="pdf-step">${g.length}/${g.length}</b></span><button type="button" class="small ghost icon" data-step="-1" title="Previous step" aria-label="previous step">&#x2039;</button><button type="button" class="small ghost icon" data-step="1" title="Next step" aria-label="next step">&#x203A;</button></div>${html}</div>`; }).join('') || '<p class="muted">No pages.</p>'}</div>`
+      + `<div class="pdf-pages" data-view="pages">${pdf.slice ? '<div class="pdf-sep" role="separator"><b class="pdf-badge">slice</b><span>not the full build</span></div>' : ''}${pdfFrames(pages).map((g, frame) => { frame += 1; const html = g.map((i) => `<div class="pdf-page" data-page="${i + 1}"${pdfViewer ? ` style="aspect-ratio:${pages[i][0]}/${pages[i][1]}"` : ''}><img src="${escape(pdfViewer ? pdfBlank(pages[i]) : file(pages[i]))}"${pdfViewer ? ` width="${pages[i][0]}" height="${pages[i][1]}"` : ''} alt="page ${i + 1}" draggable="false">${pdfLinks(i + 1)}</div>`).join(''); return g.length < 2 ? html : `<div class="pdf-frame" data-step="${g.length - 1}"><div class="pdf-frame-bar" role="group" aria-label="overlay steps"><span><b>frame ${frame}</b> · step <b class="pdf-step">${g.length}/${g.length}</b></span><button type="button" class="small ghost icon" data-step="-1" title="Previous step" aria-label="previous step">&#x2039;</button><button type="button" class="small ghost icon" data-step="1" title="Next step" aria-label="next step">&#x203A;</button></div>${html}</div>`; }).join('') || '<p class="muted">No pages.</p>'}</div>`
       + `<div class="pdf-text" data-view="messages">${records.length ? `<ul class="diagnostics pdf-records">${records.map(pdfRecord).join('')}</ul>` : '<p class="muted">The log has no error or warning.</p>'}</div>`
       + `<div class="pdf-text pdf-log" data-view="log">${(pdf.logs ? Object.entries(pdf.logs).map(([n, t]) => log(escape(n), t)).join('') : log('TeX log', pdf.log)) + log('Console: what satex compile and latexmk printed', pdf.stderr) || '<p class="muted">The build wrote no log.</p>'}</div>`
-      + `<div class="pdf-text" data-view="files"><p class="muted">What the build wrote beside the sources. Each opens in a new tab, ↓ saves it.${pdf.base ? ` <a href="${escape(zip.href)}" download="${escape(zip.download)}">All of them with the sources as compiled, as one zip</a>.` : ''}</p><ul class="pdf-cmds">${(pdf.outputs ?? []).map((o) => `<li><a href="${file(o.name)}" target="_blank" rel="noopener">${escape(o.name)}</a> <a href="${file(o.name)}" download="${escape(o.name.split('/').pop())}" title="save ${escape(o.name)}" aria-label="save ${escape(o.name)}">↓</a> <span class="muted">${size(o.size)}</span></li>`).join('')}</ul></div>`
+      + `<div class="pdf-text" data-view="files"><p class="muted">What the build wrote beside the sources. Each opens in a new tab, ↓ saves it.${pdf.base ? ` <a href="${escape(zip.href)}" download="${escape(zip.download)}">All of them with the sources as compiled, as one zip</a>.` : ''}</p><ul class="pdf-cmds">${(pdf.outputs ?? []).map((o) => `<li><a href="${escape(file(o.name))}" target="_blank" rel="noopener">${escape(o.name)}</a> <a href="${escape(file(o.name))}" download="${escape(o.name.split('/').pop())}" title="save ${escape(o.name)}" aria-label="save ${escape(o.name)}">↓</a> <span class="muted">${size(o.size)}</span></li>`).join('')}</ul></div>`
       + `<div class="pdf-text" data-view="commands"><p class="muted">${pdf.shipped ? 'Built with this site, from exactly this text.' : pdf.browser ? `Run in this browser by pdfTeX, with TeX Live 2026. No latexmkrc, no programs through shell escape. ${pdf.asked?.length ? `Asked in order: ${escape(pdf.asked.join(', '))}.` : 'Downloads are off.'} ${(pdf.from ?? []).map(([h, n]) => `${plural(n, 'file')} newly fetched from ${escape(h)}${h === 'this site' ? '' : ', with no checksum to check against'}.`).join(' ')} ${pdf.dead?.length ? `No answer from ${escape(pdf.dead.join(', '))}.` : ''} ${GUI} builds with your own TeX and packages.` : `Run in a fresh directory on this machine${pdfSetsShown()}. <code>satex compile</code> runs latexmk where it is installed, else the engine, and reads the project's latexmkrc and satex.yaml.`}</p>`
       + `<ol class="pdf-cmds">${runs.map(pdfCommand).join('')}</ol>`
       + (shows.length ? `<details class="pdf-shows"><summary class="muted">How the playground shows the build (${shows.length})</summary><ol class="pdf-cmds">${shows.map(pdfCommand).join('')}</ol></details>` : '') + '</div>'
@@ -9163,8 +9174,10 @@
       pdfTypeIn.focus({ preventScroll: true });
       pdfSelOpen();
     };
-    const stop = dragOn(move, end);
+    const stop = pdfSelStop = dragOn(move, end);
   });
+  /** Ends the word selection the last press began (a node drag takes the pointer over from it). */
+  let pdfSelStop = null;
   /** A drag's listeners on the window: `end` on release or cancel, `key` while it lasts. Returns their removal.
    * @param {(e: any) => void} move @param {(e: any) => void} end @param {(e: any) => void} [key] */
   function dragOn(move, end, key) {
@@ -10872,8 +10885,9 @@
     for (const [line, here] of Map.groupBy(TM.nodes(text).filter((n) => n.text.trim()), (n) => n.line)) {
       // a node's text is one hbox; SyncTeX writes some twice
       const seen = new Set(), all = pdfBoxesAt(state.file, line).filter((b) => { const k = `${b.page},${b.x},${b.y},${b.w}`; return b.kind === '(' && b.w > 0 && !seen.has(k) && seen.add(k); });
-      // a box inside another (a logo's lowered letter) is part of that node's text
-      const bs = all.filter((b) => !all.some((o) => o !== b && o.page === b.page && o.x <= b.x && b.x + b.w <= o.x + o.w && o.y - o.h <= b.y - b.h && b.y + b.d <= o.y + o.d));
+      // a box inside another (a logo's lowered letter) is part of that node's text; its edges are SyncTeX's, rounded:
+      // `\\TeX`'s E reads 0.1 bp under the node's box
+      const bs = all.filter((b) => !all.some((o) => o !== b && o.page === b.page && o.x <= b.x && b.x + b.w <= o.x + o.w && o.y - o.h <= b.y - b.h + 0.5 && b.y + b.d <= o.y + o.d + 0.5));
       // a turned node: pdfTeX shifts its text box to the baseline's left end and turns it there (pgfsys-pdftex.def
       // \pgfsys@hboxsynced), so SyncTeX records the box unturned at that point: its centre turns about it
       if (bs.length === here.length) here.forEach((n, i) => {
@@ -10964,7 +10978,7 @@
     if (!p) return null;
     return { p, frame: !within(p, TIKZ_SEP - band) };
   }
-  /** Whether a press at `hit` drags: outside Type mode always, in it on the frame or with Alt. */
+  /** Whether a press at `hit` drags at once: outside Type mode always, in it on the frame or with Alt. */
   const tikzDrags = (hit, e) => !!hit && (!pdfTyping || hit.frame || e.altKey);
   let tikzFrame = 0;
   // the frame works on the LAST move: a fast mouse sends several per frame, and the first one's point is behind the pointer
@@ -11078,10 +11092,27 @@
     const rot = e.target.closest?.('.pdf-tikz-rot');
     if (rot) { e.preventDefault(); e.stopPropagation(); tikzRotate(e, tikzSeen?.list[+rot.closest('.pdf-tikz').dataset.k]); return; }
     const grip = e.target.closest?.('.pdf-tikz-grip'), hit = grip ? { p: tikzSeen?.list[+grip.closest('.pdf-tikz').dataset.k] } : tikzHit(tikzPoint(e));
-    if (!hit?.p || !(grip || tikzDrags(hit, e))) return;
-    const p = hit.p, img = pdfBody.querySelector(`.pdf-page[data-page="${p.page}"] img`);
+    if (!hit?.p) return;
+    if (grip || tikzDrags(hit, e)) { e.preventDefault(); e.stopPropagation(); tikzMove(e, hit.p, grip); return; }
+    // on a node's text in Type mode the press places the caret or selects; pulled out of the node, it drags the node
+    pdfSelStop = null;
+    const off = dragOn((m) => {
+      const pt = m.pointerId === e.pointerId && tikzPoint(m);
+      if (!pt) return;
+      const [page, x, y, px] = pt, q = hit.p, [u, v] = tikzTurned(q, x, y, true), by = 12 * px;
+      if (page === q.page && u > q.l - by && u < q.r + by && v > q.t - by && v < q.d + by) return;
+      off();
+      if (!pdfSelStop) return;
+      pdfSelStop();
+      pdfSelOff();
+      tikzMove(e, q, null)?.(m);
+    }, (u) => { if (u.pointerId === e.pointerId) off(); });
+  }, true);
+  /** The drag of node or label `p` from press `e`, on its grip `grip` or on itself: ghosts while it moves, the statement
+   * written on release. Returns what takes a pointer move. */
+  function tikzMove(e, p, grip) {
+    const img = pdfBody.querySelector(`.pdf-page[data-page="${p.page}"] img`);
     if (!img?.naturalWidth) return;
-    e.preventDefault(); e.stopPropagation();
     tikzClear('.pdf-tikz');
     tikzMark(p, 'pdf-tikz pdf-tikz-on');
     const perBp = img.getBoundingClientRect().width / pageSize(img)[0], x0 = e.clientX, y0 = e.clientY, id = e.pointerId, target = uri(), v = version;
@@ -11126,7 +11157,8 @@
       }
     };
     const stop = dragOn(move, end, key);
-  }, true);
+    return move;
+  }
   /** The path segment near a page point: its path, segment index, ends in bp; a corner or a bend as the segment draws it. */
   function tikzEdgeAt(pt) {
     if (!pt) return null;
@@ -11200,17 +11232,6 @@
     el.__add = { s: { e: h.e, k: h.k, a: s.a, b: s.b }, at: best.q, px: pt[3], page: s.page };
     img.parentElement.append(el);
   }
-  pdfBody.addEventListener('pointerdown', (e) => {
-    const el = e.button === 0 && e.target.closest?.('.pdf-tikz-add');
-    if (!el) return;
-    e.preventDefault(); e.stopPropagation();
-    pdfSelEnd = performance.now();
-    const { s, at, px, page } = el.__add, c = tikzCoordOf(s.e, at, [s.a, s.b], 4 * px, e), text = editor.text(), now = c && TM.bendAdd(text.slice(s.e.from, s.e.to), s.k, c.text);
-    tikzClear('.pdf-tikz-add');
-    if (!now) return;
-    // the grip stays where the point went until the build shows it
-    paWrite(text, [{ from: s.e.from, to: s.e.to, now }]).then((ok) => { if (ok) { tikzLanding = { marks: [], bends: [{ page, at: c.at }], version, until: performance.now() + TIKZ_LANDING_MS }; tikzLandingDraw(); } });
-  }, true);
   /** Page point `[x, y]` (bp) in path `e`'s picture as written: `1.5,2` in its convention, aligned with `near` (points
    * within `tol` bp share their x or y; Shift: not), on the grid with Ctrl; and where that lands on the page. */
   function tikzCoordOf(e, [x, y], near, tol, ev) {
@@ -11472,14 +11493,15 @@
     }
     return null;
   }
-  /** A drag from page point `pt`: a new bend point in segment `g.k` of `g.e` (`add`), else the bend point `g` moves. Writes on release. */
-  function tikzBendDrag(e0, pt, g, add) {
+  /** A drag from page point `pt`: a new bend point in segment `g.k` of `g.e` (`add`), else the bend point `g` moves. Writes on
+   * release; a press on the + (`plus`) released in place adds its point there. */
+  function tikzBendDrag(e0, pt, g, add, plus = false) {
     const img = pt[4], perBp = img.getBoundingClientRect().width / pageSize(img)[0], id = e0.pointerId, x0 = e0.clientX, y0 = e0.clientY, text0 = editor.text(), stmt = text0.slice(g.e.from, g.e.to);
     const ends = add ? [g.a, g.b] : [g.prev, g.next].filter(Boolean), start = add ? [pt[1], pt[2]] : g.at;
     let last = null, moved = false;
     tikzMoving = g;
     const move = (m) => {
-      if (m.pointerId !== id || !(moved ||= Math.hypot(m.clientX - x0, m.clientY - y0) > 3)) return;
+      if (m.pointerId !== id || !(moved ||= plus && m.type === 'pointerup' || Math.hypot(m.clientX - x0, m.clientY - y0) > 3)) return;
       const c = tikzCoordOf(g.e, [start[0] + (m.clientX - x0) / perBp, start[1] + (m.clientY - y0) / perBp], ends, 4 / perBp, m);
       tikzClear('.pdf-tikz-path, .pdf-tikz-bend, .pdf-tikz-ghost, .pdf-tikz-tag');
       if (!c) return;
@@ -11498,11 +11520,13 @@
       if (u.pointerId !== id) return;
       stop();
       tikzMoving = null;
-      tikzClear('.pdf-tikz-path, .pdf-tikz-bend, .pdf-tikz-ghost, .pdf-tikz-tag');
+      if (plus && !moved && u.type === 'pointerup') move(u);
+      tikzClear('.pdf-tikz-path, .pdf-tikz-bend, .pdf-tikz-ghost, .pdf-tikz-tag, .pdf-tikz-add');
       if (moved) pdfSelEnd = performance.now();
       if (u.type === 'pointercancel' || !last?.now || last.now === stmt) return;
       if (editor.text() !== text0) { toast('The text changed meanwhile: no bend point written'); return; }
-      paWrite(text0, [{ from: g.e.from, to: g.e.to, now: last.now }]);
+      // a new point's grip stays where it went until the build shows it
+      paWrite(text0, [{ from: g.e.from, to: g.e.to, now: last.now }]).then((ok) => { if (ok && add) { tikzLanding = { marks: [], bends: [{ page: pt[0], at: last.at }], version, until: performance.now() + TIKZ_LANDING_MS }; tikzLandingDraw(); } });
     };
     const stop = dragOn(move, end, key);
   }
@@ -11510,10 +11534,11 @@
   const tikzSegAt = (pt) => { if (!pt || tikzHit(pt)) return null; const h = tikzEdgeAt(pt), s = h && tikzSegs(h.e).find((x) => x.k === h.k); return s && { e: h.e, k: h.k, a: s.a, b: s.b }; };
   pdfBody.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || pdfDrag || tikzMoving || tikzLink || pdf?.slice || e.target.closest?.('.pa-menu, .tikz-input, .pdf-tikz-grip, .pdf-tikz-rot')) return;
-    const pt = tikzPoint(e), b = tikzBendAt(pt), s = !b && tikzSegAt(pt);
+    const plus = e.target.closest?.('.pdf-tikz-add')?.__add, at = tikzPoint(e), pt = plus && at ? [at[0], ...plus.at, at[3], at[4]] : at;
+    const b = !plus && tikzBendAt(pt), s = plus ? plus.s : !b && tikzSegAt(pt);
     if (!b && !s) return;
     e.preventDefault(); e.stopPropagation();
-    tikzBendDrag(e, pt, b ?? s, !b);
+    tikzBendDrag(e, pt, b || s, !b, !!plus);
   }, true);
   pdfBody.addEventListener('dblclick', (e) => {
     const pt = tikzPoint(e), s = !tikzBendAt(pt) && tikzSegAt(pt);
@@ -12129,11 +12154,21 @@
     if (!mark || e.buttons) return;
     clearTimeout(pdfFindingTimer);
     pdfFindingTimer = setTimeout(() => {
-      const r = mark.getBoundingClientRect(), found = mark.isConnected && pdfFindingsAt(r.left + r.width / 2, r.top + r.height / 2);
-      if (!found?.length || !mark.matches(':hover')) return;
-      tips.card.show(mark, (hoverFixes.length = 0, found).map(({ d }) => findingCard(d, !(found[0].file in state.ro)) + explanation(d)).join(''));
+      if (mark.isConnected && mark.matches(':hover')) pdfFindingCard(mark);
     }, 250);
   });
+  /** The card of the findings marked at `mark`. */
+  function pdfFindingCard(mark) {
+    const r = mark.getBoundingClientRect(), found = pdfFindingsAt(r.left + r.width / 2, r.top + r.height / 2);
+    if (!found.length) return;
+    hoverFixes.length = 0;
+    tips.card.show(mark, `<div class="pdf-finding-card">${found.map(({ d }) => findingCard(d, !(found[0].file in state.ro)) + explanation(d)).join('')}</div>`);
+  }
+  /** The open card once the findings changed below it: a run shows them first, their fixes come in a later answer. */
+  function pdfFindingAgain() {
+    const mark = !tips.card.el.hidden && tips.card.el.querySelector('.pdf-finding-card') && pdfBody.querySelector('.pdf-finding[data-f]:hover');
+    if (mark) pdfFindingCard(mark);
+  }
   pdfBody.addEventListener('mouseout', (e) => {
     if (!e.target.closest?.('.pdf-finding[data-f]') || e.relatedTarget?.closest?.('.pdf-finding[data-f]')) return;
     clearTimeout(pdfFindingTimer);
@@ -15140,8 +15175,9 @@
     const post = /^\S*/.exec(g.text.slice(g.at))[0], m = verb ? [g.at - pre.length, pre + post, g.at + post.length] : PE.wordAt(g.text, g.at), now = m?.[1];
     // the word around the caret, found again on the page after a build: the nearest one so spelled
     const bare = (w) => w[5].normalize('NFKC').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''), dist = (w) => Math.hypot(w[1] - c.word[1], w[4] - c.word[4]);
-    // typing goes forward: the word is at or after the one the caret was in (reading order), never an earlier one
-    // spelled the same (`some … some`), unless the caret moved back past where it was put
+    // typing goes forward: of words spelled the same (`some … some`) the one at or after the one the caret was in
+    // (reading order), unless the caret moved back past where it was put; a word alone in its spelling is the caret's
+    // wherever it moved (a centered or right-aligned line grows to the left)
     const ahead = (w) => g.at < (c.anchor ?? 0) || w[4] > c.word[4] + 1 || Math.abs(w[4] - c.word[4]) <= 1 && w[1] >= c.word[1] - 0.5;
     // and only pages built from the text as now up to the caret's word place it: a lagging build's word (the rest of
     // the word typed into) stands where the text was, the caret would bounce between rows
@@ -15152,7 +15188,7 @@
     // a word right after a call's arguments (`\\greet{world}xq`): TeX sets the call's output and it as one page word
     // (`world!xq`), the word its end
     const glued = !!m && !verb && PE.callStart(g.text, m[0]) != null, spelt = (w) => (verb ? w[5].normalize('NFKC') : bare(w)), is = (s) => s === cased(now) || glued && s.endsWith(cased(now));
-    const same = m && fresh ? pdfImgWords(img).filter((w) => is(spelt(w)) && ahead(w)).sort((a, b) => dist(a) - dist(b)) : [];
+    const alike = m && fresh ? pdfImgWords(img).filter((w) => is(spelt(w))).sort((a, b) => dist(a) - dist(b)) : [], same = alike.length === 1 ? alike : alike.filter(ahead);
     // past a line break (Enter) the word stands far off: the one SyncTeX sets from the caret's line
     const line = pdfPos(g.text, g.at).line + 1, near = math ? math[0] : same[0] && dist(same[0]) < 40 ? same[0] : same.find((w) => pdfSource(c.page, w[1] + 1, w[4] - 1, w)?.line === line) ?? (m && pdfGathered(g.text, m, same));
     // `anchor`: where the page's word `c.word` starts in the text. The text typed from there on is laid into its row at
@@ -17339,6 +17375,7 @@
     // a notification of a run that ended while the message's other runs go on (`satex gui`)
     if (data.type === 'note') for (const m of data.out) notified(m, true);
     if (data.type === 'changed') diskChanged(data.files);
+    if (data.type === 'unsaved') diskRefused(data.files);
     // a mailed question's answer: no run's turn in the worker's order
     if (data.type === 'mail') for (const m of data.out) mailed(m);
     if (data.type === 'lsp') {

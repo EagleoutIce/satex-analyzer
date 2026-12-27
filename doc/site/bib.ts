@@ -227,15 +227,15 @@ declare global {
 .tv-refs-fields > label { padding-top: .3rem; font-size: .8rem; color: var(--tv-muted); font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; }
 .tv-refs-fields > label.req::after { content: ' *'; color: var(--tv-accent); } .tv-refs-fields > label.extra { font-style: italic; }
 .tv-refs-fields .tv-input { width: 100%; box-sizing: border-box; } .tv-refs-fields textarea { min-height: 2.6rem; resize: vertical; }
-.tv-refs-fields .tv-under { grid-column: 2 / 4; display: grid; margin-top: -.2rem; } .tv-refs .sd-err { font-size: .76rem; color: #c03030; } .tv-refs .sd-err:empty { display: none; }
-.tv-x { font: inherit; border: 0; background: none; color: var(--tv-muted); cursor: pointer; padding: .3rem; } .tv-x:hover { color: #c03030; }
+.tv-refs-fields .tv-under { grid-column: 2 / 4; display: grid; margin-top: -.2rem; } .tv-refs .sd-err { font-size: .76rem; color: var(--error); } .tv-refs .sd-err:empty { display: none; }
+.tv-x { font: inherit; border: 0; background: none; color: var(--tv-muted); cursor: pointer; padding: .3rem; } .tv-x:hover { color: var(--error); }
 .tv-const { font: inherit; font-size: .74rem; border: 1px dashed var(--tv-accent); border-radius: 4px; background: none; color: var(--tv-accent); cursor: pointer; padding: 0 .3rem; margin-top: .15rem; justify-self: start; }
 .tv-refs-note { font-size: .8rem; padding: .35rem .55rem; border-radius: 6px; background: var(--tv-sunk); display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
-.tv-refs-note.warn { background: color-mix(in srgb, #e0a000 16%, var(--tv-sunk)); }
+.tv-refs-note.warn { background: color-mix(in srgb, var(--warning) 16%, var(--tv-sunk)); }
 .tv-refs-empty { color: var(--tv-muted); padding: 1rem; text-align: center; }
 .tv-refs-diff { width: 100%; border-collapse: collapse; font-size: .8rem; } .tv-refs-diff td { padding: .15rem .35rem; vertical-align: top; border-top: 1px solid color-mix(in srgb, var(--tv-border) 50%, transparent); }
 .tv-refs-diff td:first-child { width: 1.4rem; } .tv-refs-diff td:nth-child(2) { width: 7.5rem; font-family: ui-monospace, monospace; }
-.tv-refs-diff del { color: #b03030; } .tv-refs-diff ins { text-decoration: none; color: #208040; }
+.tv-refs-diff del { color: var(--error); } .tv-refs-diff ins { text-decoration: none; color: var(--success); }
 .tv-refs-row { border: 1px solid var(--tv-border); border-radius: 8px; padding: .4rem .55rem; display: grid; gap: .3rem; }
 .tv-refs-drop { border: 2px dashed var(--tv-border); border-radius: 8px; padding: .5rem; display: grid; gap: .4rem; } .tv-refs-drop.over { border-color: var(--tv-accent); }
 .tv-refs-drop textarea { min-height: 6rem; font-family: ui-monospace, monospace; font-size: .8rem; }

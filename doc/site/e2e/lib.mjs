@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { driver, PROBE } from './page.mjs';
+import { cookie } from './token.mjs';
 import { scratchDir, slow } from '../profile.mjs';
 
 export { slow };
@@ -280,6 +281,7 @@ export async function page(cdp, url, outDir) {
   await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await s('Page.addScriptToEvaluateOnNewDocument', { source: PRELUDE + MIXED + PROBE });
   if (process.env.E2E_SITE_SRC) await siteFrom(cdp, s, sessionId, process.env.E2E_SITE_SRC);
+  await s('Network.setCookie', cookie(url));
   await s('Page.navigate', { url });
   const api = {
     s, errors, consoleLog, workerLog, t0, crashed,

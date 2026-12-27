@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+  <ShortName>SaTeX</ShortName>
+  <LongName>SaTeX Database: TeX Live and CTAN</LongName>
+  <Description>LaTeX packages by name, command, topic, or the words of their manuals</Description>
+  <Tags>LaTeX TeX CTAN packages</Tags>
+  <InputEncoding>UTF-8</InputEncoding>
+  <OutputEncoding>UTF-8</OutputEncoding>
+  <Image type="image/svg+xml">{{site}}/{{icon}}</Image>
+  <Url type="text/html" method="get" template="{{site}}/texlive/index.html?q={searchTerms}"/>
+  <Url type="application/opensearchdescription+xml" rel="self" template="{{site}}/opensearch.xml"/>
+</OpenSearchDescription>

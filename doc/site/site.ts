@@ -2836,27 +2836,34 @@ interface Stream {
   mark();
 })();
 
-// Christmas on the landing page: a penguin beside the logo, one in the footer (season/*.tex draws them) and snow.
-// Their files come in the body's data-xmas and are fetched only in season.
+// Christmas on the landing page: snow, and two penguins (season/*.tex draws them) standing in a drift of it, one on
+// the ground of the first screen, one on the footer's line. Their files come in the body's data-xmas and are fetched
+// only in season.
 (() => {
   const names = document.body?.dataset?.xmas;
   if (!names || !self.siteChristmas()) return;
   const files = names.split(' ');
-  const add = (at: string, src: string, where: InsertPosition, name: string) => {
-    const img = document.createElement('img');
-    img.src = src; img.alt = ''; img.className = name; img.setAttribute('aria-hidden', 'true');
-    document.querySelector(at)?.insertAdjacentElement(where, img);
+  // a low ridge with a mound at the right, where the penguin stands; drawn after it, the snow covers its feet
+  const ridge = 'M0 14C10 10 26 9 46 10S80 7 104 9S150 12 180 10S226 8 254 10S300 11 322 7S356 2 374 5S392 9 400 14';
+  const drift = (at: string, src: string, name: string) => {
+    const box = document.createElement('div'), img = document.createElement('img');
+    box.className = `drift ${name}`; box.setAttribute('aria-hidden', 'true');
+    img.src = src; img.alt = '';
+    box.append(img);
+    box.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 400 14" preserveAspectRatio="none"><path d="${ridge}"/></svg>`);
+    document.querySelector(at)?.append(box);
   };
-  add('header.top > .brand', files[0]!, 'afterend', 'xmas-head');
-  add('body > footer', files[1]!, 'beforeend', 'xmas-foot');
+  drift('#showcase', files[0]!, 'drift-hero');
+  drift('body > footer', files[1]!, 'drift-foot');
   const snow = document.createElement('div');
   snow.className = 'snow'; snow.setAttribute('aria-hidden', 'true');
   const any = (from: number, to: number) => from + Math.random() * (to - from);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 32; i++) {
     const flake = document.createElement('i'), fall = any(12, 26);
     flake.style.cssText = `left:${any(0, 100)}%;width:${any(2, 5)}px;opacity:${any(.25, .8)};--drift:${any(-4, 4)}rem;`
       + `animation-duration:${fall}s;animation-delay:${-any(0, fall)}s`; // a negative delay: the snow is falling already
     snow.append(flake);
   }
   document.body.prepend(snow);
+  document.addEventListener('visibilitychange', () => snow.classList.toggle('paused', document.hidden));
 })();

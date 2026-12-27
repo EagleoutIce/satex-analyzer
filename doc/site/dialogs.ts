@@ -96,7 +96,7 @@ dialog.pop.pop-peek::backdrop { opacity: 0; }
 .sd-note:empty { display: none; }
 .sd-tex.sd-stale { opacity: .55; }
 .sd-confirm { padding: .45rem 1rem; border-top: 1px solid var(--c-border); background: var(--c-sunk); }
-.sd-err { color: var(--error, #c33); font-size: .8em; margin: .1rem 0 0; }
+.sd-err { color: var(--error); font-size: .8em; margin: .1rem 0 0; }
 .sd-err:not(.on) { display: none; } .sd-err { display: flex; gap: .4rem; align-items: center; } .sd-err .sd-fix { min-height: 1.3rem; padding: 0 .4rem; }
 .sd-tex { margin: 0; padding: .6rem .7rem; background: var(--c-sunk); border-radius: 8px; font: 12px/1.45 ui-monospace, monospace; white-space: pre; overflow: auto; max-height: 16rem; }
 .sd-side { display: flex; flex-direction: column; gap: .2rem; }
@@ -108,7 +108,7 @@ dialog.pop.pop-peek::backdrop { opacity: 0; }
 .sd-pick { display: flex; gap: .35rem; align-items: baseline; min-width: 0; } .sd-pick span, .sd-pick small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .sd-pick span { flex: none; max-width: 70%; }
 .sd-row label { display: inline-flex; gap: .25rem; align-items: center; }
 .sd-num { width: 4.2rem; }
-.sd-lenin { width: 9rem; } .sd-num.sd-bad { border-color: var(--error, #c33); }
+.sd-lenin { width: 9rem; } .sd-num.sd-bad { border-color: var(--error); }
 .sd-alt { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: .3rem .4rem; border: 1px solid var(--c-border); border-radius: 6px; background: var(--c-sunk); color: var(--c-fg); }
 .sd-injects { display: grid; grid-template-columns: 1fr 1fr; gap: .15rem; margin-top: .2rem; } .sd-grid th.sd-colh .sd-injects .sd-tex-in { margin-top: 0; } .sd-injects .sd-tex-in { font-size: .8em; }
 /* a TeX length field: the editor's token colors painted by a mirror over the input's transparent text */
@@ -169,7 +169,7 @@ dialog.pop.pop-peek::backdrop { opacity: 0; }
 .sd-vcol .sd-ins { left: 50%; top: 50%; margin: -.5rem 0 0 -.5rem; }
 .sd-grid tr.sd-rule:has(.sd-ins:hover) td:not(.sd-rh) { background: linear-gradient(var(--c-accent), var(--c-accent)) 0 50% / 100% 2px no-repeat; }
 /* the − on a hovered row or column */
-.sd .sd-del { position: absolute; border: 1px solid color-mix(in srgb, var(--error, #b42318) 45%, transparent); background: var(--c-bg); opacity: 0; transform: scale(.8); transition: opacity .12s, transform .12s; color: var(--error, #b42318); }
+.sd .sd-del { position: absolute; border: 1px solid color-mix(in srgb, var(--error) 45%, transparent); background: var(--c-bg); opacity: 0; transform: scale(.8); transition: opacity .12s, transform .12s; color: var(--error); }
 tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opacity: 1; transform: none; }
 .sd-rh .sd-del { position: static; }
 /* a column's − above its type, inside its header: the grid's edge never clips it */
@@ -252,7 +252,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
 .sd-prop-on { color: var(--p-m); font-size: .75rem; }
 .sd-prop-btns { display: inline-flex; } .sd-prop-btns button { border: 0; background: none; color: var(--p-m); cursor: pointer; padding: 0 .2rem; font: inherit; line-height: 1.4; border-radius: 4px; }
 .sd-prop-btns button:hover:not(:disabled) { color: var(--c-fg, var(--tv-fg)); background: var(--c-sunk, var(--tv-sunk)); } .sd-prop-btns button:disabled { opacity: .3; cursor: default; }
-.sd-prop.sd-prop-pending code { font-style: italic; } .sd-prop .sd-bad, .sd-prop-add .sd-bad, .sd-tex-in .sd-bad { border-color: var(--danger, #c33) !important; }
+.sd-prop.sd-prop-pending code { font-style: italic; } .sd-prop .sd-bad, .sd-prop-add .sd-bad, .sd-tex-in .sd-bad { border-color: var(--error) !important; }
 .sd-prop-add { display: flex; gap: .3rem; align-items: center; margin-top: .15rem; } .sd-prop-add input { flex: 1; min-width: 0; font: .8rem ui-monospace, monospace; }
 .sd-prop-hint { color: var(--p-m); font-size: .72rem; }
 /* the file picker: a button and a drop zone naming the file */

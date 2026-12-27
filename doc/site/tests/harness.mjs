@@ -13,6 +13,13 @@ let file = '';
 export const from = (f) => { file = f; };
 /** Registers test `name`; `fn` may be async. */
 export const test = (name, fn) => { tests.push([file, name, fn]); };
+/** Whether a runner runs the registered tests: a test file started by itself registers them only, which is no pass. */
+export const run = { started: false };
+process.on('exit', () => {
+  if (run.started || !tests.length) return;
+  console.error('no test ran: use `node doc/site/tests/run.mjs NAME`');
+  process.exitCode = 1;
+});
 
 /** A seeded random source (mulberry32): `int(n)` in 0..n-1, `pick(list)`, `chance(p)`, `float()`. */
 export function rng(seed) {

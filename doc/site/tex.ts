@@ -140,8 +140,14 @@ const satexTex = (() => {
     const [x0, , , y1] = page.view as [number, number, number, number], out: (string | number)[][] = [];
     for (const item of (await page.getTextContent()).items) {
       if (!item.str?.trim()) continue;
-      const x = item.transform[4] - x0, y = y1 - item.transform[5], each = item.width / item.str.length;
-      for (const m of item.str.matchAll(/\S+/g)) out.push([number, x + m.index * each, y - item.height * 0.8, x + (m.index + m[0].length) * each, y + item.height * 0.2, m[0]]);
+      const [a, b, c, d, e, f] = item.transform as number[], x = e! - x0, y = y1 - f!, each = item.width / item.str.length;
+      // the box stands along the item's baseline and its up direction, so a turned word's box is where its glyphs are
+      const along = Math.hypot(a!, b!) || 1, up = Math.hypot(c!, d!) || 1;
+      for (const m of item.str.matchAll(/\S+/g)) {
+        const s = [m.index * each, (m.index + m[0].length) * each], t = [-item.height * 0.2, item.height * 0.8];
+        const xs = s.flatMap((p) => t.map((q) => x + (a! * p) / along + (c! * q) / up)), ys = s.flatMap((p) => t.map((q) => y - (b! * p) / along - (d! * q) / up));
+        out.push([number, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), m[0]]);
+      }
     }
     return out;
   }

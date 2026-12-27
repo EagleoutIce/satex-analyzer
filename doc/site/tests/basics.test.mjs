@@ -126,7 +126,9 @@ test('the engine of a named program is satex\'s, whatever folder names it', () =
   for (const [, program, engine] of programs) {
     const [kernel, why] = engineWhy(`% !TeX program = ${program}\n`);
     assert.equal(why, 'magic comment', program);
-    assert.ok(kernel === 'context' || kernel === (engine === 'Tex' ? 'plain' : engine.toLowerCase()), `${program}: ${kernel}`);
+    // an engine of a family runs on the family's kernel, ε-TeX's extensions in it
+    const family = { Tex: 'plain', LuaHBTeX: 'luatex', LuaJitTeX: 'luatex', LuaJitHBTeX: 'luatex', PTeX: 'eptex', UpTeX: 'euptex' };
+    assert.ok(kernel === 'context' || kernel === (family[engine] ?? engine.toLowerCase()), `${program}: ${kernel}`);
   }
   assert.deepEqual(engineWhy('% !TeX program = /usr/bin/XeLaTeX.exe\n'), ['xetex', 'magic comment', 'xelatex']);
   assert.deepEqual(engineWhy('% !TeX program = tectonic\n'), ['pdftex', 'default', 'tectonic']);

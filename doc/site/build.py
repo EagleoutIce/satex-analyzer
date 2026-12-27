@@ -9,7 +9,7 @@ files` says the samples and the offered packages read, and its caches from `sate
     build.py --satex target/release/satex --wasm target/wasm32-unknown-emscripten/release --out site-out
 """
 
-import argparse, contextlib, functools, io, tarfile, math, unicodedata, base64, concurrent.futures, datetime, gzip, hashlib, html, inspect, json, os, pickle, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request, zlib
+import argparse, contextlib, functools, io, tarfile, math, unicodedata, base64, concurrent.futures, datetime, gzip, hashlib, html, inspect, json, lzma, os, pickle, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request, zlib
 from pathlib import Path
 
 import semantics as sem
@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "doc" / "site"
 sys.path.insert(0, str(ROOT / "scripts"))
 import tlpdb_site
+import texdb
 
 TEXLIVE = False  # whether this build has the TeX Live page: set by main()
 
@@ -185,6 +186,7 @@ def save_listings(after=0):
 BINARY, KEY, VIEW, FRESH, FAST, SATEX = "", "", "", False, False, None
 MEMO_USED = set()  # the memo files this build asked for
 SKIPPED = []  # the slow steps a --fast build left out
+LISTING_SECONDS = 240  # the slowest listing takes a few seconds, a busy machine many times that
 FAULTS = []  # runs of `files_read` that crashed or listed a name no file has
 
 
@@ -223,7 +225,8 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
     MEMO_USED.add(path)
     # a result naming a file or directory gone since (a killed build's work tree) is no result
     held = lambda p: (v := pickle.loads(p.read_bytes()), alive(v))
-    if path.exists() and not FRESH and (got := held(path))[1]:
+    # nor is None, a step that failed: it is tried again, and says so again
+    if path.exists() and not FRESH and (got := held(path))[1] and got[0] is not None:
         return got[0]
     last = max(path.parent.glob(f"{label}-{slot}-*.pkl"), key=lambda p: p.stat().st_mtime, default=None) if reuse else None
     last = last if last and held(last)[1] else None
@@ -232,7 +235,7 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
         return pickle.loads(last.read_bytes()) if last else later
     skipped = len(SKIPPED)
     value = make()
-    if len(SKIPPED) == skipped or stale:  # one made of skipped steps is only a last result
+    if value is not None and (len(SKIPPED) == skipped or stale):  # one made of skipped steps is only a last result
         path = path if len(SKIPPED) == skipped else path.with_name(f"{label}-{slot}-stale.pkl")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(pickle.dumps(value))
@@ -284,6 +287,9 @@ def installation_stamp():
     return ";".join(f"{p}:{os.stat(p).st_mtime_ns}" for p in sorted(lsr))
 
 
+STUCK = set()  # documents whose listing did not end, with what they were: this build does not wait for them again
+
+
 def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     """The paths `satex query files` lists for `doc` (read, or found by `\\openin`), reused while nothing
     it depends on changed; with `absent`, the names it looked for and did not find instead."""
@@ -293,14 +299,23 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     if job in LISTINGS and LISTINGS[job]["inputs"] != inputs and FAST:
         SKIPPED.append("listings")  # the last listing, stale: the whole build lists again
     elif LISTINGS.get(job, {}).get("inputs") != inputs:
-        done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
-                              cwd=cwd, env=env, capture_output=True, text=True)
+        if (job, inputs) in STUCK:
+            return []
         engine = " ".join(flags[1::2])
+        try:
+            done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
+                        cwd=cwd, env=env, capture_output=True, text=True, timeout=LISTING_SECONDS)
+        except subprocess.TimeoutExpired:  # one document that does not end must not hold the build
+            STUCK.add((job, inputs))
+            FAULTS.append(f"{Path(doc).name} ({engine}) listed no files within {LISTING_SECONDS} s")
+            print(f"playground: {FAULTS[-1]}", file=sys.stderr)
+            return []
         if not done.stdout.strip():  # stopped or crashed: nothing to remember
             FAULTS.append(f"{Path(doc).name} ({engine}) listed no files (exit {done.returncode})")
             print(f"playground: {FAULTS[-1]}", file=sys.stderr)
             return []
         names = [entry.get("path") or f"?{entry['file']}" for entry in json.loads(done.stdout) if "path" in entry or entry.get("kind") == "absent"]
+        names = [n for n in names if "\0" not in n]  # a document can look for any text, no file has this one
         # no file has such a name: satex let a mark of its own out
         FAULTS.extend(f"{Path(doc).name} ({engine}) lists {n!r}" for n in names if not n.isprintable())
         LISTINGS[job] = {"inputs": inputs, "paths": [n for n in names if n.isprintable()]}
@@ -1081,6 +1096,9 @@ def signatures(satex, work, names):
     own list says once the document ran) where a call on trial shows them all, empty for none. Under a class also
     the kernel's names (`~name`), which a call may need the class for: `\\caption` is an error without a float. Without
     them a page whose document has not run writes `\\subsection` without braces."""
+    # the kernel's commands that answered under the first class: one a class defines anew is among its own, so the
+    # others mean the same under every class, and only those without an answer are asked again
+    known = {}
     def asked(job):
         file, commands = job
         doc = probe_doc(work / "exports", file if file.endswith(".cls") else file.removesuffix(".sty"))
@@ -1088,8 +1106,8 @@ def signatures(satex, work, names):
         kernel = []
         if file.endswith(".cls"):
             held = {r["name"][1:] for r in ask("scope") if r.get("package") == "kernel" and re.fullmatch(r"\\[A-Za-z]{3,}", r["name"])}
-            kernel = sorted(held - set(commands))
-        out = {}
+            kernel = sorted(held - set(commands) - known.keys())
+        out = {(file, f"~{n}"): known[n] for n in held & known.keys() - set(commands)} if file.endswith(".cls") else {}
         for mark, some in (("", commands), ("~", kernel)):
             # a few names a run: the command line has a longest length
             for at in range(0, len(some), 200):
@@ -1097,7 +1115,13 @@ def signatures(satex, work, names):
                     if r.get("args") is not None and r["name"].startswith("\\"):
                         out.setdefault((file, mark + r["name"][1:]), r["args"])
         return out
-    return {k: v for got in parallel("[4/4] arguments of the commands offered first", [(f, tuple(n)) for f, n in names.items() if n or f.endswith(".cls")], asked) for k, v in got.items()}
+    jobs = [(f, tuple(n)) for f, n in names.items() if n or f.endswith(".cls")]
+    first = next((j for j in jobs if j[0].endswith(".cls")), None)
+    out = asked(first) if first else {}
+    known.update({n[1:]: args for (_, n), args in out.items() if n.startswith("~")})
+    for got in parallel("[4/4] arguments of the commands offered first", [j for j in jobs if j != first], asked):
+        out.update(got)
+    return out
 
 
 def exports_run(satex, work, held):
@@ -1856,7 +1880,7 @@ def first_answer(satex, out, work, project):
         return wrote if done.returncode == 0 and f"{Path(SAMPLE).stem}.pdf" in wrote else {}
     wrote = memo(work, "first-answer", [files, installation_stamp(), inspect.getsource(first_answer)], built)
     if not wrote:
-        print(f"::warning::playground: {SAMPLE} does not build here: the page opens without its PDF", file=sys.stderr)
+        left_out(f"the playground's first PDF: {SAMPLE} does not build here")
         return None
     return {"main": SAMPLE, "files": files, "job": Path(SAMPLE).stem, "command": f"satex compile {SAMPLE}",
             "outputs": [[n, len(d)] for n, d in wrote.items()], "at": emit(out, "play/first.bin.gz", gz(b"".join(wrote.values())))}
@@ -1881,7 +1905,7 @@ def visits(out, work, manifest):
             done = subprocess.run(["node", str(SITE / "visit.mjs"), f"{out.resolve().as_uri()}/", str(listing), name, str(at)],
                                   capture_output=True, text=True, errors="replace")
         if done.returncode:
-            print(f"::warning::playground: {name} opens without a stored run: {done.stderr[-600:]}", file=sys.stderr)
+            left_out(f"the stored run of {name}, it opens slowly: {done.stderr[-600:]}")
             return None
         print(f"playground: visit of {done.stdout.strip()}", file=sys.stderr)
         return {**json.loads((at / "view.json").read_text()), "data": (at / "files").read_bytes()}
@@ -1925,7 +1949,7 @@ def mermaid(out, work):
     try:
         data = pinned(work / "vendor", "mermaid.tgz", *MERMAID_PACKAGE)
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
-        print(f"::warning::no Mermaid, its charts stay source text: {e}", file=sys.stderr)
+        left_out(f"Mermaid, its charts stay source text: {e}")
         return ""
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         emit(out, "vendor/mermaid-LICENSE.txt", t.extractfile("package/LICENSE").read())
@@ -1938,7 +1962,7 @@ def browser_tex(satex, out, work, tables, packages, project):
     try:
         engine, wasm, tar, map_, licence, pdfjs = map(obtain, TEX_FILES)
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
-        print(f"::warning::playground: no browser TeX, Compile on this site says so: {e}", file=sys.stderr)
+        left_out(f"the browser's TeX, Compile on this site says so: {e}")
         return None
     # the installation's font map lines the release's lacks (sansmathaccent's `mathkerncmssi10`): without one pdfTeX
     # looks for a bitmap font of that name, at a package server
@@ -1982,41 +2006,113 @@ def tlver_cache(satex, work):
     return env, fetched.stderr.strip() if fetched.returncode else None
 
 
+LEFT_OUT = []
+
+
+def left_out(what):
+    """Notes a part this build could not make. A whole build ends by naming them all, and the Pages workflow is red for one."""
+    LEFT_OUT.append(" ".join(what.split()))
+    print(f"::warning::site: left out: {LEFT_OUT[-1]}", file=sys.stderr)
+
+
+def tlpdb_sources(repo, year, this_year):
+    """Where a year's package list is, best first: the repository's own copy, then TeX Live's archive (its mirrors for this year)."""
+    yield f"{repo}/releases/download/tlpdb/tlpdb-{year}.gz", gzip.decompress
+    yield (f"https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/tlnet-final/tlpkg/texlive.tlpdb.xz" if year < this_year
+           else "https://mirror.ctan.org/systems/texlive/tlnet/tlpkg/texlive.tlpdb.xz"), lzma.decompress
+
+
 def texlive_lists(work, repo):
     """The folder of one tlpdb per release the TeX Live page is made from: `SATEX_TLPDB`, else WORK/tlpdb,
-    filled from the assets `tlpdb-YEAR.gz` of the repository's release `tlpdb`."""
+    filled from [`tlpdb_sources`]."""
     if os.environ.get("SATEX_TLPDB"):
         return Path(os.environ["SATEX_TLPDB"])
     lists = work / "tlpdb"
     lists.mkdir(exist_ok=True)
-    for year in [] if FAST else range(2019, datetime.date.today().year + 1):
+    this_year = datetime.date.today().year
+    for year in [] if FAST else range(2019, this_year + 1):
         path = lists / f"{year}.gz"
-        if path.exists() and year < datetime.date.today().year:  # a past release is frozen
+        if path.exists() and year < this_year:  # a past release is frozen
             continue
-        try:
-            with urllib.request.urlopen(f"{repo}/releases/download/tlpdb/tlpdb-{year}.gz", timeout=60) as r:
-                data = r.read()
-            gzip.decompress(data)
-            path.write_bytes(data)
-        except (OSError, EOFError, zlib.error):
-            continue
+        for url, unpack in tlpdb_sources(repo, year, this_year):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as r:
+                    data = unpack(r.read())
+                if not data.startswith(b"name "):
+                    raise ValueError("no package list")
+                path.write_bytes(gzip.compress(data, 9, mtime=0))
+                break
+            except (OSError, EOFError, ValueError, zlib.error, lzma.LZMAError) as e:
+                print(f"texlive: {year} not from {url}: {e}", file=sys.stderr)
+        if not path.exists() and year < this_year:
+            left_out(f"TeX Live {year} on the TeX Live page: no package list")
     return lists
+
+
+def bulk_list(work, name, url, unpack, valid):
+    """One published list of packages, `(path, date)`: fetched when a build runs, else the last one. None without either."""
+    path = work / name
+    if not FAST:
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                data = unpack(r.read())
+            if not valid(data):
+                raise ValueError("not the list expected")
+            path.write_bytes(data)
+        except (OSError, EOFError, ValueError, KeyError, lzma.LZMAError, tarfile.TarError) as e:
+            print(f"texlive: {name} not from {url}: {e}", file=sys.stderr)
+    if not path.exists():
+        return None
+    return path, f"{datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc):%Y-%m-%d}"
+
+
+def ctan_list(work):
+    """Every package of CTAN, one request for all of them."""
+    return bulk_list(work, "ctan-packages.json", "https://ctan.org/json/2.0/packages", bytes,
+                     lambda d: isinstance(l := json.loads(d), list) and len(l) > 1000 and all("key" in c for c in l))
+
+
+def ctan_topics(work):
+    """CTAN's own words for its topics."""
+    return bulk_list(work, "ctan-topics.json", "https://ctan.org/json/2.0/topics", bytes, lambda d: isinstance(l := json.loads(d), list) and len(l) > 100)
+
+
+def miktex_list(work):
+    """What MiKTeX's package manager reads: the manifests of all its packages, in one archive on CTAN."""
+    def unpack(data):
+        with tarfile.open(fileobj=io.BytesIO(lzma.decompress(data))) as t:
+            return t.extractfile("package-manifests.ini").read()
+    return bulk_list(work, "miktex-manifests.ini", "https://mirrors.ctan.org/systems/win32/miktex/tm/packages/miktex-zzdb3-2.9.tar.lzma",
+                     unpack, lambda d: d.count(b"\n[") > 1000)
 
 
 def texlive(satex, work, out, repo):
     """The TeX Live page's data below `texlive/`, the folder's name, or None without the package lists."""
     lists = texlive_lists(work, repo)
     if not tlpdb_site.releases_in(lists):
-        print(f"::warning::site: no TeX Live package lists ({lists}), the TeX Live page is left out", file=sys.stderr)
+        left_out(f"the TeX Live page: no package lists in {lists}")
         return None
     kernels = {}
     env, problem = tlver_cache(satex, work)
     if not problem:
         report = proc([str(satex), "cache", "tlver", "report"], env=env, capture_output=True, text=True, check=False)
-        kernels = {int(y): d for y, d in re.findall(r"^(\d{4}) .*? kernel (\S+) ", report.stdout, re.M)}
+        kernels = {int(y): (d, int(p)) for y, p, d in re.findall(r"^(\d{4}) .*? patch level (\d+) kernel (\d{4}-\d\d-\d\d) ", report.stdout, re.M)}
     packed = work / "texlive-data"
     shutil.rmtree(packed, ignore_errors=True)
-    files = tlpdb_site.write(lists, packed, kernels)
+    ctan, miktex, topics = ctan_list(work), miktex_list(work), ctan_topics(work)
+    if not ctan:
+        left_out("the packages that are only on CTAN: no CTAN list")
+    if not miktex:
+        left_out("which packages MiKTeX has: no MiKTeX list")
+    # `scripts/texdb.py collect` works in the first over days, `pack` writes the second: what CI builds the page from
+    known = texdb.first_with_results(work / "texdb", SITE / "texdb")
+    if not known:
+        # no `left_out`: such a build is whole, and the page says so itself
+        print("texlive: no facts from satex, scripts/texdb.py collect makes them", file=sys.stderr)
+    files = tlpdb_site.write(
+        lists, packed, kernels, json.loads(ctan[0].read_bytes()) if ctan else None, ctan[1] if ctan else "", known,
+        tlpdb_site.manifests(miktex[0].read_text(errors="replace")) if miktex else None, miktex[1] if miktex else "",
+        json.loads(topics[0].read_bytes()) if topics else None)
     data = "data-" + digest(b"".join(files[n] for n in sorted(files)))
     shutil.copytree(packed, out / "texlive" / data)
     sizes = {n: len(gzip.compress(files[n], 9, mtime=0)) for n in ("index.json", "text.json")}
@@ -2035,13 +2131,13 @@ def tlver_data(satex, work, tables, packages):
     names.write_text("".join(f"{n}\n" for n in sorted(held)))
     env, problem = tlver_cache(satex, work)
     if problem:
-        print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {problem}", file=sys.stderr)
+        left_out(f"the playground's TeX Live compatibility check, no version database (workflow tlver.yml makes it): {problem}")
         return None
     out.unlink(missing_ok=True)
     built = proc([str(satex), "cache", "tlver", "build", "--files", str(names), "--out", str(out)], env=env, capture_output=True, text=True, check=False)
     years = re.search(r"releases \(([\d ]+)\)", built.stdout)
     if built.returncode or not years:
-        print(f"::warning::playground: no TeX Live version database, compatibility is not checked: {built.stderr.strip()}", file=sys.stderr)
+        left_out(f"the playground's TeX Live compatibility check, no version database: {built.stderr.strip()}")
         return None
     return out.read_bytes(), [int(y) for y in years[1].split()]
 
@@ -2574,7 +2670,7 @@ def main():
         """What the template's header and footer fill, for a page `root` up from the site's root."""
         return {"root": root, "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
                 "crate": cargo["name"], **assets,
-                "texlivenav": f'<a href="{root}texlive/index.html">TeX Live</a>' if TEXLIVE else ""}
+                "texlivenav": f'<a href="{root}texlive/index.html">Database</a>' if TEXLIVE else ""}
 
     charts = mermaid(out, work)
     global TEXLIVE
@@ -2674,7 +2770,7 @@ def main():
     # the command line's help on every page's `satex …` lines (cli.js), from clap's command tree
     sections = [s for d in written for s in search_sections(*d)]
     if TEXLIVE:
-        sections.append(["texlive/index.html#", "TeX Live", "Releases and packages", "TeX Live releases, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
+        sections.append(["texlive/index.html#", "Database", "TeX Live and CTAN packages", "TeX Live releases, commands, signatures, effects, findings, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
     assets["docsearch"] = emit(out, "docs.json", json.dumps(sections, ensure_ascii=False, separators=(",", ":")).encode())
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
@@ -2699,6 +2795,8 @@ def main():
     page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts, "texlivecompat": compat}), side=False, kind="play")
     if TEXLIVE:
         header = fill(re.search(r"<header class=\"top\">.*?</header>", template, re.S)[0], shell("../"))
+        # a browser's search box: its addresses must be absolute
+        (out / "opensearch.xml").write_text(fill((SITE / "opensearch.xml").read_text(), {"site": os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer").rstrip("/"), "icon": assets["favicon"]}))
         (out / "texlive/index.html").write_text(minify_html(fill((SITE / "texlive.html").read_text(),
             {**assets, "root": "../", "header": header, "first": "2019", "data": lists_data + "/", "texlivejs": emit(out, "texlive.js", script("texlive.js"))})))
     # Draw alone, to embed: its own page without the site's chrome
@@ -2732,6 +2830,11 @@ def main():
     if args.precompress:
         with stage("gzip of the site"):
             precompress(out)
+    # a --fast build leaves out what the whole one after it makes
+    if not FAST:
+        (work / "left-out.txt").write_text("".join(f"{w}\n" for w in LEFT_OUT))
+        if LEFT_OUT:
+            print("\nsite: THIS SITE LACKS\n" + "".join(f"  - {w}\n" for w in LEFT_OUT), file=sys.stderr)
 
 
 def showcase(out, live):
