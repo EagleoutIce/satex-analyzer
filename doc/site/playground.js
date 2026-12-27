@@ -1199,15 +1199,14 @@
   }
   /** `i` with its text where that is known by now. */
   const saidNow = (i) => { const text = unknown(i) ? insertions.get(insertionKey(i)) : null; return typeof text === 'string' ? itemWriting(i, text) : i; };
-  /** The item a list shows first, asked before it is taken, once the word rests: no question per key. One of a package
-   * the text lacks waits until it is taken (asking loads the package, seconds for one nobody may want), and no package
-   * is loaded while a run goes on. */
+  /** The item a list shows chosen, asked before it is taken (a run under way or not), so that Tab mostly finds its
+   * arguments: each name once, a burst of lists asks for the last one's item. One of a package the text lacks waits
+   * until it is taken: asking loads the package, seconds for one nobody may want. */
   let aheadTimer = 0;
   function askAhead(i) {
     clearTimeout(aheadTimer);
-    if (!i || !unknown(i) || i.data?.load || i.additionalTextEdits?.length || insertions.has(insertionKey(i))) return;
-    const at = version;
-    aheadTimer = setTimeout(() => { if (version === at && !(running && i.data?.package)) insertionOf(i); }, REFINE_MS);
+    if (!i || !unknown(i) || i.data?.load || i.additionalTextEdits?.length) return;
+    aheadTimer = setTimeout(() => insertionOf(i));
   }
   /** The arguments of `i`, written by its name alone as they were not known: once the server says them. What a run under
    * way does not say yet, its end does. One rule for the editor and the pages: `place` says the text and the caret now
@@ -1323,6 +1322,8 @@
   const REFINE_MS = 120;
   /** How long a `\\` waits for the server before a root's first run ended. */
   const FIRST_MS = 600;
+  /** How long a Tab waits for a list while a run goes on. */
+  const FIRST_LIST_MS = 20000;
   /** `answer` where it comes in FIRST_MS, else null: nothing a person waits on waits longer. */
   const inTime = (answer) => Promise.race([answer, new Promise((late) => setTimeout(late, FIRST_MS, null))]);
   /** The server's list of one place of one text (`asked`'s key), once answered: what an open list is refreshed with. */
@@ -1439,7 +1440,11 @@
     const holdShown = (u) => {
       if (u.docChanged && ready) ready.from = u.changes.mapPos(ready.from);
       const at = ac.selectedCompletionIndex(u.state);
-      if (at !== null) ready = { items: ac.currentCompletions(u.state), at, from: askedFrom, doc: u.state.doc, head: u.state.selection.main.head };
+      if (at !== null) {
+        const items = ac.currentCompletions(u.state);
+        if (items[at]?.item !== ready?.items[ready.at]?.item) askAhead(items[at]?.item);
+        ready = { items, at, from: askedFrom, doc: u.state.doc, head: u.state.selection.main.head };
+      }
       else if (ac.completionStatus(u.state) === null) ready = null;
     };
     /** Takes item `k` of a list shown but not ready (`holdShown`), whatever source named it: false where CodeMirror takes
@@ -1492,8 +1497,9 @@
       // no list came: the tab typed
       const t0 = performance.now(), doc = v.state.doc;
       let listed = false, chosen = 0;
+      // while a run goes on, the server's first list is seconds away (its preamble not read): the key stays taken
       const tick = () => {
-        const s = ac.completionStatus(v.state), again = (ms) => performance.now() - t0 < ms && setTimeout(tick, 30);
+        const s = ac.completionStatus(v.state), again = (ms) => performance.now() - t0 < (running ? Math.max(ms, FIRST_LIST_MS) : ms) && setTimeout(tick, 30);
         if (v.state.doc !== doc || v.state.selection.main.head !== head) return;
         if (s === 'active') {
           // one that starts so, else none: the list stays for the person to choose from, who then takes over
@@ -1505,7 +1511,7 @@
           if (!ac.acceptCompletion(v)) again(4000);
         } else if (s === 'pending') setTimeout(tick, 30);
         // (a list closed since was closed by the person)
-        else if (!listed && !again(retryCompletion ? 4000 : 300) && !retryCompletion) indent();
+        else if (!listed && !(retryCompletion ? again(4000) : performance.now() - t0 < 300 && setTimeout(tick, 30)) && !retryCompletion) indent();
       };
       tick();
       return true;
@@ -1616,7 +1622,7 @@
         doc: before === '\\' ? docOf(i) : '', symbol: before === '\\' ? symbolOf(i) : '',
         // the side panel: a command's card, the one hover and Explain show; else the server's documentation
         info: before === '\\' ? () => itemInfo(i) : i.documentation && !colorOf(i) ? () => Object.assign(document.createElement('div'), { className: 'hover cm-item-card', innerHTML: card(i.documentation.value ?? i.documentation) }) : i.data?.key ? () => itemInfo(i, true) : undefined,
-        apply: before === '\\' ? commandApply(i) : itemApply(i),
+        apply: before === '\\' ? commandApply(i) : itemApply(i), item: before === '\\' ? i : undefined,
       });
       // asked again while the list is open: what it showed keeps its order
       const shown = settled(options(typed), open0 && shownNow.key === `${uri()}|${from}|${typed}` ? shownNow.labels : undefined);
@@ -13080,7 +13086,7 @@
     pdfTypeIn.focus({ preventScroll: true });
   }
   const caretSeen = () => document.querySelector('.pdf-caret')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  const caretShown = () => { pdfCaretDraw(); caretSeen(); };
+  const caretShown = () => { pdfCaretLast = null; pdfCaretDraw(); caretSeen(); };
   /** The caret has moved from `from`: the selection between them with Shift, else none. */
   function caretMoved(from, shift) {
     if (shift) pdfSelTo(from); else pdfSelOff();
@@ -15133,9 +15139,18 @@
     if (s && (s.text !== editor.text() || pdfCaret && (pdfCaret !== s.to || s.by.at !== s.to.at && !s.span.includes(s.to.at)))) pdfSelOff();
     return pdfSel?.by ? pdfSelBands() : pdfCaretPaint();
   }
+  /** The caret as last drawn: its page and element, and the file, text and offset it was drawn for. */
+  var pdfCaretLast = null; // var: a run may draw before this line ran
+  function pdfCaretRemember() {
+    const c = pdfCaret, el = c && !c.foot && !c.blind && c.view !== 'ts' && pdfBody.querySelector('.pdf-caret');
+    if (el) pdfCaretLast = { page: +el.parentElement.dataset.page, html: el.outerHTML, file: c.file, c };
+  }
+  /** `last` where a draw that finds no place in the shown build leaves the caret: it goes to no older word, it stays until
+   * a draw finds it, unless the person moved it (a click makes another caret `c`, a key that moves it forgets `last`). */
+  const pdfCaretStays = (last, c) => last && last.c === c && last.file === c.file ? last : null;
   function pdfCaretPaint() {
     const t0 = performance.now();
-    try { const r = pdfCaretDrawNow(); pdfCaretGhost(); pdfCaretSide(); pdfPrepareCaret(); return r; } finally {
+    try { const r = pdfCaretDrawNow(); pdfCaretRemember(); pdfCaretGhost(); pdfCaretSide(); pdfPrepareCaret(); return r; } finally {
       performance.measure('pdf-echo', { start: t0 });
       if (performance.getEntriesByName('pdf-echo').length > 200) performance.clearMeasures('pdf-echo');
     }
@@ -15196,7 +15211,9 @@
     const set = !!near;
     // no word placed it and the word it was put in is another source paragraph's (a formula typed into a new paragraph:
     // its glyphs pair with no word): the caret's own line as SyncTeX sets it, dimmed while the pages lag (pdfOwnLine)
-    if (!set && pdfOwnLine(c, g, img)) return pdfCaretAnchor();
+    const kept = !set && !math && pdfCaretStays(pdfCaretLast, c), there = kept && pdfImg(kept.page);
+    if (!set && !there && pdfOwnLine(c, g, img)) return pdfCaretAnchor();
+    let found = set || !!math;
     if (set || c.anchor == null || g.at < c.anchor) c.anchor = m ? m[0] : g.at;
     if (set) c.word = near;
     // verbatim is set as written, one fixed-width column a character: nothing to strip, the caret at its column
@@ -15209,7 +15226,8 @@
     // the pages lag the text: the row is laid out again at once with the text as now written, until the build lands
     // an environment begun in the typed text (Insert ▸ Aligned) is a block of its own, no text of the word's row
     // nothing typed since the build (a click only placed the caret): the page as built, never redrawn
-    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(inRow(typed))), plain(inRow(g.text.slice(c.anchor, g.at))).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; pdfRelay(); }
+    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(inRow(typed))), plain(inRow(g.text.slice(c.anchor, g.at))).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; found ||= e != null; pdfRelay(); }
+    if (!found && there) { there.parentElement.insertAdjacentHTML('beforeend', kept.html); return pdfCaretAnchor(); }
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
   }
@@ -15727,7 +15745,7 @@
     // in a table Tab and Shift+Tab step from cell to cell, Enter adds a row after the caret's
     else if (e.key === 'Tab' && PE.cells(g.text, g.at)) {
       e.preventDefault();
-      pdfQueue(() => { const c = pdfCaretNow(), to = c && PE.cellStep(editor.text(), c.at, e.shiftKey ? -1 : 1); if (to == null) return; c.at = to; pdfCaretDraw(); });
+      pdfQueue(() => { const c = pdfCaretNow(), to = c && PE.cellStep(editor.text(), c.at, e.shiftKey ? -1 : 1); if (to == null) return; c.at = to; pdfCaretLast = null; pdfCaretDraw(); });
     }
     // Enter: a row in a table, a line in verbatim (none in an inline \verb), a line break in math or an argument
     // (refused there with Enter, which would end the paragraph: Shift+Enter), else a paragraph (PE.broken)

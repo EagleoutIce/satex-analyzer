@@ -57,7 +57,11 @@ try {
         const built = run.lines.map((l) => l[1]).filter((l) => /building kernel cache/.test(l));
         if (built.length) throw Object.assign(new Error(`${name} builds a kernel the bundle lacks`), { lines: built });
         if (crashed(run) || ![0, 1].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
-        if (seconds(since) > 20) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
+        // Slow is told by the steps, which are the same on every machine: the most is chapter.tex, whose root loads
+        // TikZ, hyperref, glossaries and listings (31.6M on 2026-12-27). The clock only stops one that hangs.
+        const steps = run.lines.reduce((n, l) => n + +(/build run \d+ took .*?\((\d+)/.exec(l[1])?.[1] ?? 0), 0);
+        if (steps > 40e6) throw new Error(`${name} ran ${(steps / 1e6).toFixed(1)}M steps`);
+        if (seconds(since) > 60) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
       }
     }],
     // An edit then a relint, as every keystroke does: the same text again is served from the checkpoints, so it is
@@ -87,7 +91,11 @@ try {
         inProject({ [`${name}.tex`]: text });
         const since = worked(), run = await lint(`${name}.tex`, []);
         if (crashed(run) || ![0, 1, 2].includes(run.status)) throw Object.assign(new Error(`${name} ended with ${run.status}`), { lines: tail(run) });
-        if (seconds(since) > 20) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
+        // Slow is told by the steps, which are the same on every machine: the most is chapter.tex, whose root loads
+        // TikZ, hyperref, glossaries and listings (31.6M on 2026-12-27). The clock only stops one that hangs.
+        const steps = run.lines.reduce((n, l) => n + +(/build run \d+ took .*?\((\d+)/.exec(l[1])?.[1] ?? 0), 0);
+        if (steps > 40e6) throw new Error(`${name} ran ${(steps / 1e6).toFixed(1)}M steps`);
+        if (seconds(since) > 60) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
       }
     }],
     // The Typeset panel's query: it answers a document with paragraphs of text, as rows, in time.

@@ -31,6 +31,16 @@ WORKERS = 2  # satex runs at once, whatever runs here
 CACHE = 4 << 30  # bytes the package caches of these runs may take
 
 
+def room(out, end=float("inf"), wait=60):
+    """Waits, and says so, until [`FREE`] bytes of the disk are left, at most until `end`."""
+    said = False
+    while shutil.disk_usage(out).free < FREE and time.monotonic() < end:
+        said or print(f"{datetime.datetime.now():%H:%M:%S} the disk is nearly full, waiting", flush=True)
+        said = True
+        time.sleep(wait)
+    said and print(f"{datetime.datetime.now():%H:%M:%S} the disk has room again", flush=True)
+
+
 def calm():
     """Waits until the machine has room for a run."""
     while True:
@@ -649,7 +659,15 @@ def again(record, version, limit):
 
 def unsettled(record):
     """Whether a run's errors say nothing of the package yet: no other way to load it was tried, or the tries said nothing."""
-    return "open" in record or bool(record.get("errors")) and not record.get("tried")
+    return "open" in record or "maybe" in record or "denied" in record or bool(record.get("errors")) and (not record.get("tried") or bool(refusal(record)))
+
+
+def refusal(record):
+    """What a package itself says of a load it does not go along with: a program, a font or an option it wants, or a question
+    to the user. That is no error a right use gets. "" where TeX or LaTeX raised the error."""
+    text = re.sub(r"\s+", " ", record["errors"][0][0]) if record.get("errors") else ""
+    own = re.match(r"(?:(?:Critical|Fatal|Emergency) )?(?:Package|Class|Module) (\S+) Error:", text)
+    return text.split(" See the ")[0].split(" Type ")[0] if own else "it asks the user for an answer" if "cannot \\read from terminal" in text else ""
 
 
 def job(runner, tree, package, path, stage, own, limit, most=0):
@@ -1255,14 +1273,14 @@ def users(sources):
     return {f: (len(p), classes[f]) for f, p in packages.items()}
 
 
-SOON = 1  # the block after which the most used packages get their second runs
-AHEAD = 2  # blocks the newest release is ahead of the older ones
+SOON = 0  # the block after which the most used packages get their second runs
+AHEAD = 1  # blocks the first loads of the newest release are ahead of all else
 
 
 def tasks(trees, lists, loads, by=None, second=BLOCK, named=True):
     """(turn, year, package, path, stage, own files, depth), soonest first. First what each package's main file defines,
-    whether it loads and its lint, those most other packages load first, [`BLOCK`] by block, the older releases of a
-    block [`AHEAD`] blocks later. After block [`SOON`], package by package, the documented commands explained and the
+    whether it loads and its lint, those most other packages load first, [`BLOCK`] by block, the newest release's loads
+    [`AHEAD`] blocks early and the oldest one's last. After block [`SOON`], package by package, the documented commands explained and the
     other engines, for the first `second` packages, for the rest after all first runs. Then their further files, then all
     commands. Without `named` the commands wait for another call."""
     newest = max(trees)
@@ -1281,7 +1299,7 @@ def tasks(trees, lists, loads, by=None, second=BLOCK, named=True):
                     block = place[n] // BLOCK
                     # the first number is the sweep, the second the block, the third the round in it
                     again = (0, SOON, 1) if place[n] < second else (1, 0, 0)
-                    add(0, "load", BASE, block + (AHEAD if back else 0), 0, back, place[n], "", 0)
+                    add(0, "load", BASE, block if back else max(0, block - AHEAD), 2 if back and year == min(trees) else 0, back, place[n], "", 0)
                     if named:
                         add(*again[:1], "load", NAMED, *again[1:], place[n], "", 0, back)
                         add(3, "load", FULL, 0, 0, place[n], "", 0, back)
@@ -1404,9 +1422,9 @@ def collect(args):
 
     def worker():
         while True:
+            room(out, end)
             with claim:
-                full = shutil.disk_usage(out).free < FREE
-                one = None if made[0] >= args.limit or time.monotonic() > end or full else next_one()
+                one = None if made[0] >= args.limit or time.monotonic() > end else next_one()
                 if one is None:
                     return
                 made[0] += 1
@@ -1453,7 +1471,7 @@ def collect(args):
         t.start()
     for t in threads:
         t.join()
-    print(f"{made[0]} runs{', the disk is nearly full' if shutil.disk_usage(out).free < FREE else ''}", flush=True)
+    print(f"{made[0]} runs", flush=True)
 
 
 def day(text):
@@ -1516,26 +1534,47 @@ def words_in(root, p):
     return out
 
 
+def takes(record):
+    """What a run found a package to need, in a few words, "" if nothing."""
+    if record.get("shell"):
+        return "needs -shell-escape"
+    if record.get("only"):
+        return " or ".join({"luatex": "LuaTeX", "xetex": "XeTeX", "eptex": "pTeX", "euptex": "upTeX"}[e] for e in record.get("engines") or [record["only"]]) + " only"
+    return f"needs {', '.join(Path(f).stem for f in record['needs'])} first" if record.get("needs") else ""
+
+
 def main_file(package, files, loads):
     """The file a package is known by: the one of its name, else the most loaded one."""
     stem = lambda f: Path(f).stem.lower()
     return min(files, key=lambda f: (stem(f) != package.lower(), -loads.get(Path(f).name, 0), f)) if files else None
 
 
-# how satex ends a finding that may not hold: on an undecided path, or after something it could not read
-DOUBT = re.compile(r"\((?:on a path the run could not decide|only if .*could not decide|holds if|may follow from)[^()]*(?:\([^()]*\)[^()]*)*\)\s*$")
+# how satex says that a finding may not hold: on an undecided path, after something it could not read, without a run
+DOUBT = re.compile(r"\((?:on a path the run could not decide|only if .*could not decide|holds if|may follow from)[^()]*(?:\([^()]*\)[^()]*)*\)\s*$|so this is read off the text")
 
 
 def counted(finding):
     """Whether a lint finding says something about the package. satex's own notes on what it could not check do not, nor do
-    calls with made-up arguments, which a command's entry shows, nor hints."""
+    calls with made-up arguments, which a command's entry shows, nor hints. A package that declares a name anew means it, and so, until shown otherwise, one that defines in a group.
+    `expl3-type` takes what a kernel function does inside, `\\seq_gpop:NN`, for the caller's doing."""
     severity, rule, category = finding[:3]
-    return severity in ("error", "warning") and category != "precision" and rule != "package-call-error" and not (len(finding) > 5 and DOUBT.search(finding[5]))
+    return severity in ("error", "warning") and category != "precision" and rule not in ("package-call-error", "new-redefines", "group-local-definition", "expl3-type") and not (len(finding) > 5 and DOUBT.search(finding[5]))
+
+
+RAISING = "raised-error", "undefined-control-sequence"  # findings that a load which works, or is not settled, contradicts
+
+
+def stops(record):
+    """Whether it is settled that a load ends in an error however the package is loaded."""
+    return bool(record) and bool(record.get("errors")) and not unsettled(record)
 
 
 def listed_first(cmds):
     """The commands the manual describes for users, then those of words, then signs, each by name."""
     return sorted(cmds.values(), key=lambda c: ("man" not in c, not re.match(r"\\[A-Za-z]", c["n"]), c["n"].lower(), c["n"]))
+
+
+FORMATS = {"luatex": "lualatex", "xetex": "xelatex", "eptex": "platex", "euptex": "uplatex"}  # engine: its LaTeX
 
 
 def package_page(package, runs, years, kernels, loads, words=None):
@@ -1555,7 +1594,7 @@ def package_page(package, runs, years, kernels, loads, words=None):
             for finding in r["lint"]:
                 if finding[1] == "package-call-error":
                     raises[finding[6]] = finding[5].partition(" raises: ")[2] or finding[5]
-                elif counted(finding) and (finding[3] == Path(f).name or finding[3] in r.get("own", ())):
+                elif counted(finding) and (finding[1] not in RAISING or stops(runs.get((f, y, "load")))) and (finding[3] == Path(f).name or finding[3] in r.get("own", ())):
                     lint.append([finding[0], finding[1], *finding[3:6]])
     for f in sorted(loaded, key=lambda f: (f != main, f)):
         r = loaded[f]
@@ -1614,8 +1653,7 @@ def package_page(package, runs, years, kernels, loads, words=None):
         if r["stats"].get("stopped"):
             page["run"]["stopped"] = r["stats"]["stopped"]
         page["lint"], page["lintAll"] = lint[:100], len(lint)
-    formats = {"luatex": "lualatex", "xetex": "xelatex", "eptex": "platex", "euptex": "uplatex"}
-    page["runsin"] = [formats[e] for e in first.get("engines") or [first["only"]]] if first.get("only") and first.get("tried") and "doubt" not in first else None
+    page["runsin"] = [FORMATS[e] for e in first.get("engines") or [first["only"]]] if first.get("only") and first.get("tried") and "doubt" not in first else None
     page["only"] = page["runsin"][0] if page["runsin"] and len(page["runsin"]) == 1 else None
     page["needs"], page["shell"] = first.get("needs"), first.get("shell")
     page["tls"], unknown = {}, set()
@@ -1648,8 +1686,9 @@ def package_page(package, runs, years, kernels, loads, words=None):
     page["unchecked"] = [what for what, had in (("signatures", first.get("depth", FULL) > BASE), ("lint", "lint" in page), ("engines", page["engines"])) if not had] or None
     page["ran"] = [y for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r]
     page["works"] = {str(y): re.sub(r"\s+", " ", r["errors"][0][0])[:120] if r["errors"] else "ok" for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and not unsettled(r)}
+    page["says"] = {str(y): said[:200] for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and r.get("tried") and "doubt" not in r and (said := refusal(r))} or None
     # the run's own words on each release it is not `ok` in
-    page["why"] = {str(y): re.sub(r"\s+", " ", r["errors"][0][0] if r["errors"] else r.get("doubt") or "")[:100].strip() for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and page["works"].get(str(y)) != "ok"}
+    page["why"] = {str(y): [re.sub(r"\s+", " ", r["errors"][0][0] if r["errors"] else r.get("doubt") or "")[:100].strip(), takes(r)] for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and page["works"].get(str(y)) != "ok"}
     page["dates"] = {str(y): d for y in years if (r := runs.get((main, y, "load"))) and "failed" not in r and (d := day(r["ident"].get(Path(main).stem, "")))}
     return page
 
@@ -1739,10 +1778,15 @@ def gathered(out, releases):
         return (path.replace("~", "/"), int(year), stage) if int(year) in releases else None
 
     pages, dates = {}, {}
+    # {year: {file: [the release's own LaTeX that was asked, its first error]}}: a run that saw none there says nothing
+    denied = read("engine.json", {})
     roots = {y: r for y, r in read("trees.json", {}).items() if Path(r, "texmf-dist/tex").is_dir()}
     for folder in sorted((out / "raw").glob("*")):
         runs = records(folder, in_tree) if folder.name in newest else {}
         dates |= {str(y): r["kernel"] for (_, y, _), r in runs.items() if r.get("kernel")}
+        for (f, y, stage), r in runs.items():
+            if stage == "load" and not r.get("errors") and (said := denied.get(str(y), {}).get(Path(f).name)) and said[0] == FORMATS.get(r.get("only"), "pdflatex"):
+                r["denied"] = said[1]
         words = functools.cache(lambda y, n=folder.name: words_in(roots[str(y)], releases[y].get(n)) if str(y) in roots else None)
         if page := package_page(folder.name, runs, years, kernels, static["loads"], words) if runs else None:
             pages[folder.name] = page
@@ -1868,11 +1912,15 @@ def export(got, releases, index, shards, lists_):
         page["counts"] = {"undefined": len(unknown), "clash": len(both)}
     per_year, bad = by_year(pages, years)
     both, behind = common(pages, years)
+    uses = lambda n: (index["packages"][rows[n]] + [0] * 9)[8]
     if "loads" in both:
-        told_ = {n: {y: ["bad", why] if kind == "bad" else why for y in map(str, both["loads"]["years"]) for kind in ("bad", "open") if n in behind[kind][y]
-                     for why in [pages[n].get("why", {}).get(y, "")]} for n in behind["loads"]}
-        weigh = lambda n: (-(index["packages"][rows[n]] + [0] * 9)[8], n)
-        both["loads"]["names"] = [[n, told_[n]] for n in sorted(told_, key=weigh) if told_[n]]
+        # the packages that do not load, with the run's reason and, where it recorded one, what it takes
+        bad_in = {n: {y: ["bad", *pages[n].get("why", {}).get(y, ["", ""])] for y in map(str, both["loads"]["years"]) if n in behind["bad"][y]} for n in behind["loads"]}
+        both["loads"]["names"] = [[n, bad_in[n]] for n in sorted(bad_in, key=lambda n: (-uses(n), n)) if bad_in[n]]
+    if "changes" in both:
+        # what each of the plot's packages changed: [name, from, to, gone, called otherwise, new]
+        changed = [[n, p["from"], p["to"], *(len(pages[n]["tls"][str(p["from"])][k]) for k in ("gone", "sig", "new"))] for p in both["changes"]["pairs"] for n in behind["changes"]]
+        both["changes"]["rows"] = sorted((c for c in changed if any(c[3:])), key=lambda c: (-c[3] - c[4], -uses(c[0]), c[0], c[1]))
     for page in (*pages.values(), *got["ctan"].values(), *(e["page"] or {} for e in got["git"])):
         page.pop("why", None)
     timed = [p["run"]["ms"] for p in pages.values() if "run" in p]

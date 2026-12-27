@@ -22,11 +22,11 @@ def lint(seconds, *findings):
 
 
 class Runs(unittest.TestCase):
-    def export(self, runs, packages=("a",), index=None):
+    def export(self, runs, packages=("a",), index=None, years=(2019, 2020)):
         """The pages of kept `{(package, year, stage): record}`."""
         with tempfile.TemporaryDirectory() as tmp:
             old = [entry(n) for n in packages]
-            lists(tmp, (("2019", old), ("2020", old)))
+            lists(tmp, [(str(y), old) for y in years])
             Path(tmp, "sat").mkdir()
             for (package, year, stage), record in runs.items():
                 at = texdb.kept_at(Path(tmp, "sat"), year, package, f"tex/latex/{package}/{package}.sty", stage)
@@ -34,7 +34,7 @@ class Runs(unittest.TestCase):
                 at.write_bytes(gzip.compress(json.dumps(record).encode()))
             if index:
                 Path(tmp, "sat/exports-2020.json.gz").write_bytes(gzip.compress(json.dumps(index).encode()))
-            for year in (2019, 2020):
+            for year in years:
                 Path(tmp, f"sat/kernel-{year}.json").write_text(json.dumps(["\\par"]))
             files = tlpdb_site.write(tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
         return {n: json.loads(d) for n, d in files.items()}
@@ -217,11 +217,23 @@ class Runs(unittest.TestCase):
         with mock.patch.object(texdb, "COMMON", 2):
             files = self.export(runs, "abc")
         got, behind = files["index.json"]["stats"]["sat"]["common"]["loads"], files["lists.json"]["common"]
-        self.assertEqual(got["names"], [["b", {"2019": ["bad", "no good"], "2020": ["bad", "no good"]}], ["c", {"2019": "no good", "2020": "no good"}]])
+        self.assertEqual(got["names"], [["b", {"2019": ["bad", "no good", ""], "2020": ["bad", "no good", ""]}]])
         names = [r[0] for r in files["index.json"]["packages"]]
         for y in ("2019", "2020"):
-            self.assertEqual({n for n, of in got["names"] if y in of}, {names[i] for k in ("bad", "open") for i in behind[k].get(y, [])})
+            self.assertEqual({n for n, of in got["names"] if y in of}, {names[i] for i in behind["bad"].get(y, [])})
         self.assertNotIn("why", files["p/b.json"])
+        self.assertEqual([texdb.takes(t) for t in ({"shell": True}, {"only": "luatex", "engines": ["luatex", "xetex"]}, {"only": "eptex"}, {"needs": ["hyperref.sty"]}, {})],
+                         ["needs -shell-escape", "LuaTeX or XeTeX only", "pTeX only", "needs hyperref first", ""])
+
+    def test_the_rows_behind_the_changes_add_up_to_them(self):
+        one = lambda n, y, names: load({x: x for x in names}) | {"files": [f"tex/latex/{n}/{n}.sty"]}
+        runs = {("a", 2018, "load"): one("a", 2018, ["\\x", "\\y"]), ("a", 2019, "load"): one("a", 2019, ["\\x"]), ("a", 2020, "load"): one("a", 2020, ["\\x", "\\z"]),
+                ("b", 2018, "load"): one("b", 2018, ["\\x"]), ("b", 2019, "load"): one("b", 2019, ["\\x"]), ("b", 2020, "load"): one("b", 2020, ["\\x"])}
+        with mock.patch.object(texdb, "COMMON", 2):
+            got = self.export(runs, "ab", years=(2018, 2019, 2020))["index.json"]["stats"]["sat"]["common"]["changes"]
+        self.assertEqual(got["rows"], [["a", 2018, 2019, 1, 0, 0], ["a", 2019, 2020, 0, 0, 1]])
+        for p in got["pairs"]:
+            self.assertEqual([p["gone"], p["added"]], [sum(r[i] for r in got["rows"] if r[1] == p["from"]) for i in (3, 5)])
 
     def test_what_looks_like_an_open_condition_and_is_none(self):
         for text in (r"\newif\ifq \DeclareOption{o}{\qtrue}\ProcessOptions \RequirePackage{a}\ifq b\fi\fi", r"\def\after#1\fi{\fi#1} \RequirePackage{a} \ifx\x\y\fi",
@@ -241,6 +253,42 @@ class Runs(unittest.TestCase):
                           (r"\newif\ift \ttrue \DeclareOption{t}{\ttrue} \ift\RequirePackage{a}\fi", r"\ift"),
                           (r"\newif\ift \DeclareOption{t}{\ttrue} \ift\else\RequirePackage{a}\fi", r"\ift \else")):
             self.assertEqual(texdb.conditions(text)["a.sty"], how, text)
+
+    def test_a_full_disk_makes_the_collection_wait(self):
+        free = iter([1, 1, texdb.FREE])
+        with mock.patch.object(texdb.shutil, "disk_usage", lambda _: mock.Mock(free=next(free))), mock.patch("builtins.print") as said:
+            texdb.room(".", wait=0)
+        self.assertEqual([c.args[0][9:] for c in said.call_args_list], ["the disk is nearly full, waiting", "the disk has room again"])
+
+    def test_only_findings_on_the_package_are_published(self):
+        row = lambda rule, severity="warning", category="correctness": [severity, rule, category, "a.sty", 3, "text"]
+        shown = lambda **l: [x[1] for x in self.export({("a", 2020, "load"): load({}, **l), ("a", 2020, "lint"): lint(1, row("write-without-open"), row("raised-error", "error"), row("undefined-control-sequence", "error"),
+                                                        row("unread-document", category="precision"), row("new-redefines", "error"), row("group-local-definition", category="style"), row("expl3-type", category="style"),
+                                                        row("unguarded-recursion")[:5] + ["\\x names itself. Nothing expands it, so this is read off the text"])})["p/a.json"].get("lint", [])]
+        self.assertEqual(shown(), ["write-without-open"])
+        # not settled: no word on the error; settled: it is the package's
+        self.assertEqual(shown(errors=["no"]), ["write-without-open"])
+        self.assertEqual(shown(errors=["no"], tried=90), ["write-without-open", "raised-error", "undefined-control-sequence"])
+
+    def test_a_package_that_refuses_is_not_broken(self):
+        wants = lambda text, **more: self.export({("a", 2020, "load"): load({}, errors=[text], tried=90, **more)})["p/a.json"]
+        page = wants("Package a Error: Document must be compiled\n(a)  using atex.\n\nSee the a package documentation for explanation.")
+        self.assertEqual((page.get("works"), page["says"]), (None, {"2020": "Package a Error: Document must be compiled (a) using atex."}))
+        self.assertEqual(wants("*** (cannot \\read from terminal in nonstop modes)")["says"], {"2020": "it asks the user for an answer"})
+        page = wants("Undefined control sequence \\x")
+        self.assertEqual((page["works"], page.get("says")), ({"2020": "Undefined control sequence \\x"}, None))
+
+    def test_the_engine_has_the_last_word(self):
+        self.assertTrue(texdb.unsettled({"errors": [], "maybe": "no", "tried": 90}))
+        with tempfile.TemporaryDirectory() as tmp:
+            lists(tmp, (("2019", [entry("a")]), ("2020", [entry("a")])))
+            for y in (2019, 2020):
+                at = texdb.kept_at(Path(tmp, "sat"), y, "a", "tex/latex/a/a.sty", "load")
+                at.parent.mkdir(parents=True, exist_ok=True)
+                at.write_bytes(gzip.compress(json.dumps(load({})).encode()))
+            Path(tmp, "sat/engine.json").write_text(json.dumps({"2019": {"a.sty": ["pdflatex", "Undefined control sequence."]}, "2020": {"a.sty": ["lualatex", "no"], "b.sty": ["pdflatex", "no"]}}))
+            files = tlpdb_site.write(tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
+        self.assertEqual(json.loads(files["p/a.json"])["works"], {"2020": "ok"})
 
     def test_an_error_where_a_number_was_undecided_is_doubtful(self):
         self.assertEqual(texdb.raised({"occurrences": [{"kind": "message", "detail": d, "key": d, "file": "a.sty"} for d in ("stream 16", "tex_errmessage:D")]}), [("tex_errmessage:D", "a.sty", 0)])
@@ -428,7 +476,8 @@ class Reading(unittest.TestCase):
         # the second runs of the most used come after the first runs of block SOON
         with mock.patch.object(texdb, "BLOCK", 2):
             order = [(int(t[2][1:]), t[4]) for t in texdb.tasks({2020: Of}, {2020: {n: many[2020][n] for n in ("p0", "p1", "p2", "p3", "p4")}}, {}, None, 1)]
-        self.assertEqual(order.index((0, "xetex")), order.index((3, "lint")) + 2)
+        # which also has the next block's loads of the newest release
+        self.assertEqual(order[:9], [(0, "load"), (0, "lint"), (1, "load"), (1, "lint"), (2, "load"), (3, "load"), (0, "load"), (0, "xetex"), (0, "luatex")])
         self.assertLess(order.index((0, "xetex")), order.index((4, "load")))
         self.assertLess(order.index((4, "lint")), order.index((1, "xetex")))
         self.assertEqual({t[6] for t in texdb.tasks({2020: Of}, {2020: lists_[2020]}, {}, None, texdb.BLOCK, False) if t[4] == "load"}, {texdb.BASE})

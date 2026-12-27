@@ -9,7 +9,7 @@ const J = JSON.stringify;
 const PLOTS = `(() => {
   const bad = [], plots = [...document.querySelectorAll('.tl-plot')].filter((e) => e.checkVisibility()), at = new Map(), rows = new Map(), series = new Map();
   for (const e of plots) {
-    const name = e.dataset.plot, graph = !['releases', 'compat', 'changes'].includes(name), box = e.getBoundingClientRect(), svg = e.querySelector('svg');
+    const name = e.dataset.plot, graph = name !== 'releases', box = e.getBoundingClientRect(), svg = e.querySelector('svg');
     if (!svg) { bad.push(name + ': not drawn'); continue; }
     const sb = svg.getBoundingClientRect();
     if (Math.abs(sb.width - svg.viewBox.baseVal.width) > 1) bad.push(name + ': scaled');
@@ -19,8 +19,7 @@ const PLOTS = `(() => {
       if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1) bad.push(name + ': ' + t + ' cut off');
     }
     texts.forEach(([a, r], i) => texts.slice(i + 1).forEach(([b, q]) => { if (r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 3 && q.top < r.bottom - 3) bad.push(name + ': ' + a + ' over ' + b); }));
-    // the shares leave out the releases that were not run
-    if (!['compat', 'changes'].includes(name)) for (const t of svg.querySelectorAll('.tl-year')) { const x = Math.round(t.getAttribute('x')) + '/' + Math.round(sb.width), k = t.dataset.year + '/' + Math.round(sb.width); if (at.has(k) && at.get(k) !== x) bad.push(name + ': ' + t.dataset.year + ' at ' + x + ', elsewhere at ' + at.get(k)); at.set(k, x); }
+    for (const t of svg.querySelectorAll('.tl-year')) { const x = Math.round(t.getAttribute('x')) + '/' + Math.round(sb.width), k = t.dataset.year + '/' + Math.round(sb.width); if (at.has(k) && at.get(k) !== x) bad.push(name + ': ' + t.dataset.year + ' at ' + x + ', elsewhere at ' + at.get(k)); at.set(k, x); }
     if (graph) continue;
     const base = Math.round(svg.querySelector('.tl-year').getBoundingClientRect().top), row = Math.round(box.top), same = rows.get(row);
     if (same && (same[0] !== base || same[1] !== Math.round(box.height))) bad.push(name + ': years at ' + base + ', its neighbour ' + same[0]);
@@ -213,14 +212,12 @@ export async function texlive(p, sc) {
     if (!await until('the commands with url', `(() => { const l = [...document.querySelectorAll('#s-commands .tl-cmd:not([hidden])')]; return !document.querySelector('#s-commands .tl-all') && document.getElementById('s-commands').open && l.length > 0 && l.every((e) => /url/i.test(e.textContent)) && document.activeElement.value === 'url'; })()`)) return res;
   }
 
-  // a column of the releases compared opens the packages it counts
+  // a changed package opens at its history
   await p.eval(`location.hash = ''`);
-  if (!await until('overview for the releases', overview)) return res;
-  if (await p.eval(`!!document.querySelector('[data-plot=compat] a.tl-col')`)) {
-    const tip = await p.eval(`[...document.querySelectorAll('[data-plot=compat] a.tl-col')].at(-1).dataset.tip`), of = (re) => Number(re.exec(tip)?.[1].replace(/,/g, '') ?? 0), want = of(/([\d,]+) raise/) || of(/([\d,]+) not settled/) || of(/of ([\d,]+) load/);
-    await p.eval(`[...document.querySelectorAll('[data-plot=compat] a.tl-col')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))`);
-    if (!await until(`${want} packages behind the column`, `Number(document.querySelector('.tl-count')?.textContent.replace(/ .*/s, '').replace(/,/g, '')) === ${want}`)) return res;
-    await check('the packages of a column');
+  if (!await until('overview for the changes', overview)) return res;
+  if (await p.eval(`!!document.querySelector('[data-plot=changes] a.tl-col')`)) {
+    await p.eval(`document.querySelector('[data-plot=changes] a.tl-col').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))`);
+    if (!await until('the history of a changed package', `document.getElementById('s-history')?.open`)) return res;
   }
 
   // a file opens the package that holds it, an unknown name the nearest ones

@@ -172,34 +172,23 @@ test('texlive: the box offers the filters the words name', () => {
   assert.ok(s('').length > 3);
 });
 
-test('texlive: releases side by side stand on the same packages, from fifty on', () => {
-  const { d } = real(), y = d.years.at(-1), sat = (n, common) => ({ ...d, stats: { ...d.stats, sat: { releases: [{ packages: 83, ok: 83, bad: 0 }, { packages: 595, ok: 559, bad: 14 }], common: common ?? {
-    loads: { packages: n, years: [y - 1, y], ok: [n, n - 5], bad: [0, 3] },
-    changes: { packages: n, pairs: [[y - 4, y - 1], [y - 1, y]].map(([from, to]) => ({ from, to, gone: 9, added: 30, lost: 4, altered: 1, grew: 5 })) } } } } });
-  const few = T.overview(sat(49)), many = T.overview(sat(1000));
-  assert.ok(!few.plots.compat && !few.plots.changes);
-  assert.ok(!Object.keys(T.overview(sat(0, {})).plots).some((k) => /compat|changes/.test(k)), 'unlike sets are not compared');
-  assert.equal(many.html.match(/of 1,000 packages run in each/g).length, 2);
-  const svg = T.drawn(many.plots.compat, 600);
-  assert.ok(svg.includes('>100%<') && svg.includes('>99.5%<') && svg.includes('2 not settled yet'));
-  assert.deepEqual(T.numbers(many.plots.compat).slice(1), [[String(y - 1), 1000, 0, 0, 1000], [String(y), 995, 3, 2, 1000]]);
-  assert.deepEqual(many.plots.changes.years, [`${y - 4}–${y - 1}`, y]);
-  assert.ok(T.drawn(many.plots.changes, 330).includes('>1%<'));
-  assert.deepEqual(T.numbers(many.plots.changes)[1].slice(1), [4, 1, 5, 990, 1000]);
-  assert.doesNotMatch(many.html, /median|SaTeX (ran|found|has)|class="tl-note"/);
-});
-
-test('texlive: a column opens the packages it counts, and from there all', async () => {
-  const { d } = real(), y = d.years.at(-1), data = { ...d, stats: { ...d.stats, sat: { common: { loads: { packages: 60, years: [y - 2, y - 1, y], ok: [60, 58, 57], bad: [0, 0, 3] }, changes: { packages: 55, pairs: [{ from: y - 2, to: y - 1, lost: 0, altered: 0, grew: 0, gone: 0, added: 0 }, { from: y - 1, to: y, lost: 1, altered: 0, grew: 1, gone: 1, added: 1 }] } } } } };
-  const lists = { bad: { [y]: [1, 2, 3, 4, 5] }, broken: { [y]: [7] }, common: { loads: Array.from({ length: 60 }, (_, i) => i), changes: Array.from({ length: 55 }, (_, i) => i), bad: { [y]: [1, 2, 3] }, open: { [y - 1]: [8, 9] }, changed: { [y]: [7, 8] } } };
-  const { compat, changes } = T.overview(data).plots, chip = (c) => [...new URLSearchParams(c.href.slice(1))].filter(([k]) => k === 'same')[0], n = (c) => T.search(data, '', [chip(c)], { lists }).length;
-  assert.deepEqual(compat.cols.map(chip).map((c) => c[1]), ['loads', `open-${y - 1}`, `bad-${y}`]);
-  assert.deepEqual(compat.cols.map(n), [60, 2, 3]);
-  assert.deepEqual(changes.cols.map(n), [55, 2]);
-  assert.equal(T.chipText(data, chip(compat.cols[2])), `error in ${y}, of the 60 compared`);
-  assert.equal(T.chipText(data, chip(changes.cols[1])), `commands changed in ${y}, of the 55 compared`);
-  data.stats.sat.common.changes.pairs[1].from = y - 3;
-  assert.equal(T.chipText(data, chip(changes.cols[1])), `commands changed from ${y - 3} to ${y}, of the 55 compared`);
+test('texlive: what changed per package, the breaking first, each once', () => {
+  const { d } = real(), y = d.years.at(-1), over = (common) => { const data = { ...d, stats: { ...d.stats, sat: { common } } }; return [data, T.overview(data)]; };
+  const pairs = [[y - 4, y - 1], [y - 1, y]].map(([from, to]) => ({ from, to, gone: 1, added: 9, lost: 1, altered: 1, grew: 1 })), rows = [['tools', y - 1, y, 0, 0, 5], ['hyperref', y - 4, y - 1, 1, 0, 2], ['hyperref', y - 1, y, 0, 0, 1], ['booktabs', y - 4, y - 1, 0, 1, 0]];
+  const [data, { plots, html }] = over({ changes: { packages: 60, pairs, rows } });
+  assert.deepEqual(plots.changes.rows.map((m) => m[0]), ['hyperref', 'booktabs', 'tools'], 'equal ones by use');
+  assert.match(html, />3 of 60 packages<\/a>.*1 commands gone.*1 with changed arguments.*8 new/);
+  assert.deepEqual(T.numbers(plots.changes)[1], ['hyperref', String(y - 4), String(y - 1), 1, 0, 2]);
+  for (const w of [300, 900]) {
+    const svg = T.drawn(plots.changes, w);
+    assert.equal(svg.match(/<a class="tl-col" href="#p=[a-z]+&amp;s=history"/g).length, 3);
+    assert.ok(svg.includes(`>${y - 4}–${y - 1}<`) && svg.includes('>1<') && svg.includes('>+5<'));
+  }
+  assert.ok(!over({ changes: { packages: 60, pairs } })[1].plots.changes && !over({ changes: { packages: 9, pairs, rows } })[1].plots.changes);
+  const lists = { common: { changed: { [y - 1]: [7, 8], [y]: [8] } } }, chips = [...new URLSearchParams(/href="#([^"]+)">3 of 60/.exec(html)[1].replaceAll('&amp;', '&'))].filter(([k]) => k === 'same');
+  assert.equal(T.search(data, '', chips, { lists }).length, 2);
+  assert.equal(T.chipText(data, chips[0]), `commands changed from ${y - 4} to ${y - 1}, of the 60 compared`);
+  assert.equal(T.chipText(data, chips[1]), `commands changed in ${y}, of the 60 compared`);
 });
 
 test('texlive: what a package needs before it loads is a fact, not an error', () => {
@@ -209,6 +198,10 @@ test('texlive: what a package needs before it loads is a fact, not an error', ()
   assert.match(all, /<code>-shell-escape<\/code>/);
   assert.doesNotMatch(all, /fails|lualatex/);
   assert.match(html({ only: 'uplatex' }), /uplatex only/);
+  const own = T.pkg(d, d.byName.get('hyperref'), { v: [], r: [] }, { cmds: [], ran: [2026], works: {}, says: { 2026: 'Package perltex Error: Use <perltex>.' } });
+  assert.match(own.html, /The package says: <q>Use &lt;perltex&gt;\.<\/q>/);
+  assert.match(T.drawn(own.plots.life, 900), /2026: The package says: Package perltex Error/);
+  assert.doesNotMatch(all, /The package says/);
   const two = html({ only: null, runsin: ['lualatex', 'xelatex'], engines: { lualatex: 'ok', xelatex: 'ok', pdflatex: 'error' } });
   assert.match(two, /<dt>Needs<\/dt><dd>.*lualatex.* or .*xelatex/);
   assert.doesNotMatch(two, /pdflatex fails| only</);
@@ -226,6 +219,7 @@ test('texlive: what a package needs before it loads is a fact, not an error', ()
   assert.doesNotMatch(html({ unchecked: ['lint'] }), /None\./);
   assert.match(html({ ...some, issues: [], lint: [] }), /Findings<\/h3> <span class="tl-n">0<.*None\./s);
   assert.doesNotMatch(html({ ...some, lint: [] }), /not checked/);
+  assert.doesNotMatch(html({ ...some, lintAll: 0 }), /not checked/);
   const said = (doc) => /<p>([^]*?)<\/p>/.exec(html({ cmds: [{ n: '\\href', doc }] }).split('id="c-')[1])[1];
   assert.equal(said('such as =`\\midrule` = =`\\addlinespace`[.5em] `\\midrule`=.'), 'such as <code>\\midrule</code> <code>\\addlinespace</code>[.5em] <code>\\midrule</code>.');
   assert.equal(said('set width =`\\x` now'), 'set width =<code>\\x</code> now');
@@ -336,6 +330,8 @@ test('texlive: a load under a condition is dashed, counted apart and named', () 
   assert.match(T.drawn(test.plots.graph, 900), /loaded behind \\IfFileExists\{x, y\.sty\}"/);
   assert.doesNotMatch(T.drawn(page().plots.graph, 900), /tl-dashed| · /);
   assert.doesNotMatch(page().html, /id="s-loads"/, 'no list beside a graph that shows all');
+  const run = T.pkg(d, d.byName.get('booktabs'), { v: [], r: [], uses: ['pgf'], when: { xcolor: 'table' } }, { cmds: [], loads: [['package', 'pgf', '', '', 'read']] }).plots.graph;
+  assert.deepEqual(run.loads.map((l) => [l[0], l[2]]), [['pgf', undefined], ['xcolor', 'table']], 'a run without the option');
 });
 
 test('texlive: a file opens the package that holds it, an unknown name the nearest', () => {
@@ -353,16 +349,18 @@ test('texlive: a topic that repeats a fact is left out', () => {
   const { d } = real(), t = (n) => d.topics.indexOf(n), p = { ...d.byName.get('hyperref'), topics: [t('luatex'), t('tagged-pdf'), t('hyper')] }, topics = (s) => [...T.pkg(d, p, { v: [], r: [] }, { cmds: [], ...s }).html.matchAll(/href="#topic=([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(topics({ tagging: 'compatible', only: 'lualatex' }), ['hyper']);
   assert.deepEqual(topics({ tagging: 'unchecked' }), ['luatex', 'tagged-pdf', 'hyper']);
+  assert.doesNotMatch(T.pkg(d, p, { v: [], r: [] }, { cmds: [], tagging: 'unchecked' }).html, /<dt>Tagged PDF/);
+  const fx = T.pkg(d, p, { v: [], r: [] }, { cmds: [], effects: [' ', '\t', '\ufeff', '\u0301', '_'].map((c) => [`catcode of ${c}`, 'was Other', 1]) }).html;
+  for (const said of ['space', 'tab', 'U+FEFF', '◌\u0301', '_']) assert.ok(fx.includes(`catcode of ${said}<`), said);
 });
 
-test('texlive: the packages that do not load by name, release and reason', () => {
-  const { d } = real(), html = (names) => T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads: { packages: 60, years: [2025, 2026], ok: [59, 58], bad: [0, 1], names } } } } }).html;
-  const v = html([['hyperref', { 2025: '', 2026: ['bad', 'Package a Error: x < y. See the a package documentat'] }], ['tools', { 2026: '' }]]);
-  assert.match(v, /Packages that stop under pdfLaTeX/);
-  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><\/th><td title="not settled yet">.*?<td title="error">/);
-  assert.match(v, /href="#same=bad-2026&amp;same=open-2026&amp;sort=-needed">2026<\/a>: 97% load/);
-  assert.doesNotMatch(v, /data-plot="compat"/);
-  assert.match(html(undefined), /data-plot="compat"/, 'without names the shares');
+test('texlive: only settled failures are named, by their cause', () => {
+  const { d } = real(), html = (names) => T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads: { packages: 60, years: [2025, 2026], ok: [59, 58], bad: [0, 3], names } } } } }).html;
+  const bad = ['bad', 'Package a Error: x < y. See the a package documentat', ''], v = html([['hyperref', { 2025: 'open', 2026: bad }], ['tools', { 2026: ['bad', 'raw', 'LuaTeX only'] }], ['booktabs', { 2026: bad }], ['pgf', { 2026: 'open' }]]);
+  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><\/th><td title="not known">.*?<td title="error">/);
+  assert.match(v, /tools<\/a> <small>LuaTeX only<\/small>/);
+  assert.doesNotMatch(v, />raw<|<th scope="row"><a href="#p=pgf">/);
+  for (const names of [undefined, [], [['pgf', { 2026: 'open' }], ['tools', { 2026: bad }]]]) assert.doesNotMatch(html(names), /do not load/, 'fewer than three rows are no panel');
 });
 
 test('texlive: one new command is a small bar, forty a large one', () => {

@@ -259,7 +259,7 @@ test('a Tab at once takes no item that does not start with what was typed', asyn
     const v = { state: { doc, selection: { main: { head: text.length, empty: true } }, sliceDoc: () => '' }, dispatch: (t) => { if (t.effects != null) s.at = t.effects; } };
     let ticks = 0;
     const run = new Function('ac', 'rank', 'prefixed', 'nameBefore', 'scattered', 'kept', 's', 'setTimeout', `const lettersAt = () => '', letterTables = new Map(), state = {}, knownNames = () => kept, typeableItems = (x) => x, keptFor = () => kept,
-      takeShown = () => false, inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false;
+      takeShown = () => false, inMath = () => false, MATH_LOOKBACK = 9, endItems = null, placeAt = null, itemApply = null, commandApply = (i) => () => { s.taken = i.label; }, retryCompletion = false, running = 0, FIRST_LIST_MS = 0;
       ${body('const tabCompletes = (v, indent) =>')}}; return tabCompletes;`)(ac, rank, prefixed, nameBefore, scattered, kept, s, (f) => ++ticks < 50 ? (queueMicrotask(f), 1) : 0);
     run(v, () => { s.indented++; });
     for (let k = 0; k < 60; k++) await null;

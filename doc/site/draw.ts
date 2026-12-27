@@ -984,6 +984,8 @@ self.satexDraw = (
     // in a formula, the list is for the symbol chosen in it
     const from = formulaSign?.() ?? pad, mine = fresh ? ++matching : matching, list = $('draw-list'), f = features(from);
     const flips = f ? [mirrored(from, -1, 1), mirrored(from, 1, -1)] : [];
+    // the list shown is another drawing's until its match renders (the first one waits for the symbols to load)
+    if (f && fresh) list.classList.add('refining');
     const { words, tests } = searchParse($<HTMLInputElement>('draw-search').value);
     if (fresh) {
       started = performance.now();

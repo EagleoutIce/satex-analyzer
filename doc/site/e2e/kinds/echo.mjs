@@ -174,7 +174,8 @@ async function paraPicture(name, ms) {
  * the caret stays put when that build lands. Red before 2026-11-22: only the typed row moved. */
 async function tableRows(name, word, keys, doc = TABLE_DOC, skip = [], row = false) {
   const p = await open(doc, 'play-pdf');
-  const build = async () => { await p.eval(`(self.__e2eG = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`); return p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build && i.__build !== self.__e2eG && i.naturalWidth > 100 && !document.querySelector('#play-pdf.pdf-running'); })()`, 90000); };
+  // a build of the text as now: the example's own first build may still land after the text was set, its pages are another document's
+  const build = async () => { await p.eval(`(self.__e2eG = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`); return p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build && i.__build !== self.__e2eG && i.__build.text === satexHealth().text && i.naturalWidth > 100 && !document.querySelector('#play-pdf.pdf-running'); })()`, 90000); };
   if (!await build()) { fails.push(name + ': no build'); return p.close(); }
   await sleep(800);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
