@@ -160,6 +160,8 @@ export async function texlive(p, sc) {
   await type('lppl1.3c');
   if (!await take('license lppl1.3c')) return res;
   if (!await until('two chips', `${chips} === ${J(`${table}|license lppl1.3c`)} && ${count} < ${one}`)) return res;
+  // booktabs is both in every release: none means the lists were built without the catalogue's topics and licences
+  if (!await p.eval(`${count} > 0`)) { fail('no package has the topic and the licence: the lists lack the catalogue'); return res; }
   await check('chips');
   await p.shot(`${sc.name}-chips.png`);
   await p.key('Backspace');

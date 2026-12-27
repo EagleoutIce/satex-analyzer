@@ -2022,6 +2022,12 @@ def tlpdb_sources(repo, year, this_year):
            else "https://mirror.ctan.org/systems/texlive/tlnet/tlpkg/texlive.tlpdb.xz"), lzma.decompress
 
 
+def whole_list(data):
+    """Whether a tlpdb says what its packages are: TeX Live's network archive serves one without the catalogue at times
+    (2026-12-27: no topic, no licence, 50 descriptions)."""
+    return data.startswith(b"name ") and data.count(b"\ncatalogue-license ") > 1000
+
+
 def texlive_lists(work, repo):
     """The folder of one tlpdb per release the TeX Live page is made from: `SATEX_TLPDB`, else WORK/tlpdb,
     filled from [`tlpdb_sources`]."""
@@ -2038,12 +2044,16 @@ def texlive_lists(work, repo):
             try:
                 with urllib.request.urlopen(url, timeout=60) as r:
                     data = unpack(r.read())
-                if not data.startswith(b"name "):
-                    raise ValueError("no package list")
+                if not whole_list(data):
+                    raise ValueError("no package list with the catalogue")
                 path.write_bytes(gzip.compress(data, 9, mtime=0))
                 break
             except (OSError, EOFError, ValueError, zlib.error, lzma.LZMAError) as e:
                 print(f"texlive: {year} not from {url}: {e}", file=sys.stderr)
+        # the last whole list, beside the packed facts
+        kept = SITE / "texdb" / f"tlpdb-{year}.xz"
+        if kept.exists() and not (path.exists() and whole_list(gzip.decompress(path.read_bytes()))):
+            path.write_bytes(gzip.compress(lzma.decompress(kept.read_bytes()), 9, mtime=0))
         if not path.exists() and year < this_year:
             left_out(f"TeX Live {year} on the TeX Live page: no package list")
     return lists
