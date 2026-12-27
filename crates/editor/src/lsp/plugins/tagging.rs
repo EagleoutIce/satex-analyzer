@@ -40,7 +40,8 @@ impl TypePlugin for Tagged {
         let mut items = vec![document(cx, t, class.0)];
         items.extend(title(cx, t));
         let on = t.is_some_and(Tagging::active);
-        if on {
+        // `alt` is latex-lab's: ConTeXt's pictures take other keys ([`super::super::context`])
+        if on && !cx.analysis.plugins.kernel.is_experimental() {
             let described = crate::linter::tagging::descriptions(cx.analysis);
             items.extend(
                 super::super::dialogs::figures(cx.analysis, cx.doc, cx.path)

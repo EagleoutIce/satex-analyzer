@@ -25,12 +25,12 @@ use crate::queries::preview::Stroke;
 use crate::queries::query::{self, Filter, Query, Record};
 use crate::queries::said::Source;
 use crate::text::{Pos, Text};
-use crate::util::markdown::{block, code, prose};
+use crate::util::markdown::{block, code, link, prose};
 
 /// LSP position (0-based line, UTF-16 column) to satex's (1-based line,
 /// column as the engine counts one), against the line as it stands in `doc`.
 pub fn to_pos(doc: &Text, position: Position) -> Pos {
-    let line = position.line + 1;
+    let line = position.line.saturating_add(1);
     Pos::new(line, doc.from_utf16(line, position.character))
 }
 
@@ -89,7 +89,10 @@ pub fn path_uri(path: &str) -> Uri {
     // Rooted as [`crate::cli::render::file_url`] roots it, so a diagnostic and its file share one URI.
     let absolute = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let absolute = VIEW.with_borrow(|view| view.named(&absolute));
-    crate::project::paths::file_url(&absolute).parse().unwrap_or_else(|_| "file:///".parse().unwrap())
+    let url = crate::project::paths::file_url(&absolute);
+    // an open file keeps the client's spelling, so what is kept under it is found again
+    let opened = VIEW.with_borrow(|view| view.1.get(&url).cloned());
+    opened.unwrap_or_else(|| url.parse().unwrap_or_else(|_| "file:///".parse().unwrap()))
 }
 
 /// [`path_uri`] as text.
@@ -105,9 +108,17 @@ thread_local! {
 /// Paths as the client named them, against what they resolve to. A client that opened
 /// a file through a symlink knows it by the link's name (#17).
 #[derive(Default)]
-pub struct ClientView(Vec<(PathBuf, PathBuf)>);
+pub struct ClientView(Vec<(PathBuf, PathBuf)>, std::collections::HashMap<String, Uri>);
 
 impl ClientView {
+    /// The client opened `path` as `uri`: however it escapes it (`%3A`, lower-case escapes, a drive's case),
+    /// [`path_uri`] writes it so.
+    pub fn opened(&mut self, path: &Path, uri: &Uri) {
+        self.add(path);
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        self.1.insert(crate::project::paths::file_url(&self.named(&absolute)), uri.clone());
+    }
+
     pub fn add(&mut self, named: &Path) {
         let Ok(resolved) = std::fs::canonicalize(named) else { return };
         if resolved != named && !self.0.iter().any(|(r, _)| *r == resolved) {
@@ -384,7 +395,7 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         markdown.push_str(&format!("{}\n\n", code(&format!("{path}:{n}"))));
     }
     if let Some((doc, url)) = mined.and_then(|m| m.link) {
-        markdown.push_str(&format!("[{doc}]({url})\n\n"));
+        markdown.push_str(&format!("{}\n\n", link(&doc, &url)));
     }
     markdown
 }
@@ -705,8 +716,8 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let types = arg_types(record);
         for (arg, ty) in &types {
             match said(arg) {
-                Some(text) => markdown.push_str(&format!("- `{arg}` {ty}: {}\n", prose(text))),
-                None => markdown.push_str(&format!("- `{arg}` {ty}\n")),
+                Some(text) => markdown.push_str(&format!("- {} {ty}: {}\n", code(arg), prose(text))),
+                None => markdown.push_str(&format!("- {} {ty}\n", code(arg))),
             }
         }
         let untyped: Vec<_> = doc
@@ -781,9 +792,9 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             foot.push(code(&format!("{file}:{line}")));
         }
         if let Some((doc, url)) = found.manual.as_ref().and_then(|m| m.link.as_ref()) {
-            foot.push(format!("[{doc}]({url})"));
+            foot.push(link(doc, url));
         } else if let (Some(doc), Some(url)) = (text("documentation"), text("reference")) {
-            foot.push(format!("[{doc}]({url})"));
+            foot.push(link(doc, url));
         } else if let Some(doc) = text("documentation") {
             markdown.push_str(&format!("{}\n\n", prose(doc)));
         }
@@ -903,8 +914,8 @@ fn extracted_from_manual(m: &crate::plugins::docs::Entry) -> String {
     let section =
         m.at.as_ref().and_then(|p| p.section.as_ref()).map(|s| format!(", § {}", prose(s))).unwrap_or_default();
     let origin = match &m.link {
-        Some((_, url)) => format!("from the [{manual} manual]({url}){section}"),
-        None => format!("from the {manual} manual{section}"),
+        Some((_, url)) => format!("from the {}{section}", link(&format!("{manual} manual"), url)),
+        None => format!("from the {}{section}", prose(&format!("{manual} manual"))),
     };
     let place = m.at.as_ref().map(|p| format!(" {}", code(&format!("{}:{}", p.path, p.line)))).unwrap_or_default();
     format!("{}{place}", extracted(&origin))
@@ -1697,6 +1708,11 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
     if let Some(items) = super::directive::relations(before) {
         return CompletionResponse::Array(items);
     }
+    if analysis.plugins.kernel.is_experimental()
+        && let Some(items) = super::context::completion(doc, before, pos)
+    {
+        return CompletionResponse::Array(items);
+    }
     if let Some(items) = parameter_items(analysis, doc, before, pos) {
         return CompletionResponse::Array(items);
     }
@@ -1718,7 +1734,14 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             let typed = arg.item();
             if arg.open == '{' && !typed.contains('=') {
                 let typed = &at.item.typed;
-                let rest = after.chars().take_while(|c| c.is_alphanumeric() || ":-_./*".contains(*c)).count();
+                let mut rest = after.chars().take_while(|c| c.is_alphanumeric() || ":-_./*".contains(*c)).count();
+                // a file name holds blanks and more: it runs to the `}` or `,` after it
+                if items.iter().any(|i| i.kind == Some(CompletionItemKind::FILE))
+                    && let Some(end) = after.find(['}', ',', '{', '%', '\\'])
+                    && after[end..].starts_with(['}', ','])
+                {
+                    rest = after[..end].trim_end().chars().count();
+                }
                 let close = if after[after.char_indices().nth(rest).map_or(after.len(), |(i, _)| i)..].starts_with('}')
                 {
                     ""
@@ -1803,8 +1826,53 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
                     it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
                 }
             }
+            if symbol.is_none() {
+                keep_arguments(doc, pos, typed, after, &mut items);
+            }
             CompletionResponse::List(lsp_types::CompletionList { is_incomplete: more, items })
         }
+    }
+}
+
+/// The arguments already behind the cursor (`\hal|{x}`) are kept: a command's insertion writes only those missing.
+fn keep_arguments(doc: &Text, pos: Pos, typed: &str, after: &str, items: &mut [CompletionItem]) {
+    let (mut end, mut braced) = (0, 0);
+    while after[end..].starts_with(['{', '['])
+        && let Some(next) = super::tabular::group_end(after, end)
+    {
+        braced += usize::from(after[end..].starts_with('{'));
+        end = next;
+    }
+    if end == 0 {
+        return;
+    }
+    let there = after[..end].replace('\\', "\\\\").replace('$', "\\$").replace('}', "\\}");
+    let column = |c: u32| to_lsp(doc, Pos::new(pos.line, c));
+    let start = column(pos.col.saturating_sub(crate::engine::source::columns(typed) as u32));
+    for it in items.iter_mut() {
+        // the arguments are there: nothing is left to ask for
+        if let Some(data) = it.data.as_mut().filter(|d| d["fill"] == true) {
+            data["fill"] = serde_json::json!(false);
+        }
+        if it.text_edit.is_some() || it.insert_text_format != Some(InsertTextFormat::SNIPPET) {
+            continue;
+        }
+        let Some(snippet) = it.insert_text.take() else { continue };
+        let name = snippet.find(['{', '[', '(', '$']).unwrap_or(snippet.len());
+        let (name, mut fields) = snippet.split_at(name);
+        for _ in 0..braced {
+            let Some(next) = fields.starts_with('{').then(|| super::tabular::group_end(fields, 0)).flatten() else {
+                break;
+            };
+            fields = &fields[next..];
+        }
+        let missing = fields.starts_with('{') && fields.contains('$');
+        let (new_text, upto) = match missing {
+            true => (format!("{name}{there}{fields}"), pos.col + crate::engine::source::columns(&after[..end]) as u32),
+            false => (name.to_string(), pos.col),
+        };
+        let range = Range { start, end: column(upto) };
+        it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
     }
 }
 
@@ -2102,7 +2170,9 @@ fn cite_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
                 // who, when and what, on the list's line
                 label_details: Some(lsp_types::CompletionItemLabelDetails {
                     detail: None,
-                    description: Some(format!("{detail} {}", super::labels::clean(&e.title)).trim().to_string()),
+                    description: Some(
+                        format!("{detail} {}", crate::queries::outline::clean(&e.title)).trim().to_string(),
+                    ),
                 }),
                 documentation: (!e.title.is_empty())
                     .then(|| lsp_types::Documentation::String(format!("{}\n{} {}", e.title, e.author, e.year))),
@@ -2828,10 +2898,7 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
                     let value = [
                         about.as_deref().map(prose),
                         version,
-                        Some(format!(
-                            "[documentation]({})",
-                            crate::queries::query::ctan(analysis, &n, f.path.to_str())
-                        )),
+                        Some(link("documentation", &crate::queries::query::ctan(analysis, &n, f.path.to_str()))),
                     ]
                     .into_iter()
                     .flatten()
@@ -3948,7 +4015,14 @@ pub fn document_symbols(analysis: &Analysis, path: &str, doc: &Text) -> Option<V
         }
     }
     for def in analysis.facts.defs.iter().filter(|d| here(d.span.file)) {
-        if analysis.project_file(def.span.file) {
+        let name = analysis.interner.name(def.name);
+        // not what a definer makes beside the name written (`\c@step` of `\newcounter{step}`)
+        let line = doc.line(def.span.line);
+        let written = line.match_indices(name).any(|(i, _)| {
+            line[..i].ends_with(['\\', '{'])
+                && !line[i + name.len()..].starts_with(|c: char| c.is_alphabetic() || c == '@')
+        });
+        if analysis.project_file(def.span.file) && written {
             out.push(symbol_at(analysis.interner.cs(def.name), SymbolKind::FUNCTION, def.span.line, def.span.col));
         }
     }
@@ -4142,6 +4216,86 @@ mod statement_tests {
             "x;\\tikzset{a=1}\\draw[->] (0,0) -- (\\r) ",
         ] {
             assert_eq!(statement_commands(&chars(text))[0], "draw", "{text}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+    use lsp_types::Position;
+
+    /// An editor asks at any position of a half-typed file: past the end, inside a surrogate pair, a range reversed.
+    #[test]
+    fn no_position_is_too_broken() {
+        const OWN: [&str; 30] = [
+            "\\begin{tabular}{lc}",
+            "\\end{tabular}",
+            "\\begin{",
+            "\\end{",
+            "}",
+            "{",
+            "[",
+            "]",
+            "$",
+            "\\[",
+            "&",
+            "\\\\",
+            "%",
+            "\\",
+            "\\cite{",
+            "\\ref{",
+            "\\label{a}",
+            "\\usepackage[",
+            "\\input{",
+            "\\def\\a#1",
+            ",",
+            "=",
+            "\n",
+            "\r\n",
+            "% satex: ",
+            "% !TeX ",
+            "\\verb|",
+            "😀",
+            "\\frac",
+            "width=",
+        ];
+        let mut cfg = crate::project::config::Config::default();
+        cfg.load.format = false;
+        let (path, uri) = ("/nowhere/a.tex", "file:///nowhere/a.tex");
+        let at = |line, character| Position { line, character };
+        for (i, text) in crate::util::broken(&OWN, 12, 60).enumerate() {
+            let analysis = satex_core::analyze(&text, Some(std::path::Path::new(path)), &cfg);
+            let doc = Text::new(text.clone());
+            let mut positions = vec![at(u32::MAX, u32::MAX), at(0, u32::MAX), at(u32::MAX, 0), at(10_000, 3)];
+            for (line, l) in text.split('\n').enumerate() {
+                let units = l.encode_utf16().count() as u32;
+                positions.extend((0..=units + 1).step_by(1 + i % 3).map(|c| at(line as u32, c)));
+            }
+            for p in positions.iter().copied() {
+                hover(&analysis, &doc, path, p);
+                completion(&analysis, &doc, path, p);
+                signature_help(&analysis, &doc, p);
+                definition(&analysis, &doc, path, p);
+                references(&analysis, &doc, path, p, true);
+                highlights(&analysis, &doc, path, p);
+                let _ = prepare_rename(&analysis, &doc, path, p);
+                linked_environment(&text, p);
+                super::super::dialogs::hover_link(&analysis, &doc, path, uri, p);
+                super::super::dialogs::dialog(&analysis, &doc, path, p);
+                for end in [at(0, 0), p, at(u32::MAX, u32::MAX)] {
+                    super::super::dialogs::actions(&analysis, &doc, path, uri, lsp_types::Range { start: p, end });
+                }
+            }
+            for offset in 0..=text.len() {
+                if text.is_char_boundary(offset) {
+                    super::super::snapshot::entry(&doc, offset);
+                    super::super::snapshot::read(&doc, offset, &[0], true);
+                    super::super::snapshot::env(&doc, offset, offset..text.len(), true);
+                }
+            }
+            document_symbols(&analysis, path, &doc);
+            document_links(&analysis, &doc, path);
         }
     }
 }

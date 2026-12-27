@@ -725,6 +725,9 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
         return Vec::new();
     };
     let (mut out, mut refused) = (Vec::new(), Vec::new());
+    if analysis.plugins.kernel.is_experimental() {
+        out.extend(super::context::describe(analysis, doc, uri, a, b));
+    }
     for t in targets(analysis, doc, path).into_iter().filter(|t| t.start <= b && a <= t.end) {
         let at = to_lsp(doc, doc.pos(t.start));
         let cmd = open_command(&t, uri, at);
@@ -795,7 +798,7 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
 mod spec_tests {
     use super::spec_follows;
 
-    /// Intuition: a column spec stands on the `\begin` line, a count is no spec. Pins that `\begin{alignat}{2}`
+    /// A column spec stands on the `\begin` line, a count is no spec. Pins that `\begin{alignat}{2}`
     /// and an `align` whose next line opens with a group are no tables ('Edit table' on a math alignment).
     #[test]
     fn a_spec_is_a_braced_argument_on_the_begin_line() {

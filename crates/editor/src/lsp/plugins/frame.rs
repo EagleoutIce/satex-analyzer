@@ -34,8 +34,14 @@ impl TypePlugin for Frame {
     fn view(&self, cx: &Cx, _hit: &Hit) -> Option<Json> {
         let s = setup(cx.analysis, cx.doc, cx.path, cx.pos.line)?;
         let note = match s.added {
-            true => format!("The frame has no label: `label={}` is added to its options.", s.label),
-            false => format!("`\\{COMMAND}{{{}}}` before `\\begin{{document}}` leaves the other frames out.", s.label),
+            true => format!(
+                "The frame has no label: {} is added to its options.",
+                crate::util::markdown::code(&format!("label={}", s.label))
+            ),
+            false => format!(
+                "{} before `\\begin{{document}}` leaves the other frames out.",
+                crate::util::markdown::code(&format!("\\{COMMAND}{{{}}}", s.label))
+            ),
         };
         Some(json!({
             "title": TITLE,

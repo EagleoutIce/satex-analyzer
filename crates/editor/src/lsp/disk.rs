@@ -136,6 +136,7 @@ impl Engine {
     pub(super) fn look(&mut self, idle: bool) {
         self.unlooked = false;
         let clock = std::time::Instant::now();
+        self.looked = clock;
         let trees = idle && self.trees_due.is_none_or(|at| clock >= at);
         let mut installed: Vec<(crate::caches::distribution::Installation, bool)> = Vec::new();
         if !self.own.holds() {

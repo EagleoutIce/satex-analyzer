@@ -299,7 +299,8 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
     let uses = match e.uses.is_empty() {
         true => "Not used.".to_string(),
         false => {
-            let mut places: Vec<String> = e.uses.iter().map(|(l, f, _)| format!("`{f}:{l}`")).collect();
+            let mut places: Vec<String> =
+                e.uses.iter().map(|(l, f, _)| crate::util::markdown::code(&format!("{f}:{l}"))).collect();
             places.dedup();
             format!("Used at {}", places.join(" · "))
         }
@@ -332,7 +333,7 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
         "fields": fields,
         "more": more,
         "forms": forms,
-        "uses": format!("Declared at `{}:{}`. {uses}", e.elsewhere.as_ref().map_or(cx.path, |(f, _)| f.as_str()), e.span.line),
+        "uses": format!("Declared at {}. {uses}", crate::util::markdown::code(&format!("{}:{}", e.elsewhere.as_ref().map_or(cx.path, |(f, _)| f.as_str()), e.span.line))),
         "sites": super::sites(e.uses.iter().map(|(l, f, _)| (f.as_str(), *l))),
         "facets": { "declared by": format!("\\{}", e.head), "type": summary(&["type"]).unwrap_or_else(|| "main".into()) },
         "actions": actions,

@@ -254,7 +254,14 @@ fn places(cites: &[(String, u32)]) -> String {
     match cites.is_empty() {
         true => "Not cited.".into(),
         false => {
-            format!("Cited at {}", cites.iter().map(|(f, l)| format!("`{f}:{l}`")).collect::<Vec<_>>().join(" · "))
+            format!(
+                "Cited at {}",
+                cites
+                    .iter()
+                    .map(|(f, l)| crate::util::markdown::code(&format!("{f}:{l}")))
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            )
         }
     }
 }
@@ -350,7 +357,7 @@ fn bibitem(cx: &Cx, l: &List, i: &Item) -> Json {
         "search": format!("{} {label} {shown} {}", i.key, places(&cited)),
         "sort": { "key": i.key, "author": shown, "year": year, "title": shown, "cited": format!("{:06}", cited.len()) },
         "fields": fields,
-        "uses": format!("`\\bibitem` at `{}:{}`. {}", cx.path, cx.doc.pos(i.at).line, places(&cited)),
+        "uses": format!("`\\bibitem` at {}. {}", crate::util::markdown::code(&format!("{}:{}", cx.path, cx.doc.pos(i.at).line)), places(&cited)),
         "sites": super::sites(cited.iter().map(|(f, l)| (f.as_str(), *l))),
         "actions": [{ "title": format!("Delete {}", i.key), "edit": edit_of(cx.path, vec![put(cx.doc, from, to, "")]), "disabled": reason, "danger": true }],
     })

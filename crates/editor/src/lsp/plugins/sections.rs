@@ -135,7 +135,7 @@ mod tests {
         moves(t, start..start + t[start..].find('\n').unwrap_or(t.len() - start), ran)
     }
 
-    /// Intuition: Move up swaps a section with the one before it, subsections included, and blank
+    /// Move up swaps a section with the one before it, subsections included, and blank
     /// lines stay put, so Move down restores the text. Pins a subsection left behind.
     #[test]
     fn moves_swap_sections_and_keep_blank_lines() {
@@ -159,7 +159,7 @@ mod tests {
         assert!(at(t, "\\section{A}", &skipped).is_empty());
     }
 
-    /// Intuition: a heading or section end counts wherever it stands in its line. The same outline
+    /// A heading or section end counts wherever it stands in its line. The same outline
     /// with each boundary after other code (`\\clearpage\\section`, `\\newpage\\appendix`) gives the
     /// same moves. Pins Move up of C carrying B along, and a move across a mid-line `\\appendix`.
     #[test]
@@ -178,7 +178,7 @@ mod tests {
         }
     }
 
-    /// Intuition: inlining an input restores its text: the `%` a call's line needs is dropped with
+    /// Inlining an input restores its text: the `%` a call's line needs is dropped with
     /// the file's last line end. Pins an inline that left a stray `%`.
     #[test]
     fn inlined_drops_the_last_line_end() {

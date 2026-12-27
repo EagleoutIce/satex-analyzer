@@ -151,7 +151,7 @@ mod stream {
     }
 
     /// The client on stdio, or the first one that connects to `port`. Whoever connects may read and write files as
-    /// this user: other machines are let in only where a `token` is asked of them.
+    /// this user, so `initialize` asks it for a secret. Other machines are let in only where the user chose it (`token`).
     pub(in crate::lsp) fn open(port: Option<(&str, u16)>, token: bool) -> Result<Client, String> {
         let Some(address) = port else {
             return Ok(serve(BufReader::new(std::io::stdin()), std::io::stdout()));
@@ -206,9 +206,8 @@ mod stream {
 mod tests {
     use super::*;
 
-    /// Intuition: JSON-RPC names an error for each way a frame is no message, under the frame's own id
-    /// where it has one. Pins: each of these ended the server, and a request whose id was no 32-bit
-    /// integer was taken for a notification and never answered.
+    /// Bug: each of these ended the server, and a request whose id was no 32-bit integer was taken for a notification
+    /// and never answered.
     #[test]
     fn a_frame_that_is_no_message_names_its_error() {
         let refused = |text: &str| {
@@ -239,8 +238,6 @@ mod tests {
         assert!(!answered(r#"{"id":1,"error":{"code":1,"message":"x"}}"#));
     }
 
-    /// Intuition: a frame's border is its length alone. Blank lines, other headers, bare line feeds and
-    /// a header's case lose none of it. Without a length nothing after is sure.
     #[test]
     fn frames_are_found_by_their_length() {
         let all = |mut bytes: &[u8]| {

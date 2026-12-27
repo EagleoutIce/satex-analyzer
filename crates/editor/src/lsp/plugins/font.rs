@@ -90,7 +90,8 @@ impl State {
             false => "pdfLaTeX: a font is a package, with the T1 encoding.",
         };
         let size = self.size.map_or("not known".into(), |s| format!("{s}pt"));
-        let font = self.font.clone().or_else(|| self.family.as_ref().map(|f| format!("family `{f}`")));
+        let family = || self.family.as_ref().map(|f| format!("family {}", crate::util::markdown::code(f)));
+        let font = self.font.as_deref().map(crate::util::markdown::prose).or_else(family);
         format!("{how} The run's base size is {size}, its font {}.", font.unwrap_or_else(|| "not known".into()))
     }
 }

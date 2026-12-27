@@ -219,7 +219,7 @@ fn splits_at_tabs(analysis: &crate::analysis::machine::Analysis, name: &str, cal
 /// the offset past its matching `\end{name}`.
 pub(super) fn extent(text: &str, at: usize, name: &str) -> Option<(usize, usize)> {
     let begin = format!("\\begin{{{name}}}");
-    let line = text[..at.min(text.len())].rfind('\n').map_or(0, |n| n + 1);
+    let line = text.as_bytes()[..at.min(text.len())].iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
     let line_end = text[line..].find('\n').map_or(text.len(), |n| line + n);
     let mut upto = (at + begin.len()).min(line_end);
     while !text.is_char_boundary(upto) {
@@ -266,7 +266,17 @@ pub type Span = (usize, usize);
 pub type Spanned = (Col, Option<Span>, Span);
 
 /// As [`parse_spec`], each column with its argument's bytes in `spec`; a `*{n}{…}` repeats one.
+/// Read up to where it nests deeper than [`SPEC_DEPTH`] or has more than [`SPEC_COLS`] columns, as up to an argument
+/// without an end.
 fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
+    spec_in(spec, 0)
+}
+
+/// `*{n}{…}` in each other, and columns of one table: past both is a slip or an attack, no table.
+const SPEC_DEPTH: usize = 32;
+const SPEC_COLS: usize = 4096;
+
+fn spec_in(spec: &str, depth: usize) -> (Vec<Spanned>, Vec<String>) {
     let (mut cols, mut seps) = (Vec::new(), vec![String::new()]);
     let mut pre = String::new();
     // where the next column's `>{…}` groups begin: its spec is written from there
@@ -307,9 +317,16 @@ fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
             '*' => {
                 let Some((n, _, e)) = arg(i + 1) else { break };
                 let Some((body, open, end)) = arg(e) else { break };
-                let (more, more_seps) = spec_at(&body);
+                if depth == SPEC_DEPTH {
+                    break;
+                }
+                let (more, more_seps) = spec_in(&body, depth + 1);
                 pre_at = None;
-                for _ in 0..n.trim().parse::<usize>().unwrap_or(1) {
+                let times = n.trim().parse::<usize>().unwrap_or(1);
+                if times.saturating_mul(more.len().max(1)) > SPEC_COLS - cols.len().min(SPEC_COLS) {
+                    break;
+                }
+                for _ in 0..times {
                     seps.last_mut().unwrap().push_str(&more_seps[0]);
                     for (k, (col, at, (x, y))) in more.iter().enumerate() {
                         cols.push((
@@ -527,7 +544,9 @@ pub(super) fn key_value(item: &str) -> (&str, Option<(&str, Span)>) {
             b'\\' => i += 2,
             b'=' => {
                 let lead = item[i + 1..].len() - item[i + 1..].trim_start().len();
-                let (mut a, mut b) = (i + 1 + lead, item.trim_end().len());
+                // `key= ` has no value yet: the empty text behind the sign
+                let mut b = item.trim_end().len().max(i + 1);
+                let mut a = (i + 1 + lead).min(b);
                 if item[a..b].starts_with('{') && group_end(item, a) == Some(b) {
                     (a, b) = (a + 1, b - 1);
                 }
@@ -601,14 +620,22 @@ pub fn parse_with(text: &str, is_key: &dyn Fn(&str) -> bool) -> Option<Table> {
         None => (None, spec),
     };
     let (cols, seps) = parse_spec(&spec);
-    let end_at = s.rfind("\\end{")?;
-    let line_end = s[i..end_at].find('\n').map_or(end_at, |n| i + n);
-    let head_tail = s[i..line_end].to_string();
+    let end_at = s.rfind("\\end{").filter(|&end| end >= i)?;
+    // rows or rules on the `\begin` line are the body's: only a comment there is the head's
+    let first = skip_ws(s, i);
+    let inline = first < end_at && !s[first..].starts_with(['%', '\n', '\r']);
+    let line_end = if inline { first } else { s[i..end_at].find('\n').map_or(end_at, |n| i + n) };
+    let head_tail = if inline { String::new() } else { s[i..line_end].to_string() };
     let end_indent: String = s[..end_at].rsplit('\n').next().unwrap_or("").to_string();
     let end_indent = if end_indent.trim().is_empty() { end_indent } else { String::new() };
-    let body = &s[(line_end + 1).min(end_at)..end_at - end_indent.len()];
+    let from = if inline { first } else { (line_end + 1).min(end_at) };
+    let body = &s[from..end_at - end_indent.len()];
     let mut t = Table { env, width, pos, cols, seps, head_tail, end_indent, inner, ..Default::default() };
     body_rows(body, &mut t);
+    if inline {
+        let next = body.lines().skip(1).find(|l| !l.trim().is_empty());
+        t.style.indent = next.map_or("  ", |l| &l[..l.len() - l.trim_start().len()]).to_string();
+    }
     if t.inner.as_ref().is_some_and(|i| i.implied.is_some()) {
         let n = t.rows.iter().map(|r| r.cells.iter().map(|c| c.span.max(1)).sum::<usize>()).max().unwrap_or(1);
         (t.cols, t.seps) = (vec![Col::implied(); n], vec![String::new(); n + 1]);
@@ -865,6 +892,28 @@ fn parse_row(raw: &str, keyed: bool) -> Option<Row> {
     (t.rows.len() == 1).then(|| t.rows.remove(0))
 }
 
+/// `row` with `\\` after it, before the comment its last line may hold.
+fn ended(row: &str) -> String {
+    let last = row.rfind('\n').map_or(0, |n| n + 1);
+    let mut chars = row[last..].char_indices();
+    let mut comment = None;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '%' => {
+                comment = Some(last + i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    match comment {
+        Some(at) if row[..at].trim().is_empty() => format!("{row}\n\\\\"),
+        Some(at) => format!("{} \\\\ {}", row[..at].trim_end(), &row[at..]),
+        None => format!("{row} \\\\"),
+    }
+}
+
 /// The table's text, from `\begin` to past `\end`.
 pub fn emit(t: &Table) -> String {
     let mut out = format!("\\begin{{{}}}", t.env);
@@ -897,11 +946,17 @@ pub fn emit(t: &Table) -> String {
             out.push_str(r);
         }
     };
-    for r in &t.rows {
+    for (k, r) in t.rows.iter().enumerate() {
         rules(&mut out, &r.before, r.inline);
         out.push('\n');
         out.push_str(ind);
-        out.push_str(&row_text(r, &widths, &t.style, t.inner.is_some()));
+        let text = row_text(r, &widths, &t.style, t.inner.is_some());
+        // what follows, a row or a rule, needs this one ended (tex.web § 785: `\noalign` only after `\cr`)
+        let followed = k + 1 < t.rows.len() || t.after.iter().any(|a| !a.starts_with('%'));
+        match r.end.is_empty() && followed {
+            true => out.push_str(&ended(&text)),
+            false => out.push_str(&text),
+        }
     }
     rules(&mut out, &t.after, t.after_inline);
     out.push('\n');
@@ -1047,6 +1102,17 @@ mod tests {
     const PAPER: &str = "\\begin{tabular}{lc}\n    Method & Score \\\\ \\hline\n    Ours     & 0.92  \\\\\n    Baseline & 1.5   \\\\\n  \\end{tabular}";
 
     /// Blanks and comments may stand before an argument: `p {3cm}` is one column with its width.
+    /// A spec is read from any text the cursor is in: a repeat of billions took all memory, a deep one the stack.
+    #[test]
+    fn a_spec_past_every_table_is_read_in_bounded_work() {
+        for spec in ["c*{4000000000}{c}", "c*{4000000000}{|}", "c*{99999}{*{99999}{*{99999}{c}}}"] {
+            assert_eq!(spec_at(spec).0.len(), 1, "{spec}");
+        }
+        assert_eq!(spec_at("*{3}{*{2}{c}}l").0.len(), 7);
+        let deep = "*{1}{".repeat(20_000) + "c" + &"}".repeat(20_000);
+        assert!(spec_at(&deep).0.is_empty());
+    }
+
     #[test]
     fn a_blank_before_a_column_argument_is_skipped() {
         let spec = "l >{x} p {3cm} @ {} *{2} {c}";
@@ -1054,6 +1120,32 @@ mod tests {
         let got: Vec<_> =
             cols.iter().map(|(c, at, _)| (c.align.as_str(), c.arg.as_str(), at.map(|(a, b)| &spec[a..b]))).collect();
         assert_eq!(got, [("l", "", None), ("p", "3cm", Some("3cm")), ("c", "", None), ("c", "", None)]);
+    }
+
+    /// pdflatex stops at a rule or a row behind a row without `\\` ("Misplaced \noalign").
+    #[test]
+    fn an_unended_last_row_is_ended_before_what_follows() {
+        let mut t = parse("\\begin{tabular}{ll}\n a & b \\\\\n c & d\n\\end{tabular}").unwrap();
+        booktabs(&mut t);
+        assert!(emit(&t).contains("c & d \\\\\n \\bottomrule"), "{}", emit(&t));
+        let mut t = parse("\\begin{tabular}{ll}\n a & b % x\n\\end{tabular}").unwrap();
+        booktabs(&mut t);
+        assert!(emit(&t).contains("a & b \\\\ % x\n"), "{}", emit(&t));
+        let mut t = parse("\\begin{tabular}{l}\n a\n\\end{tabular}").unwrap();
+        t.rows.push(t.rows[0].clone());
+        assert!(emit(&t).contains("a \\\\\n a\n"), "{}", emit(&t));
+    }
+
+    /// Rows on the `\begin` line were taken for the line's comment: the dialog showed none of them.
+    #[test]
+    fn rows_on_the_begin_line_are_rows() {
+        let mut t = parse("\\begin{tabular}{ll} a & b \\\\ c & d \\end{tabular}").unwrap();
+        assert_eq!(t.rows.len(), 2);
+        booktabs(&mut t);
+        let want = "\\begin{tabular}{ll}\n  \\toprule\n  a & b \\\\\n  \\midrule\n  c & d \\\\\n  \\bottomrule\n\\end{tabular}";
+        assert_eq!(emit(&t), want);
+        let t = parse("\\begin{tabular}{ll} a & b \\\\\n  c & d \\\\\n\\end{tabular}").unwrap();
+        assert_eq!((t.rows.len(), t.style.indent.as_str()), (2, "  "));
     }
 
     #[test]
@@ -1080,9 +1172,8 @@ mod tests {
         assert_eq!(emit(&t), s);
     }
 
-    /// Intuition: a tabular in a cell is one cell of the outer table: its own `&` and `\\` part its own
-    /// cells. Pins the table dialog splitting `\begin{tabular}{c}in1 \\ in2\end{tabular}` into two outer
-    /// rows, so any edit in the dialog rewrote the nested table broken.
+    /// Pins the table dialog splitting `\begin{tabular}{c}in1 \\ in2\end{tabular}` into two outer rows, so any edit in
+    /// the dialog rewrote the nested table broken.
     #[test]
     fn a_nested_tabular_is_one_cell() {
         let src = "\\begin{tabular}{lll}\n\\multirow{2}{*}{a} & b & \\begin{tabular}{@{}c@{}}in1 \\\\ in2\\end{tabular} \\\\\n & c & d \\\\\n\\end{tabular}";
@@ -1095,10 +1186,7 @@ mod tests {
         assert_eq!(open.rows.len(), 2);
     }
 
-    /// Intuition: in a tabularray table `\SetCell[c=2]{c}` is a merged cell, as `\multicolumn` is in
-    /// a tabular: the grid holds one cell spanning two columns and writes the covered `&` back; a
-    /// `\SetCell` with other options (`r=`) stays the cell's text. Pins the dialog showing the raw
-    /// `\SetCell[c=2]{c} Both` as text in the first cell and an empty one beside it.
+    /// Pins the dialog showing the raw `\SetCell[c=2]{c} Both` as text in the first cell and an empty one beside it.
     #[test]
     fn a_tabularray_span_is_a_merged_cell() {
         let src = "\\begin{tblr}{colspec={lrc}, hlines}\n\\SetCell[c=2]{c} Both & & x \\\\\n\\SetCell[r=2]{l} a & 1 & y \\\\\n\\end{tblr}";
@@ -1233,8 +1321,7 @@ mod tests {
         assert_eq!(specs("\\begin{tabular}{*{2}{m{1cm}}l}\\end{tabular}"), ["m{1cm}", "m{1cm}", "l"]);
     }
 
-    /// Intuition: a column letter may take several braced arguments (`w{c}{3cm}`, dcolumn's `D{.}{.}{2}`);
-    /// they belong to that column. Pins the second and third group being read as columns named `{`.
+    /// Pins the second and third group being read as columns named `{`.
     #[test]
     fn a_column_keeps_all_its_braced_arguments() {
         for (spec, n) in [("lw{c}{3cm}r", 3), ("lD{.}{,}{2}r", 3), ("W{r}{2cm}|c", 2)] {
@@ -1244,8 +1331,7 @@ mod tests {
         }
     }
 
-    /// Intuition: `\\tabularnewline` ends a row as `\\\\` does (paragraph columns need it). Pins a table
-    /// whose rows end so reading as one row of 3 cells, and the dialog writing it back misaligned.
+    /// Pins a table whose rows end so reading as one row of 3 cells, and the dialog writing it back misaligned.
     #[test]
     fn tabularnewline_ends_a_row() {
         let src = "\\begin{tabular}{ll}\na & b \\tabularnewline\nc & d \\tabularnewline\n\\end{tabular}";
@@ -1253,5 +1339,75 @@ mod tests {
         assert_eq!(t.rows.iter().map(|r| r.cells.len()).collect::<Vec<_>>(), [2, 2]);
         assert_eq!(emit(&t), src);
         assert_eq!(parse("\\begin{tabular}{l}\na \\tabularnewlinex\n\\end{tabular}").unwrap().rows.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod broken_input {
+    use super::*;
+
+    /// A table half typed, or its spec, parses or does not, at any caret.
+    #[test]
+    fn no_table_under_edit_is_too_broken() {
+        const OWN: [&str; 34] = [
+            "\\begin{tabular}",
+            "\\end{tabular}",
+            "\\begin{tblr}",
+            "\\end{tblr}",
+            "{",
+            "}",
+            "[",
+            "]",
+            "(",
+            ")",
+            "l",
+            "c",
+            "p",
+            "*",
+            "@",
+            ">",
+            "|",
+            "&",
+            "\\\\",
+            "\\",
+            "%",
+            "\\hline",
+            "\\multicolumn",
+            "\\cmidrule",
+            "\\verb",
+            "\\verb|",
+            "=",
+            ",",
+            "colspec",
+            "\\tabularnewline",
+            "$",
+            "\\toprule",
+            "S",
+            "[t]",
+        ];
+        let is_key = |k: &str| k == "colspec";
+        for text in crate::util::broken(&OWN, 14, 4000) {
+            parse_spec(&text);
+            widths(&text);
+            top_items(&text);
+            key_value(&text);
+            inner_spec(&text, &is_key);
+            for head in ["", "\\begin{tabular}{lc}", "\\begin{tblr}{"] {
+                let table = format!("{head}{text}\\end{{tabular}}");
+                if let Some(mut t) = parse_with(&table, &is_key) {
+                    numeric_columns(&t);
+                    booktabs(&mut t);
+                    siunitx(&mut t);
+                    protect_s(&mut t);
+                    to_tabularx(&mut t);
+                    emit(&t);
+                }
+                parse(&format!("{head}{text}"));
+            }
+            for at in 0..=text.len() + 1 {
+                extent(&text, at, "tabular");
+                group_end(&text, at);
+            }
+        }
     }
 }

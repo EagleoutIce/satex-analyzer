@@ -254,11 +254,11 @@ fn bib_close(text: &str, at: usize) -> Option<usize> {
 /// The `.bib` entry at byte `at` (its `@`): type, key and fields as written.
 pub fn entry(doc: &Text, at: usize) -> Option<Node> {
     let text = doc.body();
-    let rest = &text[at..];
+    let rest = text.get(at..)?;
     let open_at = at + rest.find(['{', '('])?;
     let open = text[open_at..].chars().next()?;
     let close = bib_close(text, open_at)?;
-    let name = text[at + 1..open_at].trim().to_string();
+    let name = text[at..open_at].strip_prefix('@')?.trim().to_string();
     let comma = text[open_at..close].find(',').map_or(close, |i| open_at + i);
     let key = text[open_at + 1..comma].trim();
     let key_from = open_at + 1 + text[open_at + 1..comma].find(key).unwrap_or(0);

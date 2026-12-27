@@ -12,6 +12,7 @@ use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::Span;
+use crate::queries::outline::{clean, groups};
 
 pub struct Labels {
     /// Each label's groups of `\newlabel`: number, page, then hyperref's title and anchor.
@@ -103,63 +104,5 @@ impl Labels {
             (false, Some(t)) => format!("{head}: {t}"),
         };
         (!line.is_empty()).then_some(line)
-    }
-}
-
-/// The braced groups `text` starts with, spaces between them skipped.
-fn groups(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = text.trim_start();
-    while rest.starts_with('{') {
-        let mut depth = 0;
-        let Some(end) = rest.char_indices().find_map(|(i, c)| {
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-            (depth == 0).then_some(i)
-        }) else {
-            break;
-        };
-        out.push(&rest[1..end]);
-        rest = rest[end + 1..].trim_start();
-    }
-    out
-}
-
-/// TeX text as words: no control words (`\ignorespaces`), braces or ties.
-pub(super) fn clean(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                // a control word is dropped, a control symbol keeps its character (`\&`)
-                if chars.peek().is_some_and(|c| c.is_ascii_alphabetic() || *c == '@') {
-                    while chars.peek().is_some_and(|c| c.is_ascii_alphabetic() || *c == '@') {
-                        chars.next();
-                    }
-                } else if let Some(c) = chars.next() {
-                    out.push(c);
-                }
-            }
-            '{' | '}' => {}
-            '~' => out.push(' '),
-            c => out.push(c),
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A `\newlabel`'s value is groups in a group; a caption's entry has its number as `\numberline`'s argument.
-    #[test]
-    fn groups_and_clean_text() {
-        assert_eq!(groups("{sec:a}{{1.2}{3}{Intro}{section.1.2}{}}"), ["sec:a", "{1.2}{3}{Intro}{section.1.2}{}"]);
-        assert_eq!(clean("\\ignorespaces A {network}~graph \\& more"), "A network graph & more");
     }
 }

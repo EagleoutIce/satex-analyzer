@@ -239,12 +239,13 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
                 .collect();
             let refs: Vec<String> = refs.iter().map(u32::to_string).collect();
             places.push(format!(
-                "`{}:{b}`{}",
-                cx.path,
+                "{}{}",
+                crate::util::markdown::code(&format!("{}:{b}", cx.path)),
                 if labels.is_empty() {
                     String::new()
                 } else {
-                    format!(" ({})", labels.iter().copied().collect::<Vec<_>>().join(", "))
+                    let labels = labels.iter().copied().collect::<Vec<_>>().join(", ");
+                    format!(" ({})", crate::util::markdown::prose(&labels))
                 }
             ));
             found.extend(labels.iter().map(|l| l.to_string()));
@@ -357,7 +358,7 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
             "detail": format!("\\{} · {numbering}{}", k.head, if style.is_empty() { String::new() } else { format!(" · {}", style.join(" ")) }),
             "badge": begins.is_empty().then_some("unused"),
             "search": format!("{} {} {numbering} {} {}", k.env, k.head, found.join(" "), places.join(" ")),
-            "uses": if places.is_empty() { format!("Defined at `{}:{}`. No instance.", file_name(k.span), k.span.line) } else { format!("Defined at `{}:{}`. Instances: {}", file_name(k.span), k.span.line, places.join(" · ")) },
+            "uses": format!("Defined at {}. {}", crate::util::markdown::code(&format!("{}:{}", file_name(k.span), k.span.line)), if places.is_empty() { "No instance.".into() } else { format!("Instances: {}", places.join(" · ")) }),
             "sites": super::sites(begins.iter().map(|b| (cx.path, *b))),
             "facets": match &within { Some(w) => json!({ "counter": counter, "within": w }), None => json!({ "counter": counter }) },
             "sort": { "name": k.env, "line": format!("{:06}", k.span.line), "uses": format!("{:06}", begins.len()) },

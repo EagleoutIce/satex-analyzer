@@ -40,7 +40,7 @@ impl TypePlugin for Environment {
             "title": "Change environment",
             "sections": [
                 { "kind": "choices", "placeholder": "environment", "items": items },
-                { "kind": "text", "markdown": format!("Changes this `{}` only, to an environment making the same kind of material: its `\\begin` and `\\end`, and its required arguments (kept where both take them, empty where the new one takes more).", pair.name) },
+                { "kind": "text", "markdown": format!("Changes this {} only, to an environment making the same kind of material: its `\\begin` and `\\end`, and its required arguments (kept where both take them, empty where the new one takes more).", crate::util::markdown::code(&pair.name)) },
             ],
         }))
     }

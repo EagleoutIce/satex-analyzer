@@ -319,9 +319,10 @@ fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, S
             };
             if let Some(d) = &dir {
                 // a cache that cannot be written is only slower next time
-                let _ = std::fs::create_dir_all(d).and_then(|()| {
-                    files.iter().try_for_each(|(f, b)| std::fs::write(d.join(f), b))?;
-                    std::fs::write(d.join("manifest.json"), serde_json::to_vec_pretty(&m).unwrap_or_default())
+                let _ = crate::util::private_dir(d).and_then(|()| {
+                    files.iter().try_for_each(|(f, b)| crate::util::write_atomic(&d.join(f), b.as_ref()))?;
+                    let manifest = serde_json::to_vec_pretty(&m).unwrap_or_default();
+                    crate::util::write_atomic(&d.join("manifest.json"), &manifest)
                 });
             }
             let out = sources(&m, &files, "fetched", None);
@@ -361,7 +362,7 @@ pub fn download(url: &str, cfg: &TemplatesConfig) -> Result<Vec<u8>, String> {
         return Err("only https:// URLs are fetched".into());
     }
     let out = std::process::Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time"])
+        .args(["-fsSL", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--max-time"])
         .arg(cfg.timeout.to_string())
         .arg("--max-filesize")
         .arg(cfg.max_bytes.as_u64().to_string())
@@ -688,7 +689,7 @@ pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serd
 mod tests {
     use super::*;
 
-    /// Intuition: what a project came from is said as it is. Bug pinned: a plain folder was called an archive.
+    /// Bug: a plain folder was called an archive.
     #[test]
     fn a_folder_is_no_archive() {
         let dir = crate::util::fresh_dir(&std::env::temp_dir().join("satex-import-folder")).unwrap();

@@ -304,7 +304,7 @@ fn font_line(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
         }
     }
     let names: Vec<&str> = fonts.iter().map(|f| f.0.as_str()).collect();
-    Some(format!("{} in {}", parts.join(" "), names.join(", ")))
+    Some(format!("{} in {}", parts.join(" "), crate::util::markdown::prose(&names.join(", "))))
 }
 
 /// The length against `\textwidth` when known and not smaller, else against 1 cm, 10 cm or 1 m.

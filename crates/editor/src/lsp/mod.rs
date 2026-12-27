@@ -14,6 +14,7 @@ mod batch;
 mod bib;
 #[cfg(not(target_os = "emscripten"))]
 pub use batch::lines;
+mod context;
 mod dialogs;
 mod directive;
 mod disk;
@@ -155,8 +156,16 @@ fn process_exists(pid: u32) -> bool {
 pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<PathBuf>) -> Result<(), String> {
     #[cfg(target_os = "emscripten")]
     wasm::serve(cfg, configure, root, main);
-    let token = std::env::var(TOKEN_VAR).ok().filter(|t| cfg.lsp.port.is_some() && !t.is_empty());
-    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)), token.is_some())?;
+    let given = std::env::var(TOKEN_VAR).ok().filter(|t| !t.is_empty());
+    // every client on TCP knows a secret, one of this start where none is given
+    let token = cfg.lsp.port.map(|_| {
+        given.clone().unwrap_or_else(|| {
+            let minted = crate::project::trust::token();
+            eprintln!("satex lsp: the client sends this as `initializationOptions.token`: {minted}");
+            minted
+        })
+    });
+    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)), given.is_some())?;
     let params = match initialize(&client, token.as_deref()) {
         Ok(params) => params,
         Err(why) => {
@@ -1340,6 +1349,10 @@ struct Engine {
     prefill: std::collections::VecDeque<(Uri, String)>,
     /// Whether the run being installed is its document's last one apart from typeset text ([`Analysis::carry`]).
     carried: bool,
+    /// What idle trials may still cost, since the last file opened: names (`lsp.probe_names`), time (`lsp.probe_ms`).
+    probes_left: (usize, Duration),
+    /// When the disk was looked at last.
+    looked: std::time::Instant,
     /// The time the hovers computed ahead since the last run took (`lsp.ahead_ms`).
     ahead: Duration,
     /// Each document's loads when its hovers were last kept. The kernel's and packages' names mean the same while these
@@ -1461,6 +1474,8 @@ impl Engine {
             hovers: Hovers::default(),
             prefill: Default::default(),
             carried: false,
+            probes_left: (0, Duration::ZERO),
+            looked: std::time::Instant::now(),
             ahead: Duration::ZERO,
             preambles: HashMap::default(),
             preamble_texts: HashMap::default(),
@@ -1902,8 +1917,9 @@ impl Engine {
             crate::project::overlay::set(&path, new);
             crate::project::overlay::placed(crate::project::overlay::set, [(path.as_path(), old)])
         });
+        // the findings of the same run again: no new analysis
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
-            self.publish_lint(&analysis, &path, &versions, shift);
+            crate::util::progress::trial(|| self.publish_lint(&analysis, &path, &versions, shift));
         });
         drop(read);
         if done.is_none() {
@@ -2649,25 +2665,21 @@ impl Engine {
         if !self.docs.values().any(|d| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis))) {
             return;
         }
-        let (queue, had) = (self.deferred.clone(), self.deferred.borrow().len());
-        #[cfg(not(target_os = "emscripten"))]
-        let newer = self.inbox.is_none().then(|| self.newer_text());
-        #[cfg(target_os = "emscripten")]
-        let newer = Some(wasm::waits);
-        let waits = move || queue.borrow().len() > had || newer.as_ref().is_some_and(|newer| newer());
-        let done = crate::analysis::probe::abandonable(Box::new(waits), || {
+        let waits = self.interrupts();
+        let done = crate::analysis::probe::abandonable(waits, || {
             self.serving(|engine| {
-                let caret = (engine.caret.as_ref().map(|(uri, line)| (uri, *line)))
-                    .or(engine.placed.as_ref().map(|(uri, line, _)| (uri, *line)));
-                let caret =
-                    caret.and_then(|(uri, line)| Some((engine.docs.get(uri)?.path.display().to_string(), line)));
+                let caret = engine.caret_place();
                 handlers::warm(&analysis, caret.as_ref().map(|(path, line)| (path.as_str(), *line)));
                 engine.actions.values().for_each(|fixes| drop(fixes.actions()));
-                crate::queries::query::probe_left(&analysis);
-                crate::queries::query::probe_offered(&analysis, false);
-                crate::analysis::answers::save(&analysis, true);
-                crate::queries::query::probe_offered(&analysis, true);
-                crate::analysis::answers::save(&analysis, false);
+            });
+        });
+        if done.is_none() || !self.probe_idle(&analysis) {
+            self.settle = Some(analysis);
+            return;
+        }
+        let waits = self.interrupts();
+        let done = crate::analysis::probe::abandonable(waits, || {
+            self.serving(|engine| {
                 // the page's first key may need the whole index: read while it is quiet, not at the start
                 if engine.inbox.is_none() && crate::linter::shared::exports_ready(&analysis) {
                     drop(crate::linter::shared::exports(&analysis));
@@ -2679,6 +2691,56 @@ impl Engine {
         if done.is_none() {
             self.settle = Some(analysis);
         }
+    }
+
+    /// Whether idle work stops: for a message the engine must take itself, or a newer text where one thread serves.
+    fn interrupts(&self) -> Box<dyn Fn() -> bool> {
+        let (queue, had) = (self.deferred.clone(), self.deferred.borrow().len());
+        #[cfg(not(target_os = "emscripten"))]
+        let newer = self.inbox.is_none().then(|| self.newer_text());
+        #[cfg(target_os = "emscripten")]
+        let newer = Some(wasm::waits);
+        Box::new(move || queue.borrow().len() > had || newer.as_ref().is_some_and(|newer| newer()))
+    }
+
+    /// The file and line the author is at.
+    fn caret_place(&self) -> Option<(String, u32)> {
+        let caret = (self.caret.as_ref().map(|(uri, line)| (uri, *line)))
+            .or(self.placed.as_ref().map(|(uri, line, _)| (uri, *line)));
+        caret.and_then(|(uri, line)| Some((self.docs.get(uri)?.path.display().to_string(), line)))
+    }
+
+    /// The idle trials of `analysis`, within what the last opened file left of `lsp.probe_names` and `probe_ms`; a
+    /// change on disk is looked for between them. `false`: to be gone on with.
+    fn probe_idle(&mut self, analysis: &Rc<Analysis>) -> bool {
+        let (mut names, time) = self.probes_left;
+        if names == 0 || time.is_zero() {
+            return true;
+        }
+        let started = std::time::Instant::now();
+        let until = started + time;
+        let look = self.cfg.lsp.files_check_ms;
+        // not so often that no trial ever ends
+        let look = (look > 0).then(|| started + Duration::from_millis(look.max(1000)));
+        let message = Rc::new(self.interrupts());
+        let waits = {
+            let message = message.clone();
+            move || {
+                let now = std::time::Instant::now();
+                message() || now >= until || look.is_some_and(|at| now >= at)
+            }
+        };
+        let done = crate::analysis::probe::abandonable(Box::new(waits), || {
+            self.serving(|engine| {
+                crate::queries::query::probe_left(analysis);
+                let caret = engine.caret_place();
+                let near = caret.and_then(|(path, line)| Some((type_at::file_of(analysis, &path)?, line)));
+                crate::queries::query::probe_used(analysis, near, &mut names);
+            });
+        });
+        self.probes_left = (names, time.saturating_sub(started.elapsed()));
+        crate::analysis::answers::save(analysis, true);
+        done.is_some() || self.probes_left.1.is_zero()
     }
 
     /// Idle work for the next edit: places the checkpoints an edit on the caret's line resumes from
@@ -2902,7 +2964,7 @@ impl Engine {
         | EngineMsg::Completion(uri, at, ..)
         | EngineMsg::SignatureHelp(uri, at, _) = &msg
         {
-            self.caret = Some((uri.clone(), at.line + 1));
+            self.caret = Some((uri.clone(), at.line.saturating_add(1)));
         }
         if matches!(msg, EngineMsg::Open(..) | EngineMsg::Change(..)) {
             self.taken += 1;
@@ -2911,7 +2973,8 @@ impl Engine {
             EngineMsg::Shutdown | EngineMsg::Until(..) => {}
             EngineMsg::Files => self.unlooked = true,
             EngineMsg::Open(uri, path, text, version) => {
-                handlers::VIEW.with_borrow_mut(|view| view.add(&path));
+                handlers::VIEW.with_borrow_mut(|view| view.opened(&path, &uri));
+                self.probes_left = (self.cfg.lsp.probe_names, Duration::from_millis(self.cfg.lsp.probe_ms));
                 self.docs.insert(uri.clone(), Doc { text, version, path, analysis: None, analyzed: None, shift: None });
                 self.send_unread(&uri);
                 self.first(&uri);
@@ -3056,10 +3119,10 @@ impl Engine {
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.shown(&uri);
-                let _ = reply.send(self.fixes(&uri, pos));
+                let _ = reply.send(crate::util::progress::trial(|| self.fixes(&uri, pos)));
                 if !self.searches.is_empty() {
                     while self.search() {}
-                    let _ = reply.send(self.fixes(&uri, pos));
+                    let _ = reply.send(crate::util::progress::trial(|| self.fixes(&uri, pos)));
                 }
             }
             EngineMsg::Style(code, choice, reply) => {
@@ -3317,7 +3380,10 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
         EngineMsg::Resolve(mut item, reply) => {
             // A command's documentation is its hover, kept or made from the last analysis.
             let uri = item.data.as_ref().and_then(|d| d["uri"].as_str()).and_then(|u| u.parse::<Uri>().ok());
-            let name = format!("\\{}", item.label.trim_start_matches('\\'));
+            let name = item.label.trim_start_matches('\\').to_string();
+            // only a command's item has a command's documentation: the colour `.` is not the accent `\.`
+            use lsp_types::CompletionItemKind as Kind;
+            let command = matches!(item.kind, None | Some(Kind::FUNCTION | Kind::KEYWORD | Kind::MODULE));
             // a key's documentation is its key hover
             let field = |f: &str| item.data.as_ref().and_then(|d| d[f].as_str()).map(str::to_string);
             let keyed = field("owner").zip(field("key"));
@@ -3355,6 +3421,9 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                         let record = crate::queries::query::resolve_key(analysis, owner, key)?;
                         Some(handlers::key_markdown(analysis, owner, key.rsplit('/').next().unwrap_or(key), record))
                     });
+                }
+                if !command {
+                    return None;
                 }
                 let key = (uri.clone(), name.clone());
                 let kept = crate::util::lock(hovers).get(&key).cloned();
@@ -3466,7 +3535,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             let uri = ask.uri().clone();
             let path = path_of(docs, &uri);
             let result = with_doc(docs, &uri, |analysis, text| {
-                snapshot::with_open(root_open(docs, analysis, &path), || match ask {
+                let answer = || match ask {
                     Ask::Actions(_, range) => {
                         Ok(Json::Array(dialogs::actions(analysis, text, &path, uri.as_str(), range)))
                     }
@@ -3488,7 +3557,8 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                             p["op"].as_str(),
                         )
                     }
-                })
+                };
+                crate::util::progress::trial(|| snapshot::with_open(root_open(docs, analysis, &path), answer))
             });
             let _ = reply.send(result.unwrap_or(Ok(Json::Null)));
         }
@@ -3558,6 +3628,10 @@ fn engine_loop(rx: Receiver<EngineMsg>, mut engine: Engine, debounce: Duration) 
             match rx.try_recv() {
                 Ok(msg) => Ok(msg),
                 Err(TryRecvError::Empty) => {
+                    let every = Duration::from_millis(engine.cfg.lsp.files_check_ms);
+                    if !every.is_zero() && engine.looked.elapsed() >= every {
+                        engine.look(true);
+                    }
                     match (engine.caret.is_some(), engine.settle.is_some()) {
                         (true, _) => engine.place_ahead(),
                         (_, true) => engine.settle(),

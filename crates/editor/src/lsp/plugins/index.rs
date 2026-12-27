@@ -252,12 +252,15 @@ fn record(cx: &Cx, uses: &[Use], path: &[String]) -> Json {
         let sub = (below.len() > own.len()).then(|| format!("its subentries keep {} calls", below.len() - own.len()));
         actions.push(json!({ "title": title, "edit": edit_of(cx.path, cuts), "danger": true, "note": sub }));
     }
-    let places: Vec<String> = below.iter().map(|u| format!("`{}:{}`", u.file, u.line)).fold(Vec::new(), |mut v, p| {
-        if !v.contains(&p) {
-            v.push(p);
-        }
-        v
-    });
+    let places: Vec<String> = below
+        .iter()
+        .map(|u| crate::util::markdown::code(&format!("{}:{}", u.file, u.line)))
+        .fold(Vec::new(), |mut v, p| {
+            if !v.contains(&p) {
+                v.push(p);
+            }
+            v
+        });
     let rows: Vec<Json> = below
         .iter()
         .map(|u| {

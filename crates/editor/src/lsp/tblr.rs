@@ -511,7 +511,7 @@ mod tests {
         emit(&to_tabular(&parse_with(src, &|k| k == "hlines").unwrap()).unwrap())
     }
 
-    /// Intuition: a tabular becomes a tblr with its columns as `colspec` and each rule where it stood,
+    /// A tabular becomes a tblr with its columns as `colspec` and each rule where it stood,
     /// and rules on every row and column become `hlines` and `vlines`. Pins the text, and that
     /// converting back gives the original table.
     #[test]
@@ -527,7 +527,7 @@ mod tests {
         assert_eq!(back(&t), plain);
     }
 
-    /// Intuition: spans, paragraph alignments and booktabs rules have tabularray forms: `\SetCell[c=2]{c}`
+    /// Spans, paragraph alignments and booktabs rules have tabularray forms: `\SetCell[c=2]{c}`
     /// with the covered cell empty, `Q[r,t,wd=…]`, `\cmidrule[lr]`, and the library they need. Pins
     /// each mapping and the reverse.
     #[test]
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(back(&out), src);
     }
 
-    /// Intuition: a `\multicolumn` spec replaces the vertical rules around the cells it spans, so a
+    /// A `\multicolumn` spec replaces the vertical rules around the cells it spans, so a
     /// span in a `vlines` tblr keeps them in its spec. Pins the rules lost from
     /// `\multicolumn{2}{c}{Both}` in a ruled table.
     #[test]
@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(tblr(&out), t);
     }
 
-    /// Intuition: what one form cannot say is refused with its reason, never written half right: S
+    /// What one form cannot say is refused with its reason, never written half right: S
     /// columns, unknown column letters, text in `@{…}`, keys with no tabular form.
     #[test]
     fn what_has_no_other_form_is_refused() {
@@ -569,7 +569,7 @@ mod tests {
         assert!(to_tabular(&t).unwrap_err().contains("row{1}"));
     }
 
-    /// Intuition: a longtable's caption row and `\endhead` are longtblr's `caption`, `label` and `rowhead`;
+    /// A longtable's caption row and `\endhead` are longtblr's `caption`, `label` and `rowhead`;
     /// `tabularx` keeps its width as `width=`. Pins both directions of each.
     #[test]
     fn long_tables_and_widths_convert() {

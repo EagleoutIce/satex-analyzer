@@ -184,7 +184,7 @@ mod tests {
         list.items.iter().map(|i| i.label.as_str()).collect()
     }
 
-    /// Intuition: the same kind of place is found again whatever its other items and options are.
+    /// The same kind of place is found again whatever its other items and options are.
     #[test]
     fn a_place_is_named_by_its_command_and_bracket() {
         let is = |line: &str, kind: &str, typed: &str| {
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(at("plain"), None);
     }
 
-    /// Intuition: with no run ended and no list given, the text itself still says what stands in such a place.
+    /// With no run ended and no list given, the text itself still says what stands in such a place.
     #[test]
     fn a_cold_start_lists_the_words_of_the_text() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(labels(&list), ["figure"]);
     }
 
-    /// Intuition: a kept list is of another line, so its edits would write there. Its items write their word where they
+    /// A kept list is of another line, so its edits would write there. Its items write their word where they
     /// are listed now, and one that also edits elsewhere is not kept.
     #[test]
     fn a_kept_list_holds_at_another_line() {
@@ -236,7 +236,7 @@ mod tests {
         assert!(offers.known(&uri, line, end(line)).items.is_empty());
     }
 
-    /// Intuition: a document's own run says its names; before it, those of every document stand.
+    /// A document's own run says its names; before it, those of every document stand.
     #[test]
     fn names_follow_the_run() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
