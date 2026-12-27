@@ -105,6 +105,10 @@ else
     COMMITS=$(git log "${LAST_TAG}..HEAD" --pretty=format:"- %h %s" --reverse)
 fi
 
+if [ -n "$LAST_TAG" ] && [ "$(git log -1 --format=%ct -- doc/demo.gif)" -lt "$(git log -1 --format=%ct "$LAST_TAG")" ]; then
+    echo "Warning: doc/demo.gif is older than $LAST_TAG: scripts/record-demo.sh records it again" >&2
+fi
+
 # Create release notes directory if it doesn't exist
 mkdir -p doc/release-notes
 
@@ -125,7 +129,6 @@ EOF
 swap "^version = \"${CURRENT_VERSION}\"" "version = \"${NEW_VERSION}\"" Cargo.toml editors/intellij/build.gradle.kts
 swap "^\(satex-[a-z]* = .*version = \"=\)${CURRENT_VERSION}\"" "\1${NEW_VERSION}\"" Cargo.toml
 swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
-swap "^pkgver=${CURRENT_VERSION}$" "pkgver=${NEW_VERSION}" packaging/arch/PKGBUILD
 (cd editors/vscode && npm version --no-git-tag-version --allow-same-version "$NEW_VERSION" > /dev/null)
 
 # Update Cargo.lock
@@ -140,7 +143,7 @@ echo ""
 echo "Files changed:"
 echo "  - Cargo.toml (version: $CURRENT_VERSION -> $NEW_VERSION)"
 echo "  - Cargo.lock (updated)"
-echo "  - CITATION.cff, packaging/arch, editors/vscode, editors/intellij"
+echo "  - CITATION.cff, editors/vscode, editors/intellij"
 echo "  - CHANGELOG.md (Unreleased -> v${NEW_VERSION})"
 echo "  - doc/release-notes/${NEW_VERSION}.md (created)"
 echo ""

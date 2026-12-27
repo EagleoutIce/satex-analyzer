@@ -1,0 +1,32 @@
+# Maintainer: EagleoutIce <florian.sihler@uni-ulm.de>
+# Contributor: gigalasr <https://github.com/gigalasr>
+# scripts/arch-package.sh fills in the version and the sums of a release's archives.
+pkgname=satex-bin
+_pkgname=satex
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc='Static analysis for (La)TeX and friends'
+arch=(x86_64 aarch64)
+url='https://github.com/EagleoutIce/satex-analyzer'
+license=(MIT)
+depends=(glibc libgcc)
+optdepends=('texlive-latex: the packages and classes documents load'
+            'texlive-binextra: latexmk for satex compile')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=(!strip !debug)
+source_x86_64=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-aarch64-unknown-linux-gnu.tar.gz")
+sha256sums_x86_64=(@SHA256_X86_64@)
+sha256sums_aarch64=(@SHA256_AARCH64@)
+
+package() {
+    cd "$_pkgname-$pkgver-$CARCH-unknown-linux-gnu"
+    install -Dm755 satex "$pkgdir/usr/bin/satex"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md SEMANTICS.md
+    # the scripts ask the installed satex at each Tab, so they never go stale
+    ./satex completions bash | install -Dm644 /dev/stdin "$pkgdir/usr/share/bash-completion/completions/satex"
+    ./satex completions zsh | install -Dm644 /dev/stdin "$pkgdir/usr/share/zsh/site-functions/_satex"
+    ./satex completions fish | install -Dm644 /dev/stdin "$pkgdir/usr/share/fish/vendor_completions.d/satex.fish"
+}
