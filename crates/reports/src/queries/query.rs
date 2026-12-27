@@ -1,7 +1,9 @@
 //! Queries and filters over a finished analysis.
 //! Filters: `tag=switch and package~^my` evaluated against record fields.
 
+use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
+use crate::util::ends::{Ends as _, LOADED};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -487,7 +489,7 @@ impl Query {
 /// Widened recursions and both-arm analyses of undecided conditionals are sound
 /// choices, not gaps, so they are not listed.
 fn gaps(analysis: &Analysis) -> Vec<Record> {
-    let mut seen: Vec<(&'static str, usize, &crate::analysis::facts::Diagnostic)> = Vec::new();
+    let mut seen: Vec<(Code, usize, &crate::analysis::facts::Diagnostic)> = Vec::new();
     for diagnostic in &analysis.facts.diagnostics {
         if diagnostic.severity != crate::analysis::facts::Severity::Unsupported {
             continue;
@@ -593,7 +595,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         .facts
         .diagnostics
         .iter()
-        .any(|d| matches!(d.code, "format-truncated" | "format-incomplete" | "preload-truncated"));
+        .any(|d| matches!(d.code, Code::FormatTruncated | Code::FormatIncomplete | Code::PreloadTruncated));
     let mut out = Rows { sink, cut: kernel_cut };
     let (mut line, mut first, mut choice) = (String::new(), None, None::<Choice>);
     let mut causes: Vec<Cause> = Vec::new();
@@ -1151,7 +1153,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         rest.insert("cut".into(), json!(if kernel_cut { "kernel" } else { "run" }));
         out.push(rest);
     }
-    let mut named: Vec<&str> = Vec::new();
+    let mut named: Vec<Code> = Vec::new();
     for d in analysis.facts.diagnostics.iter().filter(|d| d.severity == crate::analysis::facts::Severity::Assumption) {
         if !named.contains(&d.code) {
             named.push(d.code);
@@ -1430,7 +1432,8 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
                 if let Some(k) = open.iter().rposition(|(name, ..)| *name == o.key) {
                     let (name, from, drew) = open.remove(k);
                     let own = written(name, from);
-                    if name == "tikzpicture"
+                    let drawing = o.draws;
+                    if drawing
                         && !own
                         && let Some(outer) = open.last_mut()
                     {
@@ -1442,7 +1445,7 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
                     // Any other environment that only draws (`pgfpicture`) is a picture too, unless one
                     // inside it already is.
                     let holds = |d: &Drawn| !d.2.is_null() && key(d.0) > key(from) && key(d.3) < key(o.span);
-                    let draws = name == "tikzpicture" || drew || (blank(from, end) && !out.iter().any(holds));
+                    let draws = drawing || drew || (blank(from, end) && !out.iter().any(holds));
                     let sketch = match draws && own && from.file == o.span.file && name != "document" {
                         true => crate::queries::picture::draw(analysis, from, end).unwrap_or(Json::Null),
                         false => Json::Null,
@@ -1464,7 +1467,7 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     // the pictures of calls in the text (`\tikz`, a macro drawing one): an environment's frame stands
     // at its `\begin` or `\end`, one whose call sets text (a heading, a `\tcbox`) goes with it
     let mut source = Sources::default();
-    let held = out.iter().map(|d| (d.0, d.3)).chain(tikzpictures(analysis));
+    let held = out.iter().map(|d| (d.0, d.3)).chain(pictures(analysis));
     let mut held: Vec<_> = held.map(|(from, to)| (key(from), key(to))).collect();
     held.sort_unstable();
     // each with the furthest end of those begun so far
@@ -1486,9 +1489,9 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
     out
 }
 
-/// The `tikzpicture`s the user's files begin, as the places they begin and end.
-fn tikzpictures(analysis: &Analysis) -> impl Iterator<Item = (Span, Span)> {
-    environments(analysis).into_iter().filter(|e| e.2 == "tikzpicture").map(|(from, to, _)| (from, to))
+/// The picture environments the user's files begin, as the places they begin and end.
+fn pictures(analysis: &Analysis) -> impl Iterator<Item = (Span, Span)> {
+    closed_environments(analysis).into_iter().filter(|(_, end)| end.draws).map(|(from, end)| (from, end.span))
 }
 
 /// The sketches of the pictures a paragraph's `▢` notes stand for, in order, `null` for one without.
@@ -1562,6 +1565,11 @@ impl Sources {
 
 /// The environments the user's files begin, `document` aside, with their start and end.
 pub fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
+    closed_environments(analysis).into_iter().map(|(from, end)| (from, end.span, end.key.clone())).collect()
+}
+
+/// [`environments`], each as its start and the occurrence that ends it.
+fn closed_environments(analysis: &Analysis) -> Vec<(Span, &crate::analysis::facts::Occurrence)> {
     let mut open: Vec<(&str, Span)> = Vec::new();
     let mut out = Vec::new();
     let mut written = written_by(analysis);
@@ -1572,14 +1580,13 @@ pub fn environments(analysis: &Analysis) -> Vec<(Span, Span, String)> {
             }
             OccKind::EndEnvironment => {
                 if let Some(k) = open.iter().rposition(|(name, _)| *name == o.key) {
-                    let (name, from) = open.remove(k);
-                    out.push((from, o.span, name.to_string()));
+                    out.push((open.remove(k).1, o));
                 }
             }
             _ => {}
         }
     }
-    out.sort_by_key(|(f, ..)| (f.file, f.line, f.col));
+    out.sort_by_key(|(f, _)| (f.file, f.line, f.col));
     out
 }
 
@@ -2053,9 +2060,16 @@ fn source_kind(analysis: &Analysis, file: FileId) -> &'static str {
     if analysis.build_file(Path::new(name)) {
         return "build";
     }
-    match Path::new(name).extension().and_then(|e| e.to_str()) {
-        Some("cls" | "clo") => "class",
-        _ if format_file(name) => "kernel",
+    if format_file(name) {
+        return "kernel";
+    }
+    // a class's option file is the class's: walk out to the load that read it
+    let reader = |&at: &FileId| analysis.facts.loads.iter().find(|l| l.file == Some(at)).map(|l| l.span.file);
+    let mut kinds = std::iter::successors(Some(file), reader)
+        .take(analysis.files.len())
+        .filter_map(|f| analysis.files.get(usize::from(f)).map(|f| f.kind));
+    match kinds.find(|k| matches!(k, LoadKind::Class | LoadKind::Package)) {
+        Some(LoadKind::Class) => "class",
         _ => "package",
     }
 }
@@ -2888,9 +2902,9 @@ fn definitions_among(analysis: &Analysis, keep: impl Fn(&Definition) -> bool) ->
             // The package whose file it stands in. A kernel command run while one loads defines in the kernel.
             let loading = def.package.map(|p| analysis.interner.name(p));
             let file = analysis.file_name(def.span.file);
-            let path = Path::new(file);
-            let own = matches!(path.extension().and_then(|e| e.to_str()), Some("sty" | "cls"));
-            let package = match path.file_stem().and_then(|s| s.to_str()) {
+            let kind = analysis.files.get(usize::from(def.span.file)).map(|f| f.kind);
+            let own = matches!(kind, Some(LoadKind::Package | LoadKind::Class));
+            let package = match Path::new(file).file_stem().and_then(|s| s.to_str()) {
                 Some(stem) if own => Some(stem),
                 _ if format_file(file) => None,
                 _ => loading,
@@ -4021,23 +4035,25 @@ fn standalone(analysis: &Analysis, text: &str, inlined: &BTreeMap<FileId, BTreeS
 /// file ([`Occurrence::arg`]). A command of the installation gets the original's size in the options before the
 /// file. One the document defines takes arguments of its own, so only its file changes.
 fn stand_ins(analysis: &Analysis, texts: &BTreeMap<FileId, Vec<String>>) -> HashMap<(FileId, u32), String> {
-    let main = Path::new(analysis.file_name(analysis.main_file));
-    let main_dir = main.parent().unwrap_or_else(|| Path::new(""));
     let own = |name: Sym| analysis.facts.defs.iter().any(|d| d.name == name && analysis.project_file(d.span.file));
-    let mut graphics: Vec<(Span, Span)> = (analysis.facts.occurrences.iter())
+    // each with the file the run found
+    let mut graphics: Vec<(Span, Span, &str)> = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::Graphics)
-        .filter_map(|o| o.arg.filter(|(at, close)| at.line == close.line))
+        .filter_map(|o| {
+            let (at, close) = o.arg.filter(|(at, close)| at.line == close.line)?;
+            Some((at, close, o.detail.as_deref()?))
+        })
         .collect();
     // Last first: an edit moves nothing before it.
     graphics.sort_by_key(|g| std::cmp::Reverse((g.0.file, g.0.line, g.0.col)));
-    graphics.dedup();
+    graphics.dedup_by_key(|g| (g.0, g.1));
     let mut out: HashMap<(FileId, u32), String> = HashMap::default();
-    for (at, close) in graphics {
+    for (at, close, found) in graphics {
         let Some(line) = texts.get(&at.file).and_then(|t| t.get(at.line as usize - 1)) else { continue };
         let line = out.entry((at.file, at.line)).or_insert_with(|| line.clone());
         let (from, to) =
             (crate::engine::source::byte_of_col(line, at.col), crate::engine::source::byte_of_col(line, close.col));
-        let (Some(file), Some(rest)) = (line.get(from..to), line.get(to..)) else { continue };
+        let Some(rest) = line.get(to..) else { continue };
         // The call as written before the file's argument: its command, a star, the options.
         let before = line.get(..from.saturating_sub(1)).unwrap_or_default();
         let call = before.trim_end();
@@ -4046,7 +4062,7 @@ fn stand_ins(analysis: &Analysis, texts: &BTreeMap<FileId, Vec<String>>) -> Hash
             None => (call, ""),
         };
         let name = call.trim_end_matches('*').rsplit_once('\\').map_or("", |n| n.1);
-        let Some(sized) = example_image(main_dir, file, options) else { continue };
+        let Some(sized) = example_image(Path::new(found), options) else { continue };
         *line = match analysis.interner.lookup(name).filter(|n| !name.is_empty() && !own(*n)) {
             Some(_) => format!("{call}[{sized}]{{example-image{rest}"),
             None => format!("{before}{{example-image{rest}"),
@@ -4058,12 +4074,9 @@ fn stand_ins(analysis: &Analysis, texts: &BTreeMap<FileId, Vec<String>>) -> Hash
 /// The options that draw `example-image` as large as `file` with `options`:
 /// its natural size as the bounding box, a trim as the viewport it leaves,
 /// and no page, since the example has one.
-fn example_image(dir: &Path, file: &str, options: &str) -> Option<String> {
-    let path = std::iter::once(dir.join(file))
-        .chain(["pdf", "png", "jpg", "jpeg"].iter().map(|ext| dir.join(format!("{file}.{ext}"))))
-        .find(|p| p.is_file())?;
-    let bytes = crate::util::read(&path).ok()?;
-    let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+fn example_image(path: &Path, options: &str) -> Option<String> {
+    let bytes = crate::util::read(path).ok()?;
+    let pdf = bytes.starts_with(b"%PDF");
     let mut keys: Vec<(String, String)> = options
         .split(',')
         .filter_map(|o| {
@@ -5134,9 +5147,7 @@ fn options_into(
     if !analysis.facts.defs.iter().filter(mine).any(|d| d.tag == "option")
         && (analysis.facts.defs.iter()).any(|d| {
             Some(d.name) == processed
-                && ["sty", "cls"]
-                    .iter()
-                    .any(|e| crate::queries::interface::ends(analysis, d, &format!("{package}.{e}")))
+                && LOADED.iter().any(|e| crate::queries::interface::ends(analysis, d, &format!("{package}.{e}")))
         })
     {
         let family = format!("/{package}/");
@@ -5162,7 +5173,8 @@ fn option_family_names(analysis: &Analysis, package: &str, families: Vec<String>
     // the package holds keys only (pkc's `\define@key{pkc}{size}`: pdflatex "Unknown option `size'";
     // todonotes' `linecolor`), else it is the options' (caption's `\DeclareCaptionOption`)
     let by_file = |ext: &str| !keyval_keys(analysis, &format!("KV@{package}{ext}@")).is_empty();
-    let ext = if by_file(".sty") || by_file(".cls") { [".sty", ".cls", ".sty"] } else { ["", ".sty", ".cls"] };
+    let [sty, cls] = LOADED.map(|ext| format!(".{ext}"));
+    let ext = if by_file(&sty) || by_file(&cls) { [&sty, &cls, &sty] } else { [&String::new(), &sty, &cls] };
     let own = ext.map(|ext| format!("{package}{ext}"));
     // biblatex's entry options `blx@opt@ent` are no package options
     let found = if families.is_empty() { option_families(analysis, package) } else { BTreeSet::new() };
@@ -5172,7 +5184,7 @@ fn option_family_names(analysis: &Analysis, package: &str, families: Vec<String>
 /// The l3keys module `package`'s options are keys of: `\ProcessKeyOptions[⟨module⟩]` (default the package's
 /// name, clsguide § 4.6) stores itself as the package's option handler `\opt@handler@⟨package⟩.⟨ext⟩`.
 fn option_module(analysis: &Analysis, package: &str) -> String {
-    let handler = ["sty", "cls"].iter().find_map(|ext| {
+    let handler = LOADED.iter().find_map(|ext| {
         let sym = analysis.interner.lookup(&format!("opt@handler@{package}.{ext}"))?;
         let body = analysis.spelled(&analysis.env.meaning(sym).as_macro()?.replacement_text);
         let module = body.split_once('[')?.1.split_once(']')?.0.trim().trim_matches(['{', '}']).trim().to_string();
@@ -5271,7 +5283,7 @@ fn member_families(analysis: &Analysis, package: &str) -> BTreeSet<String> {
         .iter()
         .filter_map(|d| analysis.interner.name(d.name).strip_prefix("KV@")?.split_once('@').map(|(f, _)| f))
         .collect();
-    let own = [".sty", ".cls"].map(|ext| format!(".{package}{ext}"));
+    let own = LOADED.map(|ext| format!(".{package}.{ext}"));
     let parents: BTreeSet<&str> = families.iter().filter_map(|f| own.iter().find_map(|o| f.strip_suffix(o))).collect();
     families
         .into_iter()
@@ -5712,7 +5724,7 @@ pub(crate) fn origin_of(analysis: &Analysis, package: Option<Sym>, file: FileId)
         // the file it came from; a package or class file by its stem.
         None => {
             let short = analysis.short_name(file);
-            (1, json!(short.strip_suffix(".sty").or_else(|| short.strip_suffix(".cls")).unwrap_or(short)))
+            (1, json!(short.load_stem()))
         }
     }
 }
@@ -6270,8 +6282,26 @@ fn try_names(analysis: &Analysis, syms: &[Sym]) {
     }
 }
 
-/// What an idle server works out unasked: what the commands the project's own text calls take, those nearest `near`
-/// (a file and line) first. At most `left` names that need a run of the engine; kept answers cost none.
+/// The `\env` of each environment an author is likely to begin: those the project's text begins, those it defines, then
+/// those of `completion.common`.
+pub fn likely_environments(analysis: &Analysis) -> Vec<Sym> {
+    let lookup = |name: &str| analysis.interner.lookup(name);
+    let begun = (analysis.facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::BeginEnvironment && analysis.project_file(o.span.file))
+        .filter_map(|o| lookup(&o.key));
+    let own = analysis.facts.defs.iter().filter(|d| analysis.project_file(d.span.file)).map(|d| d.name);
+    let common = analysis.settings.conventions.completion.common.iter().filter_map(|n| lookup(n));
+    let ends = |sym: &Sym| {
+        let end = lookup(&format!("end{}", analysis.interner.name(*sym)));
+        end.is_some_and(|end| analysis.env.is_defined(end)) && analysis.env.is_defined(*sym)
+    };
+    let mut seen = crate::fixed::HashSet::<Sym>::default();
+    begun.chain(own).chain(common).filter(|sym| seen.insert(*sym) && ends(sym)).collect()
+}
+
+/// What an idle server works out unasked: what the likely environments' `\begin` reads, then what the commands the
+/// project's own text calls take, those nearest `near` (a file and line) first. At most `left` names that need a run of
+/// the engine; kept answers cost none.
 pub fn probe_used(analysis: &Analysis, near: Option<(FileId, u32)>, left: &mut usize) {
     let mut used: Vec<(u32, Sym)> = (analysis.facts.expansions.iter())
         .filter(|e| e.package.is_none() && analysis.project_file(e.span.file))
@@ -6282,16 +6312,20 @@ pub fn probe_used(analysis: &Analysis, near: Option<(FileId, u32)>, left: &mut u
         .collect();
     used.sort_by_key(|u| u.0);
     let mut seen = crate::fixed::HashSet::<Sym>::default();
-    for (_, sym) in used {
+    let environments = likely_environments(analysis).into_iter().map(|sym| (sym, true));
+    for (sym, environment) in environments.chain(used.into_iter().map(|(_, sym)| (sym, false))) {
         if *left == 0 {
             break;
         }
         if !seen.insert(sym) || matches!(analysis.env.meaning(sym), Meaning::Undefined) {
             continue;
         }
-        let ((), runs) = crate::util::work::during("probe", || {
-            crate::analysis::probe::work_out(analysis, [sym]);
-            crate::analysis::probe::needs_math(analysis, sym);
+        let ((), runs) = crate::util::work::during("probe", || match environment {
+            true => _ = crate::analysis::probe::begun(analysis, sym),
+            false => {
+                crate::analysis::probe::work_out(analysis, [sym]);
+                crate::analysis::probe::needs_math(analysis, sym);
+            }
         });
         *left -= usize::from(runs > 0);
         crate::util::progress::pause();
@@ -6946,8 +6980,8 @@ fn documentation(
             // a kernel command satex models with a primitive of its own
             return Some(source2e());
         };
-        let manual = crate::engine::builtins::manual(primitive, engine);
-        return Some((manual.to_string(), reference_link(manual, primitive)));
+        let manual = crate::engine::builtins::manual(primitive, engine)?;
+        return Some((manual.title.to_string(), reference_link(manual, primitive)));
     }
     if !kernel {
         return None;
@@ -7014,21 +7048,24 @@ pub fn ctan(analysis: &Analysis, name: &str, path: Option<&str>) -> String {
         let manuals = std::path::PathBuf::from(dir.to_str()?.replacen("/tex/", "/doc/", 1));
         let own = match manuals.is_dir() {
             true => manuals.join(format!("{name}.pdf")).exists(),
-            false => dir.ends_with(&whole) && !["sty", "cls"].iter().any(|e| dir.join(format!("{whole}.{e}")).exists()),
+            false => dir.ends_with(&whole) && !LOADED.iter().any(|e| dir.join(format!("{whole}.{e}")).exists()),
         };
         (!own).then_some(whole)
     });
     format!("https://ctan.org/pkg/{}", owner.as_deref().unwrap_or(name))
 }
 
-/// One line per primitive and documented kernel command: what it is for.
+/// One line per documented kernel command: what it is for. A primitive's is in its engine's entry.
 const DESCRIPTIONS: &str = include_str!("../data/describe.tsv");
 
 /// The one-line description of a kernel or primitive command, by name
 /// without the backslash.
 pub fn describe(name: &str) -> Option<&'static str> {
     static TABLE: std::sync::OnceLock<HashMap<&'static str, &'static str>> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| DESCRIPTIONS.lines().filter_map(|l| l.split_once('\t')).collect()).get(name).copied()
+    let primitive = crate::engine::engines::entry_of_any(name).map(|entry| entry.about);
+    primitive.or_else(|| {
+        TABLE.get_or_init(|| DESCRIPTIONS.lines().filter_map(|l| l.split_once('\t')).collect()).get(name).copied()
+    })
 }
 
 /// What `name` with this meaning does: a kernel macro that took a
@@ -7036,7 +7073,9 @@ pub fn describe(name: &str) -> Option<&'static str> {
 /// primitive's row never describes it.
 pub(crate) fn describe_meaning(analysis: &Analysis, name: &str, meaning: &Meaning) -> Option<&'static str> {
     if meaning.as_macro().is_none() {
-        return describe(name);
+        // a copy (`\tex_aftergroup:D`) does what the primitive it holds does
+        let held = || analysis.interner.lookup(name).map(|sym| analysis.interner.name(analysis.env.identity(sym)));
+        return describe(name).or_else(|| describe(held()?));
     }
     let does = describe(&format!("latex:{name}")).or_else(|| {
         (!crate::engine::builtins::primitive_names(analysis.plugins.engine).contains_key(name))
@@ -7069,25 +7108,18 @@ fn document(
 }
 
 /// The page of `manual` that documents `name`, with an anchor where it has one per command.
-fn reference_link(manual: &str, name: &str) -> String {
-    use crate::engine::builtins as b;
-    match manual {
-        // The TeX reference manual gives every primitive its own anchor, the symbols one with their meaning.
-        b::TEX => {
-            let anchor = match name {
-                " " => "%5C]%20(control%20space)",
-                "/" => "/%20(italic%20correction)",
-                "-" => "-%20(discretionary%20hyphen)",
-                name => name,
-            };
-            format!("https://www.tug.org/utilities/plain/cseq.html#{anchor}-rp")
-        }
-        b::ETEX => crate::plugins::docs::texdoc::url("etex_man"),
-        b::PDFTEX => crate::plugins::docs::texdoc::url("pdftex"),
-        b::XETEX => crate::plugins::docs::texdoc::url("xetex-reference"),
-        b::LUATEX => crate::plugins::docs::texdoc::url("luatex"),
-        other => unreachable!("a manual without a page: {other}"),
+fn reference_link(manual: &crate::engine::engines::Manual, name: &str) -> String {
+    if !manual.anchors {
+        return crate::plugins::docs::texdoc::url(manual.texdoc);
     }
+    // The TeX reference manual gives every primitive its own anchor, the symbols one with their meaning.
+    let anchor = match name {
+        " " => "%5C]%20(control%20space)",
+        "/" => "/%20(italic%20correction)",
+        "-" => "-%20(discretionary%20hyphen)",
+        name => name,
+    };
+    format!("https://www.tug.org/utilities/plain/cseq.html#{anchor}-rp")
 }
 
 /// Whether `file` is the format's own source, so a definition found there is
@@ -8423,6 +8455,7 @@ pub fn providers(analysis: &Analysis, names: &[String]) -> Vec<Record> {
         &analysis.distribution.roots,
         crate::caches::format::enabled_cache_dir(&analysis.settings).as_deref(),
         &crate::caches::exports::definers(analysis, &analysis.settings.conventions.definers),
+        &analysis.settings.limits,
     );
     names
         .iter()
@@ -8431,7 +8464,7 @@ pub fn providers(analysis: &Analysis, names: &[String]) -> Vec<Record> {
             let file = exports.provider(&bare)?;
             let mut record = Record::new();
             record.insert("name".into(), json!(format!("\\{bare}")));
-            record.insert("package".into(), json!(file.trim_end_matches(".sty")));
+            record.insert("package".into(), json!(file.without_sty()));
             Some(record)
         })
         .collect()
@@ -8725,7 +8758,6 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
             );
             // A key with code can hold a value as well, as `.is family` does.
             record.insert("detail".into(), if handler == "initial" { Json::Null } else { text(key.value) });
-            record.insert("default".into(), text(key.default));
             // the value the key was declared with, before the document set it (`regular polygon sides/.initial=5`)
             if let Some(first) = key.value.and_then(|v| analysis.facts.defs.iter().find(|d| d.name == v)) {
                 let first = first.mac.as_ref().map(|m| analysis.spelled(&m.replacement_text));
@@ -8744,6 +8776,8 @@ pub fn pgfkeys(analysis: &Analysis, prefix: Option<&str>) -> Vec<Record> {
                 _ if spelled(key.code).contains("/errors/value forbidden/") => Json::from("forbidden"),
                 _ => Json::Null,
             };
+            // the marker of a required value is no value the key has
+            record.insert("default".into(), if argument == "required" { Json::Null } else { text(key.default) });
             record.insert("argument".into(), argument);
             if let Some(sym) = sym {
                 key_facts(analysis, &index, &mut record, sym, path, "pgfkeys");
@@ -9469,8 +9503,7 @@ mod tests {
     /// run finds.
     #[test]
     fn a_position_finds_what_a_look_through_the_run_finds() {
-        let dir = std::env::temp_dir().join(format!("satex-places-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("places");
         std::fs::write(dir.join("part.tex"), "\\def\\one{part}\\one{\\def\\inner{x}\\inner}\n\\def\\late{y}\\one\n")
             .unwrap();
         let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\one{1}\\one\n{\\def\\one{2}\\gdef\\Two{3}\\one\\Two}\n\
@@ -9507,7 +9540,6 @@ mod tests {
                 (asked, shown) = (asked + 1, shown + found.len());
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
         assert!(shown > asked, "{shown} rows at {asked} places");
     }
 

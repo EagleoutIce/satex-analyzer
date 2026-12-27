@@ -130,7 +130,7 @@ impl<'u> Published<'u> {
             "message": field(record, "message"),
             "data": { "rule": code, "category": record.get("category"), "fix": record.get("fix"), "applicability": record.get("applicability"), "group": record.get("group") },
         });
-        if crate::linter::settled(&code) {
+        if code.parse().is_ok_and(crate::linter::settled) {
             diagnostic["data"]["settled"] = true.into();
         }
         if record.get("provisional").is_some() {

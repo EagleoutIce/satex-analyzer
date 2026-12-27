@@ -4,6 +4,7 @@
 //! `early-standard-names`). Its findings are provisional: the run confirms or
 //! [`retracts`](retracted) them.
 
+use crate::util::ends::{TEX, class_file, package_file};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -64,6 +65,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         // The sketch follows one path, so the run's findings replace its own.
         certain: true,
         arg: None,
+        draws: false,
     }
 }
 
@@ -149,10 +151,10 @@ impl Guess {
                         self.occurrences.push(occurrence(*kind, key, None, span));
                     }
                 } else if name == "documentclass" {
-                    self.local(dir, arg.trim(), "cls");
+                    self.local(dir, &class_file(arg.trim()));
                 } else if early.packages.iter().any(|n| n == name) {
                     for key in keys() {
-                        self.local(dir, key, "sty");
+                        self.local(dir, &package_file(key));
                         self.loads.push(load(key, LoadKind::Package, options, span, LoadStatus::Read));
                     }
                 } else if early.graphics.iter().any(|n| n == name) {
@@ -165,7 +167,7 @@ impl Guess {
                     // the name as the kernel's error spells it: as written, with the default extension
                     let asked = Path::new(arg.trim());
                     let asked =
-                        if asked.extension().is_none() { asked.with_extension("tex") } else { asked.to_path_buf() };
+                        if asked.extension().is_none() { asked.with_extension(TEX) } else { asked.to_path_buf() };
                     let path = dir.join(&asked);
                     if self.files.iter().any(|(p, _)| *p == path) {
                         continue;
@@ -185,8 +187,8 @@ impl Guess {
     }
 
     /// Takes the class or package `name` of the document's folder, if it is there.
-    fn local(&mut self, dir: &Path, name: &str, extension: &str) {
-        let path = dir.join(format!("{name}.{extension}"));
+    fn local(&mut self, dir: &Path, file: &str) {
+        let path = dir.join(file);
         if self.local.iter().all(|(p, _)| *p != path)
             && let Ok(text) = crate::project::overlay::read_to_string(&path)
         {

@@ -3,6 +3,8 @@
 //! another engine), or `?` with the reason in `why`. The run's own release also says `error` where the run failed,
 //! and a last row `(the run)` says so where the run failed or did not read everything.
 
+use crate::analysis::facts::Code;
+use crate::util::ends::{class_file, package_file};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -116,22 +118,6 @@ pub fn records(analysis: &Analysis, db: &dyn TlDb) -> Vec<Record> {
     records
 }
 
-/// The rules whose errors stop a compile.
-const STOPS: [&str; 12] = [
-    "already-defined",
-    "caused-library-error",
-    "environment-mismatch",
-    "math-still-open",
-    "missing-end",
-    "new-redefines",
-    "not-defined",
-    "option-clash",
-    "raised-error",
-    "undefined-control-sequence",
-    "undefined-environment",
-    "unguarded-recursion",
-];
-
 /// What makes the run fail.
 struct Fault {
     path: String,
@@ -185,7 +171,8 @@ fn faults(analysis: &Analysis) -> Vec<Fault> {
         _ => None,
     };
     let stopped = fatal.map(|at| analysis.file_name(at.file));
-    let mut out: Vec<Fault> = lint_facts(analysis, &STOPS)
+    let stops: Vec<Code> = Code::ALL.iter().copied().filter(|c| c.meaning().stops).collect();
+    let mut out: Vec<Fault> = lint_facts(analysis, &stops)
         .iter()
         .filter(|r| field(r, "severity") == "error")
         .map(|r| {
@@ -216,7 +203,7 @@ fn stop(analysis: &Analysis, faults: &[Fault]) -> Option<(FileId, u32)> {
         Some(Gap::Fatal(at)) => Some(at),
         _ => None,
     };
-    let looped = analysis.facts.diagnostics.iter().find(|d| d.code == "endless-loop" && d.severity == Sev::Warning);
+    let looped = analysis.facts.diagnostics.iter().find(|d| d.code == Code::EndlessLoop && d.severity == Sev::Warning);
     let at = fatal.or_else(|| looped.map(|d| d.origin.unwrap_or(d.span)))?;
     if at.file == main {
         return Some((main, at.line));
@@ -239,7 +226,7 @@ fn unprobed(db: &dyn TlDb, row: &texlive::Row, i: usize) -> String {
         row.what.contains('{') && (row.what.starts_with("\\usepackage") || row.what.starts_with("\\documentclass"));
     let file = load.then(|| {
         let name = row.what.split_once('{').and_then(|(_, r)| r.split_once('}')).map_or("", |(n, _)| n);
-        format!("{name}.{}", if row.what.starts_with("\\documentclass") { "cls" } else { "sty" })
+        if row.what.starts_with("\\documentclass") { class_file(name) } else { package_file(name) }
     });
     let mut files: Vec<&str> = match &file {
         Some(f) => vec![f],

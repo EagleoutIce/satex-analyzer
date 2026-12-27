@@ -5,14 +5,15 @@
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Span, Sym};
+use crate::util::ends::Ends as _;
 
 /// The `\Description{…}` calls the run expanded inside a figure, of the class's macro
 /// (acmart's takes the text and drops it): each figure's begin and end, and the call.
 pub fn descriptions(a: &Analysis) -> Vec<(Span, Span, Span)> {
     let Some(sym) = a.interner.lookup("Description") else { return Vec::new() };
     let class = |p: Sym| {
-        let p = a.interner.name(p).trim_end_matches(".cls");
-        a.facts.loads.iter().any(|l| l.kind == LoadKind::Class && l.name.trim_end_matches(".cls") == p)
+        let p = a.interner.name(p).without_cls();
+        a.facts.loads.iter().any(|l| l.kind == LoadKind::Class && l.name.without_cls() == p)
     };
     // every definition the class's own: a document that defines its own keeps its text
     let mut defs = a.facts.defs.iter().filter(|d| d.name == sym).peekable();

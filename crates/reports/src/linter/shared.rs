@@ -1,4 +1,6 @@
+use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
+use crate::util::ends::{Ends as _, class_file, package_file};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -170,11 +172,14 @@ pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> 
             == Some(crate::engine::builtins::Primitive::Message { error: true })
 }
 
+/// Whether a class or package holds `s`, the project's own ones too.
+fn in_library(analysis: &Analysis, s: Span) -> bool {
+    analysis.facts.loads.iter().any(|l| l.file == Some(s.file) && l.kind.is_package())
+}
+
 /// The parts of a message the document types itself (`\typeout{…}`, a file's name): they say nothing of the document.
-/// A project's own class or package is library code.
 fn typed_by_document<'a>(analysis: &'a Analysis, o: &'a Occurrence) -> impl Iterator<Item = (usize, usize)> + 'a {
-    let library = |s: Span| analysis.facts.loads.iter().any(|l| l.file == Some(s.file) && l.kind.is_package());
-    o.typed.iter().filter(move |(.., s)| !library(*s)).map(|&(from, to, _)| (from as usize, to as usize))
+    o.typed.iter().filter(|(.., s)| !in_library(analysis, *s)).map(|&(from, to, _)| (from as usize, to as usize))
 }
 
 /// Where library code writes `phrase` in the message.
@@ -215,8 +220,48 @@ pub fn said<'a>(
     let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
     messages.filter_map(move |(i, o)| {
         let rest = says(o)?;
-        Some((o, rest, doubt(analysis, i).or((!o.certain).then_some(Unsure::Undecided))))
+        Some((o, rest, unsure_of(analysis, i, o)))
     })
+}
+
+/// The messages of expl3's `module/name` (`\msg_new:nnn`), known by the words the run's definition of it gives them,
+/// up to its first parameter or command.
+pub fn said_message<'a>(analysis: &'a Analysis, message: &str) -> Vec<(&'a Occurrence, Option<Unsure>)> {
+    let Some((words, defined)) = message_words(analysis, message) else { return Vec::new() };
+    let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
+    // a document that rewords the message types those words itself
+    let own = |o: &Occurrence| o.typed.iter().any(|(.., s)| *s == defined);
+    messages
+        .filter(|(_, o)| words.find(&o.key).is_some_and(|w| own(o) || phrase_at(analysis, o, w.as_str()).is_some()))
+        .map(|(i, o)| (o, unsure_of(analysis, i, o)))
+        .collect()
+}
+
+/// What matches the words `module/name` begins with, over the line breaks expl3 wraps them with, and where the first of
+/// them is written.
+fn message_words(analysis: &Analysis, message: &str) -> Option<(regex::Regex, Span)> {
+    let replacement = |name: &str| {
+        let meaning = analysis.env.meaning(analysis.interner.lookup(name)?);
+        Some(meaning.as_macro()?.replacement_text.clone())
+    };
+    // untrimmed: the prefix `msg text > ` ends in a space
+    let prefix = replacement("c__msg_text_prefix_tl")?;
+    let prefix: String =
+        prefix.iter().filter_map(|t| if let Tok::Chr(c, _) = t.tok { Some(c) } else { None }).collect();
+    let body = replacement(&format!("{prefix}{message}"))?;
+    let end = body.iter().position(|t| !matches!(t.tok, Tok::Chr(..))).unwrap_or(body.len());
+    let text = crate::engine::tex::text_of(&body[..end], &analysis.interner);
+    let words: Vec<String> = text.split_whitespace().map(regex::escape).collect();
+    // a wrapped line starts with `(module)`
+    let module = regex::escape(message.split_once('/')?.0);
+    let gap = format!(r"\s+(?:\({module}\)\s+)?");
+    let words = regex::Regex::new(&words.join(&gap)).ok().filter(|_| !words.is_empty())?;
+    Some((words, body.first()?.span))
+}
+
+/// Why the message at `index` may not be said by every run.
+fn unsure_of(analysis: &Analysis, index: usize, o: &Occurrence) -> Option<Unsure> {
+    doubt(analysis, index).or((!o.certain).then_some(Unsure::Undecided))
 }
 
 /// Where the document asked for what stands at `span`, and the file it reads there that led to it: up the loads
@@ -771,7 +816,9 @@ impl<'a> Index<'a> {
             };
             let firsts = [first(Rest::Gap), first(Rest::Assumed)];
             // a file that is not there is missing whatever an earlier gap hid
-            let lacks = |d: &&crate::analysis::facts::Diagnostic| crate::analysis::facts::LACKS.contains(&d.code);
+            let lacks = |d: &&crate::analysis::facts::Diagnostic| {
+                d.code.meaning().reach == crate::analysis::facts::Reach::Lacks
+            };
             let lacking: crate::fixed::HashSet<Span> =
                 a.facts.diagnostics.iter().filter(lacks).map(|d| d.span).collect();
             let mut at: HashMap<Span, Option<Unsure>> = HashMap::default();
@@ -965,7 +1012,7 @@ fn live_vertices(index: &Index) -> Vec<bool> {
 /// A runaway (tex.web §§ 336, 396) in library code whose unclosed text is the document's own: the call at the
 /// diagnostic's origin opens a `{` that the file or paragraph ends inside. The message names that call.
 pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> Option<(Span, String)> {
-    let at = d.origin.filter(|_| d.code == "runaway-argument" && !analysis.project_file(d.span.file))?;
+    let at = d.origin.filter(|_| d.code == Code::RunawayArgument && !analysis.project_file(d.span.file))?;
     let text = crate::project::overlay::read_to_string(analysis.file_path(at.file)?).ok()?;
     let start = text.split_inclusive('\n').take(usize::try_from(at.line).ok()?.checked_sub(1)?).map(str::len).sum();
     let rest = &text[start + crate::engine::source::byte_of_col(&text[start..], at.col)..];
@@ -1066,7 +1113,7 @@ pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
 /// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
 /// for amsfonts), else the one it is a part of ([`whole_package`]).
 fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
-    let loads = |p: &str| index.load_count(&format!("{p}.sty"));
+    let loads = |p: &str| index.load_count(&package_file(p));
     let wider = index.wider(package, name).into_iter().find(|p| loads(p) > loads(package));
     wider.or_else(|| index.whole(package).map(str::to_string))
 }
@@ -1217,11 +1264,11 @@ fn trial_once(
 /// The definitions the files of `package` make in this run. A file is the package's own when the nearest package or
 /// class up its chain of loads is it.
 fn defs_from<'r>(run: &'r Analysis, package: &str) -> impl Iterator<Item = &'r Definition> {
-    let own = format!("{package}.sty");
+    let own = package_file(package);
     let mine = |mut file: FileId| {
         for _ in 0..run.files.len() {
             let name = run.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or(&f.path));
-            if name.ends_with(".sty") || name.ends_with(".cls") {
+            if name.is_load_file() {
                 return name == own;
             }
             let Some(load) = run.facts.loads.iter().find(|l| l.file == Some(file)) else { return false };
@@ -1242,7 +1289,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let fault = |e: &crate::analysis::facts::RaisedError| e.certain && missing_file(&e.text).is_none();
     let clean = !run.exhausted
         && !run.facts.raised.iter().any(fault)
-        && !run.facts.diagnostics.iter().any(|d| d.code == "missing-end");
+        && !run.facts.diagnostics.iter().any(|d| d.code == Code::MissingEnd);
     let made: HashSet<Sym> = defs_from(run, package).map(|d| d.name).collect();
     let all = std::sync::Arc::new(made.iter().map(|&s| run.interner.name(s).to_string()).collect::<HashSet<_>>());
     let held = made.into_iter().filter(|&s| !matches!(run.env.meaning(s), crate::engine::tex::Meaning::Undefined));
@@ -1430,8 +1477,7 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
     if first.as_deref() == Some(name) {
         return first;
     }
-    let others =
-        exports(analysis)?.candidates(name).into_iter().filter_map(|f| f.strip_suffix(".sty").map(str::to_string));
+    let others = exports(analysis)?.candidates(name).into_iter().filter_map(|f| f.package_stem().map(str::to_string));
     // The usual provider first: the others are tried only when the call fails under it.
     let packages: Vec<String> =
         first.clone().into_iter().chain(others.filter(|p| Some(p) != first.as_ref())).take(tries).collect();
@@ -1531,7 +1577,7 @@ pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
     };
     let mut used: HashSet<Sym> = analysis.facts.expansions.iter().filter(written).map(|e| e.name).collect();
     // what its file is known to define needs no trial, which would load the document's class
-    let file = format!("{to}.sty");
+    let file = package_file(to);
     if let Some(index) = exports(analysis).filter(|_| !used.is_empty()) {
         used.retain(|&name| !index.candidates(analysis.interner.name(name)).contains(&file));
     }
@@ -1575,14 +1621,14 @@ pub fn offered_classes<K: Ord>(
 ) -> Vec<crate::caches::exports::Brought> {
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut names = index.classed(keep, env);
-    let used = |c: &str| std::cmp::Reverse(index.load_count(&format!("{c}.cls")));
+    let used = |c: &str| std::cmp::Reverse(index.load_count(&class_file(c)));
     names.sort_by_cached_key(|(n, c)| (rank(n), used(c), n.len(), n.clone()));
     names.truncate(n);
     names.into_iter().map(|(name, class)| of_class(&index, name, class)).collect()
 }
 
 fn of_class(index: &crate::caches::exports::Exports, name: String, class: String) -> crate::caches::exports::Brought {
-    let args = index.arguments_in(&name, &format!("{class}.cls")).map(str::to_string);
+    let args = index.arguments_in(&name, &class_file(&class)).map(str::to_string);
     crate::caches::exports::Brought { name, package: class, args }
 }
 
@@ -1618,7 +1664,7 @@ pub fn compatible(analysis: &Analysis, names: Vec<(String, String)>) -> Vec<(Str
     if !crate::analysis::tagging::of(analysis).is_some_and(|t| t.active() != Some(false)) {
         return names;
     }
-    let files: Vec<String> = names.iter().map(|(_, p)| format!("{p}.sty")).collect();
+    let files: Vec<String> = names.iter().map(|(_, p)| package_file(p)).collect();
     let codes = crate::analysis::tagging::statuses(analysis, &files);
     names.into_iter().zip(codes).filter(|(_, c)| !matches!(c, Some(1 | 2))).map(|(f, _)| f).collect()
 }
@@ -1646,15 +1692,15 @@ pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
     named
         .map(|(name, file)| {
-            let package = file.trim_end_matches(".sty");
+            let package = file.without_sty();
             let args = match name.strip_prefix('=').filter(|n| !n.is_empty()) {
                 Some(name) => e.arguments_in(name, &file),
-                None if file.ends_with(".cls") => e.arguments_in(&name, &file),
+                None if file.is_class_file() => e.arguments_in(&name, &file),
                 None => e.arguments(&name, package),
             };
             let args = args.map(str::to_string);
             let loads = e.load_count(&file);
-            let sty = |p: String| format!("{p}.sty");
+            let sty = |p: String| package_file(p);
             // a `+name` names no definer to replace
             let instead = match name.starts_with(['+', '=']) {
                 true => Default::default(),
@@ -1674,9 +1720,9 @@ pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
 pub fn unread(analysis: &Analysis, sources: &super::fix::Sources) -> Vec<String> {
     let load = &analysis.settings.load;
     let mut files = super::fix::Edits { analysis, sources }.listed();
-    files.retain(|f| match f.strip_suffix(".sty") {
+    files.retain(|f| match f.package_stem() {
         Some(package) => load.packages && !load.skip.iter().any(|s| s == package) && !loaded(analysis, package),
-        None => load.classes && !load.skip.iter().any(|s| Some(s.as_str()) == f.strip_suffix(".cls")),
+        None => load.classes && !load.skip.iter().any(|s| Some(s.as_str()) == f.class_stem()),
     });
     files
 }
@@ -1739,7 +1785,7 @@ pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
 /// Whether package `name` is installed: the exports index lists `name.sty`, or the installation's
 /// file index does (a package that only loads others, as `libertinus` does, defines no name of its own).
 pub fn installed_package(analysis: &Analysis, name: &str) -> bool {
-    let file = format!("{name}.sty");
+    let file = package_file(name);
     exports(analysis).is_some_and(|e| e.files.contains(&file))
         || crate::caches::distribution::has_file(&analysis.distribution.roots, &file)
 }
@@ -1776,7 +1822,7 @@ pub fn users_of(analysis: &Analysis, file: &str) -> usize {
 
 /// Whether installed package `a` loads package `b`, itself or through what it loads.
 pub fn package_loads(analysis: &Analysis, a: &str, b: &str) -> bool {
-    exports(analysis).is_some_and(|e| e.reaches(&format!("{a}.sty"), &format!("{b}.sty")))
+    exports(analysis).is_some_and(|e| e.reaches(&package_file(a), &package_file(b)))
 }
 
 /// The load of the pgf or TikZ library that declares `name`, an arrow tip,
@@ -1932,7 +1978,8 @@ fn exports_for(
 fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Exports + Send + use<> {
     let (roots, definers) = (analysis.distribution.roots.clone(), index(analysis).1);
     let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
-    move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers)
+    let limits = analysis.settings.limits.clone();
+    move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers, &limits)
 }
 
 /// Whether [`exports`] answers at once. If not, a thread builds the index, which takes seconds where none is cached:

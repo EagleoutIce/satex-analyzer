@@ -87,7 +87,7 @@ pub fn coverage() -> Vec<crate::queries::query::Record> {
             record.insert("warning".into(), json!(warning.number));
             record.insert("default".into(), json!(if warning.on { "on" } else { "off" }));
             record.insert("message".into(), json!(warning.title));
-            record.insert("rules".into(), json!(rules.iter().map(|r| r.code).collect::<Vec<_>>().join(", ")));
+            record.insert("rules".into(), json!(rules.iter().map(|r| r.code.as_str()).collect::<Vec<_>>().join(", ")));
             record.insert("covered".into(), json!(!rules.is_empty()));
             record
         })

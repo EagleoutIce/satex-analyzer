@@ -1,6 +1,7 @@
 //! `satex query feature-model`: a package's [`interface`] as a feature model, with the constraints
 //! its [`effects`] show, as records, UVL or Graphviz.
 
+use crate::util::ends::Ends as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -13,7 +14,7 @@ use crate::caches::document::Kept;
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::Meaning;
 use crate::project::config::Config;
-use crate::queries::interface::{Again, Dialect, Key, effects, fingerprint, offered_keys, stem};
+use crate::queries::interface::{Again, Dialect, Key, Kind, Ty, effects, fingerprint, offered_keys, stem};
 use crate::queries::query::{Record, place};
 
 /// `satex query feature-model PKG…`: one record per feature of each named package, or of the
@@ -23,7 +24,7 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record
         [] => {
             let main = analysis.main_file;
             let own = analysis.file_name(main);
-            if own.ends_with(".sty") || own.ends_with(".cls") {
+            if own.is_load_file() {
                 vec![own.to_string()]
             } else {
                 let loads = analysis.facts.loads.iter().filter(|l| l.span.file == main && l.file.is_some());
@@ -126,8 +127,8 @@ impl<'d> Alone<'d> {
         let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, &dir).is_some();
         let class = match load.map(|l| l.kind) {
             Some(kind) => kind == LoadKind::Class,
-            None if package.ends_with(".cls") => true,
-            None => !is(root, LoadKind::Package) && !package.ends_with(".sty"),
+            None if package.is_class_file() => true,
+            None => !is(root, LoadKind::Package) && !package.is_package_file(),
         };
         if !is(root, if class { LoadKind::Class } else { LoadKind::Package }) {
             return None;
@@ -235,7 +236,7 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
         if wrong(*i) {
             return false;
         }
-        let up = by_id.get(k.parent.as_str()).filter(|&&p| k.kind == "choice" && keys[p].ty == "bool");
+        let up = by_id.get(k.parent.as_str()).filter(|&&p| k.kind == Kind::Choice && keys[p].ty == Ty::Bool);
         up.is_none_or(|_| by_id.get(format!("{}/false", k.parent).as_str()).is_some_and(|&f| acts(f)))
     };
     let shown: BTreeSet<usize> = (0..keys.len()).filter(shown).collect();
@@ -255,10 +256,15 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
         record.insert("kind".into(), json!(key.kind));
         record.insert("type".into(), json!(key.ty));
         record.insert("default".into(), key.default.as_ref().map_or(Json::Null, |d| json!(d)));
+        record.insert("value_required".into(), json!(key.argument.as_deref() == Some("required")));
         record.insert("choices".into(), json!(choices));
         record.insert("implies".into(), names(&effects.implies[i]));
         record.insert("applies".into(), json!(effects.applies[i]));
         record.insert("overrides".into(), names(&effects.overrides[i]));
+        let order = if effects.declared_order[i] { "declared later" } else { "given later" };
+        let ranked = !effects.overrides[i].is_empty();
+        record.insert("wins".into(), if ranked { json!(order) } else { Json::Null });
+        record.insert("beats".into(), names(&effects.beats[i]));
         record.insert("excludes".into(), names(&effects.excludes[i]));
         record.insert("may_exclude".into(), names(&effects.may_exclude[i]));
         // the groups it is in, by the names their keys write, and the keys of those groups
@@ -267,9 +273,11 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
         let others: BTreeSet<usize> =
             groups.flat_map(|(_, members)| members.iter().copied()).filter(|&j| j != i).collect();
         record.insert("alternatives".into(), names(&others));
-        record.insert("initial".into(), json!(key.initial));
+        let holds = key.kind == Kind::Option && effects.initial[i] && effects.loads[i].is_empty();
+        record.insert("initial".into(), json!(key.initial || holds));
         record.insert("usage".into(), effects.usage[i].map_or(Json::Null, |u| json!(u)));
         record.insert("sets".into(), json!(effects.sets[i]));
+        record.insert("changes".into(), json!(effects.changes[i]));
         record.insert("loads".into(), json!(effects.loads[i]));
         record.insert("passes".into(), json!(effects.passes[i]));
         record.insert("governs".into(), json!(effects.governs[i]));
@@ -282,6 +290,7 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
                 format!("{unread} statements of the load not run to the end with it (`limits.feature_steps`)")
             }),
             (untried > 0).then(|| format!("not tried together with {untried} others (`limits.feature_steps`)")),
+            effects.undecided[i].as_ref().map(|error| format!("not decided for an unknown value: {error}")),
         ];
         let said: Vec<String> = left_out.into_iter().flatten().collect();
         if !said.is_empty() {
@@ -291,7 +300,7 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
         features.push(Feature {
             record,
             id: key.id.clone(),
-            option: key.kind == "option",
+            option: key.kind == Kind::Option,
             declared: key.dialect == Dialect::Option,
             code: key.code.map(|c| analysis.interner.name(c).to_string()),
             stores: effects.stores[i].clone(),

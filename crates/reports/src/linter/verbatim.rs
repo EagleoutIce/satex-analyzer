@@ -254,9 +254,19 @@ fn verbatim_of(analysis: &Analysis, sources: &Sources) -> Verbatims {
     }
 }
 
-/// The environments, and the commands called by the files themselves, whose text the run read verbatim:
-/// what an editor has to leave alone without knowing their names.
-pub fn called(analysis: &Analysis) -> (BTreeSet<&str>, BTreeSet<&str>) {
+/// What an editor has to leave as written without knowing any names.
+#[derive(serde::Serialize)]
+pub struct Called<'a> {
+    /// Environments whose body the run read verbatim.
+    pub envs: BTreeSet<&'a str>,
+    /// Environments whose `\begin` made the end of a line active (`\obeylines`): a line break in one shows.
+    pub lines: BTreeSet<&'a str>,
+    /// Commands the files call that read verbatim.
+    pub commands: BTreeSet<&'a str>,
+}
+
+/// The environments and commands of the document as [`Called`] says.
+pub fn called(analysis: &Analysis) -> Called<'_> {
     let facts = &analysis.facts;
     let spans: HashSet<_> = facts.occurrences.iter().filter(|o| verbatim_reader(o)).map(|o| o.span).collect();
     let end = analysis.interner.lookup("end");
@@ -269,16 +279,22 @@ pub fn called(analysis: &Analysis) -> (BTreeSet<&str>, BTreeSet<&str>) {
         .filter(|o| o.kind == OccKind::EndEnvironment && ends.contains(&(o.span.file, o.span.line)))
         .map(|o| o.key.as_str())
         .collect();
-    let envs = (facts.occurrences.iter())
-        .filter(|o| o.kind == OccKind::BeginEnvironment && spans.contains(&o.span) && !called.contains(o.key.as_str()))
+    let begins = || facts.occurrences.iter().filter(|o| o.kind == OccKind::BeginEnvironment);
+    let envs = begins()
+        .filter(|o| spans.contains(&o.span) && !called.contains(o.key.as_str()))
         .map(|o| o.key.as_str())
         .collect();
+    let breaking: HashSet<_> = (facts.occurrences.iter())
+        .filter(|o| o.kind == OccKind::Catcode && o.key == "\r" && o.detail.as_deref() == Some("13"))
+        .map(|o| o.span)
+        .collect();
+    let lines = begins().filter(|o| breaking.contains(&o.span)).map(|o| o.key.as_str()).collect();
     let commands = (facts.expansions.iter())
         .filter(|e| e.within.is_none() && spans.contains(&e.span))
         .map(|e| analysis.interner.name(e.name))
         .filter(|n| !matches!(*n, "begin" | "end"))
         .collect();
-    (envs, commands)
+    Called { envs, lines, commands }
 }
 
 /// Every position the run read verbatim, built once per lint run.

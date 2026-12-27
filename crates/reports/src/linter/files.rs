@@ -1,6 +1,7 @@
 //! What a run reads outside its project and writes for another program to run. Both follow the files the run
 //! opened, whatever command, macro or package named them: a text search finds a spelling only.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;
 use crate::linter::Report;
@@ -88,7 +89,7 @@ pub fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
     records.retain(|r| !theirs(r));
     for record in records {
         let code = record.get("code").and_then(|c| c.as_str()).unwrap_or_default();
-        let Some(rule) = crate::linter::explanation(code).filter(|r| r.code != "foreign-read") else { continue };
+        let Some(rule) = crate::linter::explanation(code).filter(|r| r.code != Code::ForeignRead) else { continue };
         record.insert("message".into(), format!("{} ({note})", rule.summary).into());
         record.insert("name".into(), "".into());
         record.insert("fix".into(), serde_json::Value::Null);

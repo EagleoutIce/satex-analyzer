@@ -1,5 +1,6 @@
 //! Lint rules: each carries its documentation and implementation.
 
+use crate::analysis::facts::Code;
 pub mod apply;
 pub mod assertions;
 pub mod bibdb;
@@ -30,11 +31,10 @@ pub use crate::linter::kept::Kept;
 pub use crate::linter::shared::Index;
 use crate::queries::query::{Filter, Record};
 
-/// What a program brings: its rules, and which of them need less than the run.
+/// What a program brings: its rules.
 #[derive(Clone, Copy)]
 pub struct Rules {
     pub lists: &'static [&'static [Rule]],
-    pub needs: &'static [(&'static str, Needs)],
 }
 
 /// The rules there are, given by the program once at its start: this crate holds what a rule is, `satex-rules` the rules.
@@ -284,7 +284,7 @@ impl Source {
 /// One lint rule: code, [`Category`], [`Severity`], the `--explain` text, the works it follows, and the
 /// function run against a [`Report`].
 pub struct Rule {
-    pub code: &'static str,
+    pub code: Code,
     /// The satex release that first had the rule, `0.2.0`.
     pub since: &'static str,
     pub category: Category,
@@ -304,7 +304,7 @@ pub struct Rule {
 impl Rule {
     /// The rule's stable number, `C001` and on, from `numbers.txt`.
     pub fn number(&self) -> &'static str {
-        number(self.code).unwrap_or_default()
+        number(self.code.as_str()).unwrap_or_default()
     }
 }
 
@@ -453,11 +453,11 @@ impl<'a> Report<'a> {
         if said.is_empty() {
             return;
         }
-        let gap = explanation(GAP).expect("the gap rule");
+        let gap = explanation(Code::UnreadDocument.as_str()).expect("the gap rule");
         let own = (std::mem::replace(&mut self.rule, gap), std::mem::replace(&mut self.reference, cites(gap)));
         let start = Span { file: self.analysis.main_file, line: 1, col: 1 };
         for (severity, at, message) in said {
-            self.add_as(severity, at.unwrap_or(start), GAP, message, None);
+            self.add_as(severity, at.unwrap_or(start), Code::UnreadDocument.as_str(), message, None);
         }
         (self.rule, self.reference) = own;
     }
@@ -808,7 +808,7 @@ impl<'a> Report<'a> {
         use crate::analysis::machine::Gap;
         Some(match gap {
             Gap::Fatal(at) => format!(" (TeX stops at {}: nothing after it is read)", self.place(at)),
-            Gap::Skipped(d) if d.code == crate::analysis::facts::PREAMBLE => {
+            Gap::Skipped(d) if d.code == Code::PreambleUnknown => {
                 format!(" (it may be {later} in the document that reads this file, which is not known)")
             }
             Gap::Skipped(d) => format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message),
@@ -890,10 +890,10 @@ fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
     if let Some(found) = keeping(analysis, "", || None) {
         return found;
     }
-    let of = format!(" by {}", rules.iter().copied().collect::<Vec<_>>().join(" "));
+    let of = format!(" by {}", rules.iter().map(|c| c.as_str()).collect::<Vec<_>>().join(" "));
     let run = || {
         let mut left = Kept::of(analysis);
-        let run = || lint_kept(analysis, false, (|rule: &Rule| rules.contains(rule.code), false), None, &mut left);
+        let run = || lint_kept(analysis, false, (|rule: &Rule| rules.contains(&rule.code), false), None, &mut left);
         let records = crate::analysis::probe::within_run(analysis.started, run);
         // which finding a raised error goes to is decided among all rules
         (!left.beside_raised).then_some(records)
@@ -902,7 +902,7 @@ fn lint_asked(analysis: &Analysis, filter: &Filter) -> Vec<Record> {
 }
 
 /// The rules whose findings `filter` may accept and those that decide on such a finding. `None`: all of them.
-fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<&'static str>> {
+fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<Code>> {
     // The fields every finding carries: a filter on another is refused where none of all findings has it.
     const CARRIED: [&str; 8] = ["code", "number", "category", "severity", "name", "origin", "message", "fix"];
     if filter.fields().iter().any(|f| !CARRIED.contains(f)) {
@@ -918,28 +918,15 @@ fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<&'static str>>
             filter.decided(&known) != Some(false)
         })
     };
-    let mut codes: std::collections::BTreeSet<&'static str> = all().filter(takes).map(|r| r.code).collect();
+    let mut codes: std::collections::BTreeSet<Code> = all().filter(takes).map(|r| r.code).collect();
     // Each rule reports its own gaps, and each may explain a raised error.
-    if codes.contains(GAP) || codes.contains(RAISED) {
+    if codes.contains(&Code::UnreadDocument) || codes.contains(&Code::RaisedError) {
         return None;
     }
-    codes.extend(COVERS.iter().filter(|(_, of)| codes.contains(of)).map(|(by, _)| *by).collect::<Vec<_>>());
-    codes.insert(RAISED);
+    codes.extend(codes.clone().iter().filter_map(|c| c.meaning().covered_by));
+    codes.insert(Code::RaisedError);
     Some(codes)
 }
-
-/// The gap rule: what was left unchecked.
-const GAP: &str = "unread-document";
-/// The rule that lists TeX's errors.
-const RAISED: &str = "raised-error";
-/// The rule of TeX's own "Undefined control sequence", which the run records as a use, not as a raised error.
-const UNDEFINED: &str = "undefined-control-sequence";
-/// The rules that pass on what TeX says: two messages at one place are two findings (`Missing { inserted`, then
-/// `Missing } inserted`; a line from node to node whose two ends fail).
-const TOLD: [&str; 2] = [RAISED, "ignored-request"];
-/// One fact, one finding: where a finding of the first rule stands at a related place,
-/// the second rule's finding there is part of it.
-const COVERS: [(&str, &str); 1] = [("unreferenced-numbered-display", "unused-label")];
 
 /// Who switched a security finding off: `document` by a comment, `project` by its `satex.yaml`. The user's own config
 /// and command line are the user's word, and what they switch off is gone. So is what a folder the user trusts
@@ -1063,7 +1050,7 @@ fn kept_out(analysis: &Analysis) -> Option<Record> {
         let is = |name: &String| message.starts_with(&format!("\\{} ", crate::engine::tex::bare_name(name)));
         users.stubs.keys().any(is)
     };
-    if analysis.facts.diagnostics.iter().any(|d| d.code == "stubbed" && !users_stub(&d.message)) {
+    if analysis.facts.diagnostics.iter().any(|d| d.code == Code::Stubbed && !users_stub(&d.message)) {
         keys.insert("stubs".into());
     }
     // 0 lifts a limit
@@ -1077,7 +1064,7 @@ fn kept_out(analysis: &Analysis) -> Option<Record> {
     }
     let keys: Vec<String> = keys.into_iter().map(|key| format!("`{key}`")).collect();
     let path = all.source.as_deref().unwrap_or(main);
-    let rule = explanation(GAP)?;
+    let rule = explanation(Code::UnreadDocument.as_str())?;
     let record = json!({
         "code": rule.code, "number": rule.number(), "category": rule.category.as_str(), "severity": "info",
         "name": SETTINGS, "reference": cites(rule), "origin": "build", SUPPRESSED: SETTINGS,
@@ -1158,49 +1145,24 @@ fn unchecked_products(analysis: &Analysis, names: Vec<String>) -> Vec<Record> {
     let sources = fix::Sources::default();
     let index = Index::of(analysis, &sources);
     let text = text::View::of(analysis, &sources);
-    let gap = explanation(GAP).expect("the gap rule");
+    let gap = explanation(Code::UnreadDocument.as_str()).expect("the gap rule");
     let mut report = Report::new(analysis, (&sources, &text, &index), gap, false);
     report.add_gaps(said);
     report.out
 }
 
-/// The facts a [`Rule`] reads, cheapest first. A rule below `Run` runs early, on a sketch of the document
-/// ([`early`]); its findings stand whatever later passes find.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub enum Needs {
-    /// The files' characters and the build files beside them.
-    Text,
-    /// The text, and the standard meaning of the few names `lints.early` lists: which files the
-    /// document inputs and which bodies are verbatim.
-    Names,
-    /// Also the labels, citations, loads and graphics it names, by the same standard meanings. A later pass can
-    /// still change these.
-    Keys,
-    /// The whole run.
-    Run,
-}
-
-impl Needs {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Needs::Text => "text",
-            Needs::Names => "names",
-            Needs::Keys => "keys",
-            Needs::Run => "run",
-        }
-    }
-}
+pub use crate::analysis::facts::Needs;
 
 impl Rule {
-    /// The facts the rule reads: [`Rules::needs`], else the run.
+    /// The facts the rule reads.
     pub fn needs(&self) -> Needs {
-        given().needs.iter().find(|(code, _)| *code == self.code).map_or(Needs::Run, |(_, needs)| *needs)
+        self.code.meaning().needs
     }
 }
 
 /// Whether a finding of `code` stands whatever the rest of the run finds out.
-pub fn settled(code: &str) -> bool {
-    given().needs.iter().any(|(c, needs)| *c == code && *needs <= Needs::Names)
+pub fn settled(code: Code) -> bool {
+    code.meaning().needs <= Needs::Names
 }
 
 /// [`lint_document`] of the rules [`settled`] holds for: they may read an unfinished build.
@@ -1282,7 +1244,7 @@ pub(crate) fn lint_run(analysis: &Analysis, document: bool, wanted: impl Fn(&Rul
 }
 
 /// The findings of the rules `codes`, also of those `lint_off` names: a question about the run, not about taste.
-pub(crate) fn lint_facts(analysis: &Analysis, codes: &[&str]) -> Vec<Record> {
+pub(crate) fn lint_facts(analysis: &Analysis, codes: &[Code]) -> Vec<Record> {
     let wanted = |r: &Rule| codes.contains(&r.code);
     let lint = || lint_kept(analysis, false, (wanted, true), None, &mut Kept::of(analysis));
     crate::analysis::probe::within_run(analysis.started, lint)
@@ -1315,7 +1277,7 @@ fn lint_kept(
     // characters or command meanings.
     let unread = analysis.plugins.kernel.is_experimental();
     let off = |rule: &Rule, by: &crate::project::config::Config| {
-        by.lint_off.iter().any(|c| c == rule.code || c == rule.number())
+        by.lint_off.iter().any(|c| *c == rule.code || c == rule.number())
     };
     let user = analysis.settings.users();
     // off by the project's word alone
@@ -1335,7 +1297,7 @@ fn lint_kept(
         }
         let label = format!("lint {}", rule.code);
         let share = i as f64 / rules.len() as f64;
-        crate::util::progress::bar(crate::util::progress::Stage::Rules, share, rule.code, 0, &[], None);
+        crate::util::progress::bar(crate::util::progress::Stage::Rules, share, rule.code.as_str(), 0, &[], None);
         crate::util::progress::tell(crate::util::progress::Status {
             text: label,
             phase: "lint".into(),
@@ -1344,24 +1306,27 @@ fn lint_kept(
         crate::util::progress::pause();
         let mut report = Report::new(analysis, (&sources, &text, &index), rule, document);
         let since = std::time::Instant::now();
-        let stands = last.as_ref().and_then(|last| last.stands(rule.code));
+        let stands = last.as_ref().and_then(|last| last.stands(rule.code.as_str()));
         let basis = match stands {
             Some((found, basis)) => {
                 report.out = found.clone();
-                kept.stood.push(rule.code);
-                analysis.timings.rule(rule.code, since.elapsed(), found.len());
+                kept.stood.push(rule.code.as_str());
+                analysis.timings.rule(rule.code.as_str(), since.elapsed(), found.len());
                 basis.clone()
             }
             None => {
                 let made = sources.basis(|| report.check()).1;
-                analysis.timings.rule(rule.code, since.elapsed(), report.out.len());
-                kept.ran.push((rule.code, last.as_ref().map(|last| last.why(rule.code)).unwrap_or_default()));
+                analysis.timings.rule(rule.code.as_str(), since.elapsed(), report.out.len());
+                kept.ran.push((
+                    rule.code.as_str(),
+                    last.as_ref().map(|last| last.why(rule.code.as_str())).unwrap_or_default(),
+                ));
                 made
             }
         };
         // One finding per source site: a rule met again there (a macro body used several times) adds nothing.
         let mut sites = crate::fixed::HashSet::default();
-        let told = TOLD.contains(&rule.code);
+        let told = rule.code.meaning().told;
         report.out.retain(|r| match (r.get("path"), r.get("line").and_then(|v| v.as_u64())) {
             (Some(path), Some(line)) => {
                 let message = r.get("message").filter(|_| told).cloned();
@@ -1371,14 +1336,14 @@ fn lint_kept(
         });
         // what a rule stopped as unwanted found is nobody's
         if kept.noting && !crate::analysis::probe::unwanted() {
-            kept.keep(rule.code, &report.out, basis);
+            kept.keep(rule.code.as_str(), &report.out, basis);
         }
         // How a file's own text is written is judged by its kind: a package's lines by the package's style
         // rules. What it uses (a package no one calls) is judged by the run, which knows the users.
         if rule.category == Category::Style {
             report.out.retain(|r| {
                 !r.get("path").and_then(|v| v.as_str()).is_some_and(|path| {
-                    analysis.settings.off_in_file(std::path::Path::new(path), rule.code, rule.number())
+                    analysis.settings.off_in_file(std::path::Path::new(path), rule.code.as_str(), rule.number())
                 })
             });
         }
@@ -1387,7 +1352,7 @@ fn lint_kept(
         }
         let start = out.len();
         out.append(&mut report.out);
-        if rule.code == RAISED {
+        if rule.code == Code::RaisedError {
             raised.extend(start..out.len());
         }
     }
@@ -1410,21 +1375,21 @@ fn lint_kept(
     }
     crate::project::overlay::logged_again(&sources.disk.take());
     crate::util::seen::noting(false);
-    for (by, of) in COVERS {
+    for (by, of) in Code::ALL.iter().filter_map(|&of| Some((of.meaning().covered_by?, of))) {
         // by line: one rule may stand at the command, the other at its argument
         let at = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
         let code = |r: &Record| r.get("code").and_then(|c| c.as_str()).map(str::to_string);
-        let covered: crate::fixed::HashSet<_> = (out.iter().filter(|r| code(r).as_deref() == Some(by)))
+        let covered: crate::fixed::HashSet<_> = (out.iter().filter(|r| code(r).as_deref() == Some(by.as_str())))
             .flat_map(|r| r.get("related").and_then(|v| v.as_array()).cloned().unwrap_or_default())
             .filter_map(|p| p.as_object().map(|p| (p.get("path").cloned(), p.get("line").cloned())))
             .collect();
         if !covered.is_empty() {
-            out.retain(|r| code(r).as_deref() != Some(of) || !covered.contains(&at(r)));
+            out.retain(|r| code(r).as_deref() != Some(of.as_str()) || !covered.contains(&at(r)));
         }
     }
     // Rules the clock left out are unchecked as a whole.
     if !skipped.is_empty() {
-        let gap = explanation(GAP).expect("the gap rule");
+        let gap = explanation(Code::UnreadDocument.as_str()).expect("the gap rule");
         let mut report = Report::new(analysis, (&sources, &text, &index), gap, document);
         let why = format!("limits.seconds = {seconds} stopped the lint before they ran");
         let ((), gaps) = crate::analysis::probe::collecting(|| {
@@ -1508,7 +1473,12 @@ fn lint_kept(
                 let quoted = order.iter().copied().filter(open).find(|j| said.contains(text(&out[*j]).as_str()));
                 let found = match sure {
                     true => quoted.or_else(|| order.iter().copied().filter(from).find(names).filter(weaker)),
-                    false if record.get("code").and_then(|v| v.as_str()) == Some(UNDEFINED) => None,
+                    false
+                        if record.get("code").and_then(|v| v.as_str())
+                            == Some(Code::UndefinedControlSequence.as_str()) =>
+                    {
+                        None
+                    }
                     false => {
                         let mut there = order.iter().copied().filter(open);
                         there.next().filter(|_| there.next().is_none()).filter(weaker)
@@ -1582,7 +1552,7 @@ fn lint_kept(
         });
     }
     if silent(analysis) {
-        out.retain(|r| r.get("code").and_then(|v| v.as_str()) == Some(GAP));
+        out.retain(|r| r.get("code").and_then(|v| v.as_str()) == Some(Code::UnreadDocument.as_str()));
     }
     laps.lap("sieve");
     let out = suppress::apply(analysis, out);
@@ -1681,7 +1651,7 @@ pub fn style_candidates(records: &[Record], prompt: &crate::project::config::Sty
     // per rule: the findings' names and places, in the order the run found them
     let mut by_rule: std::collections::BTreeMap<String, (Vec<String>, Vec<serde_json::Value>)> = Default::default();
     // Copied code is a finding to act on, whatever the project is used to: never its style.
-    let asked = |code: &str| code != "clones" && !prompt.keep.iter().any(|k| k == code);
+    let asked = |code: &str| code != Code::Clones && !prompt.keep.iter().any(|k| k == code);
     for r in records.iter().filter(|r| text(r, "origin") == "document") {
         if prompt.categories.contains(&text(r, "category")) && asked(&text(r, "code")) {
             // the marked span: the finding's first edit when it stays on the line, else its column
@@ -1720,7 +1690,7 @@ pub fn style_candidates(records: &[Record], prompt: &crate::project::config::Sty
             record.insert("code".into(), json!(rule.code));
             record.insert("count".into(), json!(names.len()));
             record.insert("summary".into(), json!(rule.summary));
-            record.insert("question".into(), json!(style_question(&label(rule.code), &names)));
+            record.insert("question".into(), json!(style_question(&label(rule.code.as_str()), &names)));
             record.insert("first".into(), spots[0].clone());
             record.insert("examples".into(), json!(examples));
             record.insert(
@@ -1768,7 +1738,7 @@ pub fn rule_markdown(rule: &Rule) -> String {
     let mut out = format!(
         "#### [{}]({})\n\n{}\n\n**{}**\n\n{}",
         rule.code,
-        url(rule.code),
+        url(rule.code.as_str()),
         badges.join(" · "),
         rule.summary,
         cite::linkify_citations(rule.explanation).trim()
@@ -1782,7 +1752,7 @@ pub fn rule_markdown(rule: &Rule) -> String {
 
 /// The rule named by its code or its number.
 pub fn explanation(code: &str) -> Option<&'static Rule> {
-    all().find(|rule| rule.code == code || rule.number().eq_ignore_ascii_case(code))
+    all().find(|rule| code == rule.code || rule.number().eq_ignore_ascii_case(code))
 }
 
 #[cfg(test)]

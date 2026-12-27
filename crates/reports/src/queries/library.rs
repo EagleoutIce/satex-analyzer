@@ -2,6 +2,7 @@
 //! classes and the kernel define and every key the run holds, each with what its package's own
 //! documentation says ([`crate::plugins::docs`]). The site's search page ranks these rows.
 
+use crate::util::ends::{Ends as _, package_file};
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
@@ -30,7 +31,7 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     if let Some(exports) = crate::linter::shared::exports(analysis) {
         for (name, files) in exports.every().filter(|(n, _)| writable(n)) {
             // the package to load first, then the others that define it (a class's `\chapter`, a shim's copy)
-            let first = exports.package_for(name).map(|p| format!("{p}.sty"));
+            let first = exports.package_for(name).map(package_file);
             let mut all: Vec<String> = first.into_iter().collect();
             for f in files {
                 if !all.iter().any(|a| a == f) {
@@ -42,7 +43,7 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     }
     // the run's own definer first (the kernel's `\maketitle`, the class's `\section`, the engine's `\hbox`):
     // many packages redefine such a name, none is where it comes from
-    let class = analysis.files.iter().map(|f| file_name(&f.path)).find(|f| f.ends_with(".cls"));
+    let class = analysis.files.iter().map(|f| file_name(&f.path)).find(|f| f.is_class_file());
     let read: std::collections::HashSet<String> = analysis.files.iter().map(|f| file_name(&f.path)).collect();
     for index in 0..analysis.interner.len() as u32 {
         let sym = Sym(index);

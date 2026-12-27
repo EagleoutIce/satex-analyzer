@@ -2,6 +2,7 @@
 //! read off the source where the run raised it. A fix that gives the output TeX's recovery gives is
 //! safe; one that guesses what the text meant needs a review.
 
+use crate::analysis::facts::Code;
 use crate::engine::builtins::{LoadKind, ModeCmd, Primitive, expandable};
 use crate::engine::tex::{Catcode, Meaning, Span, Tok};
 use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
@@ -197,7 +198,7 @@ fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let facts = &edits.analysis.facts;
     let before = |at: Span| at.file == span.file && at < span;
     let cut = |text: &str| ["Paragraph ended before", "File ended while scanning"].iter().any(|h| text.starts_with(h));
-    if facts.diagnostics.iter().any(|d| d.code == "runaway-argument" && before(d.span))
+    if facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument && before(d.span))
         || facts.occurrences.iter().any(|o| before(o.span) && cut(&o.key))
     {
         return None;

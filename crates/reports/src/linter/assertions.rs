@@ -2,16 +2,16 @@
 //! `%\satex@configure` ([`crate::analysis::machine::directive`]), joined over every
 //! path that read them.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
-use crate::analysis::machine::directive::{ASSUMED, CODES, FAILS, HOLDS, INVALID, OPEN, SKIPPED};
 use crate::engine::tex::Span;
 use std::collections::BTreeMap;
 
 /// Each directive's messages per outcome code, in source order.
-pub fn outcomes(analysis: &Analysis) -> BTreeMap<Span, BTreeMap<&'static str, Vec<String>>> {
-    let mut out: BTreeMap<Span, BTreeMap<&'static str, Vec<String>>> = BTreeMap::new();
+pub fn outcomes(analysis: &Analysis) -> BTreeMap<Span, BTreeMap<Code, Vec<String>>> {
+    let mut out: BTreeMap<Span, BTreeMap<Code, Vec<String>>> = BTreeMap::new();
     for d in &analysis.facts.diagnostics {
-        if CODES.contains(&d.code) {
+        if d.code.meaning().directive {
             let messages = out.entry(d.span).or_default().entry(d.code).or_default();
             if !messages.contains(&d.message) {
                 messages.push(d.message.clone());
@@ -38,21 +38,25 @@ pub fn first(messages: Option<&Vec<String>>) -> Option<String> {
 
 /// Every directive's findings, joined over the paths: where, the rule and
 /// the message.
-pub fn verdicts(analysis: &Analysis) -> Vec<(Span, &'static str, String)> {
+pub fn verdicts(analysis: &Analysis) -> Vec<(Span, Code, String)> {
     let mut out = Vec::new();
     for (span, by) in outcomes(analysis) {
         let unreached = || {
-            let skipped = by.get(SKIPPED)?.iter().find(|t| t.starts_with("\\satex@assert"))?;
+            let skipped = by.get(&Code::DirectiveSkipped)?.iter().find(|t| t.starts_with("\\satex@assert"))?;
             Some(format!("no path reads `{skipped}`"))
         };
-        let assertion = match (by.contains_key(FAILS), by.contains_key(OPEN), by.contains_key(HOLDS)) {
-            (true, ..) => first(by.get(FAILS)).map(|m| ("assertion-refuted", m)),
-            (_, true, _) => first(by.get(OPEN)).map(|m| ("assertion-unknown", m)),
-            (.., true) => first(by.get(HOLDS)).map(|m| ("assertion-proved", proof(&m))),
-            _ => unreached().map(|m| ("assertion-unknown", m)),
+        let assertion = match (
+            by.contains_key(&Code::AssertFails),
+            by.contains_key(&Code::AssertOpen),
+            by.contains_key(&Code::AssertHolds),
+        ) {
+            (true, ..) => first(by.get(&Code::AssertFails)).map(|m| (Code::AssertionRefuted, m)),
+            (_, true, _) => first(by.get(&Code::AssertOpen)).map(|m| (Code::AssertionUnknown, m)),
+            (.., true) => first(by.get(&Code::AssertHolds)).map(|m| (Code::AssertionProved, proof(&m))),
+            _ => unreached().map(|m| (Code::AssertionUnknown, m)),
         };
-        let assumed = by.get(ASSUMED).map(|m| ("assumption-made", m.join(". ")));
-        let invalid = first(by.get(INVALID)).map(|m| ("invalid-directive", m));
+        let assumed = by.get(&Code::Assumed).map(|m| (Code::AssumptionMade, m.join(". ")));
+        let invalid = first(by.get(&Code::DirectiveInvalid)).map(|m| (Code::InvalidDirective, m));
         out.extend([assertion, assumed, invalid].into_iter().flatten().map(|(code, m)| (span, code, m)));
     }
     out

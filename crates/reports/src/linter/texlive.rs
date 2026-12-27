@@ -11,6 +11,7 @@ use crate::linter::bibdb::file_name as base;
 use crate::linter::fix::{Edits, Pos, Scan, Sources};
 use crate::project::config::Profile;
 use crate::tlver::{Avail, Presence, TlDb, VerSet};
+use crate::util::ends::{Ends as _, package_file};
 use std::collections::HashSet;
 
 /// One use the document makes, and each database release's answer for it.
@@ -95,7 +96,7 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
     // only a load the document's text names is its requirement: none the kernel or a package makes
     // (`epstopdf-base` from latex.ltx, `latex-lab-testphase-latest` from `\DocumentMetadata`)
     let named = |l: &&Load| {
-        let stem = |n: &str| n.strip_suffix(".sty").or_else(|| n.strip_suffix(".cls")).unwrap_or(n).to_string();
+        let stem = |n: &str| n.load_stem().to_string();
         edits.text(l.span.file).is_none()
             || edits.load_request(l.span).is_some_and(|(_, names)| names.iter().any(|n| stem(n) == l.name))
     };
@@ -106,11 +107,10 @@ pub fn rows(analysis: &Analysis, db: &dyn TlDb) -> Vec<Row> {
         .filter(|l| l.kind.is_package() && l.depth == 0 && l.by.is_none() && own(l.span))
         .filter(named)
     {
-        let ext = if load.kind == LoadKind::Class { "cls" } else { "sty" };
-        let file = format!("{}.{ext}", load.name);
+        let file = load.kind.file(&load.name).unwrap_or_else(|| package_file(&load.name));
         let fact = db.package(&file);
         let has = |i| fact.map_or(Avail::Unknown, |f| f.presence.at(i));
-        let head = if ext == "cls" { "documentclass" } else { "usepackage" };
+        let head = if load.kind == LoadKind::Class { "documentclass" } else { "usepackage" };
         let row = |what, cells, rows: &mut Vec<Row>| rows.push(Row { what, span: load.span, cells, kernel: false });
         row(format!("\\{head}{{{}}}", load.name), cells(&has), &mut rows);
         let required = load.required.clone().or_else(|| edits.load_date(load.span));
@@ -404,12 +404,8 @@ impl KeyRow {
     }
 }
 
-/// The rows of `key` (with `value`) in the key list `head` reads, by the family `records` of this run.
-/// A key the run defines is its storing macro. One it lacks is named as each family stores its keys,
-/// read off a sibling (`\pgfk@/tcb/colframe/.@cmd` makes `/tcb/alt` `\pgfk@/tcb/alt/.@cmd`): a release
-/// that had it says so, where this run's kernel or package dropped it (fancyvrb's `file_ext`). A value is
-/// the macro the key's code builds from `#1` (`\ifcsdef{blx@opt@uniquename@#1}`, pgfplots' `compat`):
-/// one the run defined; its absence stops only where the code tests for it (a conditional's argument).
+/// The rows of `key` (with `value`) in the key list `head` reads. A key the run lacks is named as its family stores
+/// keys, so that a release which had it can say so.
 pub fn key_rows(
     analysis: &Analysis,
     records: &[crate::queries::query::Record],
@@ -574,12 +570,11 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let Some(cache) = crate::caches::format::cache_dir(settings) else {
         return Ok(());
     };
-    // each loaded file's installation: the folder above it holding `tlpkg/texlive.tlpdb`
+    // each loaded file's installation: the folder above it that has a package database
     let mut wanted: std::collections::BTreeMap<std::path::PathBuf, Vec<String>> = Default::default();
     for path in analysis.facts.loads.iter().filter(|l| l.kind.is_package()).filter_map(|l| l.path.as_deref()) {
         let path = std::path::Path::new(path);
-        if let Some(root) = path.ancestors().find(|a| crate::project::overlay::is_file(&a.join("tlpkg/texlive.tlpdb")))
-        {
+        if let Some(root) = path.ancestors().find(|a| crate::project::overlay::is_file(&crate::tlver::tlpdb::file(a))) {
             wanted.entry(root.to_path_buf()).or_default().push(base(&path.to_string_lossy()).to_string());
         }
     }
@@ -637,8 +632,7 @@ mod tests {
     /// cost a probe of minutes that no key row came from.
     #[test]
     fn a_call_is_probed_for_keys_only_where_its_argument_reads_as_a_key_list() {
-        let dir = std::env::temp_dir().join(format!("satex-call-keys-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::util::TestDir::new("call-keys");
         let path = dir.join("doc.tex");
         let source = "\\def\\tree#1{}\n\\def\\set#1{}\n\\tree{a & \\b}\n\\set{draft}\n";
         std::fs::write(&path, source).unwrap();
@@ -650,6 +644,5 @@ mod tests {
             call_keys(&analysis, &edits, use_, &mut families);
         }
         assert_eq!(families.keys().collect::<Vec<_>>(), ["set"]);
-        std::fs::remove_dir_all(dir).ok();
     }
 }

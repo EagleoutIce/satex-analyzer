@@ -5,6 +5,7 @@
 //! rule's number (`C012`) names it too. [`apply`] runs once, after every rule has produced its
 //! findings, so every output format and `--fix` (which relints after each round) see the same set.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::fixed::{HashMap, HashSet};
 use crate::queries::query::Record;
@@ -102,7 +103,7 @@ impl FileSuppressions {
 }
 
 pub fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
-    let rule = crate::linter::explanation("unknown-suppress-code").expect("a rule of its own");
+    let rule = crate::linter::explanation(Code::UnknownSuppressCode.as_str()).expect("a rule of its own");
     let mut record = serde_json::Map::new();
     record.insert("file".into(), json!(Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path)));
     record.insert("path".into(), json!(path));

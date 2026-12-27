@@ -2,6 +2,7 @@
 //! of the change is read from the source there, tokenized as TeX's mouth tokenizes it.
 
 use crate::fixed::HashMap;
+use crate::util::ends::Ends as _;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::Path;
@@ -576,7 +577,7 @@ impl<'a> Edits<'a> {
         scan.optional();
         let list = scan.group()?;
         let items = list_items(&list)?;
-        let stem = name.strip_suffix(".sty").or_else(|| name.strip_suffix(".cls")).unwrap_or(name);
+        let stem = name.load_stem();
         let index = items.iter().position(|(_, _, item)| item == name || item == stem)?;
         let edit = match (index.checked_sub(1), items.get(index + 1)) {
             // the date after the list (`{array}[2020/01/01]`) goes too, else it is set as text
@@ -727,12 +728,12 @@ impl<'a> Edits<'a> {
 
     /// The files the preamble's text loads (`amsmath.sty`, `article.cls`), whether or not the run has read them.
     pub fn listed(&self) -> Vec<String> {
-        let names = |calls: &[Call], ext: &str| -> Vec<String> {
+        let names = |calls: &[Call], kind: LoadKind| -> Vec<String> {
             let names = calls.iter().flat_map(|(.., list)| list_items(list).into_iter().flatten());
-            names.map(|(_, _, name)| format!("{name}.{ext}")).collect()
+            names.filter_map(|(_, _, name)| kind.file(&name)).collect()
         };
-        let mut files = names(&self.unloaded("usepackage", &[]).1, "sty");
-        files.extend(names(&self.asked_calls(&["documentclass"]), "cls"));
+        let mut files = names(&self.unloaded("usepackage", &[]).1, LoadKind::Package);
+        files.extend(names(&self.asked_calls(&["documentclass"]), LoadKind::Class));
         files
     }
 

@@ -1,5 +1,6 @@
 //! Whether a run read all of its document, in words.
 
+use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
 use crate::queries::query::Record;
 use crate::queries::records::shown;
@@ -52,7 +53,7 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
     }
     let stop = analysis.limits.iter().find(|h| matches!(h.key, "seconds" | "memory"));
     let unread =
-        || analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, "file-not-read" | "unresolved-input"));
+        || analysis.facts.diagnostics.iter().filter(|d| matches!(d.code, Code::FileNotRead | Code::UnresolvedInput));
     // the first by name: a file library code asks for has no finding that names it
     let first = unread().find_map(|d| unread_name(&d.message)).map(crate::linter::shared::readable);
     let unread = unread().count();
@@ -68,13 +69,13 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
         .map(|h| format!("limits.{} = {}{}", h.key, h.shown(), place(h)))
         .collect();
     // What the run could not follow or gave up on, one entry per code, first place.
-    let mut gaps: Vec<(&str, &crate::analysis::facts::Diagnostic)> = Vec::new();
+    let mut gaps: Vec<(Code, &crate::analysis::facts::Diagnostic)> = Vec::new();
     for d in &analysis.facts.diagnostics {
         let gap = d.severity == crate::analysis::facts::Severity::Unsupported
-            || crate::analysis::machine::WIDEN_ON.contains(&d.code)
-            || crate::analysis::facts::NOT_RUN.contains(&d.code)
+            || d.code.meaning().widens
+            || d.code.meaning().reach == crate::analysis::facts::Reach::NotRun
             // TeX never gets past it, so what the run read after it is no part of TeX's run
-            || d.code == "endless-loop" && d.severity != crate::analysis::facts::Severity::Imprecision;
+            || d.code == Code::EndlessLoop && d.severity != crate::analysis::facts::Severity::Imprecision;
         if gap && !gaps.iter().any(|(c, _)| *c == d.code) {
             gaps.push((d.code, d));
         }
@@ -83,11 +84,11 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
         0 => String::new(),
         n => {
             // a limit by its setting, which its message begins with
-            let name = |code: &str, d: &crate::analysis::facts::Diagnostic| match code {
-                "limit-reached" => format!("{} reached", d.message.split(' ').next().unwrap_or(code)),
+            let name = |code: Code, d: &crate::analysis::facts::Diagnostic| match code {
+                Code::LimitReached => format!("{} reached", d.message.split(' ').next().unwrap_or_default()),
                 code => code.to_string(),
             };
-            let at = |(code, d): &(&str, &crate::analysis::facts::Diagnostic)| match d.span.line {
+            let at = |&(code, d): &(Code, &crate::analysis::facts::Diagnostic)| match d.span.line {
                 // of the whole run, at no place: what it says, up to its details
                 0 => format!("{} ({})", d.message.split(": ").next().unwrap_or_default(), name(code, d)),
                 line => format!("{} at {}:{line}", name(code, d), analysis.short_name(d.span.file)),
@@ -97,7 +98,7 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
             format!("{}{more}", shown.join(", "))
         }
     };
-    let unread_format = |d: &crate::analysis::facts::Diagnostic| d.code == "format-truncated" && analysis.exhausted;
+    let unread_format = |d: &crate::analysis::facts::Diagnostic| d.code == Code::FormatTruncated && analysis.exhausted;
     if stop.is_none() && analysis.facts.diagnostics.iter().any(unread_format) {
         return (
             Weight::Warning,

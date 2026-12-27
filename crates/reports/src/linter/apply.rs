@@ -2,6 +2,7 @@
 //! Fixes apply in memory and the document is re-analyzed until none is left,
 //! since one fix can enable another.
 
+use crate::analysis::facts::Code;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -211,7 +212,7 @@ pub fn reading(analysis: &Analysis, found: Vec<Record>) -> Reading {
         }
     }
     page.truncate(page.trim_end().len());
-    let ends = analysis.coverage().ended() && !analysis.facts.diagnostics.iter().any(|d| d.code == "missing-end");
+    let ends = analysis.coverage().ended() && !analysis.facts.diagnostics.iter().any(|d| d.code == Code::MissingEnd);
     let (files, runs) = (analysis.build_files.clone(), (*analysis.written_runs).clone());
     Reading { found, page, ends, left: BuildPending { files, runs, ..Default::default() } }
 }
