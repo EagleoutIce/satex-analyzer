@@ -1,0 +1,6 @@
+# Packages from outside TeX Live for the site's package pages (scripts/texdb.py extra), one per line:
+#   https://github.com/OWNER/REPO [FOLDER] TAG=COMMIT [TAG=COMMIT …]     oldest first, the full commit
+#   https://HOST/PACKAGE.tar.gz VERSION=SHA256                           a .tar.gz, .tar.xz or .zip
+# Only a pinned commit or checksum is read, and nothing in an archive is run. `texdb.py pins URL` prints a repository's line.
+https://github.com/EagleoutIce/tikzpingus v1.3=b41b75142e9e38ac999c52b719c90f0d32e0b156 v1.4=51e0f96c55b6169da58473324fe6c33bfdb40091 v1.5=4b7aa107c3f138eb435a43dbc2722bf0ff460ffc
+https://github.com/EagleoutIce/fancyqr v2.3=2af820b057210a31d4a405219b3c5093a024cc94 v2.4=eb23e87fb9f18af93811ef233a337fe0bc12da05 v2.5=3b44762efa64edb1c7aff777b089ea1fdb4e85db

@@ -1,5 +1,7 @@
-// The TeX Live page (kinds/texlive.mjs).
+// The Database page (kinds/texlive.mjs).
 export default [
-  { kind: 'texlive', name: 'texlive-browse', steps: 'the TeX Live page: search tikz-cd, open it, back; a release from the table, back; a bar of the added graph opens its list' },
-  { kind: 'texlive', name: 'texlive-phone-dark', size: [390, 800], theme: 'dark', steps: 'as texlive-browse at 390 px in the dark theme: nothing scrolls sideways' },
+  { kind: 'texlive', name: 'texlive-browse', steps: 'the Database page: tikz lists pgf first, open it, back; two filters from the row below the box, Backspace, Back, reload; a search of the browser itself; the map by keyboard; the filter of a folded list of commands; a typo; a release from its bar, back' },
+  { kind: 'texlive', name: 'texlive-speed', speed: { key: 50, click: 200 }, steps: 'tikz typed and its first hit opened: of processor time on the thread of the page a key takes less than 50 ms, the name of the package less than 100 ms, its whole page less than 200 ms' },
+  { kind: 'texlive', name: 'texlive-phone-dark', size: [320, 700], theme: 'dark', steps: 'as texlive-browse at 320 px in the dark theme: nothing scrolls sideways' },
+  { kind: 'texlive', name: 'texlive-plots', widths: [320, 768, 1200, 1900], steps: 'overview, a package and results at four widths: a year at one x in all plots, level base lines, no text cut off or over other text, no series twice' },
 ];

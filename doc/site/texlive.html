@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TeX Live · SaTeX</title>
-<meta name="description" content="Every TeX Live release since {{first}} and every package: versions, changes, documentation.">
+<title>TeX Live and CTAN · SaTeX</title>
+<meta name="description" content="Every CTAN package and every TeX Live since {{first}}: commands with signatures and effects, versions, findings, documentation.">
 <link rel="icon" href="{{root}}{{favicon}}" type="image/svg+xml">
+<link rel="search" type="application/opensearchdescription+xml" title="SaTeX Database" href="{{root}}opensearch.xml">
 <link rel="stylesheet" href="{{root}}{{css}}">
-<script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; }</script>
+<script>{ let t = new URLSearchParams(location.search).get('theme'); if (t !== 'dark' && t !== 'light') try { t = localStorage.getItem('satex-theme'); } catch {} if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t; document.documentElement.classList.toggle('tl-deep', location.hash.length > 1); }</script>
 <meta name="satex-docs" content="{{root}}{{docsearch}}">
 <script src="{{root}}{{escapejs}}" defer></script>
 <script src="{{root}}{{sitejs}}" defer></script>
@@ -17,14 +18,18 @@
 <body class="tl-page">
 {{header}}
 <main id="tl">
-  <h1>TeX Live</h1>
-  <div class="tl-top">
-    <label class="search"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input type="search" id="tl-search" placeholder="Package, file or word…" aria-label="search packages by name, file or description" autocomplete="off" spellcheck="false"></label>
-    <label>Topic <select id="tl-topic"><option value="">any</option></select></label>
-    <label>License <select id="tl-license"><option value="">any</option></select></label>
-    <label>New in <select id="tl-new"><option value="">any</option></select></label>
-    <label>Gone since <select id="tl-gone"><option value="">any</option></select></label>
-  </div>
+  <h1>TeX Live and CTAN</h1>
+  <p class="muted tl-intro">Every package on CTAN and in TeX Live since {{first}}, and what SaTeX knows of it. <a href="{{root}}wiki/tlver.html">Check a document against an older release</a></p>
+  <search id="tl-top">
+    <div id="tl-box">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+      <input type="text" id="tl-search" placeholder="Package, \command, or words like draw trees" aria-label="search packages, files, commands, topics, licenses and the words of manuals" aria-describedby="tl-keys" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <kbd aria-hidden="true" title="press / to search">/</kbd>
+      <button type="button" id="tl-clear" aria-label="clear the search" title="Clear (Esc)" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    </div>
+    <span id="tl-keys" class="tl-heard">Arrow down goes to the hits, Enter opens the first, Escape clears.</span>
+    <div id="tl-filters" role="group" aria-label="filters"></div>
+  </search>
   <div id="tl-view"><p class="muted">Loading…</p></div>
   <div id="tl-tip" role="tooltip" hidden></div>
 </main>
