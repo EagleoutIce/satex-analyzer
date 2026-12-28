@@ -353,7 +353,7 @@ fn run_in(
     host.set("root", root.display().to_string())?;
     host.set("system", if cfg!(windows) { "windows" } else { "unix" })?;
     let (error, set): (Option<mlua::LuaString>, mlua::Table) =
-        lua.load(EVALUATOR).set_name("=satex").call((source, build, defaults, host))?;
+        lua.load(EVALUATOR).set_name("=satex").call((super::lua::script(source), build, defaults, host))?;
     let mut vars = BTreeMap::new();
     for row in set.sequence_values::<mlua::Table>() {
         let row = row?;

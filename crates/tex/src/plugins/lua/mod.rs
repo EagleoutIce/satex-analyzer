@@ -10,6 +10,14 @@
 
 pub mod run;
 
+/// A file's code: a first line that starts with `#` is not part of it (Lua manual § 7).
+pub fn script(source: &str) -> &str {
+    match source.starts_with('#') {
+        true => source.find('\n').map_or("", |end| &source[end..]),
+        false => source,
+    }
+}
+
 pub fn lex(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     lex_at(&chars).into_iter().map(|(_, token)| token).collect()

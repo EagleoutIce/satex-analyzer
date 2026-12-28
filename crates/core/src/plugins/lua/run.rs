@@ -2739,13 +2739,10 @@ fn compile(
 
 fn loaded(lua: &State, name: &str) -> R<mlua::Function> {
     let Ok(source) = crate::project::overlay::read_to_string(name.as_ref()) else { return unknown(lua) };
-    // Lua manual § 7
-    let source = match source.find('\n') {
-        Some(end) if source.starts_with('#') => &source[end..],
-        None if source.starts_with('#') => "",
-        _ => &source,
-    };
-    lua.load(source).set_name(format!("@{name}")).set_mode(ChunkMode::Text).into_function()
+    lua.load(crate::plugins::lua::script(&source))
+        .set_name(format!("@{name}"))
+        .set_mode(ChunkMode::Text)
+        .into_function()
 }
 
 fn searcher<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {

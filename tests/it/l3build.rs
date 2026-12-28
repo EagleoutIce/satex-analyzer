@@ -46,6 +46,17 @@ fn analyze(path: &Path) -> satex::analysis::machine::Analysis {
 }
 
 #[test]
+fn a_build_script_may_start_with_a_shebang() {
+    let dir = bundle("shebang");
+    let build = dir.join("build.lua");
+    let text = std::fs::read_to_string(&build).unwrap();
+    std::fs::write(&build, format!("#!/usr/bin/env texlua\n{text}")).unwrap();
+    let analysis = analyze(&dir.join("demo-doc.tex"));
+    let config = analysis.project.l3build.as_ref().expect("build.lua is read");
+    assert_eq!((config.string("module"), &config.error), (Some("demo"), &None));
+}
+
+#[test]
 fn the_package_under_development_is_read_from_its_dtx() {
     if !installed() {
         return;
