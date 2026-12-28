@@ -21,9 +21,10 @@ on:
 permissions:
   contents: read
 
+# A push takes the place of the one before it. Only the deployment itself is never interrupted (`publish`).
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   wasm:
@@ -66,17 +67,20 @@ jobs:
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
       # pdftocairo turns the logo into SVG, the encoders make the showcase's AVIF, WebP and MP4
-      - name: Install the build tools
+      - &tools
+        name: Install the build tools
         run: |
           apt-get -o Acquire::Retries=5 update
           apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git xz-utils ca-certificates python3 pandoc poppler-utils curl ffmpeg webp libavif-bin
 
       # With the tags: build.py stars the version when what the site ships differs from the release's tag.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - &checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
       # The checkout belongs to another user than the container's root: git refuses it otherwise.
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - &trusted
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install Lean
         run: |
@@ -84,17 +88,20 @@ jobs:
           tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP" elan-init
           "$RUNNER_TEMP/elan-init" -y --default-toolchain none
 
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      - &rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: pages
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Install esbuild
+      - &esbuild
+        name: Install esbuild
         run: |
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 typescript@5.9.3
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
@@ -103,7 +110,8 @@ jobs:
         run: ./scripts/typecheck-site.sh
 
       # What the build fetches: pinned files and the lists of packages, kept for when a host is down.
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - &fetched-before
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: &fetched |
             site-work/browser-tex
@@ -136,7 +144,8 @@ jobs:
         run: target/ci/satex-doc
 
       # Of texdb.yml's last run, where there is one: build.py takes the checked-in pack otherwise.
-      - name: Fetch the package database
+      - &database
+        name: Fetch the package database
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/texdb.py latest --repo "$GITHUB_REPOSITORY" --to site-work/texdb-pack
@@ -196,6 +205,100 @@ jobs:
         id: lacks
         run: |
           { echo "text<<END-OF-LACKS"; cat site-work/left-out.txt; echo "END-OF-LACKS"; } >> "$GITHUB_OUTPUT"
+
+  # The page without the slow data (`--fast`: the last run's caches, cards and lists), so that a fault of the page shows
+  # in minutes. `e2e` runs the same scenarios again on the whole site before it deploys.
+  early:
+    name: The page, early
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+    steps:
+      - *tools
+      - *checkout
+      - *trusted
+      - *rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: pages
+          save-if: false
+      - *node
+      - *esbuild
+      - *fetched-before
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: *remembered
+          key: site-memo-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}
+          restore-keys: site-memo-
+      - name: Build satex and the playground's server
+        run: cargo build --locked --profile ci --features tools --bin satex --bin satex-playground
+      - *database
+      - name: Build the page
+        timeout-minutes: 40
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SATEX_WASM_READY: wasm.ready
+          SATEX_SHOTS: 'off'
+        run: |
+          python3 scripts/ci-await-artifact.py wasm wasm wasm-build wasm.ready &
+          python3 doc/site/build.py --fast --satex target/ci/satex --wasm wasm-build --work site-work --out site
+          tar -cf artifact.tar -C site .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: early-server
+          path: |
+            target/ci/satex
+            target/ci/satex-playground
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: early-site
+          path: artifact.tar
+          retention-days: 1
+          overwrite: true
+
+  early-e2e:
+    name: Browser scenarios, early (${{ matrix.shard }})
+    needs: early
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Chromium keeps a page's images in /dev/shm, 64 MB in a container by default: the tab dies on the thesis.
+    container:
+      image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+      options: --shm-size=2g
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    env:
+      # one page takes 3 to 4 GB beside TeX and the server, on 16 GB and 4 cores
+      E2E_JOBS: '1'
+      E2E_SITE: site
+      E2E_SERVER: target/ci/satex-playground
+    steps:
+      - name: Install Chromium
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates curl poppler-utils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: ./.github/actions/built-site
+        with:
+          site: early-site
+          server: early-server
+      - name: Run the scenarios
+        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --out target/e2e/ci
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: early-e2e-${{ strategy.job-index }}
+          path: target/e2e
+          retention-days: 7
+          overwrite: true
 
   # The quick browser scenarios (doc/site/e2e) on the very site that deploys next. Nothing deploys while one is red.
   e2e:
@@ -282,7 +385,10 @@ jobs:
           node doc/site/chaos.mjs http://localhost:8001/
 
   publish:
-    needs: [generate, e2e]
+    needs: [generate, early-e2e, e2e]
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
