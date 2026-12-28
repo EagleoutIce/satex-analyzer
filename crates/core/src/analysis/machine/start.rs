@@ -1,18 +1,13 @@
-//! Running a document: setup, build passes, begin and conclude.
+//! Running a document: setup, the build's runs, the start and end of a run. Start at [`Machine::analyze`].
 
 use super::*;
 use crate::analysis::facts::Code;
 use crate::util::ends::{Ends as _, class_file, package_file};
 use crate::util::slot::Held;
 
-/// The file a bibliography or index tool makes: where, and its text, None where the tool writes none.
 type Made = Option<(PathBuf, Option<String>)>;
 
-/// The names a machine holds, the first after the empty one whatever the engine. No file can
-/// spell the odd ones with the catcodes a run starts with.
-///
-/// Names a learned run's writes use (`calls::HANDED`) are among them: made when first learned,
-/// they numbered every later name by how the earlier calls ran.
+/// Names learned runs write are among them: interned only when first learned, they would number later names differently.
 const FIRST_NAMES: [&str; 18] = [
     "\u{2}handed argument:0",
     "\u{2}handed argument:1",
@@ -34,7 +29,6 @@ const FIRST_NAMES: [&str; 18] = [
     "output",
 ];
 
-/// A finding of the run as a whole, made where no machine is at hand to diagnose it.
 fn finding(code: Code, span: Span, message: String) -> crate::analysis::facts::Diagnostic {
     crate::analysis::facts::Diagnostic {
         severity: code.severity(),
@@ -50,18 +44,15 @@ fn finding(code: Code, span: Span, message: String) -> crate::analysis::facts::D
 }
 
 impl<'a> Machine<'a> {
-    /// The names and meanings `engine` starts INITEX with.
     fn initex(cfg: &Config, engine: crate::project::config::Engine) -> (Interner, Env) {
         let binary = crate::caches::programs::program(cfg, engine.as_str());
         crate::engine::builtins::absent_primitives(engine, binary.as_deref(), |probe, ask| {
-            // The question is part of the topic: another catalog asks anew.
             let topic = format!("primitives-{:016x}", format::digest(probe.as_bytes()));
             let cache = format::enabled_cache_dir(cfg);
             let binary = binary.as_deref().map(|b| b.to_string_lossy().into_owned()).unwrap_or_default();
             crate::caches::distribution::probed(&binary, &topic, cache.as_deref(), ask)
         });
         let mut interner = Interner::default();
-        // Sym(0) is the empty name, used where an event has no subject.
         interner.intern("");
         let [.., unknown, unknown_digits, unknown_more, _, _] = FIRST_NAMES.map(|name| interner.intern(name));
         let table = kernel_meanings(&mut interner, engine);
@@ -82,8 +73,7 @@ impl<'a> Machine<'a> {
         crate::analysis::graph::use_call_rows(cfg.call_rows);
         let project = Project::discover_with(&base, &cfg.l3build);
         let plugins = Plugins::resolve(cfg, &project);
-        // TEXINPUTS etc., in kpathsea's own precedence: environment, then
-        // the project's `latexmkrc`/Makefile, then `satex.yaml`'s `paths.*`.
+        // In kpathsea's precedence: environment, then the project's latexmkrc or Makefile, then `satex.yaml`.
         let resolver = Resolver::for_project(cfg, &project);
         let engine = plugins.engine;
         let (mut interner, env) = Self::initex(cfg, engine);
@@ -99,7 +89,6 @@ impl<'a> Machine<'a> {
             pseudo_file,
             output_sym,
         ] = FIRST_NAMES.map(|name| interner.intern(name));
-        // No format yet: INITEX's table. A format installs its own.
         let mut catcodes = CatcodeTable::initex();
         catcodes.at_letter(cfg.at_letter);
         Self {
@@ -494,8 +483,6 @@ impl<'a> Machine<'a> {
             material: Default::default(),
             page_touched: false,
             page_grew: false,
-            // tex.web § 991: the job starts with an empty page.
-            // Its items are recorded for the page's marks.
             natural: crate::engine::mode::Looked::new(Some({
                 let mut n = crate::engine::mode::Natural {
                     tail: [crate::engine::mode::Last::Empty; crate::engine::mode::TAIL],
@@ -513,8 +500,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::run`], where a bug in satex ends the run with a gap
-    /// instead of a crash: what was read so far is still reported.
     pub(super) fn run_guarded(&mut self) {
         let Err(bug) = crate::util::guard::caught(|| self.run()) else { return };
         self.out.exhausted = true;
@@ -522,23 +507,17 @@ impl<'a> Machine<'a> {
         self.diagnose(Code::InternalError, span, bug.message("here"));
     }
 
-    /// [`Machine::analyze_expecting`], or what the document cache
-    /// ([`crate::caches::document`]) holds of it.
     pub fn analyze(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         Machine::analyze_after(source, path, cfg, None)
     }
 
-    /// [`Machine::analyze`], numbering its names as `last` did, the names of the run before an edit: what that run
-    /// left about names can then be compared ([`crate::analysis::probe::carry_ends`]).
     pub fn analyze_after(source: &str, path: Option<&Path>, cfg: &'a Config, last: Option<&Interner>) -> Analysis {
         let (analysis, later) = Machine::analyze_named(source, path, cfg, last);
         later.into_iter().for_each(Deferred::store);
         analysis
     }
 
-    /// [`Machine::analyze`] without writing the checkpoints yet; the caller stores them later
-    /// ([`Deferred::store`]). Written aside and renamed, so a stopped process leaves them whole.
-    /// The command line's run: a text piped in is built like a file, as the job `texput`.
+    /// The checkpoints are written aside and renamed, so a stopped process leaves them whole.
     pub fn analyze_later(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Analysis, Option<Deferred<'a>>) {
         Machine::analyze_named(source, path.or(Some(Path::new(NO_FILE))), cfg, None)
     }
@@ -561,10 +540,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::analyze_once`]. A package or class that uses names it never
-    /// defines runs once more, after what the packages on disk expect loaded
-    /// (`load.expect_detect`), kept when that run defines more. With `disk`, the
-    /// build resumes from the last process's checkpoints ([`checkpoint::disk`]).
     pub(super) fn analyze_expecting(
         source: &str,
         path: Option<&Path>,
@@ -626,7 +601,6 @@ impl<'a> Machine<'a> {
         if let Some((mut second, expected)) =
             Machine::expecting(&best, main, class, |expect| run(engine.map(|e| e.1), expect))
         {
-            // the premises of the run before hold for this one too
             let said = best.facts.diagnostics.iter().filter(|d| d.code == Code::ExpectedLoad);
             second.facts.diagnostics.extend(said.cloned().collect::<Vec<_>>());
             assume(&mut second, expected.message());
@@ -635,8 +609,6 @@ impl<'a> Machine<'a> {
         (best, later)
     }
 
-    /// The LaTeX program whose engine has every primitive the main file runs and this run's engine lacks, with them.
-    /// Only where nothing named an engine.
     fn expected_engine(first: &Analysis) -> Option<(&'static str, crate::project::config::Engine, Vec<String>)> {
         use crate::project::config::Engine;
         if first.plugins.source(crate::plugins::Kind::Engine) != "default" {
@@ -653,19 +625,13 @@ impl<'a> Machine<'a> {
         Some((program, engine, names))
     }
 
-    /// `first` run again after what the package `own` finds in it needs, where that leaves it less unmet. What it needs
-    /// is what its code says, never which file happens to load it:
-    ///
-    /// * a class it tests for, names in an error of its own, or tests a command of, where it raises an error without
-    /// * a class whose command it runs
-    /// * the packages whose commands it runs. Where those do not work alone, the class they are a part of.
+    /// Judged by what the file's code says, not by which file happens to load it.
     pub fn expecting(
         first: &Analysis,
         own: impl Fn(&Analysis) -> Option<FileId> + Copy,
         class: bool,
         mut run: impl FnMut(&[String]) -> Analysis,
     ) -> Option<(Analysis, Expected)> {
-        /// Classes tried, a run each.
         const TRIED: usize = 3;
         let lacks = Unmet::of(first, own);
         if lacks.names.is_empty() && lacks.errors.is_empty() {
@@ -674,7 +640,6 @@ impl<'a> Machine<'a> {
         let file = own(first)?;
         let path = Path::new(&first.files.get(usize::from(file))?.path);
         let name = path.file_name()?.to_string_lossy().into_owned();
-        // a primitive is an engine's, whatever file writes over it
         let names: Vec<&String> =
             lacks.names.iter().filter(|n| crate::engine::exec::primitive_of_any(n).is_none()).collect();
         if names.is_empty() && lacks.errors.is_empty() {
@@ -689,7 +654,6 @@ impl<'a> Machine<'a> {
             &first.settings.limits,
         );
 
-        // what the file asked for before it raised an error
         let mut tested: Vec<&str> = Vec::new();
         if !lacks.errors.is_empty() {
             for (_, touched) in first.facts.touched.iter().filter(|(f, _)| *f == file) {
@@ -709,7 +673,6 @@ impl<'a> Machine<'a> {
         let fits = |file: &str| file != name && !loaded.contains(file) && !exports.reaches(file, &name);
         let known = |file: &str| exports.files.iter().any(|f| f == file);
 
-        // classes by how much of what the file says they answer
         let mut classes: Vec<(String, usize)> = Vec::new();
         let mut vote = |class: &str, by: usize| {
             if fits(&class_file(class)) {
@@ -737,7 +700,6 @@ impl<'a> Machine<'a> {
         let asked = tested.iter().filter_map(|t| t.strip_prefix("ver@")?.package_stem());
         let asked: Vec<String> = asked.filter(|p| fits(&package_file(p))).map(str::to_string).collect();
 
-        // a second run and whether what it read first lacks names itself, which is then no file to read alone
         let mut attempt = |class: Option<&String>, packages: &[String], among: &[String]| {
             let files: Vec<String> = class.into_iter().chain(packages).cloned().collect();
             let second = run(&files);
@@ -748,7 +710,6 @@ impl<'a> Machine<'a> {
             let met = !broken && left.meets(&lacks, &second);
             (met.then_some((second, expected)), broken, left.names.is_empty() && left.errors.is_empty())
         };
-        // packages that answer all of it need no class
         let (partly, broken) = match packages.is_empty() {
             true => (None, false),
             false => match attempt(None, &packages, &[]) {
@@ -774,10 +735,7 @@ impl<'a> Machine<'a> {
         asked.iter().take(TRIED).find_map(|p| attempt(None, std::slice::from_ref(p), &[]).0)
     }
 
-    /// The build as latexmk runs it (challenge 11): runs until the files read back
-    /// (`.aux`, `.toc`, ...) match the run before. The files live in the overlay,
-    /// never on disk. A run resumes from the last checkpoint before the first read
-    /// of a changed file. Past `limits.build_runs`, still changing files are read as unknown text.
+    /// The build's files live in the overlay, never on disk.
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
@@ -785,14 +743,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::analyze_once`], for a build of one run (`limits.build_runs` 1). TeX would run again where the run
-    /// wrote a file it looked for, or cited or indexed for one: then the limit cut the build.
     fn analyze_single(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         let Some(path) = path else { return Machine::analyze_once(source, None, cfg) };
         let (mut analysis, reads) = crate::project::overlay::logged(|| Machine::analyze_once(source, Some(path), cfg));
         let base = Machine::base_of(Some(path));
         let looked = |at: &Path| reads.iter().any(|r| r.path.components().eq(at.components()));
-        // An empty text is as good as no file.
         let filled = |text: &Option<String>| text.as_ref().is_none_or(|t| !t.trim().is_empty());
         let again = |(at, text): (PathBuf, Option<String>)| filled(&text) && looked(&at);
         let tool = |at: Option<PathBuf>, made: &dyn Fn() -> Made| {
@@ -813,9 +768,7 @@ impl<'a> Machine<'a> {
         analysis
     }
 
-    /// `run`, and once more where it hit a bug with packages served from their caches: those are read live then and
-    /// stored anew ([`package_cache::LIVE`]). What was kept may be what is wrong, and a document read to its end says
-    /// more than one read up to the bug. A run served nothing hits the same bug again, so it is not repeated.
+    /// A run served nothing from a cache would hit the same bug again, so it is not repeated.
     fn without_what_crashed(mut run: impl FnMut() -> Analysis) -> Analysis {
         let (analysis, served) = crate::util::slot::within(&package_cache::SERVED, false, &mut run);
         if !served || !analysis.crashed() || crate::analysis::probe::unwanted() {
@@ -833,7 +786,6 @@ impl<'a> Machine<'a> {
         crate::util::slot::within(&package_cache::LIVE, true, run).0
     }
 
-    /// [`Machine::build_from`], once more from nothing kept where a bug ended it ([`Machine::without_what_crashed`]).
     pub fn build(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -853,9 +805,8 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// [`Machine::analyze_build`] from `checkpoints`. With `keep`, they hold the build's
-    /// files for the next build of an edit (the language server's). The overlay has
-    /// them only while the build runs, else another run would read them as project files.
+    /// The overlay holds the build's files only while the build runs, else another run would read them as project
+    /// files.
     fn build_from(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -868,36 +819,25 @@ impl<'a> Machine<'a> {
         let base = Machine::base_of(Some(path));
         let mut files = BuildOverlay::default();
         let mut widened: HashSet<PathBuf> = HashSet::default();
-        // The widened files a run wrote exact, each once: the run after reads what that one wrote.
         let mut narrowed: HashSet<PathBuf> = HashSet::default();
-        // Each file's texts the runs wrote, to tell a cycle from growth.
         let mut written: HashMap<PathBuf, HashSet<String>> = HashMap::default();
-        // Each file's line keys the last run changed ([`line_changes`]).
         let mut moved: HashMap<PathBuf, HashSet<String>> = HashMap::default();
         let mut run = 1;
-        // `limits.seconds` bounds the build, not each run: a run starts only if
-        // the time left fits one as long as the last. The clock starts once the
-        // kernel is in place. Package caching is no part of the budget ([`Analysis::caching`]).
+        // `limits.seconds` bounds the build: a run starts only if the time left fits one as long as the last.
         (checkpoints.build_started, checkpoints.build_caching) = (None, std::time::Duration::ZERO);
         checkpoints.least = if keep { 0 } else { cfg.cache.rejoin_steps };
         let elapsed = |c: &Checkpoints| {
             c.build_started.map_or(std::time::Duration::ZERO, |s| s.elapsed()).saturating_sub(c.build_caching)
         };
         let budget = std::time::Duration::from_secs(cfg.limits.seconds);
-        // Later runs replay the caches the first stored: the build reports the first.
         let mut caches = None;
-        // The last run that was not stopped by a budget, encoded ([`Report`]).
         let mut complete: Option<Report> = None;
         let mut history = Vec::new();
-        // The files of a finished build before this one, until run 1 says which it writes too.
         let mut left: Vec<PathBuf> = Vec::new();
         let mut leftovers = false;
-        // The finished build that left them: its files and runs.
         let mut before = BuildPending::default();
-        // Stopped for a newer text, the build leaves the last one's files ([`Checkpoints::analyze`]).
         let last = checkpoints.pending.clone().filter(|(run, _)| keep && run.is_none());
-        // A build an earlier process left between two runs goes on from there. One it finished
-        // left its files, as latexmk finds the last build's on disk: run 1 reads them.
+        // Run 1 reads the files a finished build left, as latexmk does.
         if let Some((earlier, pending)) = checkpoints.pending.take() {
             run = (pending.run + 1).min(runs);
             if pending.run == 0 {
@@ -919,7 +859,6 @@ impl<'a> Machine<'a> {
         }
         let in_build = (Held::new(&IN_BUILD, true), Held::new(&LINE_CHOICES, cfg.limits.line_choices.into()));
         let first = run;
-        // What keeping the last run for the report took ([`Report`]), said with the next run.
         let mut kept_in = std::time::Duration::ZERO;
         let mut analysis = loop {
             let before = elapsed(checkpoints);
@@ -930,15 +869,12 @@ impl<'a> Machine<'a> {
             let mut early: Vec<PathBuf> =
                 Machine::bbl_path(&base, path).into_iter().chain([Machine::job_file(path, "ind")]).collect();
             early.retain(|at| !crate::project::overlay::holds(at));
-            // Each build file as it was before this run, where the build changes it after
-            // ([`Report::Files`]): a `.bbl` the run makes itself was not there.
+            // A `.bbl` the run makes itself was not there before it, so it is not restored.
             let mut undo: Vec<(PathBuf, Option<String>)> = early.iter().map(|at| (at.clone(), None)).collect();
             let (mut analysis, _) =
                 crate::util::slot::within(&CUT_NOW, RUN_CUT.get() == run, || checkpoints.analyze(source, path));
             laps.lap("run");
             analysis.build_runs = run;
-            // A `.bbl` or `.ind` the run made when it looked for one ([`Machine::early_tool_file`]) is
-            // the build's. One the run did not read is gone, so the one made below counts as new.
             for at in early.iter().filter(|at| crate::project::overlay::holds(at)) {
                 files.placed.push(at.clone());
                 if !analysis.files.iter().any(|f| Path::new(&f.path).components().eq(at.components())) {
@@ -947,7 +883,6 @@ impl<'a> Machine<'a> {
             }
             crate::util::progress::phase("bibliography and index");
             let mut gone = Machine::tool_files(&mut analysis, &base, path);
-            // One this document does not write any more is gone, as in a build from nothing.
             let writes = |at: &PathBuf| analysis.written.iter().any(|(name, _)| base.join(name) == *at);
             let dead = |at: &PathBuf| !analysis.stopped() && !writes(at) && !gone.contains(at);
             let dead: Vec<PathBuf> = std::mem::take(&mut left).into_iter().filter(dead).collect();
@@ -955,14 +890,11 @@ impl<'a> Machine<'a> {
             laps.lap("bibliography, index");
             history.push(analysis.written.clone());
             caches.get_or_insert_with(|| (analysis.package_caches.clone(), analysis.format.clone()));
-            // A budget stopped it: no other run, and the last one that ran
-            // to its end says more than this one.
             if analysis.exhausted {
                 let bugs: Vec<Diagnostic> =
                     (analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InternalError))
                         .map(|d| Diagnostic { span: Span::default(), origin: None, ..d.clone() })
                         .collect();
-                // A hit's place names a file of this run's table: kept by path.
                 let hits = |a: &mut Analysis| -> Vec<(LimitHit, Option<String>)> {
                     let hits = std::mem::take(&mut a.limits);
                     let path = |h: &LimitHit| a.files.get(h.at.file as usize).map(|f| f.path.clone());
@@ -970,7 +902,7 @@ impl<'a> Machine<'a> {
                 };
                 let (mut earlier, hits) = match complete.take() {
                     Some(Report::Files(before)) => {
-                        // This run goes before the last runs again: two runs are never held at once.
+                        // Two runs are never held at once.
                         let hits = hits(&mut analysis);
                         drop(analysis);
                         let again =
@@ -983,7 +915,6 @@ impl<'a> Machine<'a> {
                     },
                     None => break analysis,
                 };
-                // Not a green: the file table may differ, so said at no place.
                 for (mut hit, path) in hits {
                     hit.at = match earlier.files.iter().position(|f| Some(&f.path) == path.as_ref()) {
                         Some(id) => Span { file: id as FileId, ..hit.at },
@@ -992,8 +923,7 @@ impl<'a> Machine<'a> {
                     earlier.limits.push(hit);
                 }
                 earlier.exhausted = true;
-                // Time cut the run, not the build: a later process starts this run again
-                // from the files it read, with its own time.
+                // Time cut the run, not the build: a later process starts it again with its own time.
                 if cfg.limits.seconds > 0 && earlier.limits.iter().any(|hit| hit.key == "seconds") {
                     earlier.build_pending =
                         Some(Box::new(Machine::pending(run - 1, &mut files.placed, &widened, &written)));
@@ -1013,13 +943,8 @@ impl<'a> Machine<'a> {
                 });
                 break earlier;
             }
-            // the run started with the earlier runs' caching ([`Checkpoints::build_caching`])
             checkpoints.build_caching = analysis.caching;
             let took = elapsed(checkpoints).saturating_sub(before);
-            // What the run read or defined that a build file defines: keys (`\ref`
-            // tests `\r@⟨key⟩`), expanded macros (`\@abspage@last`), and defined ones
-            // (`\slnc@note`, for lines its read loop would run). A changed line naming none of them changes nothing the run depends on.
-            // Built for the first changed line only.
             let referenced = std::cell::LazyCell::new(|| -> crate::fixed::HashSet<String> {
                 let read = |o: &&Occurrence| matches!(o.kind, OccKind::Ref | OccKind::Cite | OccKind::KeyUse);
                 analysis.facts.occurrences.iter().filter(read).map(|o| format!("{{{}}}", o.key)).collect()
@@ -1030,8 +955,7 @@ impl<'a> Machine<'a> {
                     .map(|n| analysis.interner.name(n))
                     .collect()
             });
-            // A line that names nothing (counttexruns' run count) is data a `\read`
-            // takes as it stands: what the run made of it is not seen here.
+            // The run's use of such a line cannot be seen here, so it counts as referenced.
             let reads = |line: &str| {
                 !line.trim().is_empty() && !line.contains('\\')
                     || referenced.iter().any(|key| line.contains(key.as_str()))
@@ -1040,8 +964,7 @@ impl<'a> Machine<'a> {
                         end > 0 && expanded.contains(&cs[..end])
                     })
             };
-            // A run on the files of the build before reports what it read there: those must set the
-            // same things in the same order, as a build from nothing reads this document's own.
+            // A run on the earlier build's files must set the same things in the same order as one from nothing.
             let joined = |t: &str| t.chars().any(crate::engine::tex::written_join);
             let others = |old: &str, new: &str| {
                 leftovers && run == first && !joined(old) && !old.lines().map(line_key).eq(new.lines().map(line_key))
@@ -1051,23 +974,17 @@ impl<'a> Machine<'a> {
                     (old.lines().collect(), new.lines().collect());
                 old.symmetric_difference(&new).any(|line| reads(line))
             };
-            // Only a file the run read, or looked for, sends it round again.
-            // Still goes to the overlay, as TeX leaves it on disk.
             let looked = checkpoints.looked();
             let read_files: Vec<&Path> =
                 analysis.files.iter().filter(|f| !f.sought).map(|f| Path::new(&f.path)).collect();
             let missing = |at: &Path| !read_files.iter().any(|p| p.components().eq(at.components()));
             let mut narrows = false;
-            // The run before the last moved no line that the one before it moved, and none is read as a join: the
-            // build is settling. So the next run reads the files as they stand, and ends the build where it leaves
-            // them so. Only where it moves a line once more does one run past the bound read the join: read
-            // earlier, page numbers that are settling would be any number.
+            // Reading the join earlier would turn settling page numbers into any number.
             if run + 1 == runs && run > u32::from(cfg.limits.build_widen_after) && !confirms && widened.is_empty() {
                 let moves_on = analysis.written.iter().any(|(name, text)| {
                     let at = base.join(name);
                     let now = crate::project::overlay::text(&at).unwrap_or_default();
                     let again = |k: &String| moved.get(&at).is_some_and(|before| before.contains(k));
-                    // A line of data that came with the last run and is gone again moved twice too.
                     let gone = |t: &str| data_lines(t, &now).any(|l| again(&l.to_string()));
                     joined(&now) || text.as_ref().is_some_and(|t| line_changes(&now, t).iter().any(again) || gone(t))
                 });
@@ -1075,23 +992,15 @@ impl<'a> Machine<'a> {
                     (runs, confirms) = (runs + 1, true);
                 }
             }
-            // Files this run left changed, and whether that means another run.
             let mut changed: Vec<(PathBuf, Option<String>, bool)> = analysis
                 .written
                 .iter()
-                // A file a program made (`\write18`) is not text the run wrote:
-                // what is known of it (a PDF's size) is kept apart, not in the overlay.
                 .filter(|(name, text)| text.is_some() || cfg.load.is_build_file(&base.join(name)))
                 .filter_map(|(name, text)| {
                     let at = base.join(name);
-                    // The run's own copy only: one on disk is an engine's.
                     let now = crate::project::overlay::text(&at);
-                    // A file not there yet is an empty one. One the run looked
-                    // for and did not find gets read whole next time: the commands
-                    // in it (`\contentsline`) were never expanded, so no line of it
-                    // can be judged by what the run read.
-                    // A file only `\read` took lines of (logreq checks the head of its `.run.xml`)
-                    // is read alike while the lines taken stand: the read saw no other.
+                    // A missing file is an empty one. A file the run looked for and missed is read whole next time.
+                    // A file only `\read` took lines of is read alike while those lines stand.
                     let taken = crate::project::overlay::lines_taken(checkpoints.reads(), &at).map(|k| k as usize);
                     let alike =
                         |old: &str, new: &str| taken.is_some_and(|k| old.lines().take(k).eq(new.lines().take(k)));
@@ -1102,15 +1011,10 @@ impl<'a> Machine<'a> {
                                 || others(old, new)
                                 || !alike(old, new) && matters(old, new))
                     });
-                    // A line changed again by a rerun (a label's page that moves on) is
-                    // read as the join of both texts: a widening, so the build settles.
-                    // Lines only added (`\bibcite`) or changed once stay exact. A widened
-                    // file is only joined, so its text only grows, and a file the build before
-                    // left joined stays so. One written exact from the join does not hang on which
-                    // text it read, so it is written so from itself: one more run reads it exact.
+                    // A line changed again by a rerun is read as the join of both texts, so the build settles.
+                    // A widening, so the build settles: a widened file is only ever joined.
                     let left_joined = || run == first && now.as_deref().is_some_and(joined);
                     let changes = text.as_ref().map(|t| line_changes(now.as_deref().unwrap_or_default(), t));
-                    // -vv: what kind of line moved, to see what keeps a build from settling.
                     if cfg.verbose >= 2
                         && let Some(moved) = changes.as_ref().filter(|c| !c.is_empty())
                     {
@@ -1134,7 +1038,6 @@ impl<'a> Machine<'a> {
                     let widen = widened.contains(&at)
                         || left_joined()
                         || run > u32::from(cfg.limits.build_widen_after)
-                            // The first run wrote every line anew: a second run's change is one again.
                             && changes.is_some_and(|c| c.iter().any(|k| run == 2 || before.contains(k)));
                     if widen {
                         widened.insert(at.clone());
@@ -1144,9 +1047,6 @@ impl<'a> Machine<'a> {
                     let exact = |t: &str| widen && now.as_deref().is_some_and(joined) && !joined(t);
                     let text = match text {
                         Some(t) if run + 1 < runs && !widen => t.clone(),
-                        // Not past the bound: there the build ends on the join, which holds this text.
-                        // Nor for an edit's run: a build from nothing ends on the join too, and the key would wait
-                        // for a whole run more.
                         Some(t)
                             if run < runs && exact(t) && !(keep && left_joined()) && narrowed.insert(at.clone()) =>
                         {
@@ -1168,8 +1068,7 @@ impl<'a> Machine<'a> {
                     (now.as_deref() != Some(text.as_str())).then_some((at, Some(text), again))
                 })
                 .collect();
-            // A build from nothing ends with its first run where no file that run looked for got a line. A run on files
-            // the last build left, or on what a run made of them, goes again without them then: that one found none.
+            // A run on files the last build left goes again without them, since a build from nothing found none.
             let looked_for = |at: &Path| looked.iter().any(|p| p.components().eq(at.components()));
             let blank = |text: &Option<String>| text.as_ref().is_some_and(|t| t.trim().is_empty());
             if leftovers
@@ -1219,7 +1118,6 @@ impl<'a> Machine<'a> {
                     now.lines().filter(|l| !new.contains(l)).for_each(|l| crate::util::progress::note!("  - {l}"));
                 }
             }
-            // A run that read a join: the report holds for every value the join names, and says so.
             let read_joined = |at: &&PathBuf| crate::project::overlay::text(at).is_some_and(|t| joined(&t));
             let mut names: Vec<_> = (files.placed.iter().filter(read_joined).filter_map(|at| at.file_name()))
                 .map(|n| n.to_string_lossy().into_owned())
@@ -1239,8 +1137,7 @@ impl<'a> Machine<'a> {
             if !changed.iter().any(|c| c.2) {
                 break analysis;
             }
-            // A file read back that gained a line not known: the next run would read less than
-            // this one did, so it cannot settle. The build ends here, as at its last run.
+            // The next run would read less than this one, so the build cannot settle.
             let worse = changed.iter().filter(|c| c.2).find(|(at, text, _)| {
                 let now = crate::project::overlay::text(at).unwrap_or_default();
                 text.as_deref()
@@ -1254,7 +1151,6 @@ impl<'a> Machine<'a> {
                 ));
                 break analysis;
             }
-            // files still change at the last run: TeX would run again
             if run >= runs && !narrows {
                 analysis.limits.push(LimitHit {
                     key: "build_runs",
@@ -1264,9 +1160,6 @@ impl<'a> Machine<'a> {
                 });
                 break analysis;
             }
-            // A rerun of the files this run read may rejoin its states ([`Machine::rejoin`]),
-            // costing only the stretches it cannot skip. A cut ends it soundly: the report
-            // is this run's, and a later process goes on from the files.
             let rejoins = cfg.cache.rejoin && changed.iter().filter(|c| c.2).all(|(at, ..)| !missing(at));
             let names = changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name());
             crate::util::progress::again(&names.map(|n| n.to_string_lossy().into_owned()).collect::<Vec<_>>());
@@ -1282,8 +1175,6 @@ impl<'a> Machine<'a> {
                 }
                 files.placed.push(at);
             }
-            // No time for a run as long as the last (or none left for one that may rejoin): the
-            // build stops between two runs, and a later process goes on from its files.
             let next = if rejoins { std::time::Duration::ZERO } else { took };
             if cfg.limits.seconds > 0 && (elapsed(checkpoints) + next >= budget || BUILD_CUT.get() == run) {
                 analysis.limits.push(LimitHit {
@@ -1300,14 +1191,11 @@ impl<'a> Machine<'a> {
             }
             let reading = std::time::Instant::now();
             super::stream::passed(&analysis);
-            // the reader's time is none of the build's
             if let Some(started) = checkpoints.build_started.as_mut() {
                 *started += reading.elapsed();
             }
             run += 1;
-            // Its tables would stay beside the next run's, so only its files are kept, to
-            // run it again should the next stop. If the time left cannot hold two runs as
-            // long as this one, the run is kept encoded.
+            // Keeping the run's tables beside the next run's would double memory.
             let clock = std::time::Instant::now();
             complete = match cfg.limits.seconds > 0 && elapsed(checkpoints) + took * 2 >= budget {
                 true => Report::keep(analysis, cfg.verbose >= 2),
@@ -1323,8 +1211,6 @@ impl<'a> Machine<'a> {
         if !analysis.stopped() {
             analysis.build_files = Machine::build_files(&mut files.placed);
         }
-        // A build whose runs wrote the last one's files as they found them, not joined into them,
-        // is at that one's fixpoint: the runs that led there, a cycle among them, stand for its own.
         let found = |name: &String, text: &String| before.files.iter().any(|(at, t)| at.ends_with(name) && t == text);
         let same =
             |run: &Vec<(String, Option<String>)>| run.iter().all(|(n, t)| t.as_ref().is_some_and(|t| found(n, t)));
@@ -1340,16 +1226,13 @@ impl<'a> Machine<'a> {
             });
         }
         drop(files);
-        // the user's dependency file, not the one depp wrote during the build
         analysis.plugins.depp = crate::plugins::depp::needs(&analysis);
         (analysis.package_caches, analysis.format) = caches.unwrap_or_default();
         analysis.written_runs = history.into();
         analysis
     }
 
-    /// The bibliography tool's and makeindex's files, made from what the run wrote, added to
-    /// it. One a tool makes no more is gone, as in a fresh build: a copy an earlier build left
-    /// stays no input (an entry removed from the `.bib` leaves its `\cite` undefined).
+    /// A file a tool no longer makes is removed, as a fresh build would lack it.
     fn tool_files(analysis: &mut Analysis, base: &Path, path: &Path) -> Vec<PathBuf> {
         let mut gone = Vec::new();
         let mut unreadable = Vec::new();
@@ -1378,8 +1261,7 @@ impl<'a> Machine<'a> {
         gone
     }
 
-    /// The file a tool makes at `at`, or, where a bug in satex ends its making, any text and the finding that says so:
-    /// the document's runs and lints stand, and nothing is claimed about what the file holds.
+    /// The document's runs and lints stand, and nothing is claimed about what the file holds.
     pub(super) fn contained(
         doing: &str,
         at: Option<PathBuf>,
@@ -1394,8 +1276,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Build run `run` once more, from the files it read ([`Report::Files`]). `undo` holds the
-    /// files as before each later run, latest first. Its time is its own, not the build's.
     fn run_again(
         checkpoints: &mut checkpoint::Checkpoints<'a>,
         source: &str,
@@ -1414,7 +1294,6 @@ impl<'a> Machine<'a> {
         };
         let now = undo.iter().flat_map(|u| u.iter()).map(|(at, _)| (at.clone(), crate::project::overlay::text(at)));
         let now: Vec<_> = now.collect();
-        // Each file's first change is taken back last: it is left as before run `run`.
         put(undo.iter().flat_map(|u| u.iter().rev()).cloned().collect());
         if verbose {
             crate::util::progress::note!("satex: build run {run} again, for the report");
@@ -1427,7 +1306,6 @@ impl<'a> Machine<'a> {
         analysis
     }
 
-    /// The build after its run `run`, for a later process to go on from.
     pub(super) fn pending(
         run: u32,
         placed: &mut Vec<PathBuf>,
@@ -1443,27 +1321,21 @@ impl<'a> Machine<'a> {
         BuildPending { run, files: Machine::build_files(placed), widened, written, runs: Vec::new() }
     }
 
-    /// The build's files in the overlay, by path.
     pub(super) fn build_files(placed: &mut Vec<PathBuf>) -> Vec<(PathBuf, String)> {
         placed.sort();
         placed.dedup();
         placed.iter().filter_map(|at| Some((at.clone(), crate::project::overlay::text(at)?))).collect()
     }
 
-    /// The file with extension `ext` the job at `path` names: that of a piped text ([`NO_FILE`]) is `texput`.
     fn job_file(path: &Path, ext: &str) -> PathBuf {
         if path == Path::new(NO_FILE) { Path::new("texput") } else { path }.with_extension(ext)
     }
 
-    /// Where the build's bibliography tool leaves its `.bbl`.
     pub(super) fn bbl_path(base: &Path, path: &Path) -> Option<PathBuf> {
         Some(base.join(Machine::job_file(path, "bbl")))
     }
 
-    /// The build's `.bbl` or `.ind`, made when its first run looks for it, from the citations or index entries so far.
-    /// Where `\bibliography` or `\printindex` stands after them, the tool's input is complete, so
-    /// the build needs a run less. At the run's end the file is made from the whole run and
-    /// compared: a later citation changes it, and the build goes round again.
+    /// The file is made again from the whole run and compared, so a later citation sends the build round again.
     pub(crate) fn early_tool_file(&mut self, name: &str) {
         let name = name.trim();
         if self.building_kernel
@@ -1482,10 +1354,7 @@ impl<'a> Machine<'a> {
         if at.file_name() != Path::new(name).file_name() || crate::project::overlay::holds(&at) {
             return;
         }
-        // What the run wrote so far, related as its end relates it: the same keys, the same file.
-        // Entries wait for their page to ship: the page set now.
         let mut so_far = self.clone();
-        // a bug here is told at the run's end, where the file is made again
         let made = || match index {
             true => {
                 crate::util::seen::own(|| so_far.ship_pending());
@@ -1504,11 +1373,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The `.bbl` the build's bibliography tool would make from the
-    /// entries the document cites, as satex writes it: where it goes and
-    /// its text. None without a bibliography database or a citation.
-    /// A database that cannot be read is pushed to `unreadable`, and the file is then any text: its
-    /// entries may be cited, so a `.bbl` made from the readable ones would be a claim about them.
+    /// An unreadable database makes the file any text: a `.bbl` from the readable ones would claim too much.
     pub(super) fn virtual_bbl(analysis: &Analysis, base: &Path, path: &Path, unreadable: &mut Vec<PathBuf>) -> Made {
         let cites = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite);
         let keys: Vec<&str> = cites.map(|o| o.key.as_str()).collect();
@@ -1527,7 +1392,6 @@ impl<'a> Machine<'a> {
             }
         }
         let at = Machine::bbl_path(base, path)?;
-        // The `.bbl` as any text, unless an editor holds it.
         let any_text = |at: PathBuf| {
             let text = || format!("{}\n", crate::engine::tex::UNKNOWN_ANY);
             (!crate::project::overlay::holds(&at)).then(|| (at, Some(text())))
@@ -1545,9 +1409,7 @@ impl<'a> Machine<'a> {
             crate::plugins::bib::reader(analysis),
             &model.macros,
         );
-        // The entry of each key, the first of a name; `*` cites every entry left.
         let mut named: HashMap<String, usize> = HashMap::default();
-        // a `@control` hands the style its settings (biblatex, REVTeX), no work
         for (i, e) in known.iter().enumerate().filter(|(_, e)| e.kind != "control") {
             model.names(e).for_each(|k| _ = named.entry(model.key(k)).or_insert(i));
         }
@@ -1563,14 +1425,12 @@ impl<'a> Machine<'a> {
             if !taken.insert(i) {
                 continue;
             }
-            // BibTeX writes the key as first cited, biber as the entry spells it
             let key = if model.biblatex { known[i].key.as_str() } else { key };
             cited.push(crate::plugins::bib::Entry { key: key.to_string(), ..known[i].clone() });
         }
         if cited.is_empty() {
             return Some((at, None));
         }
-        // a `crossref` parent's fields: every one with BibTeX, biblatex's rules with biber
         let to = |parent: &str, kind: &str, f: &str| match model.biblatex {
             true => model.inherited(parent, kind, f),
             false => vec![f.to_string()],
@@ -1579,8 +1439,6 @@ impl<'a> Machine<'a> {
             cited.iter().map(|e| crate::plugins::bib::inherit(e, &known, to)).collect();
         let cited: Vec<&crate::plugins::bib::Entry> = inherited.iter().collect();
         let loaded = |name: &str| analysis.facts.loads.iter().any(|l| l.name == name);
-        // biblatex names its list in the `.bcf` it wrote.
-        // With BibTeX its control entry (`\jobname-blx.bib`) ends in the sorting that names the list.
         let written =
             |end: &str| analysis.written.iter().find(|(n, _)| n.ends_with(end)).and_then(|(_, t)| t.as_deref());
         let bcf = written(".bcf");
@@ -1590,10 +1448,8 @@ impl<'a> Machine<'a> {
         let named = named.map(|sorting| format!("{sorting}/global//global/global/global"));
         let list =
             loaded("biblatex").then(|| named.as_deref().map_or_else(|| crate::plugins::bib::bcf_datalist(bcf), Some));
-        // A list not known: the last `.bbl` stays, or with none the file is any text.
         let Some(list) = list.map_or(Some(None), |l| l.map(Some)) else { return any_text(at) };
         let option = |key: &str| bcf?.split(&format!("<bcf:key>{key}</bcf:key>")).nth(1).map(str::trim_start);
-        // The control entry gives its options by place: the macro that writes it names each place.
         let writer = analysis.interner.lookup("blx@ctrl").map(|sym| analysis.env.meaning(sym));
         let value = |key: &str| match &control {
             Some(c) => {
@@ -1606,16 +1462,12 @@ impl<'a> Machine<'a> {
         let number = |key: &str| value(key)?.parse().ok();
         let sort_names = number("maxsortnames").zip(number("minsortnames"));
         let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
-        // BibTeX says it in its log alone
         missing.retain(|_| control.is_none());
         let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble, missing };
         let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }
 
-    /// One `\indexentry` argument split by makeindex's special characters: per level its sort key and
-    /// its shown text (they differ after the actual character), and the page format after the
-    /// encapsulator. A quoted character is plain.
     fn index_entry(entry: &str, marks: IndexMarks) -> (Vec<String>, Vec<String>, Option<String>) {
         let (mut keys, mut shown) = (Vec::new(), Vec::new());
         let (mut key, mut text, mut after_actual) = (String::new(), String::new(), false);
@@ -1657,16 +1509,11 @@ impl<'a> Machine<'a> {
         (keys, shown, format)
     }
 
-    /// The `.ind` makeindex makes from the `.idx` the run wrote, in its default style:
-    /// sorted by sort key (`key@shown`), sub-entries after `!`, one entry's pages merged,
-    /// a page format after `|` (`|textbf`). None without index entries.
     pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Option<(PathBuf, Option<String>)> {
         let at = Machine::job_file(path, "ind");
         let idx = analysis.written.iter().find(|(name, _)| name.ends_with(".idx")).and_then(|(_, t)| t.as_deref());
         let Some(idx) = idx else { return Some((at, None)) };
-        // (sort keys, shown levels, page as printed)
         let mut entries: Vec<(Vec<String>, Vec<String>, String)> = Vec::new();
-        // `doc` writes its entries for makeindex's `gind.ist`, any other class for the default style.
         let marks = match analysis.files.iter().any(|f| f.path.ends_with("/doc.sty")) {
             true => IndexMarks::GIND,
             false => IndexMarks::DEFAULT,
@@ -1695,7 +1542,6 @@ impl<'a> Machine<'a> {
             }
             letter = first;
             if *keys == last {
-                // another page of the same entry
                 if !text.ends_with(&format!(", {page}")) {
                     text.push_str(&format!(", {page}"));
                 }
@@ -1717,7 +1563,6 @@ impl<'a> Machine<'a> {
         Some((at, Some(text)))
     }
 
-    /// What the project around `base` holds, empty where discovery is off.
     pub fn discovered(cfg: &Config, base: &Path) -> crate::plugins::Discovery {
         match cfg.plugins.discovery {
             true => crate::plugins::discovery::around(base, cfg.limits.walkers(), cfg),
@@ -1725,9 +1570,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The directory a run of the file at `path` reads from. `-f doc.tex`
-    /// has an empty parent, not a missing one, so the filter is what keeps
-    /// a bare name rooted at the working directory.
     pub fn base_of(path: Option<&Path>) -> PathBuf {
         path.and_then(|p| p.parent().map(Path::to_path_buf))
             .filter(|p| !p.as_os_str().is_empty())
@@ -1735,7 +1577,6 @@ impl<'a> Machine<'a> {
     }
 
     pub fn analyze_once(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
-        // Memory is counted per run, apart from runs beside it in the process.
         let (_run, _entered) = crate::analysis::budget::Run::start();
         let (mut m, id) = Machine::begin(source, path, cfg);
         m.stream(id, source, None);
@@ -1744,9 +1585,6 @@ impl<'a> Machine<'a> {
         m.conclude(id, source)
     }
 
-    /// Runs the batch program `source` (a docstrip `.ins`, or a `.dtx` that unpacks itself) under `cfg`
-    /// ([`crate::project::literate::unpack`]): what it writes is kept with the place each line came from
-    /// ([`Analysis::origins`]).
     pub fn unpack(source: &str, batch: &Path, cfg: &Config) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
         crate::project::literate::unpacking(|| {
@@ -1757,20 +1595,15 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The files docstrip makes of `dtx` ([`crate::project::literate::products`]).
     pub fn products(dtx: &Path, source: &str, cfg: &Config) -> crate::project::literate::Products {
         let project = Project::discover_with(&Machine::base_of(Some(dtx)), &cfg.l3build);
         crate::project::literate::products(dtx, source, &crate::project::literate::project_batches(&project, cfg), cfg)
     }
 
-    /// A run of `source` set up to read it: the format installed, the
-    /// file's frame pushed, `\everyjob` run.
     pub(super) fn begin(source: &str, path: Option<&Path>, cfg: &'a Config) -> (Self, FileId) {
         Self::begin_after(source, path, cfg, None, false)
     }
 
-    /// The control words of `source` that plain.tex writes and the LaTeX of the run `out` lacks, as `\magnification`
-    /// and `\headline`. Not those the source defines itself, nor what a document's class makes (`\bf`, `load.alone`).
     fn plain_words<'s>(out: &Analysis, cfg: &Config, source: &'s str) -> Vec<&'s str> {
         let (Some(kernel), true) = (&out.kernel, out.plugins.kernel_assumed()) else { return Vec::new() };
         let written = |file: &str| -> Option<String> {
@@ -1788,7 +1621,6 @@ impl<'a> Machine<'a> {
         let mut found: Vec<&str> = words.iter().map(|w| w.0).filter(|w| !own.contains(w) && lacks(w)).collect();
         for (file, holds) in [("plain.tex".to_string(), true), (class_file(&cfg.load.alone), false)] {
             if !found.is_empty() {
-                // without the file (a playground without a class) nothing is told apart
                 let Some(text) = written(&file) else { return Vec::new() };
                 let there: HashSet<&str> = crate::plugins::code_words(&text).into_iter().map(|w| w.0).collect();
                 found.retain(|w| there.contains(w) == holds);
@@ -1797,8 +1629,6 @@ impl<'a> Machine<'a> {
         found
     }
 
-    /// Whether `source`, which names no format and was begun as LaTeX in `self`, is plain TeX: it uses commands only plain
-    /// TeX defines, and a run under plain TeX finds each command of the project's files defined.
     fn reads_as_plain(&self, source: &str, path: Option<&Path>, cfg: &'a Config) -> bool {
         let words = Self::plain_words(&self.out, cfg, source);
         if words.is_empty() || self.out.format.is_none() {
@@ -1816,8 +1646,6 @@ impl<'a> Machine<'a> {
             && !plain.facts.expansions.iter().any(|e| e.meaning.undefined() && plain.project_file(e.span.file))
     }
 
-    /// Whether `source`, which names no class, is a document by way of a file it reads: a run with nothing around it
-    /// opens one.
     pub(super) fn reads_document(source: &str, path: Option<&Path>, cfg: &Config) -> bool {
         let mut by_itself = cfg.clone();
         by_itself.load.alone.clear();
@@ -1826,14 +1654,11 @@ impl<'a> Machine<'a> {
         m.inputs_document()
     }
 
-    /// Whether a run of `source` would start from the format the run `out` did, where the commands decide it.
     pub(super) fn keeps_format(out: &Analysis, cfg: &Config, source: &str) -> bool {
         out.plugins.source(crate::plugins::Kind::Kernel) != crate::plugins::BY_COMMANDS
             && Self::plain_words(out, cfg, source).is_empty()
     }
 
-    /// [`Machine::begin`], after a run that built and stored the kernel, where `built`
-    /// ([`Machine::install_format`]). `plain`: under plain TeX ([`Machine::reads_as_plain`]).
     fn begin_after(
         source: &str,
         path: Option<&Path>,
@@ -1844,24 +1669,17 @@ impl<'a> Machine<'a> {
         use crate::project::literate::{self, Literate};
         let mut m = Machine::new(cfg, Machine::base_of(path));
         let engine = m.out.plugins.engine;
-        // A `.dtx` is the documentation `latex` makes of it as written, or (`load.product`) one of the files
-        // docstrip makes of it, read as written there with every line standing where the `.dtx` holds it.
-        // A `.ins` is a batch file and runs as written.
         let literate = path.and_then(Literate::of);
         let mut product = None;
         if let (Some(Literate::Dtx), Some(path), false) = (literate, path, cfg.load.product.is_empty()) {
             let also = literate::project_batches(&m.out.project, cfg);
             let made = literate::product(path, source, &cfg.load.product, &also, cfg).unwrap_or_default();
-            // The run's own source stands for each file made of it, before what the project's batch files say.
             for (name, made) in made.iter() {
                 m.resolver.unpack(name, made.stands(Some(path)), made.clone(), true);
             }
             product = made.get_key_value(&cfg.load.product).map(|(name, made)| (name.clone(), made.clone()));
         }
-        // Magic comments stay with the file as written: they live in comment lines,
-        // where a `.dtx` keeps its documentation.
         let code = product.as_ref().map_or(source, |(_, made)| made.text.as_str());
-        // The file the run reads as: the product's name for a part of a `.dtx`.
         let named = product.as_ref().map(|(name, _)| Path::new(name.as_str())).or(path);
         m.out.timings.start(Phase::Discovery);
         m.out.distribution = m.resolver.distribution().clone();
@@ -1883,16 +1701,10 @@ impl<'a> Machine<'a> {
         if plain {
             m.out.plugins.use_plain();
         }
-        // `Plugins::resolve` ran before the source was read, so a magic
-        // comment may have named a different engine than the table installed
-        // in `Machine::new` assumed.
         if m.out.plugins.engine != engine {
-            // No name is held yet but those every engine starts with, so the run starts as one
-            // configured for this engine does and shares its kernel.
             (m.out.interner, m.env) = Self::initex(cfg, m.out.plugins.engine);
         }
-        // The engine is settled: every source read from here on, the kernel
-        // and the document included, is decoded the way it reads a file.
+        // Every source read from here on, the kernel included, is decoded the way the engine reads a file.
         crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
         m.catcodes.follow_engine();
         let (code, invalid) = crate::engine::source::recode_read(code, path);
@@ -1912,15 +1724,10 @@ impl<'a> Machine<'a> {
         m.install_clock();
         m.install_ambient();
         m.env.sets = set_limits(&m.cfg.limits);
-        // What the kernel wrote (latex.ltx's `texsys.aux` holds the clock) is the
-        // format build's: kept, it made every package cache root differ per minute.
+        // `texsys.aux` holds the clock: kept here, every package cache root would differ each minute.
         m.outputs = Rc::default();
-        // Building the kernel happens once and is its own phase: the document's
-        // budget starts once the format is in place. Charging it to the document
-        // reported a `budget-exhausted` gap that warm runs never had.
+        // The kernel build is not charged to the document's time budget.
         m.started = std::time::Instant::now();
-        // The engine's `-interaction` overrides what the format dumped
-        // (tex.web § 1337).
         let mode = m.intern("interactionmode");
         m.env.set_value(mode, crate::engine::value::Value::Int(m.cfg.interaction as i64), true);
         m.install_output();
@@ -1930,7 +1737,6 @@ impl<'a> Machine<'a> {
             next.out.timings.after(m.out.timings);
             return (next, id);
         }
-        // A batch file's run names what it makes.
         if literate == Some(Literate::Ins) {
             m.out.origins.get_or_insert_default();
         }
@@ -1959,7 +1765,6 @@ impl<'a> Machine<'a> {
             ),
             _ => {}
         }
-        // A package or class alone is loaded by a document made for it, which the load then reads.
         let around = path
             .filter(|_| literate.is_none() || product.is_some())
             .and_then(|path| m.document_around(named.unwrap_or(path), path, kind));
@@ -1977,7 +1782,6 @@ impl<'a> Machine<'a> {
         let body = around.is_none().then(|| m.body_around(source, code, path, kind)).flatten();
         let made = if body.is_some() { m.register_file(ALONE.to_string(), LoadKind::Input) } else { id };
         let (before, after) = body.unwrap_or_default();
-        // The main file lies between the two halves, as one the document reads.
         if !after.is_empty() {
             m.input.push(Frame::file(Mouth::file(&after, made)));
         }
@@ -1987,8 +1791,7 @@ impl<'a> Machine<'a> {
         } else if around.is_none() {
             m.push_expected(kind);
         }
-        // tex.web § 1337: `\everyjob` runs after the format is in place, so what it
-        // sets from the clock (expl3's `\c_sys_year_int`) is the run's, not the cache's.
+        // tex.web § 1337.
         let job = m.intern("everyjob");
         if let crate::engine::value::Value::Toks(toks) = m.env.value(job)
             && !toks.is_empty()
@@ -2001,25 +1804,21 @@ impl<'a> Machine<'a> {
             let toks = m.tokenize(&cfg.pretex);
             m.push_tokens(toks.into());
         }
-        // `--steps` counts the document's tokens, not the job's nor what
-        // installing the format took.
+        // `--steps` counts the document's tokens only.
         m.read = 0;
         (m, id)
     }
 
-    /// What the document's run leaves, once it ran: the hooks after it,
-    /// and the facts drawn from all it recorded.
     pub(super) fn conclude(self, id: FileId, source: &str) -> Analysis {
         let mut m = self;
         let mut laps = crate::util::progress::Laps::new(m.cfg.verbose >= 2, "conclude");
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        // Dated back by the time the run has spent, so what follows it shares what is left.
         let now = std::time::Instant::now();
         m.out.started = Some(now.checked_sub(m.clocked()).unwrap_or(m.started));
         m.report_missing_end(source);
         m.report_assumed_kernel(id);
         m.out.facts.job_ended = m.job_ended;
-        // tex.web § 1054: `\end` ships out what is left, deferred writes too.
+        // tex.web § 1054.
         m.ship_pending();
         let mut written: Vec<(String, Option<String>)> =
             (m.outputs.iter().filter(|(n, _)| *n != ANY_OUTPUT && *n != MOVED))
@@ -2033,7 +1832,6 @@ impl<'a> Machine<'a> {
         written.sort_unstable_by(|a, b| (&a.0, a.1.is_none()).cmp(&(&b.0, b.1.is_none())));
         written.dedup_by(|a, b| a.0 == b.0);
         m.out.written = written;
-        // The document's own run only: nested runs read part of it.
         m.report_unread_inputs();
         crate::analysis::observe::text_break(&mut m);
         laps.lap("end");
@@ -2093,7 +1891,6 @@ impl<'a> Machine<'a> {
         laps.lap("cross references");
         m.collect_fonts();
         laps.lap("fonts");
-        // Hover and `explain` read a joined fact's texts from its token's binding.
         let joined: Vec<(Sym, Rc<[Rc<MacroDef>]>)> = m.site_one_ofs.iter().map(|(s, d)| (*s, d.clone())).collect();
         for (sym, defs) in joined {
             let may = defs.iter().map(|d| explore::text_meaning(d.replacement_text.rc())).collect::<Vec<_>>();
@@ -2106,7 +1903,6 @@ impl<'a> Machine<'a> {
         let live = std::mem::take(&mut m.diag_live);
         let mut row = 0..;
         m.out.facts.diagnostics.retain(|_| live.get(row.next().unwrap_or_default()).is_none_or(|&n| n > 0));
-        // A place named by what its line sets ([`Mouth::kept_lines`]) is shown where the file holds that line now.
         let shown = |at: Option<Span>| at.map_or(0, |at| m.out.shown_line(at.file, at.line));
         let lines: Vec<[u32; 3]> =
             m.out.facts.diagnostics.iter().map(|d| [Some(d.span), d.origin, d.opened].map(shown)).collect();
@@ -2122,8 +1918,6 @@ impl<'a> Machine<'a> {
         m.out
     }
 
-    /// Expand a value for reporting. With no list, everything the gullet can
-    /// expand is expanded. A list narrows that to the macros it names.
     pub(super) fn expand_reported(&mut self, tokens: &[Token]) -> Vec<Token> {
         let allowed = self.cfg.expand_in_reports.clone();
         if allowed.is_empty() {
@@ -2145,15 +1939,9 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The field name and the internal macro (`\title`, `\author`, `\date`) store the
-    /// argument in. Rendered through hyperref's `\pdfstringdef` when loaded, which drops
-    /// what only sets type; `Metadata::source` keeps the raw tokens. `\maketitle` reads
-    /// them inside the body, so each is rendered as it is set, while the body's macros are defined.
     pub(super) const METADATA: [(&'static str, &'static str); 3] =
         [("title", "@title"), ("author", "@author"), ("date", "@date")];
 
-    /// Render one metadata field, if this name is one.
-    /// `copied`: made by `\let`, as `\maketitle` empties `\@title` once it has set it.
     pub(super) fn record_metadata(&mut self, sym: Sym, copied: bool) {
         let Some(&(field, _)) = Self::METADATA.iter().find(|(_, name)| self.name(sym) == *name) else {
             return;
@@ -2162,16 +1950,12 @@ impl<'a> Machine<'a> {
         let source = crate::engine::tex::detokenize(&macro_def.replacement_text, &self.out.interner);
         let source = squeeze(&source);
         let tokens = macro_def.replacement_text.to_vec();
-        // A field the run never set holds the format's default. Its own
-        // definitions stand where the field was set (`\gdef\@title`).
         let Some(at) = self.out.facts.defs.iter().rev().find(|d| d.name == sym).map(|d| d.span) else { return };
-        // A default no document text is in and that only says something (`\@latex@error{No \title given}`) is no value.
         let given = tokens.iter().any(|t| self.project_file(t.span.file));
         let says = !given && self.aside(|m| m.expand_tokens(Rc::from(&tokens[..])).iter().any(|t| m.speaks(*t)));
         let expanded = if says { Vec::new() } else { self.aside(|m| m.expand_as_pdf_string(&tokens, at)) };
         let text = squeeze(&self.pdf_string_text(&expanded));
-        // `\maketitle` empties `\@title` by `\let` once it has set it: the title is what it
-        // held before. `\title{}` sets no title.
+        // `\maketitle` empties `\@title` by `\let` once it has set it.
         if text.is_empty() && copied {
             return;
         }
@@ -2181,31 +1965,23 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether `token` writes to the terminal or a file: what follows is no text of the page.
     fn speaks(&self, token: Token) -> bool {
         use crate::engine::builtins::Primitive;
         let prim = token.cs().and_then(|cs| self.env.meaning(cs).prim());
         matches!(prim, Some(Primitive::Message { .. } | Primitive::Write))
     }
 
-    /// `f`, run as satex's own work that no TeX run does (`\title` rendered
-    /// as a PDF string), then the path put back as it was: the groups and
-    /// conditionals it left open, its writes, cuts and errors (siunitx's
-    /// `\day` is `d` in a PDF string) are not the document's.
-    pub(super) fn aside<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        // The facts whole: a list left out here said `\today` undefined that only this run expanded.
+    /// The groups, writes and errors of `f` are not the document's, so the path is put back.
+    pub(in crate::analysis) fn aside<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let (state, env, limits) = (self.save_path(), self.env.clone(), self.out.limits.clone());
         let kept = (self.out.facts.clone(), self.tex_errors);
-        // A served load would leave what its recording logged here.
         let log = self.package_capture.as_ref().map(|rec| rec.log.clone());
-        // All that name a fact by its place in the list.
         let texts = self.scratch.site_texts.clone();
         let sites = (self.definition_sites.clone(), self.expansion_sites.clone(), self.cond_sites.clone());
         let rows = (self.diag_seen.clone(), self.diag_live.clone(), self.row_logged_at.clone(), self.last_raised);
         let (raised, undo) = ((self.diag_raised.clone(), self.diag_raised_base), self.undo.len());
         let out = f(self);
         self.restore_path(state);
-        // The uses go on: a copy starts without them ([`crate::engine::env::LastUse`]).
         let take = std::mem::take::<crate::engine::env::LastUse>;
         let touched = (take(&mut self.env.touched), take(&mut self.env.kind_touched), take(&mut self.env.tested));
         (self.env, self.out.limits) = (env, limits);
@@ -2223,19 +1999,12 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The document-properties form of a token list: hyperref's `\pdfstringdef\⟨cs⟩{⟨text⟩}`
-    /// (hyperref manual, "PDF strings") makes it when loaded, else the expanded list's
-    /// characters. Run it in [`Machine::aside`]: it changes the state.
     pub(super) fn expand_as_pdf_string(&mut self, tokens: &[Token], span: Span) -> Vec<Token> {
-        // hyperref's PDF string, else what LaTeX writes text with
-        // (`\protected@edef`, `\protect` as `\noexpand`): a robust `\\`
-        // stays a command.
         let definer = ["pdfstringdef", "protected@edef"]
             .into_iter()
             .filter_map(|name| self.out.interner.lookup(name))
             .find(|&sym| self.env.meaning(sym).as_macro().is_some());
         if let Some(define) = definer {
-            // A name of satex's own (`\u{4}`), which no query shows.
             let target = self.intern("\u{4}pdfstring");
 
             let mut run = vec![Token::new(Tok::Cs(define), span), Token::new(Tok::Cs(target), span)];
@@ -2258,9 +2027,6 @@ impl<'a> Machine<'a> {
         expanded
     }
 
-    /// The text an expanded token list contributes to a PDF string: its characters
-    /// and spaces. Other commands set type, and hyperref removes them after
-    /// expanding what it can (hyperref.sty, `\HyPsd@CheckCatcodes`). Math goes with its delimiters.
     pub(super) fn pdf_string_text(&self, tokens: &[Token]) -> String {
         let mut out = String::new();
         let mut i = 0;
@@ -2278,8 +2044,6 @@ impl<'a> Machine<'a> {
                         }
                     }
                 }
-                // A command that survived expansion, a parameter, a brace, a
-                // sub- or superscript: none of them is a character.
                 Tok::Cs(sym) => {
                     let scan = self.env.meaning(sym).prim().and_then(pdf_string_skip);
                     if let Some(scan) = scan {
@@ -2293,12 +2057,9 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The build's files in the overlay, taken out again when the build ends, however it does: another run would read
-/// them as the project's.
 #[derive(Default)]
 struct BuildOverlay {
     placed: Vec<PathBuf>,
-    /// What stood for such a file before the build (an edit of `--fix`).
     given: Vec<(PathBuf, String)>,
 }
 
@@ -2309,8 +2070,6 @@ impl Drop for BuildOverlay {
     }
 }
 
-/// What the process spent so far, from `/proc/self/stat` (Linux): CPU seconds, page faults
-/// and resident bytes. Reported per build run at `-v`.
 #[derive(Default)]
 struct RunStat {
     cpu: f64,
@@ -2321,11 +2080,9 @@ struct RunStat {
 impl RunStat {
     fn now() -> Option<RunStat> {
         let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
-        // Fields after the command name (which may hold spaces); state is field 3 of proc(5).
         let at = |i: usize| stat.rsplit_once(')')?.1.split_whitespace().nth(i - 3)?.parse::<u64>().ok();
         let (minor, major, user, system) = (at(10)?, at(12)?, at(14)?, at(15)?);
-        // Clock ticks: USER_HZ is 100 on every Linux ABI.
-        // Pages of 4 KiB, as on every Linux ABI satex is built for.
+        // `USER_HZ` is 100 and pages are 4 KiB on every Linux ABI satex is built for.
         let resident = at(24)? as usize * 4096;
         Some(RunStat { cpu: (user + system) as f64 / 100.0, faults: minor + major, resident })
     }
@@ -2335,20 +2092,17 @@ impl RunStat {
     }
 }
 
-/// The checkpoints a run leaves on disk, written when the caller has said what it found.
 pub struct Deferred<'a> {
     checkpoints: checkpoint::Checkpoints<'a>,
     path: PathBuf,
 }
 
 impl Deferred<'_> {
-    /// Writes them ([`checkpoint::Checkpoints::to_disk`]).
     pub fn store(self) {
         self.checkpoints.to_disk(&self.path, super::Packing::Fast);
     }
 }
 
-/// The special characters of a makeindex style: what `\index` arguments are split by.
 #[derive(Clone, Copy)]
 struct IndexMarks {
     actual: char,
@@ -2357,14 +2111,11 @@ struct IndexMarks {
     encap: char,
 }
 
-/// The place of option `key` in a BibTeX control entry, as `writer`, the text of the macro that writes it,
-/// lists them: each `:`-separated part of its `options` names what it prints (`\blx@KEY`, `{blx@KEY}`).
 fn control_place(writer: &[Token], it: &Interner, key: &str) -> Option<usize> {
     let mut text = String::new();
     for token in writer {
         match token.tok {
             Tok::Cs(sym) => text.extend([" ", it.name(sym), " "]),
-            // a group's end ends a name: `{blx@debug}{1}`
             Tok::Chr(_, Catcode::Begin | Catcode::End) => text.push(' '),
             Tok::Chr(c, _) => text.push(c),
             Tok::Param(_) => {}
@@ -2385,8 +2136,6 @@ mod tests {
     use super::*;
     use crate::analysis::machine::bare_config;
 
-    /// A bug in the making of a `.bbl` costs what the file holds, never the findings of the whole document. Pins a name
-    /// list the reader crashed on: `satex lint` ended without one finding.
     #[test]
     fn a_bug_in_a_tool_step_leaves_a_file_of_any_text() {
         let at = PathBuf::from("main.bbl");
@@ -2399,9 +2148,6 @@ mod tests {
         assert!(made.is_some() && bug.is_none());
     }
 
-    /// The `.idx` of `doc` is written for `gind.ist`: `=` shows another text than the sort key, `!` quotes the next
-    /// character and `>` opens a sublevel. Read with the default style, makeindex's `!` split an entry like
-    /// `\verb*&!\x&` into levels and the `.ind` the run read back was garbage (a `&` outside any table).
     #[test]
     fn a_doc_index_entry_splits_by_the_gind_style() {
         let (keys, shown, format) =
@@ -2416,7 +2162,6 @@ mod tests {
         );
     }
 
-    /// Without `doc`, makeindex's default style holds: `@` shows another text, `"` quotes and `!` opens a sublevel.
     #[test]
     fn a_default_index_entry_splits_by_the_default_style() {
         let (keys, shown, format) = Machine::index_entry(r#"b@\emph{B}!c"!d"#, IndexMarks::DEFAULT);
@@ -2425,8 +2170,6 @@ mod tests {
         assert_eq!(format, None);
     }
 
-    /// The places of a BibTeX control entry's options are read off `\blx@ctrl` as blx-bibtex.def writes it,
-    /// and off one patched to list one more before them.
     #[test]
     fn a_control_entry_is_read_by_what_writes_it() {
         let written = r"\noexpand\iftoggle{blx@debug}{1}{0}:\noexpand\iftoggle{blx@useprefix}{1}{0}:%
@@ -2454,7 +2197,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// Index entries, however their special characters fall, make an index or none.
     #[test]
     fn no_index_entry_is_too_broken() {
         const OWN: [&str; 9] = ["\\indexentry{", "}{", "!", "@", "|", "\"", "|(", "|)", "="];
@@ -2474,13 +2216,9 @@ mod broken_input {
     }
 }
 
-/// What a file lacks in a run of it.
 struct Unmet {
-    /// The names it runs that nothing defines.
     names: Vec<String>,
-    /// The errors its own code raises.
     errors: Vec<String>,
-    /// How many names the rest of the run lacks.
     around: usize,
 }
 
@@ -2505,15 +2243,12 @@ impl Unmet {
         }
     }
 
-    /// Whether the run `after` that left this needs less than `before`: it defines a name that one lacked, or its file
-    /// raises fewer errors. A name only no longer reached is not defined.
     fn meets(&self, before: &Unmet, after: &Analysis) -> bool {
         let (names, errors) = (self.names.len(), self.errors.len());
         names < before.names.len() && before.defined_in(after) > 0
             || names <= before.names.len() && errors < before.errors.len()
     }
 
-    /// How many of the names the run `after` defines.
     fn defined_in(&self, after: &Analysis) -> usize {
         let defined =
             |n: &&String| after.interner.lookup(n).is_some_and(|s| !matches!(after.env.meaning(s), Meaning::Undefined));
@@ -2521,20 +2256,15 @@ impl Unmet {
     }
 }
 
-/// What a file was read after ([`Machine::expecting`]).
 pub struct Expected {
-    /// The class or packages.
     pub files: Vec<String>,
-    /// The classes that fit as well, this one among them.
     among: Vec<String>,
-    /// How many names the file uses without defining them, and how many of them `files` define.
     names: usize,
     defined: usize,
 }
 
 impl Expected {
     fn message(&self) -> String {
-        /// Classes named, the rest are counted.
         const NAMED: usize = 5;
         let files = self.files.join(", ");
         let why = match self.defined {

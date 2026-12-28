@@ -2888,8 +2888,7 @@ skipped	=or
 :64	\filemoddate
 +output tokens ifx if ifcat ifnum bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifcat ifnum bare relax undefined letter minus equals par parameter else huge doubled	!
-empty	=[D:20250601193812Z	2.0=2
-fileend	=[D:20250601193812Z{zprobe.tex}]
+empty	=[D:20260101120000Z	2.0=2
 *	=[D:20260101120000Z]
 let frozen	=[D:20260101120000Z]	1.10=\filemoddate
 count	=[D:20260101120000Z]	1.10=macro:->0
@@ -2906,6 +2905,7 @@ column	=[D:20260101120000Z]	2.0=4
 cell preamble firstcell	=[D:20260101120000Z]	2.0=4	2.2=H
 subformula leftright	=[D:20260101120000Z]	2.0=4	2.2=M
 noalign	=[D:20260101120000Z]	2.0=5
+fileend	=[D:20260101120000Z{zprobe.tex}]
 afterassignment	=[\afterassignment \edef \zc {\relax,47}D:20260101120000Z]
 noexpand	=[\filemoddate {zprobe.tex}]
 meaning	=[\filemoddate]
@@ -2925,8 +2925,8 @@ skipped	=or
 :65	\filesize
 +output tokens ifx if ifcat bare relax undefined letter minus equals empty par parameter else huge doubled
 tokens ifx if ifcat bare relax undefined letter minus equals par parameter else huge doubled	!
-empty	=[1426	2.0=2
-fileend	=[1426{zprobe.tex}]
+empty	=[40	2.0=2
+fileend	=[40{zprobe.tex}]
 *	=[6]
 let frozen	=[6]	1.10=\filesize
 count	=[6]	1.10=macro:->0

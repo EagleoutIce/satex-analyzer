@@ -1,16 +1,14 @@
-//! Conditionals: tests, undecided arms, \else and \fi.
+//! Conditionals: tests, undecided arms, `\else` and `\fi`.
 
 use super::*;
 use crate::code::Code;
 use crate::engine::value::Value;
 
-/// A level that a closer behind a cut ended: 1 while it may be open still.
 const MAY_BE_OPEN: &str = "conds.maybe";
 
 impl Machine<'_> {
-    /// A conditional is read one token at a time. `pass_text` skips the untaken
-    /// arm and `\else`/`\fi` stay in the stream, so a macro delimited by `\fi`
-    /// still sees it (tex.web §§ 489-500). An undecided one runs every arm.
+    /// tex.web §§ 489-500: `pass_text` skips the untaken arm and `\else`/`\fi` stay in the input, so a macro delimited
+    /// by `\fi` sees them. An undecided conditional runs every arm.
     pub(super) fn conditional(&mut self, cond: Cond, by: Sym, span: Span, negate: bool) {
         let now = (self.gaps_raised, self.scratch.approximations);
         let gaps = self.scratch.cond_gaps.entry((self.conds.len(), span)).or_insert(now);
@@ -22,21 +20,17 @@ impl Machine<'_> {
         let kind = self.if_type(cond, by, negate);
         let cond = if opaque { Cond::Opaque } else { cond };
         if cond == Cond::Case {
-            // tex.web § 498 (`save_cond_ptr`): where this conditional will sit,
-            // below any the test itself opens.
+            // tex.web § 498
             let base = self.conds.len();
             self.testing.push(base);
             self.testing_kind.push(kind);
             self.clear_abs();
             self.abs_from = None;
-            // tex.web § 509 reads the number under the conditional: `\currentiflevel` counts it.
+            // tex.web § 509
             let depth = crate::engine::commands::enter(&crate::engine::commands::TESTING);
             let selector = self.scan_number();
             drop(depth);
             let from = self.abs_from.take();
-            // An unknown selector whose interval lies in one case range decides
-            // it: all negative (`\else`, as -1 selects it) or one value.
-            // Otherwise only the arms in its interval are split.
             let range = selector.map(Num::exact).or_else(|| self.abs.take());
             self.abs_exact = None;
             self.testing_kind.pop();
@@ -47,7 +41,7 @@ impl Machine<'_> {
             let decided = match &range {
                 Some(num) if num.hi < 0 => Some(-1),
                 Some(num) if num.lo == num.hi => Some(num.lo),
-                // All past the last `\or`: the `\else` (tex.web § 509), as `\@alph` of 27..29.
+                // tex.web § 509
                 Some(num) if num.lo > 0 && self.case_arms(base).is_some_and(|ors| num.lo > ors as i64) => Some(num.lo),
                 _ => None,
             };
@@ -60,7 +54,7 @@ impl Machine<'_> {
             self.split_ifx();
         }
         let mut operands = smallvec::smallvec![by];
-        // tex.web § 498: the conditional is on the stack while its test is read.
+        // tex.web § 498
         let base = self.conds.len();
         self.testing.push(base);
         self.testing_kind.push(kind);
@@ -73,11 +67,9 @@ impl Machine<'_> {
         if self.probe_tested(by) {
             return;
         }
-        // The names behind the conditional's own.
         if matches!(cond, Cond::Defined | Cond::Csname | Cond::IfX) {
             operands[1..].iter().for_each(|&sym| self.note_tested(sym));
         }
-        // A test read straight from a file depends on what it compares.
         if self.at_top_level() {
             let node = self.force_reference(by, span);
             for sym in operands {
@@ -88,11 +80,7 @@ impl Machine<'_> {
             (Some(v), true) => Some(!v),
             (v, _) => v,
         };
-        // A conditional left open on request (`satex query controls`) needs only what
-        // each arm does. A path per arm multiplies paths through every loop
-        // testing it. A mode test splits the modes between its arms.
         let refine = self.mode_parts(cond).map(|(yes, no)| if negate { (no, yes) } else { (yes, no) });
-        // What the test teaches each arm of the register it read.
         let narrow: Vec<_> = narrowing.into_iter().chain(relating).map(|n| self.narrowed(n, negate)).collect();
         match taken {
             Some(holds) => self.enter_arm(holds, by, span, base, kind, None),
@@ -106,9 +94,8 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether the conditional `by` at `span` is left undecided on request: `satex query controls` asks what it governs,
-    /// which only has an answer if both arms run. A test with operands (`\ifnum`) and the constant `\iftrue` are
-    /// opened only where the project's text has them: library loops end by theirs.
+    /// `satex query controls` asks what a conditional governs, so it runs both arms. Outside project text only switches
+    /// are opened: library loops end by their `\ifnum` and `\iftrue`.
     pub(crate) fn opened(&self, by: Sym, cond: Cond, span: Span) -> bool {
         if self.building_kernel || self.cfg.opaque_conditionals.is_empty() {
             return false;
@@ -121,8 +108,6 @@ impl Machine<'_> {
                 || self.cfg.opaque_conditionals.iter().any(|wanted| self.names_switch(wanted, name)))
     }
 
-    /// Whether `wanted` names the switch `name` ([`crate::analysis::facts::switches_named`]), reading only
-    /// the definitions made since the last ask.
     fn names_switch(&self, wanted: &str, name: &str) -> bool {
         let defs = &self.out.facts.defs;
         let mut memo = self.opened_names.borrow_mut();
@@ -141,21 +126,17 @@ impl Machine<'_> {
         names.iter().any(|n| n == name)
     }
 
-    /// Whether `by` is a switch of the project, and those are open: on request, or in an arm of another opened
-    /// one, as the switch around governs both arms of the one inside. The kernel's and packages' switches drive
-    /// code never meant to run both ways.
+    /// Only the project's switches are opened: the kernel's and packages' drive code never meant to run both ways.
     fn opens_own(&self, by: Sym) -> bool {
         self.carried.own_switches.contains(&by)
             && (!self.cds.is_empty()
                 || self.cfg.opaque_conditionals.iter().any(|w| w == crate::project::config::EVERY_SWITCH))
     }
 
-    /// Whether a call of `sym`, meaning `m`, is a toggle's test left undecided on request ([`Machine::opened`]).
     pub(crate) fn opened_toggle(&self, sym: Sym, m: &crate::engine::tex::MacroDef) -> bool {
         !self.cfg.opaque_conditionals.is_empty()
             && !self.building_kernel
             && m.is_toggle()
-            // By its short name only a toggle the project declared: `\reserved@a` is no toggle `a`.
             && (self.opens_own(sym)
                 || self.cfg.opaque_conditionals.iter().any(|w| {
                     w == self.name(sym)
@@ -164,7 +145,6 @@ impl Machine<'_> {
                 }))
     }
 
-    /// An opened toggle's test: `\t{A}{B}` runs as the undecided conditional `\if… A\else B\fi`.
     pub(crate) fn undecided_toggle(&mut self, sym: Sym, m: &crate::engine::tex::MacroDef, span: Span) {
         let mut arms = self.read_arguments(sym, m);
         let no = arms.pop().unwrap_or_default();
@@ -173,8 +153,6 @@ impl Machine<'_> {
         self.undecided(sym, span, base, None, None);
     }
 
-    /// `\if…\expandafter\@firstoftwo\else\expandafter\@secondoftwo\fi{A}{B}` picks its arm after the `\fi`, where
-    /// nothing says what it depends on. Behind an opened test it reads as `\if… A\else B\fi`.
     fn select_inside(&mut self, span: Span) {
         let mut read = Vec::new();
         let mut picks = Vec::new();
@@ -204,22 +182,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Puts back `yes\else no\fi`, its closers frozen: no redefinition reaches them.
     fn unread_arms(&mut self, yes: Vec<Token>, no: Vec<Token>, span: Span) {
         let (or, fi) = (self.frozen("else", Primitive::Else, span), self.frozen("fi", Primitive::Fi, span));
         self.push_tokens(yes.into_iter().chain([or]).chain(no).chain([fi]).collect());
     }
 
-    /// What an undecided test teaches each arm, holding and failing, of
-    /// the register it read ([`Machine::narrowing`]).
     pub(crate) fn narrowed(&self, narrowing: Narrowing, negate: bool) -> (Sym, Option<Value>, Option<Value>) {
         let (sym, quantity, num, exact, relation, bound) = narrowing;
-        // While a join left the register a set of values or intervals,
-        // each arm keeps each member's part that still satisfies the
-        // test, not just the hull's (the set lift narrows too).
         let members = self.members_of(sym, exact.as_deref(), num);
         let within = |n: &Num| Num::full(true).meet(n) == Some(*n);
-        // A scan read a register that may lie past `\maxdimen`: it holds more than what was read. A print is only read.
         let held = (quantity == Quantity::Dimen && within(&num) && self.printed_fraction(sym).is_none())
             .then(|| self.env.slot(sym))
             .flatten()
@@ -247,9 +218,8 @@ impl Machine<'_> {
         (sym, arm(true), arm(false))
     }
 
-    /// Macros one text on every path: one definition, or the same tokens
-    /// where all that is unknown is typed digits. Such a token is one number
-    /// on a path: copies of it are equal, other unknown text need not be, digits of no known number neither.
+    /// Macros that are one text on every path: one definition, or equal tokens in which every unknown one is typed
+    /// digits. Copies of other unknown text may differ.
     pub(super) fn one_text(&self, p: &Rc<MacroDef>, q: &Rc<MacroDef>) -> bool {
         let one_number = |t: &Token| {
             t.cs().is_none_or(|s| {
@@ -260,12 +230,11 @@ impl Machine<'_> {
         Rc::ptr_eq(p, q) || (p == q && p.replacement_text.iter().all(one_number))
     }
 
-    /// tex.web § 507 for one member meaning of each `\ifx` operand:
-    /// `None` where unknown text leaves it open.
+    /// tex.web § 507
     pub(crate) fn ifx_pair(&self, x: &Meaning, y: &Meaning) -> Option<bool> {
         match (x, y) {
             (Meaning::Unknown, _) | (_, Meaning::Unknown) => None,
-            // tex.web § 507: undefined equals undefined only.
+            // tex.web § 507
             (Meaning::Undefined, _) | (_, Meaning::Undefined) => Some(x == y),
             (Meaning::Macro(p), Meaning::Macro(q)) => {
                 if self.one_text(p, q) {
@@ -276,26 +245,22 @@ impl Machine<'_> {
                 }
                 (!self.texts_may_equal(&p.replacement_text, &q.replacement_text)).then_some(false)
             }
-            // A macro is never a character or a primitive.
             (Meaning::Macro(_), _) | (_, Meaning::Macro(_)) => Some(false),
             (Meaning::Char(c, k), Meaning::Char(d, l))
                 if k == l && crate::engine::tex::may_equal_unknown_char(*c as u32, *d as u32) =>
             {
                 None
             }
-            // An undecided switch is `\iftrue` or `\iffalse`. Read as neither, a join's arm that holds one was ruled out by
-            // a test of another switch, and with it what the arm knew.
+            // An undecided switch is `\iftrue` or `\iffalse`, else a test of another switch would rule out its arm.
             (Meaning::Primitive(Primitive::If(p)), Meaning::Primitive(Primitive::If(q)))
                 if [p, q].contains(&&Cond::Opaque)
                     && [p, q].iter().all(|c| matches!(c, Cond::True | Cond::False | Cond::Opaque)) =>
             {
                 None
             }
-            // Primitives satex models alike (`\kern` and `\mkern`) are told apart by name only.
             (Meaning::Primitive(p), Meaning::Primitive(q)) if p == q && !one_primitive(self.out.plugins.engine, *p) => {
                 None
             }
-            // An unnumbered register may have any number.
             (Meaning::Register(k, m), Meaning::Register(l, n))
                 if k == l && !k.is_constant() && [m, n].contains(&&crate::engine::tex::UNNUMBERED) =>
             {
@@ -305,10 +270,7 @@ impl Machine<'_> {
         }
     }
 
-    /// `tokens` with typed digits a test narrowed to one number spelled
-    /// out: that is the text TeX holds there.
     pub(super) fn settled<'a>(&self, tokens: &'a [Token]) -> std::borrow::Cow<'a, [Token]> {
-        // Only satex's own names are one-of tokens or typed digits: text without any is settled.
         if !tokens.iter().any(|t| t.cs().is_some_and(|s| self.out.interner.own(s))) {
             return std::borrow::Cow::Borrowed(tokens);
         }
@@ -329,8 +291,6 @@ impl Machine<'_> {
         std::borrow::Cow::Owned(tokens.iter().flat_map(|t| one(t).unwrap_or_else(|| vec![*t])).collect())
     }
 
-    /// Whether two texts may be one: unknown parts stand for any text
-    /// they allow.
     pub(super) fn texts_may_equal(&self, p: &[Token], q: &[Token]) -> bool {
         if !self.has_unknown(p) && !self.has_unknown(q) {
             return p.iter().map(|t| t.tok).eq(q.iter().map(|t| t.tok));
@@ -339,21 +299,15 @@ impl Machine<'_> {
         !(pmax.is_some_and(|m| m < qmin) || qmax.is_some_and(|m| m < pmin) || self.texts_differ(p, q))
     }
 
-    /// What a test taught the path of `sym`: that it means `meaning`
-    /// ([`crate::engine::env::Env::refine`]). The other names of the join the path
-    /// came from keep the arms that may mean it.
     pub(crate) fn refine(&mut self, sym: Sym, meaning: Meaning) {
         self.refine_to(sym, &[meaning]);
     }
 
-    /// [`Machine::refine`] to one of `members`.
     pub(crate) fn refine_to(&mut self, sym: Sym, members: &[Meaning]) {
         let keep = self.keep_arms(sym, members);
         self.env.refine_to(sym, members, &keep);
     }
 
-    /// [`Machine::refine_to`], `members` kept as a set even when one
-    /// ([`crate::engine::env::Env::refine_may`]).
     pub(crate) fn refine_may(&mut self, sym: Sym, members: &[Meaning]) {
         let keep = self.keep_arms(sym, members);
         self.env.refine_may(sym, members, &keep);
@@ -363,7 +317,6 @@ impl Machine<'_> {
         self.env.arms(sym).iter().map(|arm| members.iter().any(|m| self.may_mean(arm, m))).collect()
     }
 
-    /// What reading `part` of `x+c` teaches `x`.
     pub(super) fn refine_from(&mut self, from: Option<From>, part: Num) {
         if let Some((sym, quantity, c)) = from {
             let d = |v: i64| v.saturating_sub(c);
@@ -371,15 +324,9 @@ impl Machine<'_> {
         }
     }
 
-    /// [`Machine::refine`] for a register's value. Digits `\the` printed
-    /// of a count register not written since teach the register alike, so
-    /// what a join paired with it follows ([`Machine::register_digits`]).
-    /// `false` where the path already excludes `value` (⊥): it is dead.
     pub(crate) fn refine_value(&mut self, sym: Sym, value: Value) -> bool {
-        // An interval meets the one the path holds, which may exclude 0.
         let now = self.env.slot(sym).and_then(|b| Some((b.value.num()?, b.value.form())));
         let value = match (&value, now) {
-            // It stays what it was: its form holds on.
             (Value::Num { quantity, num, .. }, Some(((q, n), form))) if q == *quantity => match num.meet(&n) {
                 Some(m) => Value::with_form(*quantity, m, form),
                 None => return false,
@@ -394,22 +341,18 @@ impl Machine<'_> {
         {
             self.refine_value(reg, value.clone());
         }
-        // The whole of a one-place number: what it is, the number is.
         if let Some((whole, 1, 0, 1)) = self.typed_slice(sym) {
             self.refine_value(whole, value);
         }
         true
     }
 
-    /// Whether an arm's binding may mean `to`, as `\ifx` decides: no
-    /// binding is undefined.
     pub(super) fn may_mean(&self, arm: &Option<crate::engine::env::Binding>, to: &Meaning) -> bool {
         let Some(arm) = arm else { return !matches!(to, Meaning::Macro(_)) };
         let members = arm.may.as_deref().unwrap_or(std::slice::from_ref(&arm.meaning));
         members.iter().any(|m| self.ifx_pair(m, to) != Some(false))
     }
 
-    /// Whether value `arm` may be `to`.
     pub(super) fn may_be(&self, arm: &Value, to: &Value) -> bool {
         match (arm, to) {
             (Value::OneOf(ms), v) => ms.iter().any(|m| self.may_be(m, v)),
@@ -421,11 +364,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The meanings the first token of typed unknown text `sym` may have,
-    /// one per kind of token its class holds (tex.web § 507 compares one
-    /// token): `\\ifx` against `\\bgroup` then knows letters are no brace.
-    /// `None` for other names, text that may be empty or hold control
-    /// sequences, and a class whose tokens have one meaning already.
+    /// tex.web § 507
     pub(crate) fn typed_meanings(&self, sym: Sym) -> Option<Rc<[Meaning]>> {
         use crate::engine::tex::{TextClass as C, UNKNOWN_DIGIT, UNKNOWN_LETTER, UNKNOWN_OTHER};
         let name = self.out.interner.own(sym).then(|| self.name(sym))?;
@@ -449,7 +388,6 @@ impl Machine<'_> {
                 ],
             ),
             (C::LETTER, &[Meaning::Char(letter, Catcode::Letter)]),
-            // Other categories too, active characters among them.
             (C::OTHER, &[Meaning::Char(other, Catcode::Other), Meaning::Unknown]),
             (C::SPACE, &[Meaning::Char(' ', Catcode::Space)]),
             (C::BRACE, &[Meaning::Char('{', Catcode::Begin), Meaning::Char('}', Catcode::End)]),
@@ -457,8 +395,6 @@ impl Machine<'_> {
         Some(kinds.into_iter().filter(|(k, _)| class.meets(*k)).flat_map(|(_, ms)| ms.iter().cloned()).collect())
     }
 
-    /// The meanings a name may have: its members, or its one meaning.
-    /// Read untracked: the test records what of each meaning it reads.
     pub(super) fn ifx_members(&mut self, t: Token) -> Vec<Meaning> {
         let sym = t.cs().or_else(|| self.active_cs(t));
         self.untracked(|m| match sym.and_then(|s| m.env.slot(s)?.may.clone().or_else(|| m.typed_meanings(s))) {
@@ -471,20 +407,14 @@ impl Machine<'_> {
         })
     }
 
-    /// Split `\ifx` on operands with multiple meanings, comparing each separately.
     pub(super) fn split_ifx(&mut self) {
         let Some(a) = self.next_token() else { return };
         let marked = self.read_noexpanded(a);
-        // One of several texts: the operand is that text's first token, on
-        // a path per text.
         if !marked && self.split_one_of(a) {
             return self.split_ifx();
         }
         let b = self.next_token();
         let b_marked = b.is_some_and(|b| self.read_noexpanded(b));
-        // A list library code tests against an empty macro: per body
-        // ([`Machine::spread_joined_body`]), as LaTeX's list loops need. The
-        // document's own test stays undecided, its text read per arm.
         if let Some(b) = b.filter(|b| !self.own_file(a.span.file) && !self.own_file(b.span.file)) {
             let empty = |m: &Self, t: Token| {
                 t.cs().is_some_and(|s| {
@@ -494,8 +424,6 @@ impl Machine<'_> {
                         .is_some_and(|d| d.replacement_text.is_empty() && d.parameter_text.items.is_empty())
                 })
             };
-            // Only two macros can have a body to spread: what tells a
-            // macro from the rest is all this reads of them.
             let macro_ = |m: &Self, t: Token| t.cs().is_some_and(|s| m.env.shape(s).as_macro().is_some());
             if macro_(self, a) && macro_(self, b) {
                 if empty(self, b) {
@@ -506,8 +434,6 @@ impl Machine<'_> {
             }
         }
         let split_b = b.is_some_and(|b| self.split_one_of(b));
-        // A look-ahead TeX does not make: both operands go back as they
-        // were read, behind their markers.
         let back = |m: &mut Self, t: Token, marked: bool| {
             if marked { m.unread_noexpanded(t) } else { m.unread_uncounted(t) }
         };
@@ -520,7 +446,6 @@ impl Machine<'_> {
         if split_b {
             return self.split_ifx();
         }
-        // Members that all compare alike decide the test: no path each.
         if let Some(b) = b.filter(|_| !marked) {
             let (xs, ys) = (self.ifx_members(a), self.ifx_members(b));
             let answers: Option<Vec<bool>> =
@@ -528,7 +453,6 @@ impl Machine<'_> {
             if (xs.len() > 1 || ys.len() > 1) && answers.and_then(|a| alike(a.into_iter())).is_some() {
                 return;
             }
-            // Several meanings against one: a path per answer, not per member.
             for (t, other) in [(a, &ys), (b, &xs)] {
                 let sym = t.cs().or_else(|| self.active_cs(t));
                 if let (Some(sym), [y]) = (sym, &other[..])
@@ -545,8 +469,6 @@ impl Machine<'_> {
         }
     }
 
-    /// e-TeX's `\currentiftype` of a conditional (etex.ch: `cur_if + 1`,
-    /// negated after `\unless`). `None` where satex models several alike.
     pub(super) fn if_type(&mut self, cond: Cond, by: Sym, negate: bool) -> Option<i8> {
         let code = match cond {
             Cond::Chars => 1,
@@ -567,7 +489,6 @@ impl Machine<'_> {
             Cond::IfX => 13,
             Cond::Eof => 14,
             Cond::True => 15,
-            // LuaTeX's type of an `\unless\ifcondition`
             Cond::False if self.name(self.env.identity(by)) == "ifcondition" => 25,
             Cond::False => 16,
             Cond::Case => 17,
@@ -578,7 +499,6 @@ impl Machine<'_> {
             Cond::Primitive => 22,
             Cond::AbsNum => 23,
             Cond::AbsDim => 24,
-            // eptex.ch numbers its own otherwise, which no macro is known to read
             Cond::Direction(_) | Cond::BoxDirection(_) | Cond::JapaneseFont { .. } | Cond::Condition | Cond::Opaque => {
                 return None;
             }
@@ -586,8 +506,7 @@ impl Machine<'_> {
         Some(if negate { -code } else { code })
     }
 
-    /// Undecided `\ifcase`: a path per selector in range. Negative values
-    /// select `\else` (tex.web § 509).
+    /// tex.web § 509
     pub(super) fn undecided_case(
         &mut self,
         by: Sym,
@@ -599,8 +518,6 @@ impl Machine<'_> {
     ) {
         let on = self.open_undecided(by, span);
         let (lo, hi) = range.map_or((0, i64::MAX), |n| (n.lo.max(-1), n.hi));
-        // A path per arm the selector may reach: the values past the last
-        // `\or` (or below 0) all take the same one.
         let ors = self.case_arms(base);
         let selectors: Option<crate::engine::value::Exacts> = ors.map(|ors| {
             let last = ors as i64;
@@ -610,13 +527,9 @@ impl Machine<'_> {
             }
             values
         });
-        // Arms of one character each (`\alphalph`'s letters) are one path: the
-        // arm is one token, one of the characters the selector may pick, and
-        // the conditional stays open behind it until its `\fi`, as TeX leaves
-        // it (l3int's `\exp_after:wN \exp_after:wN \if_case:w` expands the
-        // closer next). Other arms (commands, an empty arm, several
-        // characters) stay paths: a token for them would take one place where
-        // TeX has none or several. Nor where the selector's own test is still open.
+        // Arms of one character each (`\alphalph`) are one path reading one of those characters, with the conditional
+        // open until `\fi` (l3int expands the closer next). Other arms take paths, and so does a selector whose test is
+        // still open.
         let mut selectors = selectors;
         if let Some(values) = selectors.as_ref().filter(|_| self.conds.len() <= base)
             && let Some((mut read, mark, arms)) = self.character_arms(values)
@@ -628,8 +541,6 @@ impl Machine<'_> {
                 match joined {
                     Some(0) => {
                         if let (Some(range), false) = (range, self.scratch.assumed_arm) {
-                            // the hull of the values whose arm is text: one value stands for the
-                            // `\else` arm, which takes all below 0 and all past the last `\or`
                             let last = ors.map_or(i64::MAX, |o| o as i64);
                             let (arms, other): (Vec<i64>, Vec<i64>) =
                                 text.iter().map(|(v, _)| *v).partition(|v| (0..=last).contains(v));
@@ -661,7 +572,6 @@ impl Machine<'_> {
                         }
                     }
                 }
-                // a path for an arm of commands: its value alone
                 let arm = joined.expect("taken") - 1;
                 selectors = Some(smallvec::smallvec![rest[arm].0]);
             } else {
@@ -676,7 +586,6 @@ impl Machine<'_> {
             Some(values) => values.get(arm).copied(),
             None => lo.checked_add(arm as i64).filter(|&n| n <= hi),
         };
-        // Each arm narrows the selector's register to the values it takes.
         if let (Some(n), Some(range), Some(last), false) = (n, range, ors.map(|o| o as i64), self.scratch.assumed_arm) {
             let part = match (n, lo < 0, hi > last) {
                 (0.., _, _) if n <= last => Num::exact(n),
@@ -692,10 +601,7 @@ impl Machine<'_> {
         }
     }
 
-    /// How many `\or`s the `\ifcase` about to be read has at its own level
-    /// (tex.web § 509), read without expansion and given back: a file's text as text, since an arm
-    /// may change how it reads. The selector's test may have left conditionals open above `base`.
-    /// `None` when a name may be a conditional or none ([`Machine::sure_prim`]), or no `\fi` is found.
+    /// tex.web § 509
     pub(super) fn case_arms(&mut self, base: usize) -> Option<usize> {
         let (mut read, mut mark) = (Vec::new(), None);
         let (mut nesting, mut ors) = (crate::analysis::machine::CondDepth(self.conds.len().saturating_sub(base)), 0);
@@ -717,12 +623,9 @@ impl Machine<'_> {
         found.then_some(ors)
     }
 
-    /// Per value of `values`, the text of the `\ifcase` arm it selects (-1 or past
-    /// the last `\or`: the `\else` arm, empty without one). `None` for an arm holding
-    /// more than letters, other characters and spaces: such text only assigns,
-    /// defines or tests nothing, so its whole effect is its text. Read through `\fi`
-    /// and returned with the tokens read and their place in a file, by which the caller gives them
-    /// back where it does not join. `None` for a name of unknown meaning (maybe a conditional) or no `\fi`.
+    /// The text of the arm each value selects. `None` for an arm with more than letters, others and spaces, since only
+    /// those have no effect besides their text. Read through `\fi` and returned with the tokens read, to give back
+    /// where it does not join.
     #[allow(clippy::type_complexity)]
     pub(super) fn character_arms(
         &mut self,
@@ -775,8 +678,7 @@ impl Machine<'_> {
         Some((read, mark, texts))
     }
 
-    /// When a skip crosses into another file (SEMANTICS.md § 14): one path
-    /// ends the conditional, the other skips through nested levels to `\else`.
+    /// SEMANTICS.md § 14
     pub(super) fn skip_crossing(&mut self, nested: u8, to_fi: bool, by: Sym, span: Span) {
         self.command_level = false;
         self.split(by, span, 2, |m, arm| match arm {
@@ -802,7 +704,6 @@ impl Machine<'_> {
         });
     }
 
-    /// What every undecided test does first. Returns the node [`Machine::force_reference`] gave.
     fn open_undecided(&mut self, by: Sym, span: Span) -> crate::engine::env::NodeId {
         let on = self.force_reference(by, span);
         self.record_with(Step::Condition, by, span, || Some("undecided"));
@@ -811,7 +712,6 @@ impl Machine<'_> {
         on
     }
 
-    /// Undecided condition: each arm is a path learning modes and intervals.
     pub fn undecided(&mut self, by: Sym, span: Span, base: usize, kind: Option<i8>, learn: Option<Learn>) {
         let on = self.open_undecided(by, span);
         let blind = std::mem::take(&mut self.scratch.blind_box);
@@ -821,8 +721,6 @@ impl Machine<'_> {
         self.blind |= blind;
         let holds = arm == 0;
         if let Some((modes, narrow, switch)) = learn {
-            // The switch is `\iftrue` where the test holds: names a join
-            // paired with it follow ([`crate::engine::env::Corr`]).
             if let Some(negate) = switch {
                 let cond = if holds != negate { Cond::True } else { Cond::False };
                 self.refine_to(by, &[Meaning::Primitive(Primitive::If(cond))]);
@@ -830,7 +728,6 @@ impl Machine<'_> {
             if let Some((yes, no)) = modes {
                 self.mode = if holds { yes } else { no };
             }
-            // An arm taken by assumption learns no value from the test: no path took the other.
             let narrow = if self.scratch.assumed_arm { Vec::new() } else { narrow };
             for (sym, yes, no) in narrow {
                 if let Some(value) = if holds { yes } else { no } {
@@ -841,19 +738,16 @@ impl Machine<'_> {
         self.enter_arm(holds, by, span, base, kind, Some(on));
     }
 
-    /// The path took arm `arm` of the undecided conditional `on`: what it does until the `\fi` depends on that where
-    /// there is an arm to `open`, and what parted it from the other paths is known either way.
     fn enter_dep(&mut self, on: Option<crate::engine::env::NodeId>, arm: u32, open: bool) {
         let Some(on) = on else { return };
         let dep = ControlDep { on, arm };
         if open {
             crate::push_shared(&mut self.cds, dep);
         }
-        self.parted_by.get_or_insert(dep);
+        self.parted_by.get_or_insert_with(|| Rc::new(dep.into()));
     }
 
-    /// Enter the arm a condition selected (tex.web § 498). `base` is the
-    /// stack depth when the test began (tex.web § 500).
+    /// tex.web § 498, tex.web § 500
     pub fn enter_arm(
         &mut self,
         holds: bool,
@@ -881,7 +775,7 @@ impl Machine<'_> {
         self.record_with(Step::Branch, by, span, || outcome("false"));
         let found = loop {
             match self.pass_outer(false, span, base, kind) {
-                // tex.web § 500: "Extra \or", and the skip goes on.
+                // tex.web § 500
                 Some((Primitive::Or, mark)) => self.diagnose(Code::ExtraElse, mark, "Extra \\or".into()),
                 found => break found,
             }
@@ -895,8 +789,6 @@ impl Machine<'_> {
             }
             found => {
                 self.note_conditional(by, span, Some(None));
-                // No arm to open, yet the path parted here all the same:
-                // text it sets is this arm's, as the other's is that one's.
                 self.enter_dep(on, 1, false);
                 if let Some((_, mark)) = found {
                     self.note_cond_mark(span, mark, true);
@@ -906,17 +798,12 @@ impl Machine<'_> {
         }
     }
 
-    /// Past the choices one command may make, an undecided conditional
-    /// widens: both arms are skipped to its `\fi`, what their code may do
-    /// is done ([`Machine::may_run`]), and it gives unknown text, so no
-    /// path is dropped.
+    /// Past the choices a command may make, both arms are skipped, what their code may do is done
+    /// ([`Machine::may_run`]) and unknown text results, so no path is dropped.
     pub(super) fn widen_conditional(&mut self, by: Sym, span: Span, base: usize) {
-        // Refused because its site was cut: the expansion goes as a whole.
         if self.cutting() || self.scan_stop.is_some() {
             return;
         }
-        // In a scan of text the scan ends as a whole in unknown text: its arms
-        // would run code past the `\fi` on text no arm made.
         let scan = self.scans.iter().rposition(|a| a.text);
         let taken = if scan.is_some() { "The expansion it is in" } else { "It" };
         let message = format!(
@@ -940,13 +827,10 @@ impl Machine<'_> {
         let arms: Vec<Vec<Token>> = self.arms(&skipped).into_iter().map(|arm| [arm, &past].concat()).collect();
         skipped.extend(past);
         self.may_run(by, &[], &[&skipped], span);
-        // arms of plain characters (`\__int_to_Letter:n`'s) leave text of their class; code leaves any text
         let plain = arms.iter().flatten().all(|t| t.cs().is_none());
         if self.scanning > 0 {
             self.scan_undecided = true;
-            // Code in an arm may end the number: what it leaves follows the scan.
             self.scratch.scan_left |= !plain;
-            // The next conditional may stand on the next line, and so on to the end of the document.
             self.scratch.scan_skipped += 1;
             if self.limits.scan_forks != 0 && self.scratch.scan_skipped > self.limits.scan_forks {
                 self.end_number_scan(None);
@@ -960,8 +844,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The arms of skipped conditional text: split at its own `\else` and
-    /// `\or`, the closing `\fi` left out.
     pub(super) fn arms<'t>(&self, skipped: &'t [Token]) -> Vec<&'t [Token]> {
         let Some((_, body)) = skipped.split_last() else { return Vec::new() };
         let mut arms = Vec::new();
@@ -976,11 +858,6 @@ impl Machine<'_> {
         arms
     }
 
-    /// The tokens past a widened conditional's `\fi` its arms read as
-    /// arguments (`\expandafter\@firstoftwo\else…\fi{A}{B}`,
-    /// `\@gobbletwo\fi{…}\fi`): read here, so none of them runs as code.
-    /// Nothing when an arm's reach is not known or the arms would leave
-    /// different conditionals or groups open.
     pub(super) fn read_past_fi(&mut self, skipped: &[Token]) -> Vec<Token> {
         let Some(&fi) = skipped.last() else { return Vec::new() };
         let arms = self.arms(skipped);
@@ -1006,11 +883,6 @@ impl Machine<'_> {
         ahead
     }
 
-    /// How many tokens past the `\fi` the macro ending `arm` reads, read
-    /// into `ahead` as far as needed. With no `\expandafter` before it, the
-    /// macro of the `last` arm reads the `\fi` too, and the next `\fi`
-    /// ends the conditional. One ending an earlier arm reads the `\else`:
-    /// not known.
     pub(super) fn arm_reach(&mut self, arm: &[Token], last: bool, fi: Token, ahead: &mut Vec<Token>) -> Option<usize> {
         let Some(Meaning::Macro(m)) = arm.last().and_then(Token::cs).map(|cs| self.env.meaning(cs)) else {
             return Some(0);
@@ -1050,10 +922,6 @@ impl Machine<'_> {
         t.cs().is_some_and(|cs| matches!(self.env.meaning(cs).prim(), Some(Primitive::ExpandAfter)))
     }
 
-    /// Whether `text` leaves conditionals and groups as it found them, on
-    /// every text a token of it stands for: a one-of token with a member
-    /// that closes a conditional (`\fi` read with a rest that may be empty)
-    /// is no data to read past.
     pub(crate) fn balanced(&self, text: &[Token]) -> bool {
         use crate::analysis::machine::explore::Nested;
         let (mut conds, mut braces) = (crate::analysis::machine::CondDepth::default(), 0i64);
@@ -1075,16 +943,13 @@ impl Machine<'_> {
         conds.0 == 0 && braces == 0
     }
 
-    /// The test at `at` compared the known numbers `a` and `b`. New ones tell a loop that counts from one that does not
-    /// ([`Machine::paths_met`]), so none are kept where no loop is followed.
     pub(crate) fn note_numbers(&mut self, at: Span, a: i64, b: i64) {
         if !self.scratch.followed.is_empty() {
             self.scratch.numbers.insert((at, a, b));
         }
     }
 
-    /// `\ifcase`: skip to the selected arm, or run them all when the number
-    /// is not known (tex.web § 509).
+    /// tex.web § 509
     pub(super) fn case_conditional(
         &mut self,
         n: i64,
@@ -1105,13 +970,12 @@ impl Machine<'_> {
             if remaining == 0 {
                 break Some(CondLimit::Or);
             }
-            // tex.web § 509: the selector's own test may leave a conditional open.
+            // tex.web § 509
             match self.pass_outer(false, span, base, kind) {
                 Some((Primitive::Or, mark)) => {
                     remaining -= 1;
                     marks.push((mark, false));
                 }
-                // Past the last arm every selector is the same path.
                 Some(_) | None if on.is_some() && remaining > 1 && n >= 0 => return self.no_arm(),
                 Some((Primitive::Else, mark)) => {
                     marks.push((mark, false));
@@ -1128,25 +992,21 @@ impl Machine<'_> {
         for (mark, fi) in marks {
             self.note_cond_mark(span, mark, fi);
         }
-        // No arm: one number past those there are.
         self.enter_dep(on, arms + u32::from(limit.is_none()), limit.is_some());
         let Some(limit) = limit else { return };
-        // tex.web § 509 ends with `change_if_limit(or_code, save_cond_ptr)`:
-        // the frame belongs below the ones the test left open.
+        // tex.web § 509
         let (dep, site) = (on.is_some(), CondSite(self.stood_at(span)));
         Rc::make_mut(&mut self.conds).insert(base, CondFrame { limit, dep, at: span, kind, many: false, site });
     }
 
-    /// tex.web § 510: an `\else`, `\or` or `\fi` met while its own test is read
-    /// (`\ifnum…>20\else`) waits. An unredefinable `\relax` ends the test first.
+    /// tex.web § 510
     pub(super) fn insert_relax(&mut self, by: Sym, span: Span) {
         let relax = self.frozen("relax", Primitive::Relax, span);
         self.unread(Token::new(Tok::Cs(by), span));
         self.unread(relax);
     }
 
-    /// A token that is the primitive `name` whatever the document makes of that name (tex.web §§ 222, 510, 1132). It acts
-    /// as `name` ([`crate::engine::env::Env::identity`]), so what tells primitives apart by name knows it too.
+    /// tex.web §§ 222, 510, 1132
     pub(crate) fn frozen(&mut self, name: &str, p: Primitive, span: Span) -> Token {
         let copy = self.intern(&format!("{}{name}", crate::engine::tex::FROZEN));
         self.env.set(copy, Binding::builtin(Meaning::Primitive(p)), true);
@@ -1155,10 +1015,8 @@ impl Machine<'_> {
         Token::new(Tok::Cs(copy), span)
     }
 
-    /// tex.web § 1100: an output routine of a document that compiles
-    /// closes only the conditionals it opened. Library code that would
-    /// close one opened before it runs on approximated values: the path
-    /// is no run of the document.
+    /// tex.web § 1100: a compiling document's output routine closes only its own conditionals. Code closing an earlier
+    /// one runs on approximations.
     pub(super) fn closes_before_output(&mut self, span: Span) -> bool {
         let Some(opened) =
             self.env.nests().flatten().find(|n| n.code == Some(crate::engine::mode::group::OUTPUT)).map(|n| n.conds)
@@ -1177,14 +1035,12 @@ impl Machine<'_> {
         true
     }
 
-    /// A closer ends a level. Behind a cut TeX need not run it ([`Machine::behind_cut`]), so the level may be open still.
     fn level_closes(&mut self) {
         if self.behind_cut() && !self.conds.is_empty() {
             self.set_engine(MAY_BE_OPEN, Value::Int(1), true);
         }
     }
 
-    /// A closer finds no level open: a possible error where one closed before may be open still.
     fn level_missed(&mut self) {
         if self.fixed_engine_int(MAY_BE_OPEN) != Some(0) {
             self.set_engine(MAY_BE_OPEN, Value::Int(0), true);
@@ -1192,7 +1048,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `\else` and `\or` (`or`): the taken arm is over.
     pub(super) fn conditional_else(&mut self, span: Span, or: bool) {
         self.note_conds(true);
         self.unfold_conditional(span);
@@ -1200,7 +1055,7 @@ impl Machine<'_> {
             return;
         }
         self.level_closes();
-        // tex.web § 510: past its limit it is "Extra \else" or "Extra \or", ignored.
+        // tex.web § 510: an `\else` or `\or` the innermost conditional no longer allows is extra.
         let extra = match self.conds.last().map(|c| c.limit) {
             Some(CondLimit::Fi) => true,
             Some(CondLimit::Else) => or,
@@ -1215,7 +1070,7 @@ impl Machine<'_> {
         }
         match Rc::make_mut(&mut self.conds).last_mut() {
             None => {
-                // tex.web § 510: "Extra \else", ignored.
+                // tex.web § 510
                 self.level_missed();
                 self.diagnose(Code::ExtraElse, span, format!("Extra \\{}", if or { "or" } else { "else" }))
             }
@@ -1229,10 +1084,8 @@ impl Machine<'_> {
         }
     }
 
-    /// The innermost conditional stands for any number of them and a
-    /// closer meets it: a path where it is one of them, and one where there
-    /// are none. Where no more paths may part, the one below joins it when
-    /// alike, so one path covers both.
+    /// The innermost stands for any number of conditionals: one path where the closer meets one of them, one where
+    /// there is none.
     pub(super) fn unfold_conditional(&mut self, span: Span) {
         if !self.conds.last().is_some_and(|c| c.many) {
             return;
@@ -1271,7 +1124,6 @@ impl Machine<'_> {
         unfold(self, 0);
     }
 
-    /// `\fi` ends the level.
     pub(crate) fn conditional_fi(&mut self, span: Span) {
         self.note_conds(true);
         self.unfold_conditional(span);
@@ -1280,7 +1132,7 @@ impl Machine<'_> {
         }
         self.level_closes();
         if self.conds.is_empty() {
-            // tex.web § 510: "Extra \fi", ignored.
+            // tex.web § 510
             self.level_missed();
             self.diagnose(Code::ExtraFi, span, "\\fi outside a conditional".into());
             return;
@@ -1300,8 +1152,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A conditional over several lines of a file is one construct, from
-    /// the `\if…` to its `\fi`.
     pub(crate) fn close_conditional(&mut self, at: Span) {
         self.scratch.cond_gaps.remove(&(self.conds.len(), at));
         self.fi_mark = Some((at, self.conds.len(), false));
@@ -1310,14 +1160,11 @@ impl Machine<'_> {
         }
     }
 
-    /// One operand of `\if` or `\ifcat`: the next token, expanded, as a
-    /// (character, category) pair. A control sequence is no character
-    /// (tex.web § 506). `\ifcat\noexpand~\noexpand#1` tests for active.
+    /// tex.web § 506
     pub(super) fn if_operand(&mut self) -> Option<Operands> {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
         let one = |o: (u32, u8)| Some((smallvec::smallvec![smallvec::smallvec![o]], None));
-        // tex.web §§ 358, 506: a name or active character behind a `\noexpand` marker is taken by each meaning it may
-        // have. Only where that expands is it unexpanded, and the active character then stands for itself.
+        // tex.web §§ 358, 506
         let unexpanded = |m: &mut Self, token: Token| {
             let (sym, itself) = match token.tok {
                 Tok::Chr(c, Catcode::Active) => (m.active_sym(c), (c as u32, Catcode::Active as u8)),
@@ -1329,7 +1176,6 @@ impl Machine<'_> {
         };
         loop {
             if self.operand_ends_template() {
-                // LuaTeX compares the command (`endv`, the code of category 9), which no token's is.
                 const ENDV: (u32, u8) = (0, 9);
                 return one(if self.out.plugins.engine.has_luatex() { ENDV } else { CONTROL_SEQUENCE });
             }
@@ -1344,8 +1190,7 @@ impl Machine<'_> {
             if noexpanded {
                 return unexpanded(self, token);
             }
-            // tex.web § 506: an active character that is not behind a
-            // `\noexpand` is taken by its meaning, as a control sequence is.
+            // tex.web § 506
             let Some(sym) = token.cs().or_else(|| self.active_cs(token)) else {
                 return one(match token.tok {
                     Tok::Chr(c, cat) => (c as u32, cat as u8),
@@ -1353,10 +1198,7 @@ impl Machine<'_> {
                 });
             };
             match self.env.meaning(sym) {
-                // A meaning that expands gives its own operands, on its path.
                 Meaning::Unknown if self.may_expand(sym) && self.split_meaning(sym, token.span) => self.unread(token),
-                // One of several meanings: the operands they give, when
-                // none expands.
                 Meaning::Unknown => {
                     if self.may_expand(sym) {
                         self.unexpanded(sym, token.span);
@@ -1370,7 +1212,6 @@ impl Machine<'_> {
                     }
                     return unexpanded(self, next);
                 }
-                // `\let\bgroup={` makes the control sequence that character.
                 Meaning::Char(c, cat) => return one((c as u32, cat as u8)),
                 meaning if self.expandable_meaning(&meaning) || self.undefined_name(sym) => {
                     if !self.step_read(token) {
@@ -1382,9 +1223,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The `\if` operands of `sym`, one per meaning a join left it: unknown
-    /// where a meaning is not known, or expands and no `\noexpand` makes
-    /// it `behind` (tex.web § 506).
+    /// tex.web § 506
     pub(super) fn meaning_operands(&mut self, sym: Sym, behind: Option<(u32, u8)>) -> super::Pairs {
         use crate::analysis::machine::classes::CONTROL_SEQUENCE;
         let operand = |m: &Self, x: &Meaning| match x {
@@ -1404,10 +1243,6 @@ impl Machine<'_> {
         all.unwrap_or(smallvec::smallvec![UNKNOWN_OPERAND])
     }
 
-    /// The operands of an abstract token `t` ([`Machine::token_class`]):
-    /// what its first token may be, the rest of a one-of text put back.
-    /// `None` for a concrete token; an unknown operand where its first
-    /// token is not known without expanding it.
     pub(super) fn abstract_operands(&mut self, t: Token, noexpanded: bool) -> Option<Operands> {
         let sym = t.cs()?;
         let one_of = self.one_of_members(t);
@@ -1420,7 +1255,6 @@ impl Machine<'_> {
             return self.class_operands(t, noexpanded).map(|o| (smallvec::smallvec![o.into()], Some(t))).or(unknown);
         };
 
-        // Per text, from its first token.
         let members: Option<smallvec::SmallVec<[super::Pairs; 1]>> =
             texts.iter().map(|x| Some(self.class_operands(*x.first()?, noexpanded)?.into())).collect();
         let Some(members) = members else { return unknown };
@@ -1428,13 +1262,9 @@ impl Machine<'_> {
         Some((members, Some(t)))
     }
 
-    /// What a test of typed digits `t` against the character `c` teaches
-    /// its arms: digits begin with `0` only where the number is 0, with
-    /// `-` where it is negative, and one digit is the number itself.
     pub(super) fn digit_narrowing(&self, t: Token, c: char) -> Option<Narrowing> {
         let sym = t.cs()?;
         let num = self.typed_digits_of(sym)?;
-        // A slice past a number's first place may start with any digit.
         let first = self.typed_slice(sym).is_none_or(|(.., i, _)| i == 0);
         let digit = num.lo >= 0 && num.hi <= 9;
         let (relation, bound) = match c {
@@ -1446,8 +1276,6 @@ impl Machine<'_> {
         Some((sym, crate::engine::value::Quantity::Int, num, None, relation, (bound, bound)))
     }
 
-    /// A path per answer of a test that `t`'s texts decide apart: `true`
-    /// on the first. `None` when no more paths may part here.
     pub(super) fn split_answer(&mut self, t: Token) -> Option<bool> {
         let mut first = false;
         self.split(t.cs()?, t.span, 2, |_, arm| {
@@ -1457,10 +1285,6 @@ impl Machine<'_> {
         .then_some(first)
     }
 
-    /// A one-of token `t` with an empty text, read where one token is
-    /// taken: two paths, one where it is empty, one where it is one of
-    /// the other texts, put back. `false` for any other token, or when
-    /// no more paths may part.
     pub(super) fn split_empty(&mut self, t: Token) -> bool {
         if let Some((class, false)) = self.typed_text_of(t) {
             return self.split_rest(t, class);
@@ -1484,9 +1308,6 @@ impl Machine<'_> {
         })
     }
 
-    /// A typed rest `t` that may be empty, read where one token is taken:
-    /// a path where it is empty and one where it is not, its copies still
-    /// to be read narrowed alike (condition refinement).
     pub(crate) fn split_rest(&mut self, t: Token, class: crate::engine::tex::TextClass) -> bool {
         let Some(sym) = t.cs() else { return false };
         let full = self.unknown_text(Unk::Class(class, true, self.text_len(t), &[]), t.span);
@@ -1500,13 +1321,10 @@ impl Machine<'_> {
         })
     }
 
-    /// [`Machine::split_empty`] for an `\if` operand read with expansion.
     pub(super) fn split_empty_pending(&mut self, t: Token, noexpanded: bool) -> bool {
         !noexpanded && self.split_empty(t)
     }
 
-    /// The rests of one-of texts whose first token was read: the rest
-    /// they share, or one token for either rest.
     pub(super) fn unread_rests(&mut self, texts: &[Rc<[Token]>], span: Span) {
         let rests: Vec<Rc<[Token]>> = texts.iter().map(|x| Rc::from(&x[1.min(x.len())..])).collect();
         let first = &rests[0];
@@ -1519,9 +1337,6 @@ impl Machine<'_> {
         }
     }
 
-    /// One operand of `\ifx`: the token, and for a one-of token
-    /// ([`Machine::one_of`]) the first token of each text, the rests
-    /// put back. An empty text's first token is the one after it.
     pub(super) fn ifx_operand(&mut self) -> Option<(Token, Option<Vec<Token>>)> {
         let mut t = self.next_token()?;
         if self.split_empty(t) {
@@ -1537,9 +1352,7 @@ impl Machine<'_> {
         Some((t, Some(firsts)))
     }
 
-    /// `operands` collects the names the test compares. tex.web § 495
-    /// pushes the conditional before its test is read, so
-    /// `\currentiflevel` counts it while the test runs.
+    /// tex.web § 495
     pub fn eval_condition(&mut self, cond: Cond, operands: &mut smallvec::SmallVec<[Sym; 4]>) -> Option<bool> {
         let depth = crate::engine::commands::enter(&crate::engine::commands::TESTING);
         let result = self.eval_test(cond, operands);

@@ -1,6 +1,6 @@
 [package]
 name = "satex-core"
-description = "The interpreter: it runs a document, joins its paths and keeps the result. It ends in an analysis"
+description = "Runs a document on known and unknown values, joins its paths and keeps the result: definitions, uses, facts"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

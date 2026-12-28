@@ -8,21 +8,16 @@ use std::rc::Rc;
 
 use crate::engine::value::Scaled;
 
-/// tex.web § 540: the twelve 16-bit lengths that open a TFM file.
 const PREAMBLE_HALFWORDS: usize = 12;
-/// tex.web § 568: a fix_word has 20 fractional bits, a scaled value 16.
 const FIX_TO_SCALED_SHIFT: u32 = 4;
-/// tex.web § 568: the design size is the second header word.
 const DESIGN_SIZE_WORD: usize = 1;
 /// tex.web § 575: parameter 1, the slant, is a pure number, not a length.
 const SLANT: usize = 1;
 /// tex.web § 572: `store_scaled` keeps z below 2^23 by halving it.
 const Z_LIMIT: i64 = 1 << 23;
 
-/// tex.web § 552: the parameters of `\nullfont`.
 pub const NULL_FONT_PARAMS: usize = 7;
 
-/// The parts of a TFM file TeX's font tables hold.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Metrics {
     pub design_size: Scaled,
@@ -36,44 +31,30 @@ pub struct Metrics {
     kerns: Vec<i64>,
     exten: Vec<[u8; 4]>,
     params: Vec<i64>,
-    /// pdfTeX's `\letterspacefont`: added to every character's width.
     #[serde(default)]
     pub letterspace: Scaled,
     #[serde(default)]
     jfm: Option<Jfm>,
 }
 
-/// What a JFM file says beside a TFM's (ptex's jfm.pdf): characters share the box of their type.
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 struct Jfm {
-    /// For columns, else for lines.
     tate: bool,
-    /// The type of each character that has one but 0, by the font's code of it, in order.
     types: Vec<(u32, u8)>,
 }
 
-/// What a font's ligature/kerning program does between two characters
-/// (tex.web § 545).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LigKern {
     Kern(Scaled),
-    /// A ligature by its operation (`=:` is 0) and character.
-    Lig {
-        op: u8,
-        char: u32,
-    },
+    Lig { op: u8, char: u32 },
 }
 
-/// tex.web § 545: `stop_flag` and `kern_flag`.
 const STOP_FLAG: u8 = 128;
 const KERN_FLAG: u8 = 128;
-/// tex.web § 544: the tags of a character with a ligature/kerning program, a successor, an
-/// extensible recipe.
 const LIG_TAG: u8 = 1;
 const LIST_TAG: u8 = 2;
 const EXT_TAG: u8 = 3;
 
-/// One character's box, scaled to a size.
 #[derive(Clone, Copy, Default)]
 pub struct CharBox {
     pub width: Scaled,
@@ -89,7 +70,6 @@ fn fix_word(bytes: &[u8], at: usize) -> Option<i64> {
 
 impl Metrics {
     pub fn parse(bytes: &[u8]) -> Option<Metrics> {
-        /// A JFM file's first halfword, the TFM's length in any other: yoko and tate.
         const JFM_IDS: [u16; 2] = [11, 9];
         let id = u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]);
         if JFM_IDS.contains(&id) {
@@ -155,12 +135,10 @@ impl Metrics {
         Some(Metrics { jfm: Some(Jfm { tate, types }), ..Self::parse(&rest)? })
     }
 
-    /// Whether the font is a Japanese one, for columns (`true`) or lines.
     pub fn japanese(&self) -> Option<bool> {
         self.jfm.as_ref().map(|jfm| jfm.tate)
     }
 
-    /// The type of the character `c` in a Japanese font.
     fn char_type(&self, c: u32) -> Option<u32> {
         let jfm = self.jfm.as_ref()?;
         let c = char::from_u32(c)?;
@@ -172,26 +150,21 @@ impl Metrics {
         Some(at.map_or(0, |i| jfm.types[i].1.into()))
     }
 
-    /// tex.web § 552: `\nullfont` has no character and seven parameters, all zero.
     pub fn null() -> Rc<Metrics> {
         thread_local!(static NULL: Rc<Metrics> =
             Rc::new(Metrics { first_char: 1, params: vec![0; NULL_FONT_PARAMS], ..Default::default() }));
         NULL.with(Rc::clone)
     }
 
-    /// Whether the font has no character at all, so also none that unknown text may hold.
     pub fn is_empty(&self) -> bool {
         self.char_info.is_empty()
     }
 
-    /// The smallest and largest character code (tex.web § 540, `bc` and
-    /// `ec`).
     pub fn char_range(&self) -> (i64, i64) {
         let bc = self.first_char as i64;
         (bc, bc + self.char_info.len() as i64 - 1)
     }
 
-    /// A copy whose characters are `add` wider (`\letterspacefont`).
     pub fn letterspaced(&self, add: Scaled) -> Metrics {
         Metrics { letterspace: add, ..self.clone() }
     }
@@ -200,8 +173,6 @@ impl Metrics {
         self.params.len()
     }
 
-    /// Parameter `k` (from 1) at size `z`; the slant is not scaled
-    /// (tex.web § 575).
     pub fn param(&self, k: usize, z: Scaled) -> Option<Scaled> {
         let fix = *self.params.get(k.checked_sub(1)?)?;
         Some(if k == SLANT { fix >> FIX_TO_SCALED_SHIFT } else { store_scaled(fix, z) })
@@ -213,33 +184,24 @@ impl Metrics {
         self.char_info.get(index).copied().filter(|info| info[0] != 0)
     }
 
-    /// tex.web § 554: a character exists when its width index is not zero.
     pub fn has_char(&self, c: u32) -> bool {
         self.info(c).is_some()
     }
 
-    /// pdfTeX's `\tagcode`: 1, 2 or 4 for a character with a ligature/kerning
-    /// program, a successor or an extensible recipe (tex.web § 544), 0 for
-    /// one with none, -1 for one the font does not have.
     pub fn tag_code(&self, c: u32) -> i64 {
         self.info(c).map_or(-1, |info| [0, 1, 2, 4][usize::from(info[2] & 3)])
     }
 
-    /// tex.web § 544: the next larger character after `c` (`list_tag`).
     pub fn successor(&self, c: u32) -> Option<u32> {
         let info = self.info(c)?;
         (info[2] & 3 == LIST_TAG).then_some(u32::from(info[3]))
     }
 
-    /// tex.web §§ 544, 546: `c`'s extensible recipe (`ext_tag`): top, middle, bottom and
-    /// repeated character, 0 for a missing piece.
     pub fn extensible(&self, c: u32) -> Option<[u8; 4]> {
         let info = self.info(c)?;
         (info[2] & 3 == EXT_TAG).then(|| self.exten.get(usize::from(info[3])).copied()).flatten()
     }
 
-    /// The instruction of `left`'s ligature/kerning program for `right`
-    /// (tex.web §§ 557, 1039), its kern scaled to `z`.
     pub fn lig_kern(&self, left: u32, right: u32, z: Scaled) -> Option<LigKern> {
         let info = self.info(left)?;
         if info[2] & 3 != LIG_TAG {
@@ -253,15 +215,11 @@ impl Metrics {
         self.run_program(k, right, z)
     }
 
-    /// The right boundary character (tex.web § 545: the `next_char` of a first instruction
-    /// whose `skip_byte` is 255): what a word's last character ligatures or kerns with.
     pub fn boundary_char(&self) -> Option<u32> {
         let first = self.lig_kern.first()?;
         (first[0] == 255).then(|| u32::from(first[1]))
     }
 
-    /// The left boundary's instruction for `right`, the word's first character
-    /// (tex.web §§ 545, 1034: `bchar_label`, from a last instruction whose `skip_byte` is 255).
     pub fn left_boundary(&self, right: u32, z: Scaled) -> Option<LigKern> {
         let last = self.lig_kern.last()?;
         if last[0] != 255 {
@@ -270,8 +228,6 @@ impl Metrics {
         self.run_program(256 * usize::from(last[2]) + usize::from(last[3]), right, z)
     }
 
-    /// A ligature/kerning program from instruction `k` on, for `right`
-    /// (tex.web § 1039, `main_lig_loop+2`).
     fn run_program(&self, mut k: usize, right: u32, z: Scaled) -> Option<LigKern> {
         loop {
             let [skip, next, op, rem] = *self.lig_kern.get(k)?;
@@ -302,7 +258,6 @@ impl Metrics {
     }
 }
 
-/// tex.web §§ 571-572 (`store_scaled`): a fix_word times the size, in the engine's own steps so the rounding agrees.
 pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     let bytes = (fix as i32).to_be_bytes().map(i64::from);
     let (mut z, mut alpha) = (z, 16);
@@ -319,23 +274,18 @@ pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     }
 }
 
-/// A face looked for: the trees, its name and its style.
 type Face = (Vec<PathBuf>, String, String);
 
 thread_local! {
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
     static INSTALLED: RefCell<Option<Option<Installed>>> = const { RefCell::new(None) };
     static NAMED: RefCell<HashMap<Vec<PathBuf>, Rc<Named>>> = RefCell::new(HashMap::default());
-    /// What [`named_files`] found, by trees, name and style.
     static FACE_FILES: RefCell<HashMap<Face, Option<Rc<[PathBuf]>>>> = RefCell::new(HashMap::default());
 }
 
-/// The font directories kpathsea searches for `\font`: TFM files, METAFONT sources
-/// mktextfm builds them from, and the OpenType and TrueType fonts XeTeX and LuaTeX load.
 pub const FONT_DIRECTORIES: [&str; 5] =
     ["fonts/tfm", "fonts/source", "fonts/opentype", "fonts/truetype", "fonts/misc/xetex/fontmapping"];
 
-/// `name` with the extension `ext`, once.
 pub fn with_extension(name: &str, ext: &str) -> String {
     match ext.is_empty() || name.ends_with(&format!(".{ext}")) {
         true => name.to_string(),
@@ -343,9 +293,6 @@ pub fn with_extension(name: &str, ext: &str) -> String {
     }
 }
 
-/// `name.ext` beside the document or under the installation's font directories, found
-/// as kpathsea finds it. An empty `ext` looks the name up as it is. A run asks
-/// [`crate::engine::loader::Resolver::font`], which keeps what it answered.
 pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<PathBuf> {
     let file = with_extension(name, ext);
     let beside = base.join(&file);
@@ -355,12 +302,8 @@ pub fn locate(base: &Path, roots: &[PathBuf], name: &str, ext: &str) -> Option<P
     crate::engine::loader::font_file(roots, &file)
 }
 
-/// What fontconfig knows: per family, full or PostScript name (lowercase), each of its faces.
-/// A full or PostScript name names one face, a family all of its faces.
 type Installed = HashMap<String, Vec<FontFace>>;
 
-/// A font file with fontconfig's reading of its `OS/2` and `post` tables:
-/// weight (80 regular, 200 bold), slant (0 upright) and width (100 normal).
 #[derive(Clone)]
 struct FontFace {
     file: PathBuf,
@@ -369,8 +312,6 @@ struct FontFace {
     width: i64,
 }
 
-/// The face of a family for `\/B` (`bold`) and `\/I` (`italic`): first of the weight class and slant asked
-/// for, then of normal width, then the nearest weight.
 fn pick_face(faces: &[FontFace], bold: bool, italic: bool) -> Option<&FontFace> {
     let wanted = if bold { 200 } else { 80 };
     faces.iter().min_by_key(|face| {
@@ -396,7 +337,6 @@ fn with_installed<T>(f: impl FnOnce(&Installed) -> T) -> Option<T> {
                 let [family, full, ps, file, weight, slant, width] = line.split('\t').collect::<Vec<_>>()[..] else {
                     continue;
                 };
-                // a variable font gives a range (`[40 200]`): its default face is the regular one
                 let number = |value: &str, regular: i64| value.parse::<f64>().map_or(regular, |v| v.round() as i64);
                 let face = FontFace {
                     file: PathBuf::from(file),
@@ -415,44 +355,31 @@ fn with_installed<T>(f: impl FnOnce(&Installed) -> T) -> Option<T> {
     })
 }
 
-/// Whether fontconfig, which XeTeX asks for a font by name, knows a family,
-/// full name or PostScript name; `None` when `fc-list` cannot be run.
 pub fn installed_font(name: &str) -> Option<bool> {
     with_installed(|i| i.contains_key(&name.to_lowercase()))
 }
 
-/// Whether fontconfig answered and knows no font file by the name `file`, with its extension or without.
 pub fn system_lacks(file: &str) -> bool {
     let is = |s: Option<&std::ffi::OsStr>| s.is_some_and(|s| s.eq_ignore_ascii_case(file));
     with_installed(|i| !i.values().flatten().any(|f| is(f.file.file_name()) || is(f.file.file_stem()))) == Some(true)
 }
 
-/// The face XeTeX opens for a fontconfig name (`DejaVu Serif/BI`), by the faces' weight and slant ([`pick`]).
 pub fn installed_font_file(name: &str, bold: bool, italic: bool) -> Option<PathBuf> {
     with_installed(|i| Some(pick_face(i.get(&name.to_lowercase())?, bold, italic)?.file.clone())).flatten()
 }
 
-/// A font name as luaotfload compares it (`sanitize_fontname` in
-/// luaotfload-database.lua): casefolded, letters and digits only.
 pub fn sanitized(name: &str) -> String {
     name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// The names luaotfload's database holds, and per family the styles its
-/// faces are named with ([`style_bit`]).
 #[derive(Default)]
 struct Named {
-    /// What fontconfig knows by name, beside the trees' fonts.
     names: HashSet<String>,
     styles: HashMap<String, u8>,
-    /// The faces each family, full or PostScript name names.
     faces: HashMap<String, Vec<u32>>,
-    /// The file of each face.
     files: Vec<PathBuf>,
 }
 
-/// luaotfload's `regular_synonym` and `style_synonym`: the bit of a face's
-/// sanitized subfamily, 0 for one that is neither.
 fn style_bit(subfamily: &str) -> u8 {
     match subfamily {
         "book" | "normal" | "plain" | "regular" | "roman" => 1,
@@ -495,17 +422,12 @@ fn named(roots: &[PathBuf]) -> Rc<Named> {
     })
 }
 
-/// Whether luaotfload's name lookup finds `name`: a family, full or PostScript name of a
-/// font in the trees or known to fontconfig. A family serves every style asked of it
-/// (luaotfload falls back to the closest face).
 pub fn named_font(roots: &[PathBuf], name: &str) -> bool {
     let wanted = sanitized(name);
     let named = named(roots);
     !wanted.is_empty() && (named.faces.contains_key(&wanted) || named.names.contains(&wanted))
 }
 
-/// The files of all faces luaotfload may pick for `name` and a style (`""`, `B`, `I`, `BI`): those the trees and
-/// fontconfig know under it. `None` past [`MOST_FACES`] and for a collection, whose faces are not told apart.
 pub fn named_files(roots: &[PathBuf], name: &str, style: &str) -> Option<Rc<[PathBuf]>> {
     let key = (roots.to_vec(), name.to_string(), style.to_string());
     if let Some(found) = FACE_FILES.with(|f| f.borrow().get(&key).cloned()) {
@@ -534,11 +456,7 @@ fn family_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     ((1..=MOST_FACES).contains(&files.len()) && files.iter().all(single)).then_some(files)
 }
 
-/// Those of `files`, the faces of the family `name`, that luaotfload may pick for `style` (`""`, `B`, `I`, `BI`).
-/// Its scores (luaotfload-database.lua, `group_modifiers`) put every upright face named like the style before all
-/// that are named otherwise. So where each place and format has one, the pick is named so. Else it is any of them.
 fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
-    // Bold and italic are taken where the group has a regular face, both at once where it has each alone.
     let needed: &[u8] = match style.to_uppercase().as_str() {
         "" | "R" => &[1],
         "B" => &[2, 1],
@@ -551,7 +469,6 @@ fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
         sub => style_bit(sub),
     };
     let wanted = sanitized(name);
-    // Per file: the styles it may count as, and the one it does for sure in this family.
     let faces: Vec<(u8, u8)> = (files.iter())
         .map(|file| {
             let faces = font_names(file);
@@ -577,11 +494,8 @@ fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
     files.into_iter().zip(faces).filter(|(_, (may, _))| may & needed[0] != 0).map(|(file, _)| file).collect()
 }
 
-/// A family with more faces than this is not read face by face.
 const MOST_FACES: usize = 40;
 
-/// Whether two names may name one face: they share a font of the trees,
-/// or one is known only to fontconfig.
 pub fn may_share(roots: &[PathBuf], a: &str, b: &str) -> bool {
     let named = named(roots);
     match (named.faces.get(&sanitized(a)), named.faces.get(&sanitized(b))) {
@@ -590,9 +504,6 @@ pub fn may_share(roots: &[PathBuf], a: &str, b: &str) -> bool {
     }
 }
 
-/// The style bit of the face luaotfload picks for `style` (`""`, `B`, `I`, `BI`) of a family.
-/// Only a family with both that style's face and a regular one answers, else the pick is
-/// the regular face. `None` where that cannot be told.
 pub fn named_face(roots: &[PathBuf], family: &str, style: &str) -> Option<u8> {
     let bit = match style {
         "" => 1,
@@ -605,20 +516,15 @@ pub fn named_face(roots: &[PathBuf], family: &str, style: &str) -> Option<u8> {
     (styles & bit != 0 && styles & 1 != 0).then_some(bit)
 }
 
-/// One font's names: its families (1, 16), subfamilies (2, 17) and full and
-/// PostScript names (4, 6).
 #[derive(Default)]
 struct FaceNames {
     families: Vec<String>,
     subfamily: Vec<String>,
     names: Vec<String>,
-    /// The typographic families (16) and Windows' subfamily (2) in the one language luaotfload's database reads.
     typographic: Vec<String>,
     windows: Vec<String>,
 }
 
-/// The names in the `name` tables of an OpenType or TrueType file, one
-/// entry per font of a collection.
 fn font_names(path: &Path) -> Vec<FaceNames> {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut file) = crate::util::open(path) else { return Vec::new() };
@@ -667,7 +573,6 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
             };
             let Some(bytes) = table.get(strings + offset..strings + offset + length) else { continue };
             let text: String = match platform {
-                // Macintosh: its Roman encoding (0) is read, its other scripts are not
                 1 if field(2) == Some(0) => mac_roman(bytes),
                 1 => continue,
                 _ => String::from_utf16_lossy(
@@ -675,7 +580,6 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
                 ),
             };
             into.push(text.clone());
-            /// Windows' code of US English.
             const ENGLISH: usize = 0x409;
             match (id, platform) {
                 (16, _) if platform != 3 || field(4) == Some(ENGLISH) => face.typographic.push(text),
@@ -688,7 +592,6 @@ fn font_names(path: &Path) -> Vec<FaceNames> {
     names
 }
 
-/// The upper half of Mac OS Roman, from byte 0x80 (Apple's ROMAN.TXT).
 const MAC_ROMAN: &str = "\
     ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü\
     †°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø\
@@ -722,12 +625,10 @@ mod roman {
 mod broken_input {
     use super::*;
 
-    /// A font file cut or garbled anywhere is refused or gives metrics every question can be put to.
     #[test]
     fn no_font_file_is_too_broken() {
         let mut valid = Vec::new();
         let mut half = |values: &[u16]| values.iter().for_each(|v| valid.extend(v.to_be_bytes()));
-        // lf lh bc ec nw nh nd ni nl nk ne np, a two-word header, one character, its boxes, a kern program
         half(&[20, 2, 65, 65, 2, 1, 1, 1, 2, 1, 1, 2]);
         valid.extend([0, 0, 0, 0, 0, 160, 0, 0]);
         valid.extend([1, 0, 1, 0]);
@@ -758,7 +659,6 @@ mod broken_input {
 mod faces {
     use super::*;
 
-    /// A face is picked by its weight and slant, whatever its style is called in the font's language.
     #[test]
     fn the_weight_and_slant_pick_the_face() {
         let face = |file: &str, weight, slant, width| FontFace { file: PathBuf::from(file), weight, slant, width };

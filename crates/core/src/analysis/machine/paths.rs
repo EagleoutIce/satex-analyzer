@@ -5,9 +5,7 @@ use crate::analysis::facts::Code;
 use crate::engine::value::Value;
 
 impl<'a> Machine<'a> {
-    // A path's state, and the same written over a saved start (`save_into`).
-    // What it still shares with the running state is kept, so a command with
-    // no choice pays no reference count or free for it.
+    // So a command with no choice pays no reference count.
     path_fields! {
         trail input: input;
         table catcodes: catcodes;
@@ -18,7 +16,7 @@ impl<'a> Machine<'a> {
         copy long_argument: long_argument;
         copy runaway: runaway;
         stack cds: cds;
-        copy parted_by: parted_by;
+        share parted_by: parted_by;
         stack conds: conds;
         stack within: within;
         share env_stack: env_stack;
@@ -82,8 +80,6 @@ impl<'a> Machine<'a> {
         own script_groups: script_groups;
     }
 
-    /// The start state for a command's reruns ([`Machine::explore`]), reusing
-    /// the last unused one.
     pub(super) fn save_start(&mut self) -> Box<PathState> {
         let mut start = match self.spare_start.0.pop() {
             Some(mut start) => {
@@ -92,7 +88,7 @@ impl<'a> Machine<'a> {
             }
             None => Box::new(self.save_path()),
         };
-        // The input is the trail's ([`Input::begin`]): a stale one would share the live readers.
+        // A stale input would share the live readers.
         if !start.input.is_empty() {
             start.input = Input::default();
         }
@@ -101,7 +97,6 @@ impl<'a> Machine<'a> {
 
     pub(super) fn restore_path(&mut self, state: PathState) {
         self.loop_cut = None;
-        // A name's expansion depth is its levels on the input stack, so it follows the input.
         let pseudo = self.pseudo_file;
         let level = |frame: &Frame| match frame {
             Frame::Tokens { expanding: Some(sym), upper: false, .. } => Some(*sym),
@@ -123,7 +118,6 @@ impl<'a> Machine<'a> {
         self.parted_by = state.parted_by;
         *self.conds = state.conds;
         *self.within = state.within;
-        // A joined list ([`Machine::widen_input`]) is no call any more.
         let calls =
             self.input.iter().filter(|f| matches!(f, Frame::Tokens { expanding: Some(_), upper: false, .. })).count();
         if self.within.len() > calls {
@@ -162,7 +156,6 @@ impl<'a> Machine<'a> {
         *self.script_groups = state.script_groups;
         self.scan_cut = self.scan_starts.iter().any(|s| s.1);
         self.end_logs();
-        // Joined lists hold what they hold now ([`Machine::widen_input`]).
         self.held_tokens = (self.input.iter())
             .map(|f| match f {
                 Frame::Returned(tokens) => tokens.len(),
@@ -199,7 +192,6 @@ impl<'a> Machine<'a> {
         self.wild = state.wild;
     }
 
-    /// Drops the conditionals above `depth`, with the control dependencies they pushed.
     pub(crate) fn drop_conditionals(&mut self, depth: usize) {
         while self.conds.len() > depth {
             if Rc::make_mut(&mut self.conds).pop().is_some_and(|frame| frame.dep) {
@@ -208,10 +200,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// An undecided choice of `arms` ways (`usize::MAX` when unknown), each a
-    /// path of its own ([`Machine::branch`]). `enter` puts the path at arm `i`.
-    /// Returns `false`, having done nothing, when no arm is entered or no more
-    /// choices may be made.
+    /// Returns `false`, having done nothing, when no arm is entered or no more choices may be made.
     pub fn split(&mut self, by: Sym, span: Span, arms: usize, enter: impl FnOnce(&mut Self, usize) -> bool) -> bool {
         let arm = match self.scratch.fork_needed {
             true => self.branch_needed(by, arms, span),
@@ -220,16 +209,14 @@ impl<'a> Machine<'a> {
         let Some(arm) = arm else { return false };
         if self.parted_by.is_none() {
             let on = self.force_reference(by, span);
-            self.parted_by = Some(ControlDep { on, arm: u32::try_from(arm).unwrap_or(u32::MAX) });
+            self.parted_by = Some(Rc::new(ControlDep { on, arm: u32::try_from(arm).unwrap_or(u32::MAX) }.into()));
         }
-        // An arm that cannot be entered is refuted alone.
         if !enter(self, arm) {
             self.refute();
         }
         true
     }
 
-    /// `f` with splits needed where `on` ([`Scratch::fork_needed`]).
     pub(crate) fn needed<R>(&mut self, on: bool, f: impl FnOnce(&mut Self) -> R) -> R {
         let outer = std::mem::replace(&mut self.scratch.fork_needed, on);
         let r = f(self);
@@ -237,8 +224,6 @@ impl<'a> Machine<'a> {
         r
     }
 
-    /// One of the texts a file the build wrote may hold ([`texts_of`]), a path
-    /// for each. Where no more paths may part, their join.
     pub(crate) fn pick_text(&mut self, by: Sym, span: Span, file: String) -> String {
         let texts: Vec<String> = texts_of(&file).into_iter().map(str::to_string).collect();
         if texts.len() < 2 {
@@ -255,16 +240,12 @@ impl<'a> Machine<'a> {
         either_text(&file, "", 1)
     }
 
-    /// A name with one of several meanings (a join left it so), about to run
-    /// or be compared: a path per meaning, on which the name has that one.
-    /// Paths part where the meanings act differently.
     pub fn split_meaning(&mut self, sym: Sym, span: Span) -> bool {
         self.split_meaning_by(sym, span, |_, _| None::<bool>)
     }
 
-    /// Parts the path where the meanings a join left `sym` differ in `kind`, which TeX reads here without expanding
-    /// `sym`: skipped text, a scan for `\outer`, a definition's `#`. `false` where they do not or no path may part.
-    /// The last is said, since the read then takes one kind for all.
+    /// Without expanding `sym` (skipped text, a scan for `\outer`, a definition's `#`). `false`
+    /// where no path may part, and the read then takes one kind for all.
     #[cold]
     pub(crate) fn part_kind<K: PartialEq>(&mut self, sym: Sym, span: Span, kind: impl Fn(&Meaning) -> K) -> bool {
         if !self.env.apart(sym, &kind) {
@@ -280,24 +261,18 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// [`Machine::split_meaning`] with a path per class of meanings `class`
-    /// puts alike (an `\\ifx` answer). Unclassed meanings (`None`) each part alone.
     pub(crate) fn split_meaning_by<K: PartialEq>(
         &mut self,
         sym: Sym,
         span: Span,
         class: impl Fn(&Self, &Meaning) -> Option<K>,
     ) -> bool {
-        // A name with its own meaning may otherwise be undefined: it reads that
-        // meaning ([`crate::engine::env`]'s one-sided join), unless `\ifx`,
-        // `\ifdefined` or `\meaning` tells them apart.
         let Some((own, may)) =
             self.env.slot(sym).and_then(|b| Some((!matches!(b.meaning, Meaning::Unknown), b.may.clone()?)))
         else {
             return false;
         };
-        // A one-of token keeps its meanings: refined, `text*` would call
-        // itself forever.
+        // Refined, `text*` would call itself forever.
         let one_of = self.name(sym).strip_prefix(UNKNOWN_NAME).is_some_and(|n| n.starts_with(explore::ONE_OF));
         let mut classes: Vec<(Option<K>, Vec<Meaning>)> = Vec::new();
         for m in may.iter() {
@@ -314,14 +289,13 @@ impl<'a> Machine<'a> {
             && self.split(sym, span, classes.len(), |m, arm| {
                 m.joined_arm();
                 m.refine_to(sym, &classes[arm].1);
-                // A name scan that joins its arms splits per name at its end. Each path
-                // takes this meaning again, so an `\\xdef` body read after the name agrees.
+                // Each path takes this meaning again, so an `\\xdef` body read after the name
+                // agrees.
                 m.note_took(sym, Narrowed::Texts(classes[arm].1.clone().into()));
                 true
             })
     }
 
-    /// Whether `sym` has one meaning and may otherwise be undefined ([`crate::engine::env`]'s one-sided join).
     pub(crate) fn maybe_undefined(&self, sym: Sym) -> bool {
         self.env.slot(sym).is_some_and(|b| {
             !matches!(b.meaning, Meaning::Unknown)
@@ -329,19 +303,12 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// A path where the [`Machine::maybe_undefined`] `sym` is undefined and one where it is not, for a reader that
-    /// tells them apart (`\meaning`).
     pub(crate) fn split_defined(&mut self, sym: Sym, span: Span) -> bool {
         self.maybe_undefined(sym) && self.split_meaning_by(sym, span, |_, m| Some(*m == Meaning::Undefined))
     }
 
-    /// A name built from partly unknown text (`\\csname h⟨digits⟩\\endcsname`)
-    /// runs on a path per meaning of the family's names it may spell, plus one
-    /// where it is undefined, which is `\\relax` (tex.web § 372) and does nothing
-    /// here. `false` when it is no such name, the family has a meaning, or
-    /// `limits.meaning_set` is exceeded; it then runs as unknown text.
-    /// The name keeps that meaning on its path, so later reads agree. The caller
-    /// goes on in the same step, since paths given back would meet at once and join.
+    /// `false` when it then runs as unknown text. The family's unmet name is `\relax` (tex.web §
+    /// 372). The caller goes on in the same step, or the paths would join at once.
     pub(crate) fn split_family(&mut self, sym: Sym, span: Span) -> bool {
         if !matches!(self.env.meaning(sym), Meaning::Unknown) || self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
             return false;
@@ -358,9 +325,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The meanings besides `\relax` of the names `prefix`, a gap of `gap` and
-    /// `suffix` spell: those of names of unknown text and of bound names that
-    /// fit. `None` when any meaning was given or past `limits.meaning_set`.
     pub(crate) fn family_meanings(
         &self,
         prefix: &str,
@@ -390,11 +354,8 @@ impl<'a> Machine<'a> {
         Some(members)
     }
 
-    /// A token for one of several texts of characters only, met in a paragraph:
-    /// each text only adds its characters, so it is typeset as text of unknown
-    /// width on one path, not a path per text (`\alphalph`'s letters). In a
-    /// vertical mode a letter starts a paragraph and an empty text does not,
-    /// so there it still parts.
+    /// Each text only adds characters, so this stays one path. In a vertical mode a letter starts a
+    /// paragraph and an empty text does not, so there the paths still part.
     pub(crate) fn characters_in_a_paragraph(&self, t: Token) -> bool {
         self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
             && self.one_of_members(t).is_some_and(|texts| {
@@ -405,18 +366,12 @@ impl<'a> Machine<'a> {
             })
     }
 
-    /// A token for one of several texts ([`Machine::one_of`]), met where a read
-    /// takes one token as it stands: a path per text, with that text in its
-    /// place, so the read sees what TeX would. Bounded by `limits.choices` alone:
-    /// it parts on text, not on a meaning. `false` when `t` is no such token or
-    /// no more parts may be made; the caller then reads it as unknown text.
     pub(crate) fn split_one_of(&mut self, t: Token) -> bool {
         self.split_one_of_at(t, t.span)
     }
 
-    /// [`Machine::split_one_of`] with the choice made at `site`, the code that
-    /// reads the token rather than where its texts were joined, so reads of one
-    /// value at several places are no passes of one loop.
+    /// Forked at the reading code, so reads of one value at several places are no passes of one
+    /// loop.
     pub(crate) fn split_one_of_at(&mut self, t: Token, site: Span) -> bool {
         let Some(texts) = self.one_of_members(t) else { return false };
         let groups: Vec<Vec<usize>> = (0..texts.len()).map(|i| vec![i]).collect();
@@ -428,9 +383,8 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// A path per group of the texts `t` stands for ([`Machine::one_of`]), on
-    /// which `t` holds that group alone: every later read on the path agrees,
-    /// wherever its copies went. One group parts nothing.
+    /// One path per group of texts, on which `t` holds that group alone, so every later read agrees
+    /// wherever its copies went.
     pub(crate) fn split_one_of_groups(
         &mut self,
         t: Token,
@@ -461,17 +415,13 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The name one-of token `sym` was read from, if every make read that name
-    /// and it is unchanged since: each copy is its value.
     pub(crate) fn one_of_owner(&self, sym: Sym) -> Option<Sym> {
         let (owner, stamp) = (*self.carried.owners.get(&sym)?)?;
         (self.env.stamp_of(owner) == stamp).then_some(owner)
     }
 
-    /// Whether `texts` differ in the control sequences they run, not only in
-    /// data: a list's form (flat or linked), not a number's digits. Only then
-    /// does a path keep apart what it took, as loop heads keep apart paths that
-    /// differ in code ([`explore`]'s `data_apart`).
+    /// Loop heads keep paths apart only where they differ in code, not in data such as a number's
+    /// digits.
     pub(super) fn code_apart(&self, texts: &[Rc<[Token]>]) -> bool {
         let code = |t: &Rc<[Token]>| -> Vec<Sym> {
             t.iter().filter_map(|x| x.cs()).filter(|&s| !self.is_unknown_marker(s)).collect()
@@ -479,11 +429,8 @@ impl<'a> Machine<'a> {
         texts.split_first().is_some_and(|(first, rest)| rest.iter().any(|t| code(t) != code(first)))
     }
 
-    /// A path took `texts` of one-of token `sym`: the name it was read from
-    /// holds the meanings with those texts, so later reads agree (TeX reads one value twice).
     pub(super) fn narrow_owner(&mut self, sym: Sym, texts: &[Rc<[Token]>]) {
         let Some(owner) = self.one_of_owner(sym) else { return };
-        // a token register a join left several lists
         if let Some(lists) = self.env.slot(owner).and_then(|b| b.value.token_lists()).filter(|l| l.len() > 1) {
             let kept: Vec<Value> = (lists.iter().filter(|l| texts.iter().any(|t| explore::same_text(t, l))))
                 .map(|l| Value::Toks(l.clone()))
@@ -508,7 +455,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Narrows the open name scans built on `sym` to `narrowed`.
     pub(crate) fn note_took(&mut self, sym: Sym, narrowed: Narrowed) {
         for n in self.scans.iter_mut().filter_map(|a| a.name.as_deref_mut()) {
             for took in &mut n.took {
@@ -518,10 +464,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::split_one_of`] for a token that is a parameterless macro's
-    /// whole text, read from its expansion. Each path also takes the macro to
-    /// hold its text alone, as a name a join left several meanings does
-    /// ([`Machine::split_meaning`]), so a refinement of the value sticks to the macro.
     pub(crate) fn split_one_of_refining(&mut self, t: Token) -> bool {
         let owner = match self.input.last() {
             Some(Frame::Tokens { toks, pos, expanding: Some(sym), .. })
@@ -551,7 +493,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The texts of a one-of token as `\\csname` names, where each is plain characters.
     pub(crate) fn one_of_chars(&self, t: Token) -> Option<Vec<String>> {
         let texts = self.one_of_members(t)?;
         let chars = |text: &[Token]| -> Option<String> {
@@ -565,7 +506,6 @@ impl<'a> Machine<'a> {
         texts.iter().map(|x| chars(x)).collect()
     }
 
-    /// The path goes on with what the paths that built a name took.
     pub(crate) fn take_again(&mut self, took: &Took) {
         for (sym, kept) in took {
             match kept {
@@ -577,8 +517,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A path per name of `t`, one of several names a `\csname` spelled, that reads it again: where TeX defines the
-    /// name (`toks` `None`), or compares it (tex.web § 392) with `toks` and one of them is among those.
     pub(crate) fn split_names_in(&mut self, t: Token, toks: Option<&[Tok]>) -> bool {
         let Some(sym) = t.cs().filter(|&s| self.out.interner.own(s)) else { return false };
         let Some(names) = self.names_of_one(sym) else { return false };
@@ -590,10 +528,6 @@ impl<'a> Machine<'a> {
             })
     }
 
-    /// The undelimited argument of each text of one-of token `t`, and the rest
-    /// after it, each side one text or a one-of token. `None` where a text has
-    /// no argument of its own: empty, spaces only, or starting with `}` or an
-    /// unmatched `{`.
     pub(super) fn one_of_first(&mut self, t: Token) -> Option<(Vec<Token>, Vec<Token>)> {
         let texts = self.one_of_members(t)?;
         let mut heads: Vec<Rc<[Token]>> = Vec::new();
@@ -628,10 +562,8 @@ impl<'a> Machine<'a> {
         Some((head, one(self, rests)))
     }
 
-    /// One-of `t` where a text holds no token: TeX's undelimited argument there
-    /// is the next one (tex.web § 392). That argument's text, braces kept, goes
-    /// after every text, so no path parts. `None` where no text is empty, or a
-    /// `}`, `\par` or runaway comes next.
+    /// TeX takes the next argument for a text without a token (tex.web § 392), so it goes after
+    /// every text and no path parts.
     pub(super) fn one_of_then_next(&mut self, t: Token) -> Option<Token> {
         let texts = self.one_of_members(t)?;
         if !texts.iter().any(|x| x.iter().all(|y| y.is_cat(Catcode::Space))) {
@@ -642,8 +574,6 @@ impl<'a> Machine<'a> {
         Some(self.one_of(texts, t.span))
     }
 
-    /// The next undelimited argument, and its text with its braces. `None`
-    /// before a `}`, `\par` or runaway.
     pub(super) fn next_argument(&mut self) -> Option<(Vec<Token>, Vec<Token>)> {
         self.skip_spaces();
         let open = self.next_token()?;
@@ -663,8 +593,6 @@ impl<'a> Machine<'a> {
         Some((read, text))
     }
 
-    /// Whether a one-of token may not stand for one undelimited argument: some
-    /// text is not one plain token.
     pub(super) fn one_of_matters(&self, t: Token) -> bool {
         self.one_of_members(t).is_some_and(|texts| {
             texts.iter().any(|x| match &**x {
@@ -677,8 +605,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// Whether a name with one of several meanings may split the run here. Past
-    /// `meaning_splits` choices in one command, it is read as a name of unknown meaning.
     pub(crate) fn may_split_meaning(&self) -> bool {
         self.choices.len() < usize::from(self.limits.meaning_splits)
     }

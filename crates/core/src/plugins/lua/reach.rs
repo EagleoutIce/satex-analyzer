@@ -1,12 +1,6 @@
-//! What Lua text that did not run to its end may have done to TeX, told by the text of the functions it reaches.
-//!
-//! A name reaches what its source or, unless local there, any source gives it: every function and value of that name.
-//! That is more than Lua calls. A function reached by a name the text does not spell (`t[k]()`) is not seen.
-//!
-//! What the code reached may write of the Lua state is told by [`Write`]: a global, a local that lives on in functions, or
-//! a field of the tables its text names ([`Place`]), each found in the state as it stands ([`super::run`]). A table the
-//! text does not tell (what a callback is handed) may be any that has the field. A field without a known name of such a
-//! table is not followed: the `lua-output` or `lua-function` gap of the run stands for it.
+//! What Lua that did not run to its end may have done to TeX, told from the text of the functions it reaches. A name
+//! reaches what any source gives it, unless local there. A function reached by an unspelled name (`t[k]()`) is not
+//! seen.
 
 use super::{block_end, is_name, lex};
 use crate::analysis::machine::{LuaKey as Key, LuaSet as Set};
@@ -17,107 +11,67 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-/// A function or value a source names.
 struct Given {
     at: Range<usize>,
     local: bool,
     function: bool,
-    /// Given to `t.name`, not to `name`.
     field: bool,
-    /// Where the value itself starts, `None` where a call gives several names their values.
     value: Option<usize>,
 }
 
-/// Where a parameter or a loop variable gets its value.
 enum Bind {
-    /// The argument at this place of a call of one of the functions' names.
     Argument(Vec<String>, usize),
-    /// A field of the table whose expression starts here (`for _, v in pairs(t)`).
     Each(usize),
     Untold,
 }
 
-/// A write in a text, by the tokens that name what is written.
 enum Target {
-    /// `n = …`: the token. `kept`: `n = n or …` keeps a value that is set.
     Name { at: usize, kept: bool },
-    /// `prefix.key = …`: where the prefix starts and ends, and the name that is the key of `t[k] = …`.
     Field { prefix: Range<usize>, key: Option<String>, by: Option<usize>, kept: bool },
-    /// `rawset(t, key, …)`, `table.insert(t, …)`: where the argument starts.
     Handed { table: usize, key: Option<String>, kept: bool },
-    /// Any global.
     Any,
 }
 
-/// The start of a [`Place`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Root {
     Global(String),
-    /// The local `.1` that functions of the source `.0` hold on to.
     Upvalue(String, String),
-    /// The table `lua.get_functions_table` returns.
     Functions,
 }
 
-/// Tables of the Lua state: the fields to follow from a root, `None` for any field.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Place {
     pub root: Root,
     pub path: Vec<Option<String>>,
 }
 
-/// What Lua code may write of the Lua state. `kept`: a value that is set stays, so a field without a name is a new one.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Write {
-    Global {
-        name: String,
-        kept: bool,
-    },
-    /// Any global.
+    Global { name: String, kept: bool },
     Globals,
-    Upvalue {
-        source: String,
-        name: String,
-    },
-    /// Field `key` (`None`: any) of the tables at `places`, or of any table that has it.
-    Field {
-        places: Option<Vec<Place>>,
-        key: Option<String>,
-        kept: bool,
-    },
+    Upvalue { source: String, name: String },
+    Field { places: Option<Vec<Place>>, key: Option<String>, kept: bool },
 }
 
-/// A Lua text: its tokens, what it gives names, and its names for fields of `tex` (`local setcount = tex.setcount`).
 pub(super) struct Source {
     tokens: Vec<String>,
     given: HashMap<String, Vec<Given>>,
     fields: HashMap<String, String>,
-    /// The control sequences it defines through the token library ([`super::defined_names`]).
     defines: HashSet<String>,
-    /// The names of parameters and loop variables: any value.
     varied: HashSet<String>,
     binds: HashMap<String, Vec<Bind>>,
-    /// The tokens that name a local.
     locals: HashSet<usize>,
-    /// Where each name stands.
     uses: HashMap<String, Vec<usize>>,
-    /// The writes, by where they stand.
     writes: Vec<(usize, Target)>,
 }
 
-/// What the code reached may do.
 #[derive(Default)]
 pub(super) struct Reached {
-    /// The strings that hold a backslash: it may print them.
     pub texts: BTreeSet<String>,
-    /// The names it may make tokens of and put back.
     pub names: BTreeSet<String>,
-    /// The names it may define through the token library.
     pub defines: BTreeSet<String>,
     pub sets: Vec<Set>,
-    /// What it may write of the Lua state.
     pub writes: BTreeSet<Write>,
-    /// It may print, or change the directory of the run.
     pub prints: bool,
     pub moves: bool,
 }
@@ -130,8 +84,7 @@ fn before(t: &[String], k: usize) -> &str {
     k.checked_sub(1).map_or("", |k| at(t, k))
 }
 
-/// Whether a new expression begins at `k`: an operand right behind another one (Lua manual § 3.4). A string or a bracket
-/// there is a call or an index.
+/// Lua manual § 3.4
 fn apart(t: &[String], k: usize) -> bool {
     let operand =
         |s: &str| is_name(s) && !matches!(s, "and" | "or" | "not") || s.starts_with(|c: char| c.is_ascii_digit());
@@ -140,8 +93,6 @@ fn apart(t: &[String], k: usize) -> bool {
         && (operand(at(t, k)) || at(t, k) == "not")
 }
 
-/// Where the value starting at `from` ends: at the next statement, the next field of the table it stands in, or the end of
-/// the block.
 fn value_end(t: &[String], from: usize) -> usize {
     let (mut depth, mut k) = (0usize, from);
     while k < t.len() {
@@ -167,13 +118,10 @@ fn value_end(t: &[String], from: usize) -> usize {
     t.len()
 }
 
-/// The local names of Lua text where a walk over its tokens stands (Lua manual § 3.5).
+/// Lua manual § 3.5
 #[derive(Default)]
 struct Scopes<'t> {
-    /// Per open block, innermost last. The chunk's own come first.
     open: Vec<Vec<&'t str>>,
-    /// Names whose scope begins at a later token: a function's parameters, a loop's variables with their `do`, and
-    /// `local f = function … end`, whose text still reads the global `f`.
     later: Vec<(usize, &'t str)>,
 }
 
@@ -182,7 +130,6 @@ impl<'t> Scopes<'t> {
         self.open.iter().flatten().any(|n| *n == name)
     }
 
-    /// Walks onto token `k` of `t`.
     fn enter(&mut self, t: &'t [String], k: usize) {
         if self.open.is_empty() {
             self.open.push(Vec::new());
@@ -193,7 +140,6 @@ impl<'t> Scopes<'t> {
         match t[k].as_str() {
             _ if field => {}
             "end" | "until" | "elseif" | "else" if self.open.len() > 1 => _ = self.open.pop(),
-            // The empty name marks where the parameters begin.
             "function" => self.later.extend(from(k, &["("]).map(|at| (at, ""))),
             "for" => {
                 let (names, at) = (from(k, &["in", "="]), from(k, &["do"]));
@@ -203,7 +149,6 @@ impl<'t> Scopes<'t> {
             }
             "local" if t.get(k + 1).is_some_and(|s| s != "function") => {
                 let end = t[k + 1..].iter().position(|s| !is_name(s) && s != ",").map_or(t.len(), |n| k + 1 + n);
-                // A list without `=` runs into the next statement's first name.
                 let end = (k + 2..end).find(|&j| t[j] != "," && t[j - 1] != ",").unwrap_or(end);
                 let given = t.get(end).is_some_and(|s| s == "=") && t.get(end + 1).is_some_and(|s| s == "function");
                 let at = if given { block_end(t, end + 1).unwrap_or(t.len()) } else { end };
@@ -232,7 +177,6 @@ impl<'t> Scopes<'t> {
     }
 }
 
-/// Where the bracket at `k` closes.
 fn closing(t: &[String], k: usize) -> usize {
     let mut depth = 0usize;
     for (j, s) in t.iter().enumerate().skip(k) {
@@ -250,7 +194,6 @@ fn closing(t: &[String], k: usize) -> usize {
     t.len()
 }
 
-/// Where each expression of the list starting at `from` starts.
 fn listed(t: &[String], from: usize) -> Vec<usize> {
     let (mut starts, mut k) = (vec![from], from);
     while k < t.len() {
@@ -266,7 +209,6 @@ fn listed(t: &[String], from: usize) -> Vec<usize> {
     starts
 }
 
-/// The bodies of the outermost functions in `range`, without the name each is given to.
 fn bodies(t: &[String], range: &Range<usize>) -> Vec<Range<usize>> {
     let (mut found, mut k) = (Vec::new(), range.start);
     while k < range.end {
@@ -280,7 +222,6 @@ fn bodies(t: &[String], range: &Range<usize>) -> Vec<Range<usize>> {
     found
 }
 
-/// The arguments of the call whose function's name ends before `open`: a list, or one string or table.
 fn arguments(t: &[String], open: usize) -> Vec<usize> {
     match at(t, open) {
         "(" if at(t, open + 1) == ")" => Vec::new(),
@@ -293,7 +234,6 @@ fn calls(t: &[String], k: usize) -> bool {
     matches!(at(t, k), "(" | "{") || at(t, k).starts_with('"')
 }
 
-/// Where the assignment target that ends before `end` starts, and where its last field does (`.` or `[`).
 fn target(t: &[String], end: usize) -> Option<(usize, Option<usize>)> {
     let (mut k, mut last) = (end.checked_sub(1)?, None);
     loop {
@@ -310,7 +250,6 @@ fn target(t: &[String], end: usize) -> Option<(usize, Option<usize>)> {
             if t[k] == "[" {
                 last.get_or_insert(k);
             }
-            // `f(x).y`, `t[1][2]`: what is called or indexed stands before.
             let more = is_name(before(t, k)) && !KEYWORDS.contains(&before(t, k)) || matches!(before(t, k), "]" | ")");
             if !more {
                 return Some((k, last));
@@ -329,14 +268,13 @@ fn target(t: &[String], end: usize) -> Option<(usize, Option<usize>)> {
     }
 }
 
-/// Lua manual § 3.1.
+/// Lua manual § 3.1
 const KEYWORDS: [&str; 22] = [
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil",
     "not", "or", "repeat", "return", "then", "true", "until", "while",
 ];
 
-/// The functions of Lua's library that write to a table they are handed, with the place of that argument
-/// (Lua manual §§ 6.1, 6.6).
+/// Lua manual §§ 6.1, 6.6
 const WRITERS: [(&str, usize); 7] = [
     ("rawset", 0),
     ("setmetatable", 0),
@@ -354,11 +292,8 @@ impl Source {
         let mut varied = HashSet::default();
         let (mut binds, mut uses) = (HashMap::<String, Vec<Bind>>::default(), HashMap::<String, Vec<usize>>::default());
         let (mut locals, mut writes, mut scopes) = (HashSet::default(), Vec::new(), Scopes::default());
-        // The brackets and blocks open: a `=` right in a `{` names a field of the new table.
         let mut open: Vec<&str> = Vec::new();
-        // The functions of Lua's library a local is a name for.
         let mut library = HashMap::<String, String>::default();
-        // Where each function starts, and its names.
         let mut functions = HashMap::<usize, Vec<String>>::default();
         for k in 0..t.len() {
             scopes.enter(&t, k);
@@ -383,7 +318,6 @@ impl Source {
             } {
                 varied.extend(t[k + 1..].iter().take_while(|s| *s != end && *s != "=").cloned());
             }
-            // `function a.b:c(`
             if t[k] == "function" && is_name(at(&t, k + 1)) {
                 let mut name = k + 1;
                 while matches!(at(&t, name + 1), "." | ":") && is_name(at(&t, name + 2)) {
@@ -412,7 +346,6 @@ impl Source {
             if t[k] == "for" {
                 bind_loop(&t, k, &mut binds);
             }
-            // `a, b.c = …`, `t["a"] = …`
             if t[k] != "=" || k == 0 {
                 continue;
             }
@@ -435,7 +368,6 @@ impl Source {
                     names.extend(t[first - 2].strip_prefix('"').map(|name| (name.to_string(), true)));
                     break;
                 }
-                // In a table, what stands before the comma is the last field's value.
                 if first < 2 || t[first - 1] != "," || open.last() == Some(&"{") {
                     break;
                 }
@@ -451,7 +383,6 @@ impl Source {
             }
             let range = k + 1..value_end(&t, k + 1);
             let values = listed(&t, k + 1);
-            // The names were read from the last on.
             for ((name, field), n) in names.into_iter().rev().zip(0..) {
                 let value = values.get(n).copied();
                 if let Some(v) = value {
@@ -480,7 +411,6 @@ impl Source {
             }
         }
         for k in 0..t.len() {
-            // `rawset(`, `table.insert(`, or a name for one
             let (name, next) = match t[k].as_str() {
                 _ if matches!(before(&t, k), "." | ":") => continue,
                 "table" if at(&t, k + 1) == "." => (format!("table.{}", at(&t, k + 2)), k + 3),
@@ -494,7 +424,6 @@ impl Source {
                 continue;
             }
             let handed = arguments(&t, next);
-            // `table.insert(t, v)` appends, with a place it moves the rest.
             let kept = name == "table.insert" && handed.len() == 2;
             for (_, n) in WRITERS.iter().filter(|(writer, _)| *writer == name) {
                 let key = (handed.get(1).filter(|_| name == "rawset"))
@@ -508,8 +437,6 @@ impl Source {
         Source { tokens: t, given, fields, defines, varied, binds, locals, uses, writes }
     }
 
-    /// The register the token at `k` names: a number, a string, or a name whose one value here is a string, also after
-    /// `x or`, where only this source gives `x` a value.
     fn key(&self, k: usize) -> Option<Key> {
         let t = &self.tokens;
         if let Some(name) = at(t, k).strip_prefix('"') {
@@ -525,7 +452,6 @@ impl Source {
         at(t, value).strip_prefix('"').filter(|_| one.local && whole).map(|name| Key::Name(name.to_string()))
     }
 
-    /// Whether the name at `k` holds only numbers `luatexbase.new_luafunction` gave (ltluatex): slots no one else has.
     fn allocated(&self, k: usize) -> bool {
         let t = &self.tokens;
         let given = self.given.get(&t[k]).map_or(&[][..], Vec::as_slice);
@@ -536,7 +462,6 @@ impl Source {
         !given.is_empty() && !self.varied.contains(&t[k]) && given.iter().all(new)
     }
 
-    /// What the use of a field of `tex` at `k` sets, by name or through a name for it.
     fn sets(&self, k: usize) -> Option<Set> {
         let t = &self.tokens;
         let (field, next) = match t[k].as_str() {
@@ -544,7 +469,6 @@ impl Source {
             name if !matches!(before(t, k), "." | ":") => (self.fields.get(name)?.as_str(), k + 1),
             _ => return None,
         };
-        // `f(tex.count)`: whoever holds the table may set any. `local count = tex.count` holds it under a name known.
         let known = before(t, k) == "=" && k >= 2 && self.fields.get(&t[k - 2]).is_some_and(|f| f == field);
         let handed = !known && at(t, next) != "=";
         let written = |k: usize| matches!(at(t, k), "=" | ",");
@@ -578,7 +502,6 @@ impl Source {
                 "delcode" | "delcodes" => return codes(Some(CodeTable::Delimiter)),
                 _ => {}
             }
-            // `tex.setcount("global", key, value)`
             let first = next + 1 + if at(t, next + 1) == "\"global" { 2 } else { 0 };
             let key = (at(t, next) == "(" && at(t, first + 1) == ",").then(|| self.key(first)).flatten();
             return match (kind(name), key) {
@@ -592,8 +515,6 @@ impl Source {
     }
 }
 
-/// Whether the token at `k` may lead to a write of any global: `_G` or `_ENV` used otherwise than for one field by name or
-/// as `__index = _G`, or `load` of a chunk without its own environment.
 fn any_global(t: &[String], k: usize) -> bool {
     let field = matches!(before(t, k), "." | ":");
     match t[k].as_str() {
@@ -610,7 +531,6 @@ fn any_global(t: &[String], k: usize) -> bool {
             _ => true,
         },
         "loadstring" if !field && !matches!(before(t, k), "local" | "function") => true,
-        // A chunk `load` makes assigns globals of the environment it is given.
         "load" if !field && !matches!(before(t, k), "local" | "function") => {
             at(t, k + 1) != "(" || arguments(t, k + 1).len() < 4
         }
@@ -618,7 +538,6 @@ fn any_global(t: &[String], k: usize) -> bool {
     }
 }
 
-/// The targets of the assignment whose `=` is at `k`, but for new locals and a loop's variable.
 fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
     let (mut found, mut end) = (Vec::new(), k);
     while let Some((start, last)) = target(t, end) {
@@ -634,7 +553,6 @@ fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
     }
     let one = found.len() == 1;
     for (start, last, end) in found {
-        // `x = x or …`
         let same = one && t[start..end] == t[k + 1..t.len().min(k + 1 + end - start)];
         let kept = same && at(t, k + 1 + end - start) == "or";
         let what = match last {
@@ -642,7 +560,6 @@ fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
             Some(last) => {
                 let literal = if t[last] == "[" { end == last + 3 } else { true };
                 let key = at(t, last + 1).strip_prefix('"').or((t[last] != "[").then_some(at(t, last + 1)));
-                // `t[#t + 1] = …`
                 let appends = t[last] == "["
                     && at(t, last + 1) == "#"
                     && t.get(last + 2..end - 1)
@@ -657,7 +574,6 @@ fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
     }
 }
 
-/// What the variables of the loop at `k` hold.
 fn bind_loop(t: &[String], k: usize, binds: &mut HashMap<String, Vec<Bind>>) {
     let names: Vec<&String> = t[k + 1..].iter().take_while(|s| is_name(s) && *s != "in" || *s == ",").collect();
     let list = k + 1 + names.len();
@@ -675,38 +591,25 @@ fn bind_loop(t: &[String], k: usize, binds: &mut HashMap<String, Vec<Bind>>) {
     }
 }
 
-/// The places of an expression, whether they are all, the outermost open one it leads back to and the fields followed.
 type Partial = (Vec<Place>, bool, usize, usize);
 
-/// An expression: its source, its first token and where it ends at the latest ([`WHOLE`]: where Lua ends it).
 type Expression = (usize, usize, usize);
 const WHOLE: usize = usize::MAX;
 
-/// What tables an expression gives, over all the sources: every value a name is given, in no order.
 struct Tables<'s> {
     sources: &'s [(String, Rc<Source>)],
     library: &'s dyn Fn(&str, &str) -> bool,
-    /// The places of each expression, and whether they are all.
     known: HashMap<Expression, (Vec<Place>, bool)>,
-    /// Those of expressions that lead back to one still read, with the outermost such and the fields followed there: they
-    /// hold while it is read.
     partial: HashMap<Expression, Partial>,
-    /// The expressions being read: how deep, and the fields followed on the way there.
     open: HashMap<Expression, (usize, usize)>,
-    /// The outermost open expression the present one leads back to.
     back: usize,
-    /// The expressions read so far.
     count: usize,
-    /// The fields and calls followed on the way to where it stands.
     followed: usize,
-    /// All tables the expression may give are told.
     told: bool,
 }
 
-/// The expressions read for the tables of one walk at most, and in one another: past them a table is not told.
 const EXPRESSIONS: usize = 1 << 15;
 const NESTED: usize = 256;
-/// The places one expression is told by at most.
 const PLACES: usize = 64;
 
 impl<'s> Tables<'s> {
@@ -715,12 +618,10 @@ impl<'s> Tables<'s> {
         Tables { sources, library, known, partial, open, back: usize::MAX, count: 0, followed: 0, told: true }
     }
 
-    /// The tables of the expression at token `k` of source `s`.
     fn value(&mut self, s: usize, k: usize) -> Vec<Place> {
         self.read((s, k, WHOLE))
     }
 
-    /// The tables of an expression. All that lead from one to another come through here, so none is read inside itself.
     fn read(&mut self, expression: Expression) -> Vec<Place> {
         let (s, k, stop) = expression;
         if let Some((places, told)) = self.known.get(&expression) {
@@ -732,7 +633,6 @@ impl<'s> Tables<'s> {
             self.back = self.back.min(*back);
             return places.clone();
         }
-        // `x = x or {}` says nothing new, `x = x.next` any depth.
         if let Some((depth, followed)) = self.open.get(&expression) {
             self.told &= *followed == self.followed;
             self.back = self.back.min(*depth);
@@ -780,7 +680,6 @@ impl<'s> Tables<'s> {
         self.open.remove(&expression);
         if self.back >= depth {
             self.known.insert(expression, (places.clone(), self.told));
-            // What led back to this one was read without all of it.
             self.partial.retain(|_, (.., back)| *back < depth);
             self.back = usize::MAX;
         } else {
@@ -791,14 +690,12 @@ impl<'s> Tables<'s> {
         places
     }
 
-    /// The tables of the name, its fields and calls from token `k` up to `stop` at the latest, and where that ends.
     fn prefix(&mut self, s: usize, k: usize, stop: usize) -> (Vec<Place>, usize) {
         let source = self.sources[s].1.clone();
         let t = &source.tokens;
         let mut places = self.name(s, k);
         let mut j = k + 1;
         let followed = self.followed;
-        // The function a call names: the last name read, and its library.
         let (mut owner, mut called) = ("", at(t, k));
         while j < stop {
             let method = at(t, j) == ":";
@@ -808,7 +705,6 @@ impl<'s> Tables<'s> {
                 if !method && !calls(t, j) {
                     self.followed += 1;
                     places.iter_mut().for_each(|p| p.path.push(Some(called.to_string())));
-                    // What this text gives a field of that name, whichever table's.
                     for given in source.given.get(called).into_iter().flatten().filter(|g| g.field && !g.function) {
                         places.extend(given.value.map(|v| self.value(s, v)).unwrap_or_default());
                     }
@@ -833,7 +729,6 @@ impl<'s> Tables<'s> {
         (places, j)
     }
 
-    /// The tables a call gives: what the functions of that name return.
     fn call(&mut self, s: usize, (owner, name): (&str, &str), open: usize) -> Vec<Place> {
         let handed = arguments(&self.sources[s].1.tokens, open);
         let first = handed.first().copied();
@@ -846,9 +741,7 @@ impl<'s> Tables<'s> {
                     path: vec![Some("loaded".into()), literal],
                 }];
             }
-            // They return what they are handed.
             ("", "setmetatable" | "assert", Some(first)) => return self.value(s, first),
-            // Lua's `table` hands on what tables hold; what the engine's libraries give is none of the state's tables.
             (owner, name, _) if owner != "table" && (self.library)(owner, name) => return Vec::new(),
             _ => {}
         }
@@ -869,7 +762,6 @@ impl<'s> Tables<'s> {
         places
     }
 
-    /// The tables the name at token `k` may hold.
     fn name(&mut self, s: usize, k: usize) -> Vec<Place> {
         let sources = self.sources;
         let (file, source) = &sources[s];
@@ -880,7 +772,6 @@ impl<'s> Tables<'s> {
         let given = |i: usize| sources[i].1.given.get(name).into_iter().flatten().filter(|g| !g.field && !g.function);
         for i in if local { s..s + 1 } else { 0..sources.len() } {
             for given in given(i).filter(|g| local || !g.local) {
-                // `local t = t`: the one outside.
                 if local && given.value.is_some_and(|v| source.tokens[v..].first() == Some(name)) {
                     places.push(Place { root: Root::Global(name.clone()), path: Vec::new() });
                 }
@@ -906,7 +797,6 @@ impl<'s> Tables<'s> {
         places
     }
 
-    /// What calls of the functions `names` hand them as argument `n`.
     fn handed(&mut self, names: &[String], n: usize) -> Vec<Place> {
         let (sources, mut places, mut called) = (self.sources, Vec::new(), false);
         for name in names {
@@ -923,7 +813,6 @@ impl<'s> Tables<'s> {
                         continue;
                     }
                     if !calls(t, k + 1) {
-                        // Handed on: whoever holds it calls it.
                         self.told = false;
                         continue;
                     }
@@ -945,7 +834,6 @@ impl<'s> Tables<'s> {
     }
 }
 
-/// What the write `target` of source `s` writes.
 fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
     let sources = tables.sources;
     let (file, source) = &sources[s];
@@ -971,7 +859,6 @@ fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
     };
     places.sort();
     places.dedup();
-    // `_G.name = …`; a table that is `tex` or a part of it is TeX's ([`Source::sets`]).
     let whole = |p: &Place, name: &str| p.root == Root::Global(name.into());
     if let [one] = &places[..]
         && whole(one, "_G")
@@ -980,10 +867,8 @@ fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
         return vec![key.clone().map_or(Write::Globals, |name| Write::Global { name, kept })];
     }
     places.retain(|p| !whole(p, "tex"));
-    // Any table that has the field: a field without a name is the run's gap.
     let any = (!tables.told && key.is_some()).then(|| Write::Field { places: None, key: key.clone(), kept: false });
     let told = (!places.is_empty()).then(|| Write::Field { places: Some(places), key: key.clone(), kept });
-    // `t.f = …` of a `t` that is not there: something not seen gives it a value.
     let root = match target {
         Target::Field { prefix, .. } if is_name(&source.tokens[prefix.start]) => Some(prefix.start),
         _ => None,
@@ -993,7 +878,6 @@ fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
     any.into_iter().chain(told).chain(named).collect()
 }
 
-/// LuaTeX manual, "Registers": the fields of `tex` that hold registers, and what follows `set` in the functions' names.
 fn kind(name: &str) -> Option<RegKind> {
     Some(match name {
         "count" => RegKind::Count,
@@ -1007,27 +891,19 @@ fn kind(name: &str) -> Option<RegKind> {
     })
 }
 
-/// Whether the file at `path` is the module `name`, dots standing for directories.
 fn is_module(path: &str, name: &str) -> bool {
     let name = name.strip_suffix(".lua").unwrap_or(name);
     let path = path.strip_suffix(".lua").unwrap_or(path);
     !name.is_empty() && (path.ends_with(name) || path.ends_with(&name.replace('.', "/")))
 }
 
-/// The Lua texts a walk may read.
 pub(super) struct Sources {
-    /// Each with its file's path. The walk starts with the first.
     pub all: Vec<(String, Rc<Source>)>,
-    /// The walk starts in this `function` of the first, from 1 (0: any of them may be it), not with the whole text.
     pub function: Option<usize>,
-    /// The modules loaded to their end: `require` runs nothing of them again.
     pub loaded: HashSet<String>,
-    /// The files whose loading stopped: their text is reached.
     pub stopped: Vec<String>,
 }
 
-/// What the first of `sources` reaches. `library`: whether LuaTeX itself has the field (`tex`, `print`), which no
-/// source holds.
 pub(super) fn reached(
     Sources { all: sources, function, loaded, stopped }: &Sources,
     library: impl Fn(&str, &str) -> bool,
@@ -1035,7 +911,6 @@ pub(super) fn reached(
     let mut out = Reached::default();
     let (mut words, mut makes_tokens) = (BTreeSet::new(), false);
     let (mut seen, mut wrote) = (HashSet::default(), HashSet::default());
-    // What is reached, and whether its own statements run. A value was given before: only the functions in it run.
     let mut todo: Vec<(usize, Range<usize>, bool)> = Vec::new();
     if let Some((_, source)) = sources.first() {
         let tokens = &source.tokens;
@@ -1079,7 +954,6 @@ pub(super) fn reached(
                 out.sets.push(set);
             }
             makes_tokens |= matches!(t[k].as_str(), "create" | "put_next");
-            // LuaTeX manual, "Print functions"
             out.prints |= matches!(t[k].as_str(), "print" | "sprint" | "tprint" | "cprint" | "write");
             out.moves |= t[k] == "chdir";
             let text = t[k].strip_prefix('"');
@@ -1101,11 +975,9 @@ pub(super) fn reached(
             let keyed = text.filter(|_| before(t, k) == "[" && at(t, k + 1) == "]");
             let field = keyed.is_some() || matches!(before(t, k), "." | ":");
             let Some(name) = keyed.or(Some(t[k].as_str()).filter(|name| is_name(name))) else { continue };
-            // `t.f`: `f` is what is reached.
             if matches!(at(t, k + 1), "." | ":") {
                 continue;
             }
-            // `tex.print`, not `my.tex.print`
             if field && k >= 2 && library(&t[k - 2], name) && !(k >= 3 && matches!(t[k - 3].as_str(), "." | ":")) {
                 continue;
             }
@@ -1140,9 +1012,6 @@ mod tests {
         reached(&sources, |library, _| matches!(library, "tex" | "token" | "string" | "node"))
     }
 
-    /// A method that calls itself on what it was handed (`o:go()` inside `go(o)`) hands on the table it got,
-    /// so asking which table that is leads back to the question. Bug pinned: a method's receiver was read past the guard
-    /// against such circles, and pgfplots under LuaTeX overflowed the stack.
     #[test]
     fn a_method_called_on_its_own_receiver_ends() {
         let module = "local T = {}\nfunction T.go(o) o:go() o.next:go() end\nfunction run() T:go() end";
@@ -1152,7 +1021,6 @@ mod tests {
         assert!(of(&["top()", &printing]).texts.contains("\\yes"), "the rest is still read");
     }
 
-    /// The code a call reaches prints and sets, not the rest of its file.
     #[test]
     fn a_call_reaches_the_functions_it_names() {
         let module = r#"m = {}
@@ -1169,9 +1037,6 @@ mod tests {
         assert_eq!(of(&["go()", definer]).defines.into_iter().collect::<Vec<_>>(), ["a"]);
     }
 
-    /// A value ends with its expression, not at the next keyword. Pins expl3.lua, where the calls behind
-    /// `local cprint = tex.cprint` counted as its value: a function that printed with `cprint` had made half of expl3's
-    /// names anew.
     #[test]
     fn a_value_ends_where_the_next_statement_begins() {
         let file = r#"local cprint = tex.cprint
@@ -1208,9 +1073,6 @@ mod tests {
         }
     }
 
-    /// Only an assignment names a global, and a local of that name is none, so a stopped run's rest makes
-    /// unknown what it would set and nothing it only reads. Pins reads (`pcall(require, …)`, `module.name`, parameters)
-    /// taken for writes, which made `require` unknown after luaotfload's load stopped.
     #[test]
     fn only_assignments_name_globals() {
         let globals = |text: &str| -> Vec<(String, bool)> {
@@ -1252,9 +1114,6 @@ mod tests {
         }
     }
 
-    /// `t.v = 1` writes the table the text gives `t`: the global's, the one a function's local holds on to,
-    /// what a call hands over, a loop walks or a function returns. A new table is no state. Bug pinned: a field a stopped
-    /// run may have written kept its old value as sure. Each text writes `v` of the table `t` in Lua.
     #[test]
     fn a_field_is_written_in_the_tables_its_text_gives() {
         let global = |path: &[Option<&str>]| Place {

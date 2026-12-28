@@ -7,15 +7,12 @@ use crate::engine::value::Value;
 use crate::util::ends::Ends as _;
 
 impl<'a> Machine<'a> {
-    /// A file the run reads without loading it as TeX source (`\openin`, an image). It is still an analysis file.
     pub(crate) fn note_read_file(&mut self, path: &Path) {
         let path = path.display().to_string();
         self.note_opened(&path);
         self.register_file(path, LoadKind::Input);
     }
 
-    /// The file of this run at `path`, compared by components (`a//b` is `a/b`).
-    /// The index is used while it covers every file once.
     pub(crate) fn file_index(&self, path: &str) -> Option<usize> {
         if self.file_ids.len() == self.out.files.len() {
             return self.file_ids.get(Path::new(path)).copied();
@@ -23,7 +20,6 @@ impl<'a> Machine<'a> {
         self.out.files.iter().position(|f| Path::new(&f.path) == Path::new(path))
     }
 
-    /// Takes the `readers` of a run into the state of the last one it goes on from.
     pub(super) fn read_by(&mut self, readers: &[(crate::engine::tex::Meaning, LoadKind)]) {
         for reader in readers {
             if !self.readers.contains(reader) {
@@ -32,18 +28,16 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether a package's load is being recorded for its cache.
     pub(crate) fn capturing_package(&self) -> bool {
         self.package_capture.is_some()
     }
 
-    /// Inside a build, a file the build writes takes its number in the file table where a run first
-    /// looks for it, there or not. The run that finds a first `.aux` then numbers every later file as
-    /// the run before, which did not, and its states compare with that run's ([`Machine::rejoin`]).
+    /// A file the build writes is numbered where a run first looks for it, there or not. Otherwise
+    /// the run that finds the first `.aux` numbers later files unlike the run before, and their
+    /// states do not compare.
     pub(crate) fn number_sought(&mut self, path: &std::path::Path) {
-        // Also one no list names, where the document's own lines look for it and it is named after a source of the
-        // build: the run may write it. Not from a package's file: its load misses names by the hundred, and replayed
-        // from its cache it looks for none, so a cold and a warm run would number apart and the cache be built again.
+        // Not from a package's file, whose load misses names by the hundred: replayed from cache it
+        // looks for none, and cold and warm runs would number apart.
         let own = self.package().is_none() && self.cfg.load.named_after_source(path);
         if !super::IN_BUILD.get() || !(self.cfg.load.is_build_file(path) || own) {
             return;
@@ -55,22 +49,17 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether `file`, read now, is read for the first time: numbered only now (past `known` files), or
-    /// where it was looked for.
     pub(crate) fn first_read(&mut self, file: FileId, known: usize) -> bool {
         let info = &mut self.out.files[usize::from(file)];
         std::mem::take(&mut info.sought) || usize::from(file) >= known
     }
 
     pub fn register_file(&mut self, path: String, kind: LoadKind) -> FileId {
-        // One spelling per file, however its path was joined: cold and replayed runs name it alike.
         let path = if cfg!(windows) { path.replace('\\', "/") } else { path };
         let path = match path.contains("//") {
             true => std::path::Path::new(&path).components().collect::<PathBuf>().to_string_lossy().into_owned(),
             false => path,
         };
-        // The document made for a package finds it by its whole path, where the run was asked for `p.sty`. The names
-        // first: only one file's is looked up on the disk.
         let same = |a: &Path, b: &Path| a.file_name() == b.file_name() && crate::project::paths::same_file(a, b);
         let path = match self.out.files.get(usize::from(self.out.main_file)) {
             Some(main) if self.alone.is_some() && same(Path::new(&main.path), Path::new(&path)) => main.path.clone(),
@@ -83,7 +72,8 @@ impl<'a> Machine<'a> {
             }
         }
         if let Some(i) = self.file_index(&path) {
-            // A file opened before its load (`\IfFileExists` uses `\openin` on older kernels) is the package or class.
+            // `\IfFileExists` uses `\openin` on older kernels, so the file may be open before its
+            // load.
             let known = &mut self.out.files[i].kind;
             if *known == LoadKind::Input && kind.is_package() {
                 *known = kind;
@@ -93,7 +83,6 @@ impl<'a> Machine<'a> {
         if self.cfg.verbose >= 1 {
             crate::util::progress::note!("satex: reading {path}");
         }
-        // Two files of one run with one name are indistinguishable, so both get their directory too.
         let mut short = self.own_name(&path);
         let named = |f: &FileInfo| f.short == short;
         if self.out.files.iter().any(named) {
@@ -109,8 +98,7 @@ impl<'a> Machine<'a> {
         (self.out.files.len() - 1) as FileId
     }
 
-    /// Take back every file registered after the first `len`: a stored segment named them and then did not fit.
-    /// Left there, the next read would record them as known before it.
+    /// Left registered, the next read would record them as known before it.
     pub(super) fn forget_files(&mut self, len: usize) {
         for file in self.out.files.split_off(len) {
             self.file_ids.remove(Path::new(&file.path));
@@ -121,14 +109,13 @@ impl<'a> Machine<'a> {
             }
         }
         self.out.entry.truncate(len);
-        // Their numbers go to other files next, which digests name by their own paths.
         let (names, own) = self.hash_files.get_mut();
         names.truncate(len);
         own.truncate(len);
     }
 
-    /// File `name` holds bytes that are no UTF-8. XeTeX reads other characters for them, as satex does, and logs it.
-    /// LuaTeX stops with "String contains an invalid utf-8 sequence", which satex cannot follow.
+    /// XeTeX reads other characters for bytes that are no UTF-8, LuaTeX stops with "String contains
+    /// an invalid utf-8 sequence".
     pub(super) fn note_invalid(
         &mut self,
         name: &str,
@@ -145,9 +132,7 @@ impl<'a> Machine<'a> {
         self.diagnose_as(severity, Code::InvalidUtf8, at, message);
     }
 
-    /// XeTeX reads the lines to come `how`, in every open file or in the innermost: what that changes is unknown there.
     pub(crate) fn read_foreign(&mut self, how: Foreign, every: bool, by: Sym, span: Span) {
-        // No kept effect of a call says this again.
         self.env.effective += 1;
         self.side_effects += 1;
         let mut changed = false;
@@ -164,12 +149,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// How XeTeX reads a file opened now, by `\XeTeXdefaultencoding` and `\XeTeXinputnormalization`, which it names.
     fn opened_as(&mut self) -> Vec<(Foreign, &'static str)> {
         if !self.out.plugins.engine.has_xetex() {
             return Vec::new();
         }
-        // The engine's own look: no read of the code that opens the file.
         let quiet = self.env.watch_quiet(true);
         let encoding = match self.engine_value(DEFAULT_ENCODING) {
             Value::Int(0) => None,
@@ -182,7 +165,6 @@ impl<'a> Machine<'a> {
         how.into_iter().filter_map(|(how, by)| Some((how?, by))).collect()
     }
 
-    /// The text of a stream's file as it is opened ([`Machine::opened_as`]).
     pub(crate) fn opened_text(&mut self, mut text: String, span: Span) -> String {
         for (how, by) in self.opened_as() {
             if let Some(blurred) = how.blur(&text.chars().collect::<Vec<_>>()) {
@@ -202,18 +184,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// How diagnostics name a file: its path below the main file's folder (`sub/c.tex`, as an editor
-    /// opens it), else its base name.
     fn own_name(&self, path: &str) -> String {
         let below = Path::new(path).strip_prefix(&self.base).ok().filter(|r| r.components().count() > 1);
         below.and_then(Path::to_str).unwrap_or_else(|| base_name(path)).to_string()
     }
 
-    /// `\input` has named a file: read it next. latex.ltx loads packages and classes this way too,
-    /// with `\@currname`, `\@currext` and `\opt@⟨name⟩.⟨ext⟩` (ltclass.dtx).
+    /// latex.ltx loads packages and classes through `\input` too (ltclass.dtx).
     pub fn load(&mut self, name: &str, kind: LoadKind, span: Span, options: Vec<String>, required: Option<String>) {
         let mut copy = self.rehearsable().then(|| Box::new(self.clone()));
-        // The copy reads on by itself: what it notes is its own.
         if let Some(copy) = &mut copy {
             copy.env.watch_apart();
         }
@@ -234,17 +212,14 @@ impl<'a> Machine<'a> {
     ) {
         let (name, directory, kind, options) = self.kernel_file(name.trim(), kind, options);
         let name = name.as_str();
-        // The name with the directory the kernel keeps in `\@currpath`: the only place `../template/` survives.
         let search = format!("{directory}{name}");
-        // The load stands at the call from a file whose text names it. A file opened by another
-        // call's code stands at the `\input` that opened it, by the format's at the library's call.
         let span = self.naming_place(name).or_else(|| self.asking_place(span)).unwrap_or(span);
         let follow = match kind {
             _ if self.building_kernel => true,
             LoadKind::Package | LoadKind::Inherited => self.cfg.load.packages,
             LoadKind::Class => self.cfg.load.classes,
-            // `load.inputs: false` leaves the document's own files unread, never what library code
-            // reads from the installation, as a class its size file
+            // `load.inputs: false` leaves the document's files unread, never what library code
+            // reads from the installation.
             _ => self.cfg.load.inputs || self.reading_format() || self.installed(&search, kind),
         };
         let (by, depth) = self.requester(kind);
@@ -258,7 +233,7 @@ impl<'a> Machine<'a> {
         } else {
             LoadStatus::NotFound
         };
-        // web2c's pipe input `\input |"cmd"` reads what a program prints: unknown text, as a file a program may have written
+        // web2c's `\input |"cmd"` reads what a program prints, which is unknown.
         let command = name.strip_prefix('|').filter(|_| kind == LoadKind::Input);
         if let Some(command) = command {
             self.program(command, "|", span);
@@ -267,7 +242,6 @@ impl<'a> Machine<'a> {
         let resolved = if status == LoadStatus::NotFound && !piped {
             let base = self.base.clone();
             self.early_tool_file(name);
-            // The kernel a format's driver reads is the installation's, never a document of its name.
             let own = match self.building_kernel {
                 true => self.out.plugins.kernel.source().filter(|k| *k == name || k.strip_suffix(".tex") == Some(name)),
                 false => None,
@@ -275,11 +249,9 @@ impl<'a> Machine<'a> {
             let installed = |name: &str| crate::caches::distribution::tex_file(&self.out.distribution.roots, name);
             let mut found = own.and_then(|own| self.resolver.dev_file(own).or_else(|| installed(own)));
             found = found.or_else(|| self.resolver.resolve(&search, kind, &base));
-            // The directory is only where the kernel looked: a name resolving without it is the same file.
             if found.is_none() && search != name {
                 found = self.resolver.resolve(name, kind, &base);
             }
-            // Nor is any other file of the format the document (`ptex.tex` beside a document of that name).
             let main = Path::new(self.out.file_name(self.out.main_file));
             if self.building_kernel && found.as_deref().is_some_and(|p| crate::project::paths::same_file(p, main)) {
                 found = installed(&format!("{name}.tex")).or_else(|| installed(name));
@@ -288,12 +260,10 @@ impl<'a> Machine<'a> {
         } else {
             None
         };
-        // A file this run wrote is read as written (tex.web § 537). One a program may have
-        // written holds text from outside the run: an unknown line, any lines.
+        // tex.web § 537.
         let written = match self.written_text(&search).filter(|_| status == LoadStatus::NotFound && !piped) {
             Some(None) if resolved.is_none() && self.engine_int(&format!("written.{name}")) != Some(1) => {
                 self.read_outside = true;
-                // the program's file, not the document's
                 self.output_anew(Self::output_name(&search), None);
                 Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY))
             }
@@ -315,18 +285,15 @@ impl<'a> Machine<'a> {
             (Some(_), None) => Some(self.base.join(&search)),
             (_, found) => found,
         };
-        // Check if a case mismatch was detected when the resolve failed.
         if resolved.is_none() && status == LoadStatus::NotFound {
             if let Some(found_name) = self.resolver.case_mismatch(&search, kind, &self.base) {
                 let on_disk = self.intern(&found_name);
                 status = LoadStatus::CaseMismatch { on_disk };
             } else if self.engine_int(&format!("written.{name}")) == Some(1) {
-                // Opened for writing in this run: there to read, which satex (writing nothing) lacks.
                 status = LoadStatus::NotFollowed;
             }
         }
 
-        // A file a batch run makes of the project's sources is read as that run wrote it.
         let product = (resolved.as_ref().filter(|_| written.is_none()))
             .and_then(|path| self.resolver.product(&search, kind, path).cloned());
         let written = written.or_else(|| product.as_ref().map(|p| p.text.clone()));
@@ -348,7 +315,6 @@ impl<'a> Machine<'a> {
         let site = by.unwrap_or_else(|| self.intern(name));
         let mut ends_at = None;
         let source = source.or(written).map(|text| {
-            // Each text is shorter than the file: no path reads past this mark.
             if texts_of(&text).len() > 1 {
                 ends_at = Some(self.source_progress + text.chars().count() as u64 + 1);
             }
@@ -370,8 +336,6 @@ impl<'a> Machine<'a> {
             let display = path.display().to_string();
             self.register_file(display, kind)
         });
-        // First read after the run wrote it, or after a program that names no output may have:
-        // the file is built, never the document's code.
         if let Some(f) = file.filter(|&f| self.first_read(f, known)).map(usize::from) {
             let tool = self.outputs.contains_key(ANY_OUTPUT) && !self.project_file(span.file);
             self.out.files[f].built = self.written_named(&search).is_some() || tool;
@@ -379,7 +343,6 @@ impl<'a> Machine<'a> {
         if let Some(invalid) = invalid {
             self.note_invalid(name, invalid, file, span);
         }
-        // The file the run is about, loaded by the document made for it, with no package of its own.
         let about = self.alone.as_ref().map(|(text, _)| text.clone()).filter(|_| file == Some(self.out.main_file));
         let source = about.as_ref().map(|text| text.to_string()).or(source);
         let call = self.file_call.map(|(_, at)| at).filter(|at| self.own_file(at.file));
@@ -411,8 +374,6 @@ impl<'a> Machine<'a> {
         if about.is_none() && !self.input_level_free(span) {
             return;
         }
-        // Where this file's definitions become visible, in the main file's terms: the load site,
-        // or whatever made the loading file visible.
         let entry = if span.file == self.out.main_file {
             Some(span)
         } else {
@@ -432,7 +393,6 @@ impl<'a> Machine<'a> {
             Rc::make_mut(&mut self.packages).push((sym, options));
         }
         self.identifying = Some(load);
-        // The run's file stands where a main file does: what it loads is its own.
         self.file_depth += u16::from(about.is_none());
         self.out.timings.enter_file(id);
         if self.own_file(id) {
@@ -452,15 +412,14 @@ impl<'a> Machine<'a> {
             w.reread = if w.reread == 0 { self.file_calls.len() + 1 } else { w.reread.min(self.file_calls.len() + 1) };
         }
         self.file_calls.push((id, self.file_call, self.out.facts.occurrences.len()));
-        // An `\endinput` still waiting on the opening line belongs to this file now (tex.web § 362),
-        // so the file ends after its first line. The package cache replays whole files, so a
-        // pending flag makes the file read itself.
+        // tex.web § 362: a waiting `\endinput` ends the file after its first line. The package
+        // cache replays whole files, so the file is read instead.
         if kind.is_package() {
             self.watch_load(id);
         }
         let mut mouth = Mouth::file(&source, id);
-        // A build file's lines come and go between the runs: each is named by what it sets, so the ones that stay
-        // give the same tokens ([`Mouth::kept_lines`]).
+        // A build file's lines come and go between runs, so each is named by what it sets
+        // ([`Mouth::kept_lines`]).
         if self.out.build_file(Path::new(&self.out.files[usize::from(id)].path)) {
             mouth = mouth.kept_lines();
         }
@@ -479,7 +438,6 @@ impl<'a> Machine<'a> {
         if self.take_pending_eof() {
             mouth.inherit_eof(false);
         }
-        // Its statements stand at the top, as a main file's do, until the file ends.
         if let Some((_, outer)) = self.alone.as_mut().filter(|_| about.is_some()) {
             *outer = std::mem::take(&mut *self.within);
         }
@@ -487,10 +445,7 @@ impl<'a> Machine<'a> {
         self.input.push(Frame::File { mouth: Rc::new(mouth), package, depth, conds, eof_seen: false, ends_at, calls });
     }
 
-    /// A package or class file opens: what its load reads and writes is noted from here, apart
-    /// from the load around it.
     fn watch_load(&mut self, file: FileId) {
-        // A run cut off inside a load left its levels behind.
         if self.env.watching() != self.watched.len() {
             self.watched.clear();
             self.env.watch_reset();
@@ -499,7 +454,6 @@ impl<'a> Machine<'a> {
         self.env.watch_begin();
     }
 
-    /// What the innermost load read and wrote since the last call: kept with the load, and returned.
     pub(super) fn watch_flush(&mut self) -> crate::engine::env::Touched {
         let touched = self.env.watch_take();
         if let Some((_, all)) = self.watched.last_mut() {
@@ -508,9 +462,7 @@ impl<'a> Machine<'a> {
         touched
     }
 
-    /// The file ended: what its own lines read and wrote becomes a fact. A file loaded inside has its own.
     pub(super) fn watch_end(&mut self, file: FileId) {
-        // A path rewound out of a load left the load's level open: it ends with the file around it.
         let Some(at) = self.watched.iter().rposition(|(f, _)| *f == file) else { return };
         if self.env.watching() != self.watched.len() {
             return;
@@ -525,7 +477,6 @@ impl<'a> Machine<'a> {
         self.out.facts.touched.push((file, touched));
     }
 
-    /// Where each line of `product` stands in this run's files.
     pub(super) fn origins_of(&mut self, product: &crate::project::literate::Product) -> Rc<[Span]> {
         let files: Vec<FileId> = (product.sources.iter())
             .map(|source| self.register_file(source.display().to_string(), LoadKind::Input))
@@ -533,8 +484,6 @@ impl<'a> Machine<'a> {
         product.origins.iter().map(|&(source, line, col)| Span { file: files[source], line, col }).collect()
     }
 
-    /// A load whose file was not found. What it defines and holds is missing, so the run records the gap instead of
-    /// assuming it held nothing.
     pub(super) fn note_unresolved(&mut self, name: &str, kind: LoadKind, status: LoadStatus, span: Span) {
         let reason = match status {
             LoadStatus::NotFound => "was not found".to_string(),
@@ -551,15 +500,15 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// `\@missingfileerror` (latex.ltx) is raised only when `\@onefilewithoptions`'s `\IfFileExists`
-    /// finds nothing. An optional file the document checks itself leaves no gap.
+    /// latex.ltx raises this only when `\IfFileExists` found nothing, so an optional file the
+    /// document checks itself leaves no gap.
     pub(crate) fn note_missing_file_error(&mut self, text: &str, at: Span) {
-        // `\include` goes on without its file (latex.ltx `\@input@`): what follows is as LaTeX runs it
         if let Some(file) = text.trim().strip_prefix("No file ").and_then(|t| t.strip_suffix('.'))
             && file.ends_with(".tex")
             && self.written_text(file).is_none()
         {
             let file = file.to_string();
+            self.record_missing(&file, LoadKind::Input, at);
             return self.note_missing_input(&file, "was not found", Severity::Info, at);
         }
         let unknown = text.split_once("LaTeX Error: Environment ").and_then(|(_, rest)| rest.split_once(" undefined"));
@@ -570,7 +519,6 @@ impl<'a> Machine<'a> {
         const MARKER: &str = "LaTeX Error: File `";
         let Some((_, rest)) = text.split_once(MARKER) else { return };
         let Some((file, _)) = rest.split_once("' not found") else { return };
-        // The prompt is answered with Return, and the run goes on.
         self.missing_prompt = true;
         if self.building_kernel {
             self.kernel_lacks = true;
@@ -578,7 +526,6 @@ impl<'a> Machine<'a> {
             let message = format!("the kernel reads `{file}`, which was not found: what it defines is missing");
             self.diagnose(Code::KernelFileMissing, at, message);
         }
-        // Return names the empty file `.tex` (in latex.ltx's tools bundle). Without it the kernel asks forever.
         if file == ".tex" {
             self.missing_prompt = false;
             let message = "a prompt for a missing file never ends: Return reads `.tex`, which was not found either. \
@@ -590,9 +537,14 @@ impl<'a> Machine<'a> {
         }
         let file = file.to_string();
         match file.is_load_file() {
-            true => self.note_missing_file(&file, "was not found", at),
-            // only `\@missingfileerror`'s prompt names an extension: graphics says the same of an image
+            true => {
+                let (name, ext) = file.rsplit_once('.').expect("a package or class file has an ending");
+                let kind = kind_of_extension(ext, |cs| self.macro_text(cs)).unwrap_or(LoadKind::Input);
+                self.record_missing(if kind.is_package() { name } else { &file }, kind, at);
+                self.note_missing_file(&file, "was not found", at)
+            }
             false if text.contains("Default extension") => {
+                self.record_missing(&file, LoadKind::Input, at);
                 self.note_missing_input(&file, "was not found", Severity::Unsupported, at)
             }
             false => return,
@@ -600,9 +552,31 @@ impl<'a> Machine<'a> {
         self.leave_lengths_open();
     }
 
-    /// A file the run did not read may have selected a font and set any length: the current font and every
-    /// length parameter hold anything until the next assignment. Read by type, never by name. Meanings, category
-    /// codes and the other parameters stay as they were, an assumption the file's own gap states.
+    /// A load that ended before `\\input`, as the kernel's own test found no file.
+    fn record_missing(&mut self, name: &str, kind: LoadKind, at: Span) {
+        let (by, depth) = self.requester(kind);
+        let certain = self.exact();
+        let span = self.naming_place(name).unwrap_or(at);
+        let call = self.file_call.map(|(_, at)| at).filter(|at| self.own_file(at.file));
+        self.out.facts.loads.push(Load {
+            name: name.to_string(),
+            kind,
+            options: Vec::new(),
+            span,
+            by,
+            file: None,
+            path: None,
+            status: LoadStatus::NotFound,
+            required: None,
+            provided: None,
+            depth,
+            certain,
+            call,
+        });
+    }
+
+    /// The current font and every length parameter may be anything. Meanings, catcodes and other
+    /// parameters are assumed unchanged.
     fn leave_lengths_open(&mut self) {
         use crate::engine::builtins::Primitive::{DimenParameter, GlueParameter};
         self.set_engine("font", Value::Unknown, true);
@@ -614,14 +588,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The gap a file of the document's text leaves that was not found: it may define, cite or label anything.
     fn note_missing_input(&mut self, file: &str, reason: &str, severity: Severity, span: Span) {
         let sym = self.intern(file);
         let message = format!("input file `{file}` {reason}, so nothing it holds is in this analysis");
         self.note_gap_as(severity, Code::UnresolvedInput, sym, span, message);
     }
 
-    /// The gap a class or package file that never loaded leaves behind.
     pub(super) fn note_missing_file(&mut self, file: &str, reason: &str, span: Span) {
         let (code, what) =
             if file.is_class_file() { (Code::UnresolvedClass, "class") } else { (Code::UnresolvedPackage, "package") };
@@ -630,9 +602,7 @@ impl<'a> Machine<'a> {
         self.note_gap_as(Severity::Unsupported, code, sym, span, message);
     }
 
-    /// What latex.ltx reads through `\input`: the package or class `\@currname` and `\@currext` name,
-    /// or the file itself. The directory returns beside the name, since `\@currpath` keeps it apart
-    /// (`\documentclass{../template/x}` is class `x`, found in `../template/`).
+    /// The directory returns beside the name, since `\@currpath` keeps it apart.
     pub(super) fn kernel_file(
         &self,
         name: &str,
@@ -661,31 +631,55 @@ impl<'a> Machine<'a> {
         (current, directory, kind, options)
     }
 
-    /// The package or class that asks for a load of `kind`, and how deep the load stands below the document. latex.ltx
-    /// keeps the one that asks for a package on top of `\@currnamestack`. Its file may be over: `\RequirePackage{x}` on
-    /// the last line looks for a `[` behind the file's end.
+    /// latex.ltx keeps the package that asks on top of `\@currnamestack`; its file may already be
+    /// over (`\RequirePackage{x}` on its last line).
     fn requester(&self, kind: LoadKind) -> (Option<Sym>, u16) {
         let stack = self.out.interner.lookup("@currnamestack").filter(|_| kind.is_package());
         let stack = stack.and_then(|sym| self.env.slot(sym)?.meaning.as_macro());
-        // `{⟨name⟩}{⟨extension⟩}{⟨category of @⟩}` per level
         let name = stack.and_then(|m| {
             let end = m.replacement_text.iter().position(|t| matches!(t.tok, Tok::Chr(_, Catcode::End)))?;
             Some(self.text_of(m.replacement_text.get(1..end)?))
         });
         let by = name.filter(|name| !name.is_empty()).and_then(|name| self.out.interner.lookup(&name));
-        let by = by.or_else(|| self.package());
+        let by = by.or_else(|| self.package()).or_else(|| self.hooked_package());
         let asks = |l: &&Load| l.kind.is_package() && by.is_some_and(|by| l.name == self.name(by));
         let above = self.out.facts.loads.iter().rev().find(asks).map_or(0, |l| l.depth.saturating_add(1));
         (by, self.file_depth.max(above))
     }
 
-    /// The replacement text of the macro `cs`.
+    /// The package that wrote the code a kernel command runs for it, as `\\begin{document}` runs its hooks.
+    fn hooked_package(&self) -> Option<Sym> {
+        let (command, _) = self.file_call?;
+        let defs = self.env.defs(command);
+        if defs.iter().any(|def| self.out.graph.vertex(def.site).is_some_and(|v| self.owner(v.span.file).is_some())) {
+            return None;
+        }
+        let len = self.input.len();
+        let above = (0..len).rev().take_while(|&i| !matches!(self.input[i], Frame::File { .. })).count();
+        (len - above..len).find_map(|i| {
+            let Frame::Tokens { toks, pos, .. } = &self.input[i] else { return None };
+            let mut read = &toks[..*pos];
+            // A look-ahead may have read on into the code of another package.
+            if i + 1 < len
+                && let Frame::Returned(back) = &self.input[i + 1]
+                && read.iter().rev().take(back.len()).eq(back)
+            {
+                read = &read[..read.len() - back.len()];
+            }
+            self.owner(read.last()?.span.file)
+        })
+    }
+
+    fn owner(&self, file: FileId) -> Option<Sym> {
+        let load = self.out.facts.loads.iter().find(|l| l.file == Some(file))?;
+        if load.kind.is_package() { self.out.interner.lookup(&load.name) } else { load.by }
+    }
+
     fn macro_text(&self, cs: &str) -> Option<String> {
         let binding = self.env.slot(self.out.interner.lookup(cs)?)?;
         Some(self.text_of(&binding.meaning.as_macro()?.replacement_text))
     }
 
-    /// The call or line that names the file `name`.
     fn naming_place(&self, name: &str) -> Option<Span> {
         match self.file_call {
             Some((sym, call)) if self.call_names_file(sym, call, name) => Some(call),
@@ -693,8 +687,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The library's call a file is opened under by the format's own `\input` at `span` (expl3's `\file_input:n`).
-    /// No load leads from the format's file back to the document.
     fn asking_place(&mut self, span: Span) -> Option<Span> {
         let (_, call) = self.file_call?;
         let read = |file: FileId| self.out.facts.loads.iter().any(|l| l.file == Some(file));
@@ -702,8 +694,6 @@ impl<'a> Machine<'a> {
         (library && !self.own_file(span.file) && !self.own_file(call.file)).then_some(call)
     }
 
-    /// Whether the call `sym` at `call` names the file `name`, in its source text or in the body
-    /// of the macro it calls (amsart.cls `\def`s `\@tempa` to `\RequirePackage{amsmath}`, called later).
     pub(super) fn call_names_file(&self, sym: Sym, call: Span, name: &str) -> bool {
         let base = std::path::Path::new(name.trim_matches('"'));
         let Some(stem) = base.file_stem().map(|s| s.to_string_lossy()) else { return false };
@@ -719,7 +709,6 @@ impl<'a> Machine<'a> {
         text.is_some_and(|text| text.contains(&*stem))
     }
 
-    /// Whether `search` resolves to a file outside the project's directory.
     fn installed(&mut self, search: &str, kind: LoadKind) -> bool {
         let (base, main) =
             (self.base.clone(), self.out.file_path(self.out.main_file).map(crate::project::paths::dir_of));
@@ -727,13 +716,12 @@ impl<'a> Machine<'a> {
         self.resolver.resolve(search, kind, &base).is_some_and(|p| !crate::project::paths::within(&main, &p))
     }
 
-    /// The line the innermost file is reading, when its text so far names `name`: a call whose
-    /// arguments a lookahead took from the file before it was read as a call.
+    /// For a call whose arguments a lookahead took from the file before it was read.
     pub(super) fn line_naming_file(&self, name: &str) -> Option<Span> {
         let stem = std::path::Path::new(name.trim_matches('"')).file_stem()?.to_string_lossy();
         let stem = crate::engine::source::recode(&stem);
-        // A request on a project file's last line: the `[date]` look-ahead read past it and ended the
-        // input level, as TeX does, but the call's tokens still carry the naming line.
+        // On a project file's last line the `[date]` look-ahead has already ended the input level,
+        // as in TeX.
         let ended = self.input.iter().rev().take_while(|f| !matches!(f, Frame::File { .. })).find_map(|frame| {
             let Frame::Tokens { toks, .. } = frame else { return None };
             let t = toks.iter().find(|t| self.project_file(t.span.file) && self.reading(t.span.file).is_none())?;
@@ -753,15 +741,12 @@ impl<'a> Machine<'a> {
             _ => None,
         })?;
         let (mut line, _) = mouth.position();
-        // A request whose `[date]` look-ahead read the line's end stands at the next line's start.
         if line > 1 && mouth.text_since(line, 1).trim().is_empty() {
             line -= 1;
         }
         mouth.text_since(line, 1).contains(&*stem).then_some(Span { file: mouth.file, line, col: 1 })
     }
 
-    /// Whether the file read now holds `name`'s text from the line of `at` on. A name built by
-    /// `\csname` carries the span of its call, not file text. Unknown once the file is no longer read.
     pub(super) fn written_since(&self, at: Span, name: Sym) -> bool {
         let text = self.out.interner.name(name);
         self.input
@@ -774,7 +759,6 @@ impl<'a> Machine<'a> {
             .unwrap_or(true)
     }
 
-    /// Whether the source at `at` holds the control sequence or active character `name` itself.
     pub(super) fn stands_at(&self, at: Span, name: Sym) -> bool {
         let cs = self.out.interner.cs(name);
         self.input
@@ -782,7 +766,6 @@ impl<'a> Machine<'a> {
             .rev()
             .find_map(|frame| match frame {
                 Frame::File { mouth, .. } if mouth.file == at.file => {
-                    // A name ending in a blank (`\foo `) is never read as one word.
                     Some(mouth.read_at(at.line, at.col, &cs) && !(cs.len() > 2 && cs.ends_with(' ')))
                 }
                 _ => None,
@@ -790,8 +773,8 @@ impl<'a> Machine<'a> {
             .unwrap_or(false)
     }
 
-    /// A load request for a file the kernel already loaded: `\@onefilewithoptions` compares the
-    /// options instead of reading it. The request is a load all the same.
+    /// For a file already loaded `\@onefilewithoptions` only compares options, but the request is a
+    /// load all the same.
     pub(super) fn note_repeated_load(&mut self, sym: Sym, arguments: &[Vec<Token>]) {
         let is = |args: &[Token], name: &str| matches!(args, [t] if t.cs().is_some_and(|s| self.out.interner.name(s) == name));
         match self.name(sym) {
@@ -799,7 +782,6 @@ impl<'a> Machine<'a> {
                 let (Some(current), Some(ext)) = (self.macro_text("@currname"), self.macro_text("@currext")) else {
                     return;
                 };
-                // An older kernel (TeX Live 2019) passes the name itself.
                 if !is(&arguments[1], "@currname") && self.text_of(&arguments[1]) != current {
                     return;
                 }
@@ -811,7 +793,6 @@ impl<'a> Machine<'a> {
                     return;
                 }
                 let Some(kind) = kind_of_extension(&ext, |cs| self.macro_text(cs)) else { return };
-                // Only a request made by file text counts: a hook's or package's request has no place in the document.
                 let Some(span) = self.naming_place(&current) else { return };
                 let by = self.package();
                 self.out.facts.loads.push(Load {
@@ -830,8 +811,6 @@ impl<'a> Machine<'a> {
                     call: None,
                 });
             }
-            // The options, compared with the first load's by
-            // `\@expandtwoargs\@if@pti@ns{\@ptionlist{⟨name⟩.\@currext}}{⟨options⟩}`.
             "@expandtwoargs"
                 if arguments.len() == 3
                     && is(&arguments[0], "@if@pti@ns")
@@ -844,7 +823,6 @@ impl<'a> Machine<'a> {
                     load.options = options;
                 }
             }
-            // A package that declares keys is given the options instead: `\@nameuse{opt@handler@⟨name⟩.⟨ext⟩}`.
             "@nameuse" if matches!(arguments, [a] if self.text_of(a).starts_with("opt@handler@")) => {
                 let Some((name, ext)) = self.macro_text("@currname").zip(self.macro_text("@currext")) else { return };
                 let options = self.macro_text(&format!("opt@{name}.{ext}")).unwrap_or_default();
@@ -860,7 +838,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Attach a `\Provides…` banner to the load it identifies.
     pub fn record_identification(&mut self, info: &str) {
         let Some(load) = self.identifying.take() else { return };
         let date = info.split_whitespace().next().unwrap_or_default();
@@ -871,14 +848,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// `\endinput` does not unwind the input stack: tex.web § 362 sets `force_eof` only for the file
-    /// being read, so the file ends when the reader returns to it. `\scantokens{\endinput}` ends the
-    /// pseudo file, not the real one (etex.ch § 362).
+    /// tex.web § 362: `\endinput` ends the file being read when the reader returns to it. etex.ch §
+    /// 362: in `\scantokens` it ends the pseudo file.
     pub fn end_input(&mut self, span: Span) {
         match self.reading_mouth() {
             Some(mouth) => mouth.end_input(),
-            // tex.web § 362 sets `force_eof` only where a file is read, so a terminal `\endinput`
-            // waits for the next file. Nothing observable is left over, but the flag goes nowhere.
+            // tex.web § 362 sets `force_eof` only where a file is read.
             None => self.diagnose(
                 Code::EndinputWithoutFile,
                 span,
@@ -887,8 +862,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The frame a new line would come from: the innermost file or pseudo file, whatever token lists
-    /// run above it. A boundary stops reading, so nothing below it can end.
     pub(super) fn reading_frame(&self) -> Option<usize> {
         let mut at = self.input.len();
         while at > 0 {
@@ -910,7 +883,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether an `\endinput` has set the flag and no file has taken it yet.
     pub(crate) fn pending_eof(&self) -> bool {
         match self.reading_frame().map(|at| &self.input[at]) {
             Some(Frame::File { mouth, .. }) => mouth.pending_eof(),
@@ -919,8 +891,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Take the flag `\endinput` set, if it has not fired yet. tex.web's `force_eof` is one global,
-    /// so the next file asking for a line takes it, even one opened after the `\endinput` on that line.
+    /// `force_eof` is global, so the next file asking for a line takes it, even one opened after
+    /// the `\endinput`.
     pub(super) fn take_pending_eof(&mut self) -> bool {
         match self.reading_mouth().filter(|mouth| mouth.pending_eof()) {
             Some(mouth) => {
@@ -931,11 +903,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// tex.web § 1335: TeX notes the groups and conditionals still open at `\end`, and goes on: notes, no
-    /// errors (an input that runs out instead aborts the job without them, § 360). Each group stands where the
-    /// document was as it opened, as e-TeX lists them.
+    /// tex.web §§ 360, 1335: notes, not errors.
     fn note_open(&mut self) {
-        // Behind a gap, or in groups and conditionals a cut widened, satex may have left them open.
         let cut = self.env.many_groups()
             || self.conds.iter().any(|c| c.many)
             || self.out.facts.diagnostics.iter().any(|d| d.rest() == Some(crate::analysis::facts::Rest::Gap));
@@ -956,12 +925,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The engine's `\end`: nothing after it is read, whatever file or token list it stood in (tex.web § 1335).
+    /// tex.web § 1335.
     pub fn end_job(&mut self) {
         self.job_ended = true;
         self.note_open();
         self.drop_conditionals(0);
-        // `\end{document}` ends the job inside the environment it names.
         if let Some((_, at)) = self.file_call
             && let Some(name) = crate::analysis::observe::current_environment(self).filter(|n| !n.is_empty())
         {
@@ -973,7 +941,6 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// What a file with extension `ext` is loaded as, by the kernel's `text` of its two extensions.
 fn kind_of_extension(ext: &str, text: impl Fn(&str) -> Option<String>) -> Option<LoadKind> {
     if text("@clsextension").as_deref() == Some(ext) {
         Some(LoadKind::Class)

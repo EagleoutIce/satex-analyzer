@@ -1,4 +1,11 @@
+pub mod packages;
+pub mod texlive;
+
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
+
+use packages::Package;
 
 named_enum! {
     /// A TeX distribution provider: the package manager and locator program.
@@ -45,6 +52,32 @@ impl Provider {
             Provider::TexLive => Some("tlmgr"),
             Provider::MikTeX => Some("miktex"),
             Provider::Tectonic => None,
+        }
+    }
+
+    /// Where the installation `root` keeps its package list, `None` where satex reads none.
+    pub fn package_list(self, root: &Path) -> Option<PathBuf> {
+        match self {
+            Provider::TexLive => Some(root.join(texlive::LIST)),
+            Provider::MikTeX | Provider::Tectonic => None,
+        }
+    }
+
+    /// The packages of `text`, a package list of an installation or a download. `None` where it is no list of this
+    /// distribution, or satex reads none.
+    pub fn packages(self, text: &str) -> Option<Vec<Package>> {
+        match self {
+            Provider::TexLive => Some(texlive::parse(text).collect()).filter(|found: &Vec<_>| !found.is_empty()),
+            Provider::MikTeX | Provider::Tectonic => None,
+        }
+    }
+
+    /// `text`, a package list, without what tells of one installation. `None` as in [`Provider::packages`].
+    pub fn list_of_every_machine(self, text: &str) -> Option<String> {
+        self.packages(text)?;
+        match self {
+            Provider::TexLive => Some(texlive::of_every_machine(text)),
+            Provider::MikTeX | Provider::Tectonic => None,
         }
     }
 

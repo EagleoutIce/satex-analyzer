@@ -1,4 +1,4 @@
-//! Differential testing: satex vs. pdflatex predictions (skipped if no TeX).
+//! Differential testing of satex's predictions against pdflatex (skipped without TeX).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,7 +35,7 @@ fn engine() -> Option<PathBuf> {
 fn scratch() -> PathBuf {
     let directory = crate::support::tmp_root().join(format!("satex-differential-{}", std::process::id()));
     std::fs::create_dir_all(&directory).expect("a scratch directory");
-    // Absolute: the engine runs inside it, so a relative TMPDIR would point elsewhere.
+    // Absolute, since the engine runs inside it and a relative TMPDIR would point elsewhere.
     directory.canonicalize().expect("a scratch directory")
 }
 
@@ -57,7 +57,6 @@ fn engine_verdict(binary: &Path, source: &str, name: &str) -> Verdict {
         .map_or(Verdict::Compiles, |(_, verdict)| verdict)
 }
 
-/// `Err` names the limits that cut the run: a cut run predicts nothing.
 fn satex_verdict(source: &str, name: &str) -> Result<Verdict, String> {
     let directory = scratch();
     let file = directory.join(format!("{name}.tex"));
@@ -176,7 +175,6 @@ fn satex_predicts_what_the_engine_does() {
 /// with no format, so both see INITEX's catcodes and parameters. Each puts its answer in `\r`.
 const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 \\font\\f=cmr10 \\f ";
 
-/// The Computer Modern math fonts in families 0-3, text and script size.
 macro_rules! math_fonts {
     () => {
         concat!(
@@ -186,8 +184,6 @@ macro_rules! math_fonts {
     };
 }
 
-/// [`math_fonts`] with plain TeX's math codes and delimiter parameters for the letters,
-/// digits and delimiters a case uses.
 macro_rules! math_setup {
     () => {
         concat!(
@@ -200,7 +196,6 @@ macro_rules! math_setup {
 }
 
 const TYPESET_CASES: &[(&str, &str)] = &[
-    // tex.web § 649 `hpack`: the natural size of the list.
     ("hbox-empty", r"\setbox0=\hbox{}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("hbox-word", r"\setbox0=\hbox{abc}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
     ("hbox-kern", r"\setbox0=\hbox{\kern3pt}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
@@ -223,8 +218,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\setbox0=\hbox{$f^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"
         ),
     ),
-    // tex.web §§ 1145, 1199-1205: a display counts as three lines to `\prevgraf`: the line before it,
-    // its glue and box. Equal short and normal skips keep the size off `\predisplaysize`.
+    // tex.web §§ 1145, 1199-1205: a display counts as three lines to `\prevgraf`. Equal short and normal skips keep the
+    // size off `\predisplaysize`.
     (
         "display-in-paragraph",
         concat!(
@@ -244,8 +239,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\setbox0=\vbox{a$$x\eqno\hbox{(1)}$$b\par}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"
         ),
     ),
-    // tex.web §§ 749, 756: an operator in text style is a box on the axis; a subscript takes its
-    // italic correction away, a superscript sits by the box's drops.
+    // tex.web §§ 749, 756: an operator in text style is a box on the axis. A subscript takes its italic correction
+    // away, a superscript sits by the box's drops.
     (
         "math-op-scripts",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\mathchar"1352_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
@@ -255,7 +250,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
         "math-op-limits",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\mathchar"1350\limits_1$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // § 749: in display style the operator's successor, with limits.
     (
         "math-op-display",
         concat!(
@@ -278,8 +272,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
         "math-op-group-alone-display",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\displaystyle\mathop{x}_1^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // § 750: the list's box takes limits in display style and after `\limits`; a kern keeps
-    // one character a list (amsmath's `\qopname`).
+    // § 750: the list's box takes limits in display style and after `\limits`. A kern keeps one character a list
+    // (amsmath's `\qopname`).
     (
         "math-op-group-limits",
         concat!(
@@ -294,12 +288,10 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\mathop{\kern0pt x}\displaylimits_1x\mathop{\kern0pt x}\limits_1^2$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // §§ 760-762: delimiters sized to the list, a script on the inner atom by its drops.
     (
         "math-left-right",
         concat!(math_setup!(), r#"\setbox0=\hbox{$y\left(x^2\right)^2$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // §§ 713-714: past the successors an extensible delimiter, built to the list's reach.
     (
         "math-left-right-extensible",
         concat!(
@@ -312,8 +304,8 @@ const TYPESET_CASES: &[(&str, &str)] = &[
         "math-accent-char",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\mathaccent"705E x_i^2$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // § 738: an accent on a list is a box, which a script sits on by its drops; a wide one
-    // takes the largest successor no wider.
+    // § 738: an accent on a list is a box, which a script sits on by its drops. A wide one takes the largest successor
+    // no wider.
     (
         "math-accent-list",
         concat!(
@@ -321,8 +313,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\mathaccent"705E{xy}^2\mathaccent"7362{xxxxxx}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // § 1186: a group's list is a box a script sits on by its drops; one character alone is
-    // the nucleus itself.
     (
         "math-group-scripts",
         concat!(
@@ -330,7 +320,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\mathcode`g="7167 \setbox0=\hbox{${g}_1{gx}_1^2$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // The sample paper's formula, displayed.
     (
         "display-limits-delimiters-accent",
         concat!(
@@ -439,9 +428,7 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\xdef\r{\a,\the\ht2,\the\dp2}"
         ),
     ),
-    // tex.web §§ 863, 889, 1080: a paragraph with no legal break is one line, whatever it holds.
-    // A formula satex does not follow (`\radical`) sits in an `\hbox`, set as soul sets a word: `\lastbox` takes the one line.
-    // Bug pinned: the line was not known, so every `\ifvoid` after `\lastbox` parted paths.
+    // tex.web §§ 863, 889, 1080: a paragraph with no legal break is one line, so `\lastbox` takes it.
     (
         "one-line-of-unknown-size-is-one-box",
         concat!(
@@ -450,7 +437,7 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\setbox2=\vbox{\unvcopy0 \unskip\unpenalty\global\setbox1=\lastbox}",
             r"\setbox4=\vbox{\unvbox2 \unskip\unpenalty\global\setbox3=\lastbox}",
             r"\xdef\r{\ifvoid1 V\else H\fi\ifvoid3 V\else H\fi,\the\wd1,\the\wd2,\the\ht2}",
-            // the engine runs every case in one job: the global boxes are void again
+            // The engine runs every case in one job, so the global boxes are made void again.
             r"\global\setbox1=\box99 \global\setbox3=\box99 "
         ),
     ),
@@ -486,13 +473,12 @@ const TYPESET_CASES: &[(&str, &str)] = &[
     ("lastskip-par-start", "\\noindent\\xdef\\r{\\the\\lastskip}\\par"),
     ("lastkern-par", "\\noindent a\\kern3pt\\xdef\\r{\\the\\lastkern}\\par"),
     ("lastpenalty-par", "\\noindent a\\penalty7 \\xdef\\r{\\the\\lastpenalty}\\par"),
-    // tex.web § 737 `make_radical`: the sign covers the cramped nucleus and its clearance, hangs from the rule,
-    // and the rule is as thick as the sign is high. A radical was once no noad: `$\sqrt{x}$` under soul parted paths per letter.
+    // tex.web § 737 `make_radical`: the sign covers the cramped nucleus and its clearance, hangs from the rule, and the
+    // rule is as thick as the sign is high.
     (
         "math-radical",
         concat!(math_setup!(), r#"\setbox0=\hbox{$\radical"270370{x}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // § 1163: the operand is one character; scripts sit on the radical's box (§ 756).
     (
         "math-radical-char",
         concat!(math_setup!(), r#"\setbox0=\hbox{$x\radical"270370 y^2_1x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
@@ -501,7 +487,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
         "math-radical-list",
         concat!(math_setup!(), r#"\setbox0=\hbox{$x\radical"270370{xy_1}^2x$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
     ),
-    // § 737: display style clears a quarter of the x-height more.
     (
         "math-radical-display",
         concat!(
@@ -509,7 +494,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\displaystyle\radical"270370{x^2}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // A radical in a radical takes the next larger sign, one over an operator a larger one still.
     (
         "math-radical-nested",
         concat!(
@@ -524,7 +508,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r#"\setbox0=\hbox{$\radical"270370{\displaystyle\mathchar"1350_1}_1$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#
         ),
     ),
-    // In a script the sign and the rule come from the script fonts.
     (
         "math-radical-script",
         concat!(math_setup!(), r#"\setbox0=\hbox{$x^{\radical"270370{x}}$}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"#),
@@ -545,8 +528,6 @@ const TYPESET_CASES: &[(&str, &str)] = &[
     ("vbox-hrule-width", r"\setbox0=\vbox{\hrule width 5pt}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"),
 ];
 
-/// Cases satex is not meant to follow exactly: it may answer "I do not
-/// know", but never a number the engine does not print.
 const TYPESET_APPROXIMATE: &[(&str, &str)] = &[
     (
         "row-cells-to",
@@ -562,17 +543,13 @@ const TYPESET_APPROXIMATE: &[(&str, &str)] = &[
             "\\setbox0\\vbox{\\halign{#&#\\cr a&b\\cr wide\\span wide\\cr}}\\walk",
         ),
     ),
-    // An earlier row of an alignment, as wide as the later one made its columns.
     (
         "row-widened-by-a-later-one",
         r"\setbox0\vbox{\halign{#&#\cr a&b\cr ccc&ddd\cr}}\setbox2\vbox{\unvbox0 \setbox1\lastbox\unskip\global\setbox1\lastbox}\xdef\r{\the\wd1}",
     ),
-    // tex.web § 679: the interline glue between two boxes is not followed,
-    // so only the width of the `\vbox` is.
     ("vbox-two-boxes", r"\setbox0=\vbox{\hbox{a}\hbox{bb}}\xdef\r{\the\wd0}"),
     ("vbox-two-boxes-height", r"\setbox0=\vbox{\hbox{a}\hbox{bb}}\xdef\r{\the\ht0}"),
-    // The engine writes the character it has no metrics for off the list;
-    // satex widens instead (tex.web § 1034 `char_warning`).
+    // The engine writes a character without metrics off the list, satex widens instead (tex.web § 1034 `char_warning`).
     ("hbox-missing-char", r"\setbox0=\hbox{A\char200}\xdef\r{\the\wd0}"),
     // tex.web § 1119: a `\discretionary`'s third list goes on the enclosing
     // one, which satex does not follow.
@@ -633,8 +610,6 @@ fn satex_dimension(case: &str) -> String {
     }
 }
 
-/// satex may answer "I do not know", never a number the engine does not
-/// print: a wrong `0.0pt` would send `\ifdim\wd0=0pt` down the wrong arm.
 #[test]
 fn box_dimensions_never_disagree_with_the_engine() {
     let Some(directory) = engine().and_then(|p| p.parent().map(Path::to_path_buf)) else {
@@ -665,35 +640,28 @@ fn box_dimensions_never_disagree_with_the_engine() {
         }
     }
     assert!(wrong.is_empty(), "satex reported a number the engine does not:\n{}", wrong.join("\n"));
-    // Every case in `TYPESET_CASES` is one satex is meant to follow exactly.
     vague.retain(|name| TYPESET_CASES.iter().any(|(c, _)| c == name));
     assert!(vague.is_empty(), "satex could not follow: {vague:?}");
 }
 
-/// The text satex computes for a challenge equals or covers what one pdflatex run set (`.pdflatex.txt`).
-/// `DIFFERS` is unsound. With `exact`, only `equal` passes.
 fn typeset_covers(stem: &str, exact: bool) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/src/wiki/challenges");
     let engine = std::fs::read_to_string(dir.join(format!("{stem}.pdflatex.txt"))).expect("kept pdflatex text");
-    // the first of the texts a build that never settles takes in turn
     let engine = engine.split("\n---\n").next().unwrap_or_default();
     let engine: Vec<&str> = engine.lines().filter(|l| !l.starts_with("! ")).collect();
-    // One at a time: racing cold runs on one kernel cache lose the kernel.
+    // One at a time, since racing cold runs on one kernel cache lose the kernel.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let out = crate::support::satex()
         .current_dir(&dir)
-        // No wall clock: a busy runner must not cut the kernel build short
-        // and turn the comparison into `⟨?⟩`.
+        // No wall clock: a busy runner must not cut the kernel build short.
         .args(["query", "typeset", "-f", &format!("{stem}.tex"), "--format", "json", "--set", "limits.seconds=0"])
         .output()
         .expect("satex runs");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
-    // A run cut short typesets `⟨?⟩`, which covers anything: sound, but it
-    // would let a challenge pass without being followed.
+    // A run cut short typesets `⟨?⟩`, which covers anything and would let a challenge pass unfollowed.
     let cut: Vec<&serde_json::Value> = rows.iter().filter(|r| r.get("cut").is_some()).collect();
     assert!(cut.is_empty(), "{stem}: the run was cut short: {cut:?}");
-    // Paragraph by paragraph, as the challenges page compares them.
     let computed: Vec<(String, bool)> = rows
         .iter()
         .filter(|r| r["kind"] == "paragraph")
@@ -708,8 +676,6 @@ fn typeset_covers(stem: &str, exact: bool) {
     }
 }
 
-/// A kernel read only partly sets nothing sure: without `\documentclass`
-/// the class name would read as text pdflatex never sets.
 #[test]
 fn a_kernel_cut_short_typesets_unknown_text() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("doc/src/wiki/challenges");
@@ -727,8 +693,6 @@ fn a_kernel_cut_short_typesets_unknown_text() {
     assert_eq!(cut, ["kernel"]);
 }
 
-/// A page that fills past `\\vsize` breaks there in pdfTeX even where satex assumes pages break
-/// only where forced: the rows mark the break and count the pages pdflatex makes.
 #[test]
 fn a_filled_page_is_marked_where_it_breaks() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-page-fill");
@@ -752,8 +716,6 @@ fn a_filled_page_is_marked_where_it_breaks() {
     assert_eq!(pages, ["page 1 → 2 by here", "page 2"]);
 }
 
-/// The sample paper with `\\drafttrue` and `booktabs` as pdflatex sets it (pdftotext): the title, figure and
-/// table fill page 1, so the conclusion's heading opens page 2.
 #[test]
 fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-sample-pages");
@@ -771,15 +733,12 @@ fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
     std::fs::write(dir.join("paper.tex"), paper).unwrap();
     let out = crate::support::satex()
         .current_dir(&dir)
-        // Page breaks are the point here: no assumed float placement.
         .args(["query", "typeset", "-f", "paper.tex", "--format", "json", "--set", "limits.seconds=0"])
         .args(["--set", "analysis.assume_page_one_arm=false"])
-        // The date the paper prints, so its words do not follow the calendar.
         .args(["--set", "clock=2026-11-30"])
         .output()
         .expect("satex runs");
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
-    // each page record, and each paragraph by its first word
     let seq: Vec<String> = rows
         .iter()
         .filter_map(|r| {
@@ -814,9 +773,6 @@ fn the_sample_paper_breaks_its_pages_where_pdflatex_does() {
     assert_eq!(seq, expected, "{rows:?}");
 }
 
-/// A page a heading fills breaks before the heading, as pdflatex sets it: TeX breaks at the best
-/// legal breakpoint (tex.web § 1005), and none follows a heading (`\\nobreak`). Bug pinned: the
-/// break was reported where the page's length passed `\\vsize`, after the heading.
 #[test]
 fn a_page_a_heading_fills_breaks_before_the_heading() {
     let body = "\\noindent\\rule{1pt}{0.97\\textheight}\\par\nFirst.\\par\n\\section{Next}\nText after.";
@@ -830,7 +786,6 @@ fn a_page_a_heading_fills_breaks_before_the_heading() {
     assert_eq!(seq[1..], ["page 1 → 2 by here", "1 Next", "Text after.", "page 2"], "{seq:?}");
 }
 
-/// The page rows of a document, with page breaks the point: no assumed float placement.
 fn float_pages(tag: &str, body: &str) -> Vec<String> {
     let rows = typeset_doc(
         tag,
@@ -840,14 +795,9 @@ fn float_pages(tag: &str, body: &str) -> Vec<String> {
     rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str().map(String::from)).collect()
 }
 
-/// The sample paper's `[ht]` figure: a rule and a caption.
 const HERE_FIGURE: &str =
     "\\begin{figure}[ht]\n\\centering\n\\rule{0.4\\linewidth}{0.3pt}\n\\caption{A figure.}\n\\end{figure}";
 
-/// The sample paper's small figure: an `[ht]` rule after a short lead-in fits on page 1, so `\\@addtocurcol`
-/// places it here and no float page follows. Rows: a paragraph, a display, and a display with limits, `\\left`/`\\right`
-/// and an accent. The displays were red: satex dropped the paragraph's size at a display (`math_shift_token`), so
-/// `\\pagetotal` was unknown and the fit test undecided. The limits row needs the formula's sizes, not modelled yet.
 #[test]
 fn a_here_figure_after_a_lead_in_stays_on_its_page() {
     let rows: [(&str, &str, [&str; 1]); 3] = [
@@ -860,9 +810,6 @@ fn a_here_figure_after_a_lead_in_stays_on_its_page() {
     }
 }
 
-/// A short document with a footnote, an abstract or a float is one page, and nothing on it lets TeX break
-/// earlier. Bug pinned: a footnote took an unknown length from the page, so the next paragraph read "page 1 → 2 maybe by
-/// here" and the end "page 1–?"; a `\vadjust` in a list left what `\addvspace` reads there unknown. pdflatex: one page each.
 #[test]
 fn a_short_document_is_one_page() {
     let rows = [
@@ -881,8 +828,6 @@ fn a_short_document_is_one_page() {
     );
 }
 
-/// A page only some paths ship may not exist: its row reads `maybe`, and the page after it
-/// counts from one less. They read as sure pages before, a page count no run makes.
 #[test]
 fn a_page_only_some_paths_ship_reads_maybe() {
     let rows = typeset_rows("maybe-page", "", "A\n\\ifodd\\pdfuniformdeviate 2 \\clearpage\\fi\nB");
@@ -890,8 +835,6 @@ fn a_page_only_some_paths_ship_reads_maybe() {
     assert_eq!(pages, ["page 1 → 2 maybe", "page 1–2"], "{rows:?}");
 }
 
-/// Rules of unknown height may fill any number of pages: the page count after them has an
-/// open upper bound, and the assumption that pages break only where forced is named.
 #[test]
 fn pages_of_unbounded_height_have_an_open_count() {
     let rule = "\\rule{1pt}{\\pdfuniformdeviate 2000pt}\\par\n";
@@ -903,7 +846,6 @@ fn pages_of_unbounded_height_have_an_open_count() {
     assert_eq!(assumed, 1, "{rows:?}");
 }
 
-/// A loop of an unknown count of tall rules is the same: pdfTeX makes up to hundreds of pages.
 #[test]
 fn a_loop_of_unknown_length_names_the_forced_breaks_assumption() {
     let body = "\\newcount\\n \\n=\\pdfuniformdeviate 2000 \\relax\n\\loop \\rule{1pt}{100pt}\\par \\advance\\n by -1 \\ifnum\\n>0 \\repeat\n\\clearpage\nB\n\\clearpage\nC";
@@ -914,8 +856,6 @@ fn a_loop_of_unknown_length_names_the_forced_breaks_assumption() {
     assert!(!pages.contains(&"page 1 → 2"), "{pages:?}");
 }
 
-/// Math atoms a math code names (`\\mathchardef` constants such as `\\alpha` and `\\sum`,
-/// `\\delimiter`'s small variant) are typeset with their glyph, inline and displayed.
 #[test]
 fn math_symbols_are_typeset() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-math-symbols");
@@ -937,8 +877,6 @@ fn math_symbols_are_typeset() {
     }
 }
 
-/// A graphic at a float's start is a row of the float, naming the figure (`env`, `envs`), not a row with no
-/// environment (the figure example's `\\includegraphics` above the FIGURE chip).
 #[test]
 fn a_graphic_stays_in_its_float() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-graphic-float");
@@ -959,8 +897,6 @@ fn a_graphic_stays_in_its_float() {
     assert_eq!(row["envs"][0]["env"], "figure", "{row}");
 }
 
-/// Capability: typesetting feedback. Table bars (`|`, `\\hline`, `\\rule`) are drawn between the text (tex.web § 463);
-/// struts and rules of no width (`\\strut`, `\\@arstrut`) are not. Cells and rows are marked, so a view can draw the grid.
 #[test]
 fn rules_are_typeset_between_the_text() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-rules");
@@ -983,7 +919,6 @@ fn rules_are_typeset_between_the_text() {
         .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
     assert_eq!(text, ["AB", "―│ a │ b │―", "Rule ▬ here."]);
-    // the table's grid: where it begins, parts its cell and row, and ends
     let marks: Vec<&str> = rows
         .iter()
         .flat_map(|r| r["align"].as_array().into_iter().flatten())
@@ -993,9 +928,6 @@ fn rules_are_typeset_between_the_text() {
     assert_eq!(marks, ["begin", "cell", "row", "end"]);
 }
 
-/// Capability: typesetting feedback. The hyphenation points are those `\\showhyphens` shows (tex.web § 923), from
-/// the format's own `\\patterns` and `\\hyphenation`. The lines are known, so the text has the hyphens TeX's
-/// breaker took (§ 903) and no other point stays open.
 #[test]
 fn hyphenation_points_match_showhyphens() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation");
@@ -1014,12 +946,11 @@ fn hyphenation_points_match_showhyphens() {
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
     let text: Vec<&str> =
         rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str()).collect();
-    // pdflatex's lines: dependencies | hyphen- | ation type- | setting | paragraph | analysis | Uncer- | tainty as- | sociate
+    // pdflatex's lines: dependencies | hyphen- | ation type- | setting | paragraph | analysis | Uncer- | tainty as- |
+    // sociate
     assert_eq!(text, ["dependencies hyphen-ation type-setting paragraph analysis Uncer-tainty as-sociate"]);
 }
 
-/// Each arm of an undecided conditional is a word of its own: `odd` and `even` side by side were hyphenated as one
-/// (`oddeven`), which broke after the first letter of `odd` and before that of `even`.
 #[test]
 fn the_arms_of_a_conditional_are_hyphenated_apart() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation-arms");
@@ -1042,8 +973,6 @@ A \ifodd\pdfuniformdeviate 2 odd\else even\fi. The \ifodd\pdfuniformdeviate 2 hy
     assert!(text.contains("de·pen·den") && text.contains("hy·phen"), "{text}");
 }
 
-/// Capability: typesetting feedback. Knuth-Plass (tex.web §§ 813-890): a paragraph with all items known breaks into the
-/// lines pdflatex makes, so `\ht`, `\dp` and `\prevgraf` of its `\vbox` are exact.
 #[test]
 fn paragraph_lines_match_pdflatex() {
     let par = |t: &str, r: &str| {
@@ -1071,11 +1000,6 @@ fn paragraph_lines_match_pdflatex() {
     );
 }
 
-/// TeX hyphenates one word after each glue, and gives up when a box, rule or formula follows its characters
-/// with nothing between (tex.web §§ 894-899). Set as soul sets a word (`\hsize1sp`, every hyphen a forced break), the
-/// lines count the hyphens. A formula satex does not size leaves the count to the breakpoints alone.
-/// Bug pinned: every character after glue counted as a breakpoint, so a word with a formula had an unknown line count
-/// and soul's `\lastbox` loop parted paths. A word that does hyphenate (a whatsit or kern ends it first) must never read as one line.
 #[test]
 fn a_word_a_box_follows_is_not_hyphenated() {
     if !crate::support::installed() {
@@ -1116,8 +1040,6 @@ fn a_word_a_box_follows_is_not_hyphenated() {
     }
 }
 
-/// A paragraph end only some paths make leaves the paragraph open: a run
-/// that did not break there is covered by it taken with the next one.
 #[test]
 fn an_open_paragraph_pairs_with_what_it_may_go_on_into() {
     use satex::queries::query::{pair_paragraphs, typeset_verdict};
@@ -1137,14 +1059,12 @@ fn an_open_paragraph_pairs_with_what_it_may_go_on_into() {
         assert!(covered(&computed, &["The label was on page 2. Here."]), "{computed:?}");
     }
     let computed = paragraphs("{1|2}");
-    // A closed end stays one: nothing goes on past it.
     let closed: Vec<(String, bool)> = computed.iter().map(|(t, _)| (t.clone(), false)).collect();
     let set = vec!["The label was on page 2. Here.".to_string()];
     let pairs = pair_paragraphs(&closed, &set);
     assert!(pairs.iter().all(|(_, r)| r.len() <= 1), "{pairs:?}");
 }
 
-/// One test per challenge, named by its capability.
 macro_rules! challenges {
     ($($test:ident: $stem:literal,)*) => {
         $(#[test]
@@ -1176,22 +1096,16 @@ challenges! {
     typeset_fixpoint: "11-fixpoint",
 }
 
-/// A paragraph in a tikz node with `text width` has known items, metrics and parameters, so its lines
-/// are TeX's and its one hyphen is sure. Bug pinned: every hyphenation point stayed open (`de·pen·den·cies`).
 #[test]
 fn typeset_node_paragraph_breaks_exactly() {
     typeset_covers("s2-rounded-paragraph", true);
 }
 
-/// `\ref`s in a tikz node's math to labels of a list resolve through the build's runs, and the one
-/// without a label prints `??`, as pdflatex sets them.
 #[test]
 fn typeset_references_in_nodes_resolve() {
     typeset_covers("s1-tikz-ref", true);
 }
 
-/// `\quad` after a section number is space on the page: the computed text
-/// says `1 Intro`, as pdftotext reads it.
 #[test]
 fn a_section_number_and_its_title_are_apart() {
     if !crate::support::installed() {
@@ -1208,8 +1122,6 @@ fn a_section_number_and_its_title_are_apart() {
     assert!(texts.contains(&"1 Intro"), "{texts:?}");
 }
 
-/// A slot reads as the character its font's encoding puts there: `\{`
-/// sets slot 102 of an OMS font, a brace, while `\char102` in OT1 is `f`.
 #[test]
 fn a_symbol_reads_as_its_encoding_says() {
     if !crate::support::installed() {
@@ -1227,9 +1139,6 @@ fn a_symbol_reads_as_its_encoding_says() {
     assert!(texts.contains(&"a{b}c f\\"), "{texts:?}");
 }
 
-/// The default encoding keeps its letters and dashes at slots of its own, and what is
-/// typeset must read as printed. Bugs pinned: `Stra\ss e` read "Strae", and `\textendash` was `{`
-/// (a nested list's label). In typewriter slot 123 is the brace.
 #[test]
 fn the_default_encoding_reads_as_printed() {
     if !crate::support::installed() {
@@ -1250,8 +1159,6 @@ fn the_default_encoding_reads_as_printed() {
     assert!(texts.contains(&"Straße æœøØı a–b—c{d|ß"), "{texts:?}");
 }
 
-/// The typeset text says where its font changes, by the kernel's defaults:
-/// `\textbf` is `\bfdefault`, `\itshape` `\itdefault`, and so on.
 #[test]
 fn the_typeset_text_knows_its_fonts() {
     if !crate::support::installed() {
@@ -1279,9 +1186,6 @@ fn the_typeset_text_knows_its_fonts() {
     assert_eq!(styled, [('A', ""), ('B', "bf"), ('C', "it"), ('D', "tt"), ('E', "sf sc"), ('F', "")], "{row:?}");
 }
 
-/// Capability: explain. The names one call of the document defines are
-/// linked: `\newcounter{steps}` makes `\c@steps` with `\thesteps`, and
-/// `\newtcolorbox{note}` makes the environment's `\note` with `\endnote`.
 #[test]
 fn names_one_call_defines_are_defined_together() {
     // the quick jobs' TeX Live has no tcolorbox
@@ -1316,13 +1220,10 @@ fn names_one_call_defines_are_defined_together() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
         return;
     }
-    // the code's own partners (`\pick code`) are folded apart, never shown as names to write
     assert!(together("\\pick").is_empty(), "{rows:?}");
     assert!(!field("\\pick", "together_internal").is_empty(), "{rows:?}");
 }
 
-/// Paths parting after a conditional or at a name with several meanings each set their own text: the typeset text holds
-/// the alternatives side by side, not the characters of both interleaved.
 #[test]
 fn text_of_parted_paths_stays_alternatives() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-parted");
@@ -1344,9 +1245,7 @@ fn text_of_parted_paths_stays_alternatives() {
     assert!(matches!(text[..], ["Z{By|Ax}Q"] | ["Z{Ax|By}Q"]), "{text:?}");
 }
 
-/// tex.web § 731: a `\mathchoice` sets only the list its style picks; the other three are
-/// built and thrown away. Bug pinned: amsmath's `\text` in math (a `\mathchoice` of four
-/// boxes) showed its word four times in the typeset text, "AxAxAxAx".
+/// tex.web § 731: a `\mathchoice` sets only the list its style picks.
 #[test]
 fn a_math_choice_sets_only_its_picked_list() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-choice");
@@ -1368,9 +1267,6 @@ fn a_math_choice_sets_only_its_picked_list() {
     assert_eq!(text, ["ZAxQ"]);
 }
 
-/// Text after an undecided arm with no `\else`: pdflatex sets "Here."
-/// either way, so satex keeps it on every path. What the path that
-/// skipped to `\fi` sets is that arm's, as the other's is the taken one's.
 #[test]
 fn text_past_an_undecided_arm_is_set_on_every_path() {
     for (i, arm) in [r"\relax", r"\par"].into_iter().enumerate() {
@@ -1378,15 +1274,11 @@ fn text_past_an_undecided_arm_is_set_on_every_path() {
     }
 }
 
-/// A `\par` ending a paragraph on one path only: pdflatex sets "Here." on both. The paths join after `\fi` as one list,
-/// so "Here." is lost on every path. Red: keeping them apart until their modes agree (`partner`) multiplied paths
-/// (budgets, notecolumn).
 #[test]
 fn text_past_a_par_ending_a_paragraph_on_one_path_is_set_on_every_path() {
     set_on_every_path("par-ends", r"Ab \ifnum\pdfuniformdeviate2=0 \par\fi Here.");
 }
 
-/// Some paragraph of `body` that ends in "Here." on every path.
 fn set_on_every_path(tag: &str, body: &str) {
     let rows = typeset_rows(tag, "", body);
     let text: Vec<&str> =
@@ -1394,8 +1286,6 @@ fn set_on_every_path(tag: &str, body: &str) {
     assert!(text.iter().any(|t| t.ends_with("Here.") && !t.contains('|')), "{body}: {text:?}");
 }
 
-/// A character both arms of an undecided conditional set is no choice:
-/// `{Z|}` would say a path may lack it.
 #[test]
 fn text_both_arms_set_is_no_choice() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-both-arms");
@@ -1417,9 +1307,6 @@ fn text_both_arms_set_is_no_choice() {
     assert_eq!(text, ["ZQ"]);
 }
 
-/// Capability: typesetting feedback. The ligatures the font's program
-/// sets (tex.web § 1035) are marked where they stand: what it joined and
-/// the glyph, so a view can show the join.
 #[test]
 fn ligatures_are_marked_where_they_stand() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-ligatures");
@@ -1441,8 +1328,6 @@ fn ligatures_are_marked_where_they_stand() {
     assert!(ligatures.contains(&("--".into(), "–".into())), "{ligatures:?}");
 }
 
-/// At a use, a name paths defined differently holds one of their texts:
-/// `explain --at` lists each definition the use read.
 #[test]
 fn a_use_after_a_join_names_every_definition_it_read() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("explain-one-of");
@@ -1465,9 +1350,6 @@ fn a_use_after_a_join_names_every_definition_it_read() {
     assert_eq!(bodies, ["Ax", "By"], "{rows:?}");
 }
 
-/// Capability: typesetting feedback. A table of contents line is its
-/// number in a box of the width `\numberline` gives it, the title, leaders
-/// and the page number in a box of its own: the marks a view sets it by.
 #[test]
 fn a_contents_line_keeps_its_boxes_and_leaders() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-contents");
@@ -1494,9 +1376,6 @@ fn a_contents_line_keeps_its_boxes_and_leaders() {
     );
 }
 
-/// A picture with no text of its own stands before the first text read after it, in whatever file.
-/// An image of the main file after an `\input` follows that file's text, one alone in a file stands where the
-/// file was read. Pins file numbers compared as places: the main file's images all before the chapter's heading.
 #[test]
 fn an_image_stands_where_it_was_read_across_files() {
     if !crate::support::installed() {
@@ -1518,10 +1397,6 @@ fn an_image_stands_where_it_was_read_across_files() {
     assert!(order.is_sorted(), "{shown:?}");
 }
 
-/// A leaders box is how the glue after it looks, repeated to fill it. The view draws the whole
-/// leader from its mark, so none of the box is text, also where it is set in a box of its own (`\@dottedtocline`)
-/// or is one (`\dotfill`), also on a line the run is unsure of (a contents line read back). Pins the box's
-/// glyph standing apart between the dots and the page number.
 #[test]
 fn the_box_of_leaders_is_no_text_of_the_line() {
     let body = "\\makeatletter\\@dottedtocline{1}{1.5em}{2.3em}{Intro}{7}\\makeatother\nA\\dotfill B\\par\n\\ifodd\\pdfuniformdeviate9 C\\dotfill D\\par\\fi";
@@ -1533,8 +1408,6 @@ fn the_box_of_leaders_is_no_text_of_the_line() {
     assert!(shown.contains("Intro") && shown.contains('7') && !shown.contains('.'), "{shown:?}");
 }
 
-/// A formula stands in a list, so a box in it reaches the page only where that list does. Pins a box
-/// in a formula shown as plain text although the box around the formula was never used, and one used later standing twice.
 #[test]
 fn a_box_in_a_formula_goes_with_the_box_around_it() {
     let body = "\\setbox0\\hbox{$\\hbox{lost}$}A\\setbox1\\hbox{$\\hbox{kept}$}\\box1 B$\\hbox{here}$\\par";
@@ -1543,14 +1416,11 @@ fn a_box_in_a_formula_goes_with_the_box_around_it() {
         .filter(|r| r["kind"] == "paragraph")
         .filter_map(|r| r["detail"].as_str())
         .collect();
-    // kept in its register, so perhaps used
     assert!(!shown.replace("⟦lost⟧", "").contains("lost"), "{shown:?}");
     assert!(!shown.contains("⟦kept⟧") && !shown.contains("⟦here⟧"), "{shown:?}");
     assert!(["kept", "here"].iter().all(|w| shown.matches(w).count() == 1), "{shown:?}");
 }
 
-/// A forced line break (`\\`) stands in the paragraph where it is set: the
-/// record marks it between the two lines' characters.
 #[test]
 fn a_forced_line_break_is_marked_in_its_paragraph() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-break");
@@ -1574,7 +1444,6 @@ fn a_forced_line_break_is_marked_in_its_paragraph() {
     assert_eq!(breaks, [3], "{row}");
 }
 
-/// The typeset record of a document body, run in a scratch directory.
 fn typeset_rows(tag: &str, preamble: &str, body: &str) -> Vec<serde_json::Value> {
     typeset_doc(
         tag,
@@ -1583,7 +1452,6 @@ fn typeset_rows(tag: &str, preamble: &str, body: &str) -> Vec<serde_json::Value>
     )
 }
 
-/// The typeset record of a whole document, with extra `--set` settings.
 fn typeset_doc(tag: &str, source: &str, sets: &[&str]) -> Vec<serde_json::Value> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("typeset-{tag}"));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1596,21 +1464,16 @@ fn typeset_doc(tag: &str, source: &str, sets: &[&str]) -> Vec<serde_json::Value>
     serde_json::from_slice(&out.stdout).expect("json")
 }
 
-/// The paragraphs of typeset rows, by their text.
 fn paragraph<'a>(rows: &'a [serde_json::Value], text: &str) -> &'a serde_json::Value {
     rows.iter()
         .find(|r| r["kind"] == "paragraph" && r["detail"].as_str().is_some_and(|d| d.contains(text)))
         .unwrap_or_else(|| panic!("a paragraph with {text}: {rows:?}"))
 }
 
-/// The marks of a row's alignment channel, in order.
 fn marks(row: &serde_json::Value) -> Vec<String> {
     row["align"].as_array().into_iter().flatten().filter_map(|m| m["mark"].as_str().map(String::from)).collect()
 }
 
-/// Glue that may stretch or shrink is a mark with its spec where the user's text sets it:
-/// `\hfill` and `\hspace{\fill}` fill the line, an `\hskip … plus` stays glue in it,
-/// `\vfill` stands between lines, and a `\parskip` with `plus` before each paragraph.
 #[test]
 fn glue_is_marked_with_its_spec() {
     if !crate::support::installed() {
@@ -1629,9 +1492,6 @@ fn glue_is_marked_with_its_spec() {
     assert!(all.contains(&"parskip 1.0pt plus 2.0pt".to_string()), "{all:?}");
 }
 
-/// A box set into a register inside a box that is placed stays off the page
-/// (amsmath measures `(` that way in every math size change): lost with the
-/// group that set it, it is no text at all; the placed box's own text is.
 #[test]
 fn a_box_set_aside_inside_a_placed_box_is_not_placed() {
     if !crate::support::installed() {
@@ -1642,15 +1502,11 @@ fn a_box_set_aside_inside_a_placed_box_is_not_placed() {
     let marked = row["marked"].as_str().unwrap();
     assert!(!marked.contains('(') && !marked.contains('⟦'), "the measured ( is lost: {row}");
     assert!(marked.contains("abcd"), "the placed text is set: {row}");
-    // text set wholly in a box kept unplaced is kept, marked held (a float the run did not follow)
     let body = "x\n\n\\begin{center}\n\\global\\setbox3=\\hbox{kept aside}\n\\end{center}\n\ny";
     let rows = typeset_rows("held", "", body);
     assert_eq!(paragraph(&rows, "kept aside")["held"], true, "{rows:?}");
 }
 
-/// An alignment beginning right where an environment begins belongs to it,
-/// with its rules, and each cell says where its infinite glue stood: a `c`
-/// column fills on both sides of its text, an `l` column after it.
 #[test]
 fn a_tabular_keeps_its_begin_and_its_column_fills() {
     if !crate::support::installed() {
@@ -1662,13 +1518,11 @@ fn a_tabular_keeps_its_begin_and_its_column_fills() {
     let m = marks(table);
     assert_eq!(m.first().map(String::as_str), Some("begin"), "{table}");
     assert!(table["marked"].as_str().unwrap().contains("―"), "the \\hline rules a row: {table}");
-    // the first row: `l` (text, then fill), the cell break, `c` (fill, text, fill)
     let row: Vec<&str> = m.iter().map(String::as_str).skip(1).take_while(|&k| k != "row").collect();
     assert_eq!(row, ["fill 0.0pt plus 1.0fil", "cell", "fill 0.0pt plus 1.0fil", "fill 0.0pt plus 1.0fil"], "{table}");
     assert!(!marks(paragraph(&rows, "Table 1")).contains(&"begin".to_string()));
 }
 
-/// A page `\clearpage` ships out stands between the paragraphs it parts, numbered.
 #[test]
 fn a_shipped_page_is_a_record_between_paragraphs() {
     if !crate::support::installed() {
@@ -1683,9 +1537,6 @@ fn a_shipped_page_is_a_record_between_paragraphs() {
     assert_eq!(kinds, ["paragraph One.", "page page 1 → 2", "paragraph Two.", "page page 2"]);
 }
 
-/// Text set while the driver's literals moved the drawing far off the page
-/// (pgf's `\pgfsys@begininvisible`, beamer's covered text) is marked
-/// `hide` … `show`: it keeps its place, not its ink.
 #[test]
 fn text_set_off_the_page_is_hidden() {
     if !crate::support::installed() {
@@ -1703,8 +1554,6 @@ fn text_set_off_the_page_is_hidden() {
     );
 }
 
-/// The rows of a page keep the order their boxes went onto it: a box made
-/// after another but placed above it ranks first (a frame's title).
 #[test]
 fn rows_rank_by_where_their_boxes_were_placed() {
     if !crate::support::installed() {
@@ -1716,8 +1565,6 @@ fn rows_rank_by_where_their_boxes_were_placed() {
     assert!(rank("the title") < rank("body text"), "{rows:?}");
 }
 
-/// beamer's `\pause`: one page per step, the text after a pause covered
-/// (set, hidden) on the steps before it: "One", "One two", "One two three".
 #[test]
 fn beamer_pause_covers_text_per_step() {
     if !crate::support::installed() {
@@ -1727,7 +1574,6 @@ fn beamer_pause_covers_text_per_step() {
     let rows = typeset_doc("pause", source, &["limits.steps=400000000"]);
     let pages = rows.iter().filter(|r| r["kind"] == "page").count();
     assert_eq!(pages, 3, "{rows:?}");
-    // each step's visible words: the text outside `hide` … `show`
     let shown: Vec<String> = rows
         .iter()
         .filter(|r| r["kind"] == "paragraph" && r["detail"].as_str().is_some_and(|d| d.contains("One")))
@@ -1750,9 +1596,6 @@ fn beamer_pause_covers_text_per_step() {
     assert_eq!(shown, ["One", "One two", "One two three"]);
 }
 
-/// Each typeset character finds its source: a run of source text counts on
-/// from its site, a macro's text stands at its call. The PDF marks a
-/// finding on only the characters of its range by these.
 #[test]
 fn a_paragraph_records_the_source_site_of_its_characters() {
     let rows = typeset_rows("sites", "\\def\\name{Knuth}", "Hello \\name{} and you");
@@ -1760,7 +1603,6 @@ fn a_paragraph_records_the_source_site_of_its_characters() {
     let body = row["line"].as_u64().unwrap();
     let text: Vec<char> = row["detail"].as_str().unwrap().chars().collect();
     let sites = row["sites"].as_array().expect("sites");
-    // the site of the character at offset `at`: its entry's column, plus the characters since
     let site = |at: usize| {
         let s = sites.iter().rev().find(|s| s["at"].as_u64().unwrap() as usize <= at).expect("an entry");
         let step = if s["same"] == true { 0 } else { at - s["at"].as_u64().unwrap() as usize };
@@ -1768,16 +1610,12 @@ fn a_paragraph_records_the_source_site_of_its_characters() {
     };
     let find = |w: &str| text.iter().collect::<String>().find(w).map(|b| text_offset(&text, b)).unwrap();
     assert_eq!(site(find("Hello")), (body, 1), "{row}");
-    // inside the call: the last letter of its name
     let call = "Hello \\name".len() as u64;
     assert!((0..5).all(|k| site(find("Knuth") + k) == (body, call)), "the macro's text stands at its call: {row}");
     let and = "Hello \\name{} and".find("and").unwrap() as u64 + 1;
     assert_eq!(site(find("and")), (body, and), "{row}");
 }
 
-/// A macro's argument read on the line it is set on: each letter at its own column, not where
-/// reading stood after the argument. Pins the whole-line finding mark of
-/// `\textcolor{brown}{\textbf{word}}`: the letters' sites missed the finding's range.
 #[test]
 fn an_argument_s_letters_stand_at_their_own_columns() {
     let line = "Das ist \\textbf{toooll} und \\x{Quokka} hier.";
@@ -1801,10 +1639,6 @@ fn an_argument_s_letters_stand_at_their_own_columns() {
     }
 }
 
-/// The characters a macro's use sets all stand at its call: the site is said once for all of them
-/// (`same`), not once per character. Pins the rows of a document of generated text (blindtext, 737
-/// pages): 99.7 % of its `sites` entries repeated the one before, half of 110 MB of rows, which the
-/// playground's worker ran out of memory on.
 #[test]
 fn the_characters_a_macro_sets_share_one_site_mark() {
     let name = "Lorem ipsum dolor sit amet consectetuer";
@@ -1820,7 +1654,6 @@ fn the_characters_a_macro_sets_share_one_site_mark() {
         (place(s).0, place(s).1 + step as u64)
     };
     let calls = ["Hello \\name".len() as u64, "Hello \\name{} and \\name".len() as u64];
-    // every character of both uses at its own call, hyphen marks and blanks aside
     let plain: String = text.iter().collect();
     let mut from = 0;
     for call in calls {
@@ -1829,7 +1662,6 @@ fn the_characters_a_macro_sets_share_one_site_mark() {
         assert!((at..at + 20).filter(|&k| text[k].is_alphabetic()).all(|k| site(k) == (body, call)), "{row}");
         from = lorem + 5;
     }
-    // at most two marks per use: where it begins, and that the rest stays there
     for call in calls {
         let marks = sites.iter().filter(|s| place(s) == (body, call)).count();
         assert!((1..=2).contains(&marks), "{marks} marks for a use at column {call}: {row}");
@@ -1837,9 +1669,6 @@ fn the_characters_a_macro_sets_share_one_site_mark() {
     assert_eq!(site(text_offset(&text, plain.rfind("you").unwrap())).0, body, "{row}");
 }
 
-/// A picture is drawn from what the run wrote for it: its two node frames,
-/// the line between them and the arrow tip pgf drew as a curve, with each
-/// node's text in its frame and with `yshift` where TikZ put the node.
 #[test]
 fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
     if !crate::support::installed() {
@@ -1847,7 +1676,6 @@ fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
     }
     let body = "\\begin{tikzpicture}\n\\node[draw] (a) {A};\n\\node[draw] (b) at (2,0) [yshift=5mm] {B};\n\\draw[->] (a) -- (b);\n\\end{tikzpicture}";
     let rows = typeset_rows("picture", "\\usepackage{tikz}", body);
-    // A picture with text is a paragraph's `sketch`, one without a note's in `sketches`.
     let drawn = |r: &serde_json::Value| {
         r["sketches"].as_array().cloned().unwrap_or_default().into_iter().chain([r["sketch"].clone()])
     };
@@ -1861,12 +1689,11 @@ fn a_picture_is_drawn_from_the_literals_the_run_wrote() {
         (t["x"].as_f64().unwrap(), t["y"].as_f64().unwrap())
     };
     let ((ax, ay), (bx, by)) = (at("A"), at("B"));
-    // 2cm is 56.9pt to the right, 5mm is 14.2pt up, which SVG's y has negative
+    // 2cm is 56.9pt to the right, 5mm is 14.2pt up, which is negative in SVG's y.
     assert!((bx - ax - 56.9).abs() < 0.5 && (ay - by - 14.2).abs() < 0.5, "{picture}");
     assert_eq!(picture["approximate"], false);
 }
 
-/// A picture is what draws, whatever its environment is called; one that draws nothing is none.
 #[test]
 fn a_pgfpicture_is_drawn_like_a_tikzpicture() {
     if !crate::support::installed() {
@@ -1882,13 +1709,11 @@ fn a_pgfpicture_is_drawn_like_a_tikzpicture() {
     assert_eq!(pictures.len(), 1, "{rows:?}");
 }
 
-/// The numbers of SVG path data as `x, y` pairs.
 fn path_points(p: &serde_json::Value) -> Vec<[f64; 2]> {
     let v: Vec<f64> = p["d"].as_str().unwrap().split(' ').filter_map(|w| w.parse().ok()).collect();
     v.chunks(2).map(|c| [c[0], c[1]]).collect()
 }
 
-/// The middle of a path's bounds and how far it reaches from there.
 fn middle(p: &serde_json::Value) -> ([f64; 2], f64) {
     let points = path_points(p);
     let [x, y] = [0, 1].map(|i| {
@@ -1898,10 +1723,6 @@ fn middle(p: &serde_json::Value) -> ([f64; 2], f64) {
     ([x, y], points.iter().map(|p| (p[0] - x).hypot(p[1] - y)).fold(0.0, f64::max))
 }
 
-/// A node turned or scaled by a scope is drawn so in the PDF, frame and text alike. Its run picture names its
-/// matrix (`a b c d` of PDF's `cm`) so the Typeset view can draw it there; an upright node names none. A scope does not
-/// split its picture into two rows. Pins turned or scaled labels drawn at the origin (pgf writes 30° as `0.86603 0.5 …`),
-/// and the whole picture drawn again for each scope in it.
 #[test]
 fn a_posed_nodes_text_stands_in_its_frame() {
     if !crate::support::installed() {
@@ -1928,7 +1749,6 @@ fn a_posed_nodes_text_stands_in_its_frame() {
             None => vec![1.0, 0.0, 0.0, 1.0],
         };
         assert!(got.iter().zip(matrix).all(|(a, b)| (a - b).abs() < 0.01), "{name}: {got:?}");
-        // its baseline begins inside its node's frame, the nodes drawn in their order, and off its middle
         let ([x, y], reach) = middle(&paths[k]);
         let off = (t["x"].as_f64().unwrap() - x).hypot(t["y"].as_f64().unwrap() - y);
         assert!(off < reach && off > reach / 3.0, "{name} {off} pt off a frame reaching {reach}: {picture}");
@@ -1936,8 +1756,6 @@ fn a_posed_nodes_text_stands_in_its_frame() {
     assert_eq!(picture["approximate"], false);
 }
 
-/// A picture's note names what was drawn there. The engine's log lists no text for it, so the
-/// comparison leaves it out, and only it. Pins a paragraph with an inline `\tikz` counted as wrong.
 #[test]
 fn a_picture_note_is_no_text_to_compare() {
     let verdict = satex::queries::query::typeset_verdict;
@@ -1945,9 +1763,6 @@ fn a_picture_note_is_no_text_to_compare() {
     assert_eq!(verdict("a ▢ tikz, c", "a , b"), "DIFFERS");
 }
 
-/// `\rotatebox` and `\scalebox` place a box under the matrix `\pdfsetmatrix` sets, so the row
-/// marks the box's text with that matrix, within a frame drawn around it. Text after it is upright again, also
-/// after a turned box without text. Pins rotated words shown as plain ones in the Typeset view.
 #[test]
 fn turned_and_scaled_text_names_its_matrix() {
     if !crate::support::installed() {
@@ -1961,9 +1776,6 @@ fn turned_and_scaled_text_names_its_matrix() {
     assert_eq!(marks, ["pose 0 1 -1 0 2", "poseend", "frame", "pose 2 0 0 2 1", "poseend", "frameend"], "{row}");
 }
 
-/// `\node {\tikz\pingu;}` puts a picture without any text into a node. pgf makes it in a box
-/// register, uses that register in others and places the last one, so the drawing lands in the node's frame only
-/// when the register is followed, turned with the node. Pins the inner picture drawn off its node.
 #[test]
 fn a_picture_in_a_turned_node_is_drawn_in_its_frame() {
     if !crate::support::installed() {
@@ -1980,10 +1792,6 @@ fn a_picture_in_a_turned_node_is_drawn_in_its_frame() {
     assert!(nearest < 0.5 && x > 100.0, "the dot {nearest} pt off its frame's middle: {picture}");
 }
 
-/// A picture a command draws in a line (`\tikz`, a macro of it) is part of the paragraph, so the
-/// paragraph names its sketch where it stands. A picture the output routine draws for a header belongs to no
-/// paragraph, though it runs at the document's `\clearpage`, and a box's frame goes with the text in it.
-/// Pins an inline `\tikz` missing from the Typeset view.
 #[test]
 fn an_inline_picture_is_drawn_in_its_paragraph() {
     if !crate::support::installed() {
@@ -1998,8 +1806,6 @@ fn an_inline_picture_is_drawn_in_its_paragraph() {
     assert_eq!(dot["paths"][0]["fillColor"], "#ff0000", "{dot}");
 }
 
-/// What a viewer draws differently is named with the path: a dash pattern, an opacity, the clip.
-/// Pins dashed lines drawn solid and a clipped shape drawn whole.
 #[test]
 fn a_path_names_its_dash_opacity_and_clip() {
     if !crate::support::installed() {
@@ -2018,9 +1824,6 @@ fn a_path_names_its_dash_opacity_and_clip() {
     assert!((reach - 28.35 / 2f64.sqrt()).abs() < 1.0, "a square of 1 cm: {disc}");
 }
 
-/// A `forest` tree is a picture its package draws, so it is drawn like a `tikzpicture`: its edges and each
-/// node's text where the run put the node's box. Pins two bugs: only an environment named `tikzpicture` was drawn, and a
-/// box set while another was open took that one's boxes with it, so every node's text moved with each node placed after it.
 #[test]
 fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
     if !crate::support::installed() {
@@ -2035,11 +1838,9 @@ fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
         (t["x"].as_f64().unwrap(), t["y"].as_f64().unwrap())
     };
     let ((ax, ay), (bx, by), (cx, cy)) = (at("A"), at("B"), at("C"));
-    // the children stand on one line below the root (SVG's y grows down), one each side of it
     assert!(by == cy && by > ay && bx < ax && ax < cx, "{tree}");
     let edges = tree["paths"].as_array().unwrap();
     assert_eq!(edges.len(), 2, "an edge to each child: {tree}");
-    // each edge runs from below the root's baseline down to above its child's
     for e in edges {
         let v: Vec<f64> = e["d"].as_str().unwrap().split(' ').filter_map(|w| w.parse().ok()).collect();
         assert!(v[1] > ay - 1.0 && v[3] < by, "{tree}");
@@ -2047,9 +1848,6 @@ fn a_forest_tree_is_drawn_with_its_nodes_and_edges() {
     assert_eq!(tree["approximate"], false);
 }
 
-/// Forest draws each node into a box first and places the boxes later, so a node's frame goes around its
-/// text where the box goes. Pins the bug where `for tree={draw}` drew every frame stacked on the root, where the boxes
-/// were made, and no node elsewhere had one.
 #[test]
 fn a_forest_node_frame_moves_with_its_box() {
     if !crate::support::installed() {
@@ -2063,11 +1861,9 @@ fn a_forest_node_frame_moves_with_its_box() {
         p["d"].as_str().unwrap().split(' ').filter_map(|w| w.parse().ok()).collect()
     };
     let paths = tree["paths"].as_array().unwrap();
-    // a frame is a closed path, an edge an open line
     let frames: Vec<Vec<f64>> = paths.iter().filter(|p| p["d"].as_str().unwrap().ends_with('Z')).map(numbers).collect();
     let texts = tree["texts"].as_array().unwrap();
     assert_eq!(frames.len(), texts.len(), "one frame per node: {tree}");
-    // each node's text starts inside exactly one frame (SVG's y grows down, a text's from its baseline up)
     for t in texts {
         let (x, y) = (t["x"].as_f64().unwrap() + 1.0, t["y"].as_f64().unwrap() - 1.0);
         let around = |f: &&Vec<f64>| {
@@ -2081,7 +1877,6 @@ fn a_forest_node_frame_moves_with_its_box() {
     assert_eq!(tree["approximate"], false);
 }
 
-/// The char offset of byte offset `b` in `text`.
 fn text_offset(text: &[char], b: usize) -> usize {
     let mut bytes = 0;
     text.iter()
@@ -2092,9 +1887,6 @@ fn text_offset(text: &[char], b: usize) -> usize {
         .count()
 }
 
-/// A paragraph over several source lines says where each line's text starts,
-/// and the color the run had selected there is recorded, whatever command
-/// selected it.
 #[test]
 fn a_paragraph_records_its_source_lines_and_the_colors_the_run_set() {
     let rows = typeset_rows(
@@ -2120,9 +1912,6 @@ fn a_paragraph_records_its_source_lines_and_the_colors_the_run_set() {
     assert_eq!(colors, [("#00ff00", hey), ("#ff0000", red)], "{row}");
 }
 
-/// Bold comes from the font series the run selected, not from the name of
-/// the command that selected it: an alias of `\bfseries` and a macro that
-/// sets the series itself both make bold text.
 #[test]
 fn bold_text_is_the_series_the_run_selected_whatever_selected_it() {
     let rows = typeset_rows(
@@ -2141,8 +1930,6 @@ fn bold_text_is_the_series_the_run_selected_whatever_selected_it() {
     assert_eq!(bold, [0, 3], "{row}");
 }
 
-/// A footnote's text is set in an insert: it follows its paragraph as a record of its own, not
-/// inside the paragraph's text.
 #[test]
 fn a_footnote_follows_its_paragraph() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("typeset-footnote");
@@ -2162,8 +1949,6 @@ fn a_footnote_follows_its_paragraph() {
     assert!(detail(foot).contains("Aside"), "{foot}");
 }
 
-/// A row is numbered with the line its text is written on: a footnote's text is not the next paragraph's, and a
-/// frame's body, which beamer collects and reads again at `\end{frame}`, is not the `\end`'s. Pins both.
 #[test]
 fn a_row_stands_on_the_line_that_writes_its_text() {
     let rows = typeset_rows("foot-line", "", "First.\\footnote{Aside}\n\nNext.");
@@ -2177,8 +1962,6 @@ fn a_row_stands_on_the_line_that_writes_its_text() {
     assert!(line(&rows, "Written") < line(&rows, "Then"), "{rows:?}");
 }
 
-/// A label whose page flips every run (challenge 11): the build widens its `.aux`, and a run writing one line fewer keeps
-/// that text apart instead of reading one unknown line. The text before the flip is still typeset.
 #[test]
 fn a_page_that_flips_every_run_keeps_the_text_before_it() {
     let rows = typeset_rows(
@@ -2186,13 +1969,10 @@ fn a_page_that_flips_every_run_keeps_the_text_before_it() {
         "\\usepackage{refcount}",
         "The label was on page \\pageref{x}.\n\\ifnum\\getpagerefnumber{x}=1 \\newpage\\fi\n\\label{x}Here.",
     );
-    // `·` marks a place the line may be hyphenated (the page is an interval)
     let texts: Vec<String> = rows.iter().filter_map(|r| r["detail"].as_str()).map(|t| t.replace('·', "")).collect();
     assert!(texts.iter().any(|t| t.contains("The label was on page")), "{texts:?}");
 }
 
-/// `\fbox` draws its rules around a box made before: the text is one framed
-/// box, its rules no longer notes of their own; `\rule` keeps its size.
 #[test]
 fn a_framed_box_and_a_rule_keep_their_layout() {
     if !crate::support::installed() {
@@ -2211,9 +1991,6 @@ fn a_framed_box_and_a_rule_keep_their_layout() {
     assert_eq!(bar, "bar 56.91 4.00", "{row}");
 }
 
-/// `\colorbox` puts its text on a colored ground. Its rule lies under the text
-/// (`\color@block`), so it is that ground and no bar of its own.
-/// The hole: the rule was shown as a black block after the text. A `\rule` beside it stays a bar.
 #[test]
 fn a_colored_box_is_a_ground_under_its_text() {
     if !crate::support::installed() {
@@ -2232,7 +2009,6 @@ fn a_colored_box_is_a_ground_under_its_text() {
     }
 }
 
-/// A math script is marked from `^`/`_` to the end of its character or group.
 #[test]
 fn math_scripts_are_marked() {
     if !crate::support::installed() {
@@ -2244,8 +2020,6 @@ fn math_scripts_are_marked() {
     assert_eq!(m, ["sup", "scriptend", "sub", "scriptend"], "{row}");
 }
 
-/// An operator's scripts are limits over and under it in display math or after `\\limits`, at its
-/// side inline or after `\\nolimits` (tex.web §§ 749, 1159); a script of a script is no limit.
 #[test]
 fn display_operators_take_limits() {
     if !crate::support::installed() {
@@ -2257,14 +2031,12 @@ fn display_operators_take_limits() {
         .into_iter()
         .filter(|k| ["sup", "sub", "over", "under"].contains(&k.as_str()))
         .collect();
-    // inline: at the side, but under after `\\limits`; displayed: limits, a script's operator and `\\nolimits` at the side
     assert_eq!(scripts, ["sub", "sup", "under", "under", "over", "sub", "sub", "sub"]);
     let row = paragraph(&rows, "∑");
     let ops = row["marked"].as_str().unwrap_or("").matches("\u{6}L").count();
     assert_eq!(ops, 2, "the operators with limits are tagged: {row}");
 }
 
-/// `\\eqno` and `\\leqno` mark where an equation's number begins: a view sets it at the margin.
 #[test]
 fn equation_numbers_are_marked() {
     if !crate::support::installed() {
@@ -2279,7 +2051,6 @@ fn equation_numbers_are_marked() {
         let row = paragraph(&rows, "(1)");
         let at =
             row["align"].as_array().into_iter().flatten().find(|m| m["mark"] == mark).and_then(|m| m["at"].as_u64());
-        // the number follows the formula
         assert_eq!(
             at,
             row["detail"].as_str().and_then(|d| d.chars().position(|c| c == '(')).map(|k| k as u64),
@@ -2288,8 +2059,6 @@ fn equation_numbers_are_marked() {
     }
 }
 
-/// A box set and lost unused (amsmath measuring `(` for its strut, a register put back at a group's
-/// end) never reaches the page: no `⟦…⟧` of it. A box kept in a register stays maybe-used.
 #[test]
 fn boxes_lost_unused_are_not_typeset() {
     if !crate::support::installed() {
@@ -2306,8 +2075,6 @@ fn boxes_lost_unused_are_not_typeset() {
     assert_eq!(x["detail"].as_str().map(|d| d.matches('x').count()), Some(1), "{x}");
 }
 
-/// A key read after the paragraph before ended belongs to the next one: `\\ref` opening a paragraph
-/// is not the heading's, a `\\label` after the heading is.
 #[test]
 fn a_key_opening_a_paragraph_is_its_own() {
     if !crate::support::installed() {
@@ -2330,10 +2097,6 @@ fn a_key_opening_a_paragraph_is_its_own() {
     assert_eq!(keys(paragraph(&rows, "See")), ["ref:sec:r"]);
 }
 
-/// A character read in the user's file elsewhere than where it is set (`\\title`'s argument, set by
-/// `\\maketitle`) names where it was read; text read where it is set names nothing. Every row
-/// names its own sites: the date, set by the same call as the author, had none, so the playground
-/// placed none of its characters ("not typed here").
 #[test]
 fn title_text_knows_where_it_was_read() {
     if !crate::support::installed() {
@@ -2356,10 +2119,6 @@ fn title_text_knows_where_it_was_read() {
     assert!(paragraph(&rows, "Plain")["origins"].is_null(), "{rows:?}");
 }
 
-/// A contents line is read back from the `.toc` the build wrote, and set on the very line it was read
-/// from. Its characters still name that origin as a `build` source: the same-line rule that keeps
-/// plain text unmarked left them blank, so the Typeset view tinted nothing and a click said "outside
-/// your files" instead of opening the heading.
 #[test]
 fn contents_lines_name_the_toc_they_were_read_from() {
     if !crate::support::installed() {
@@ -2386,10 +2145,6 @@ fn contents_lines_name_the_toc_they_were_read_from() {
     assert!(builds > 0, "{row}");
 }
 
-/// Text read in library code names who wrote it (`source`: article's `\\today`, the kernel's `\\TeX`,
-/// article's `\\abstractname`, amsthm's `\\proofname`) and is `generated` where expanding a primitive made it
-/// (`\\number\\year`); the row marks math mode where it starts and ends, inline and display. Pins the
-/// facts the playground's origins sub-switches and math layers read (they had none for library text).
 #[test]
 fn library_text_names_its_source_and_math_its_mode() {
     if !crate::support::installed() {
@@ -2397,7 +2152,6 @@ fn library_text_names_its_source_and_math_its_mode() {
     }
     let source = "\\documentclass{article}\n\\usepackage{amsthm}\n\\begin{document}\n\\begin{abstract}Short.\\end{abstract}\nOn \\today{} \\TeX{} we add $a+b$ and\n\\[ x = y \\]\nafter.\n\\begin{proof}Done.\\end{proof}\n\\end{document}\n";
     let rows = typeset_doc("library-origins", source, &[]);
-    // the origin in force at `at`
     let origin_at = |row: &serde_json::Value, at: u64| {
         row["origins"]
             .as_array()
@@ -2407,12 +2161,11 @@ fn library_text_names_its_source_and_math_its_mode() {
             .cloned()
             .unwrap_or_default()
     };
-    // places count characters, and a month's name may hold hyphenation marks
     let at = |row: &serde_json::Value, w: &str| {
         row["detail"].as_str().and_then(|d| Some(d[..d.find(w)?].chars().count())).expect("in detail") as u64
     };
     let on = paragraph(&rows, "we add");
-    // past the comma: the day may be the 20th
+    // Past the comma, since the day may be the 20th.
     let year = at(on, ", 20") + 2;
     let o = origin_at(on, year);
     assert_eq!((o["source"].as_str(), o["generated"].as_bool()), (Some("class"), Some(true)), "{on}");
@@ -2425,7 +2178,6 @@ fn library_text_names_its_source_and_math_its_mode() {
     assert_eq!(origin_at(abs, at(abs, "Abstract"))["source"], "class", "{abs}");
     let proof = paragraph(&rows, "Proof");
     assert_eq!(origin_at(proof, at(proof, "Proof"))["source"], "package", "{proof}");
-    // math: `a+b` inline, then out of math, the display's `x = y` display
     let modes: Vec<&str> = rows
         .iter()
         .flat_map(|r| r["math"].as_array().into_iter().flatten())
@@ -2433,15 +2185,12 @@ fn library_text_names_its_source_and_math_its_mode() {
         .collect();
     assert!(modes.windows(2).any(|w| w == ["inline", ""]), "{modes:?}");
     assert!(modes.contains(&"display"), "{modes:?}");
-    // text written where it is set in the document: its origin is none or the document
     let short = paragraph(&rows, "Short");
     assert!(origin_at(short, at(short, "Short")).get("source").is_none_or(|s| s == "document"), "{short}");
 }
 
-/// amsart upper-cases its title with `\\MakeUppercase`. expl3 keeps the token read for a letter already upper-case (`S`
-/// of `Some`) and makes fresh ones for the rest (`OME`), read nowhere in the files, so only kept letters name a place
-/// (the editor matches up to case). Its `\\thanks` and `\\date` go to the foot. Pins the amsart rows whose foot had no
-/// sites: every word there was refused.
+/// expl3 keeps the token read for a letter already upper-case and makes fresh ones for the rest, so only kept letters
+/// name a place.
 #[test]
 fn amsart_title_block_knows_where_it_was_read() {
     if !crate::support::installed() {
@@ -2463,15 +2212,12 @@ fn amsart_title_block_knows_where_it_was_read() {
     let foot = paragraph(&rows, "Thanked");
     assert!(foot["sites"].as_array().is_some_and(|s| !s.is_empty()), "{foot}");
     let detail = foot["detail"].as_str().unwrap_or_default();
-    // the last `Date`: the first is amsart's `\\datename`
+    // The first `Date` is amsart's `\datename`.
     let at = |w: &str| detail.rfind(w).expect("in the foot") as u64;
     assert_eq!(origin_at(foot, at("Thanked")), Some((4, 9)), "{foot}");
     assert_eq!(origin_at(foot, at("Date")), Some((5, 12)), "{foot}");
 }
 
-/// A footnote set away from where it is written (`\\thanks` in `\\author`, set by `\\maketitle`) names
-/// its sites and where its words were read, as the title's own text does. Pins the footnote rows that
-/// carried neither: a click on a `\\thanks` word could not be placed in the source.
 #[test]
 fn thanks_text_knows_where_it_was_read() {
     if !crate::support::installed() {
@@ -2497,9 +2243,6 @@ fn thanks_text_knows_where_it_was_read() {
     }
 }
 
-/// Text a user macro's replacement text sets (`\\greet`'s `Hello`) names that macro and its definition's
-/// line, so typing into the output can edit the definition. The argument (`world`) names none. Pins the
-/// origins that only gave a place: the editor could not tell a body from an argument.
 #[test]
 fn macro_text_knows_its_definition() {
     if !crate::support::installed() {
@@ -2516,12 +2259,9 @@ fn macro_text_knows_its_definition() {
     let hello = origin_of("Hello").expect("an origin");
     assert_eq!((hello["def"].as_str(), hello["def_line"].as_u64()), (Some("\\greet"), Some(def_line)), "{hello}");
     assert!(origin_of("world").is_none_or(|o| o["def"].is_null()), "{rows:?}");
-    // \title's argument is the user's text, stored by the class: no definition of the user's
     assert!(origin_of("Alpha").is_none_or(|o| o["def"].is_null()), "{rows:?}");
 }
 
-/// Contents lines are read back from the `.toc` the run wrote: their origin names that file as `build`, so the origins
-/// layer marks them as read from build files. Pins the screenshot where contents and list-of-figures lines had no such mark.
 #[test]
 fn contents_lines_name_the_build_file_they_are_read_from() {
     if !crate::support::installed() {
@@ -2542,8 +2282,6 @@ fn contents_lines_name_the_build_file_they_are_read_from() {
     assert_eq!(o["source"], "build", "{row}");
 }
 
-/// A paragraph names every environment of the user's it is set in, outermost first, with the lines
-/// it begins and ends on: a view marks where each begins and ends.
 #[test]
 fn paragraphs_name_their_environments() {
     if !crate::support::installed() {
@@ -2569,8 +2307,6 @@ fn paragraphs_name_their_environments() {
     assert_eq!(chain("Inner"), [("quote".into(), 4, 9), ("center".into(), 6, 8)]);
 }
 
-/// Text an undecided conditional may set names its switch: a `choice` key before its `{`, and the
-/// cause with the same node, so a view can show one arm at a time.
 #[test]
 fn may_text_names_its_switch() {
     if !crate::support::installed() {
@@ -2587,8 +2323,6 @@ fn may_text_names_its_switch() {
     assert_eq!(cause["arms"], serde_json::json!(["Heads", "Tails"]), "{row}");
 }
 
-/// A macro whose meaning paths decided apart is no test: its choice has no
-/// `test`, and its arms are the texts its meanings set (`not ` or nothing).
 #[test]
 fn a_macro_choice_offers_its_texts() {
     if !crate::support::installed() {
@@ -2606,8 +2340,6 @@ fn a_macro_choice_offers_its_texts() {
     assert_eq!(arms, ["", "not "], "{row}");
 }
 
-/// `\bottomrule` is a `\noalign` of its alignment: the rule comes before the
-/// alignment's end, not after the table.
 #[test]
 fn a_bottom_rule_stays_inside_its_table() {
     let rows = typeset_rows(
@@ -2629,7 +2361,6 @@ fn a_bottom_rule_stays_inside_its_table() {
     );
 }
 
-/// The errors pdflatex's log names: `! ` lines.
 fn engine_errors(binary: &Path, source: &str, name: &str) -> Vec<String> {
     let directory = scratch();
     let file = directory.join(format!("{name}.tex"));
@@ -2643,11 +2374,6 @@ fn engine_errors(binary: &Path, source: &str, name: &str) -> Vec<String> {
     String::from_utf8_lossy(&output.stdout).lines().filter(|l| l.starts_with("! ")).map(str::to_string).collect()
 }
 
-/// Small pgfplots, TikZ and expl3 documents pdflatex sets without an error: satex must raise none
-/// either. A false error there is an interpreter divergence (a pgfplots legend is a TikZ matrix:
-/// a brace miscounted in a cell gave "Missing } inserted" on every plot with a legend). Each
-/// construct also runs inside a group, an `\input`-free macro and a second picture, so a
-/// divergence that hangs on the context shows too.
 #[test]
 fn documents_pdflatex_sets_cleanly_raise_no_error() {
     let Some(binary) = engine() else { return };
@@ -2705,8 +2431,17 @@ fn documents_pdflatex_sets_cleanly_raise_no_error() {
     }
 }
 
-/// An undecided `\ifcase` (tex.web § 509) sets the text of one arm, or none. Fault pinned: the texts of all arms
-/// past the first were shown as one, `{A|BC}`, which no run sets.
+/// Two of the three texts end alike, so their paths join before the third ends: the end they share is not the third's.
+#[test]
+fn an_end_two_of_three_texts_share_is_theirs_alone() {
+    let body = "\\def\\l{a}\\ifcase\\pdfuniformdeviate3 \\or\\def\\l{ab}\\or\\def\\l{abb}\\fi \\l.";
+    let rows = typeset_rows("shared-end", "", body);
+    let shown = rows.iter().find_map(|r| r["detail"].as_str().filter(|t| t.ends_with("}.")));
+    let texts = shown.and_then(|t| t.strip_prefix('{')?.strip_suffix("}.")).expect("one choice");
+    let texts: std::collections::BTreeSet<&str> = texts.split('|').collect();
+    assert_eq!(texts, ["a", "ab", "abb"].into(), "{shown:?}");
+}
+
 #[test]
 fn each_arm_of_an_ifcase_is_a_text_of_its_own() {
     if !crate::support::installed() {
@@ -2719,11 +2454,9 @@ fn each_arm_of_an_ifcase_is_a_text_of_its_own() {
         cause.unwrap_or_else(|| panic!("a cause with its switch: {row}"))["arms"].clone()
     };
     assert_eq!(arms("case-else", "3 Ada\\or Bob\\else Cleo"), serde_json::json!(["Ada", "Bob", "Cleo"]));
-    // the number may lie past both arms
     assert_eq!(arms("case-none", "3 Ada\\or Ada"), serde_json::json!(["Ada", "Ada", ""]));
 }
 
-/// A picture environment draws what it shows, also where it holds text: no environment name says which one is.
 #[test]
 fn a_picture_with_text_is_drawn_whatever_its_environment() {
     if !crate::support::installed() {
@@ -2736,12 +2469,9 @@ fn a_picture_with_text_is_drawn_whatever_its_environment() {
     let drawn = |r: &serde_json::Value| {
         r["sketches"].as_array().cloned().unwrap_or_default().into_iter().chain([r["sketch"].clone()])
     };
-    // one picture, the `\tikz` inside it part of it
     assert_eq!(rows.iter().flat_map(drawn).filter(|p| p.is_object()).count(), 1, "{rows:?}");
 }
 
-/// An end of an environment is a picture's when the font at its own `\end` shows nothing, also where one
-/// environment stands in another of the same name.
 #[test]
 fn an_environment_draws_by_the_font_at_its_own_end() {
     if !crate::support::installed() {

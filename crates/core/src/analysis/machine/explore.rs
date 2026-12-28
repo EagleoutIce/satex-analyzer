@@ -1,9 +1,4 @@
-//! Undecided choices (SEMANTICS.md § 14).
-//!
-//! A choice the run cannot decide goes through [`Machine::branch`]. A main-loop command reruns from its start for each
-//! combination of arms, so a choice inside a scan is as exact as one in the main loop. Paths wait on a worklist and
-//! join where they reach the same place. None is dropped. A branching command is a loop head: its joined state grows to
-//! a fixpoint and is widened after `widen_after` passes.
+//! Undecided choices (SEMANTICS.md § 14). Start at [`Machine::branch`].
 
 use super::*;
 use crate::analysis::facts::Code;
@@ -14,52 +9,45 @@ use crate::engine::scan::printed_number;
 use crate::engine::value::{Num, Value};
 pub use satex_tex::analysis::machine::explore::*;
 
-/// Maximum reruns of one command. Past it, the caller widens the choice, as it does past `limits.choices`.
+/// Maximum reruns of one command before the caller widens the choice, as past `limits.choices`.
 const RUNS: usize = 64;
 
-/// Paths at one place inside an expansion are kept apart when a join would lose a difference in their [`Tag`]. Running
-/// on usually removes it.
+/// Paths at one place inside an expansion that stay apart because a join would lose a difference in
+/// their [`Tag`].
 const PARTITIONS: usize = 2;
 
-/// A choice the running command met: its number of arms and the arm this run takes.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(super) struct Choice {
     pub(super) span: Span,
     pub(super) by: Sym,
     pub(super) arms: usize,
     pub(super) arm: usize,
-    /// Picks one of the meanings or texts a join left. Valid only where the join's sources agree with the path.
+    /// The arm picks one of the values a join left, so no test decided it.
     pub(super) joined: bool,
 }
 
-/// A path parked between two commands.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Config {
     state: PathState,
     env: PathEnv,
     key: Key,
     tag: Tag,
-    /// Whether it reached `\end` or the end of its input.
     ended: bool,
-    /// Whether [`Machine::crowd`] already compared it with every other waiting path.
     crowded: bool,
 }
 
-/// Where a path stands, used to decide which paths join: its input stack
-/// (bottom first, without exhausted levels), its conditionals and its groups.
+/// Where a path stands, used to decide which paths join. The input stack is bottom first, without
+/// exhausted levels.
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 struct Key {
     progress: u64,
     places: Vec<Place>,
-    /// Each conditional's limit and opener, and whether it stands for many.
     conds: Vec<((CondLimit, Span), bool)>,
-    /// Each group's kind, and whether it stands for many.
     groups: Vec<(GroupKind, bool)>,
     scans: Vec<(usize, bool)>,
 }
 
-/// What a join of paths at one place loses: which mode, switches and
-/// waiting tokens go together (trace partitioning).
+// Joining paths whose tags differ loses which mode, switches and waiting tokens go together.
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]
 struct Tag {
     mode: crate::engine::mode::Modes,
@@ -69,17 +57,13 @@ struct Tag {
     prefixes: crate::analysis::machine::Prefixes,
     streams: Streams,
     after: Vec<Vec<Tok>>,
-    /// What each open group's end does (`\setbox1\hbox{` or `\setbox2\vbox{`).
     ends: Vec<Option<crate::engine::mode::GroupEnd>>,
-    /// Whether a script and a math operand are awaited.
     awaited: (bool, bool),
     braces: Option<i64>,
 }
 
-/// What [`Machine::closing`] counted per macro.
 pub(super) type Closing = crate::fixed::HashMap<Sym, (i64, i64)>;
 
-/// The one-of tokens being walked into, innermost last. A run's own: a copy starts with none.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Open(Rc<std::cell::RefCell<Vec<Sym>>>);
 
@@ -89,18 +73,13 @@ impl Clone for Open {
     }
 }
 
-/// What [`Machine::one_of_nested`] finds a token to be.
 pub(crate) enum Nested {
-    /// No one-of token.
     No,
-    /// A one-of token the walk is inside: its texts add nothing new.
     Again,
-    /// One-of tokens nested past `limits.meaning_set`: any text of its class.
     Deep,
     Open(Opened),
 }
 
-/// A one-of token's texts, open for a walk until dropped.
 pub(crate) struct Opened {
     pub(crate) texts: Vec<Rc<[Token]>>,
     open: Open,
@@ -158,7 +137,6 @@ impl Config {
     }
 }
 
-/// What a join added to the state it grew from: names, and other parts of the state.
 #[derive(Default)]
 struct Growth {
     slots: Vec<Sym>,
@@ -171,90 +149,72 @@ impl Growth {
     }
 }
 
-/// A command that branched, with the join of every state a path started it in.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Head {
     span: Span,
     progress: u64,
     config: Config,
-    /// Passes joined here ([`Machine::loop_head`]'s `pass`). A path that only arrives is no pass.
     passes: u32,
-    /// Every path joined, passes or not.
     arrivals: u32,
-    /// The bound the last pass here started with ([`Machine::pass_bound`]).
     bound: u64,
+    /// The numbers whose ends the last pass moved.
+    moved: Vec<Moved>,
 }
 
-/// Where a loop was entered: the input levels, conditionals and groups at entry.
+/// A number and how many passes in a row moved its lower end down and its upper end up.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Moved {
+    sym: Sym,
+    down: u32,
+    up: u32,
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Loop {
     id: LoopId,
     depth: (usize, usize, usize),
-    /// The deepest pass a path made along itself ([`crate::analysis::machine::PassOf`]).
     passes: u32,
-    /// Arrivals called again from the entry's own text, on any path.
     arrivals: u32,
-    /// Number of output routines fired when last met ([`Machine::pages`]).
+    /// Output routines fired when last met ([`Machine::pages`]).
     pages: u64,
-    /// [`crate::engine::env::Env::assignments`] at the entry.
     recent: u64,
-    /// The input levels below the loop body, by identity and by place. A pass
-    /// reaches its next call without consuming any of them.
     levels: Vec<Level>,
     places: Vec<Place>,
-    /// The top input level at entry and its place, where the entry command was read.
     top: Option<(Level, Place)>,
-    /// The join of the states the passes started in.
     joined: Config,
-    /// The bindings the first pass started with. A summary widens against
-    /// these, since the join already contains the last pass.
+    /// A summary widens against these, since `joined` already contains the last pass.
     entry: PathEnv,
-    /// After the summary, the body ran once more from the widened state. Writes
-    /// to names the widening made unknown (`\csname a\the\n`) are only found by running it.
+    /// A write to a name the widening made unknown (`\csname a\the\n`) is only found by running the
+    /// body once more.
     rerun: bool,
-    /// The assignment count at the summary. Later writes on the path after the
-    /// summary come after every pass ([`Machine::end_covered`]).
+    /// The assignment count at the summary. Later writes on the path come after every pass.
     summed: u64,
-    /// How much the drive's text scan had produced at entry.
     made: Option<usize>,
 }
 
-/// A loop whose passes are followed one by one ([`Machine::paths_met`]).
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Followed {
-    /// How often all paths were one again after the loop was met, or its choice was refused.
     meets: u32,
-    /// The size of [`super::Scratch::numbers`] at the last of them.
     numbers: usize,
-    /// The least text left to read at one of them ([`text_left`]).
     least: Option<Vec<usize>>,
-    /// A round left the state it began in, but for unknown text: later rounds count as passes.
     idle: bool,
-    /// Its choice got `limits.site_forks` afresh, once, for the summary ([`Machine::forks_to_summarize`]).
     renewed: bool,
     round: Option<Round>,
 }
 
-/// Where a round of a [`Followed`] loop began.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Round {
     places: Vec<Place>,
-    /// The depth in conditionals and groups.
     nest: (usize, usize),
-    /// [`crate::engine::env::Env::assignments`] then.
     at: u64,
-    /// The state no slot holds: categories, `\endlinechar`, streams and the list being built.
     catcodes: crate::engine::tex::CatcodeTable,
     end_line: crate::engine::tex::EndLineChar,
     streams: Streams,
-    /// The list being built: `\lastbox` and `\unskip` take from its end, and no slot tells.
     natural: Option<crate::engine::mode::Natural>,
-    /// What the round before wrote, sorted by name.
     written: Option<Vec<(Sym, Option<crate::engine::env::Binding>)>>,
 }
 
-/// One input level, by identity. A bare address is no identity: freed addresses are reused.
-/// The list is held, so its address stays unique.
+/// The list is held because a freed address is reused, so a bare address is no identity.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Level {
     Tokens(#[serde(with = "crate::fixed::shared")] Rc<[Token]>),
@@ -278,7 +238,6 @@ impl PartialEq for Level {
 }
 
 impl Level {
-    /// The same list, or one with the same text.
     fn same_text(&self, other: &Level) -> bool {
         match (self, other) {
             (Level::Tokens(a), Level::Tokens(b)) => Rc::ptr_eq(a, b) || a[..] == b[..],
@@ -297,79 +256,55 @@ fn level(frame: &Frame) -> Option<Level> {
     })
 }
 
-/// The paths of one [`Machine::drive`].
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Paths {
-    /// Where the paths split. Their bindings are stored as changes relative to it.
+    /// The paths' bindings are stored as changes relative to it.
     fork: Option<Fork>,
     parked: Vec<Config>,
-    /// Paths that finished the drive's command, waiting for the others.
     done: Vec<Config>,
     heads: std::collections::VecDeque<Head>,
-    /// Number of waiting paths after the last [`Machine::crowd`] that could not join them all.
     crowded: usize,
-    /// Loop entries by an identity that ignores content, with their pass counts.
-    /// Kept across rewinds and when their heads are retired.
     loops: std::collections::VecDeque<Loop>,
-    /// Loops summarized in this drive. A path that meets one again stops there.
     stopped: std::collections::VecDeque<Loop>,
-    /// Recursions widened past `recursion_depth`, each with the join of every
-    /// path cut there. A path that adds nothing to the join stops.
+    /// Recursions widened past `recursion_depth`, each with the join of every path cut there. A
+    /// path that adds nothing to the join stops.
     cut: Vec<(Span, Config)>,
-    /// Whether this is the drive of the whole run, where join points and dropped paths apply.
     top: bool,
-    /// Paths at a join point ([`Machine::join_arrived`]), waiting for the rest.
     arrived: Vec<Config>,
-    /// Whether one of them waits at the end of an output routine.
     at_output: bool,
-    /// Paths dropped for a certain error (`analysis.assume_compiles`) with their place. If no other path compiles, they
-    /// continue ([`Machine::settle`]).
+    /// Paths dropped for a certain error (`analysis.assume_compiles`). If no other path compiles,
+    /// they continue ([`Machine::settle`]).
     shelved: Vec<Shelved>,
-    /// Whether a path continued with a certain error because no other path compiled.
     failed: bool,
-    /// Paths that ran `\end`, in their final state. The run ends in their state
-    /// rather than in that of a path that ran off the end of its input.
+    /// The run ends in these rather than in `input_ends`.
     job_ends: Vec<Config>,
-    /// Paths that ran off the end of their input, in their final state.
     input_ends: Vec<Config>,
 }
 
 impl Paths {
-    /// The paths waiting for the running one.
     fn waiting(&self) -> impl Iterator<Item = &Config> {
         self.parked.iter().chain(&self.arrived).chain(&self.done)
     }
 }
 
-/// A dropped path with its error and place, and the diagnostic counts its
-/// command made (rolled back when dropped, restored if it continues).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Shelved {
     config: Config,
     error: String,
     at: Span,
     counts: Counts,
-    /// The rows of the diagnostics its run raised ([`Machine::retract`]), removed if it stays dropped.
     rows: Vec<usize>,
 }
 
-/// Diagnostic counts, as (counter, how many).
 type Counts = Vec<(usize, u32)>;
 
-/// The paths one command left.
 enum Next {
-    /// One path, still running.
     One,
-    /// One path, which has ended.
     Ended,
-    /// Several paths, all parked.
     Many(Vec<Config>),
-    /// No path: every arm was impossible, or a loop head already covers the state.
     None,
 }
 
-/// The state of a [`Machine::drive`] outside the machine: the enclosing
-/// command's state and the paths. Saved in checkpoints.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Drive {
     outer: (Vec<Choice>, Vec<Choice>, usize, bool),
@@ -382,8 +317,6 @@ pub(super) struct Drive {
 }
 
 impl Drive {
-    /// Every input stack of its paths, and whether a path may still run (not a state kept for joins).
-    /// A resumed run points each at the current file contents.
     pub(super) fn inputs(&mut self) -> impl Iterator<Item = (&mut super::Input, bool)> {
         let p = &mut self.paths;
         let live = (p.parked.iter_mut().chain(&mut p.done).chain(&mut p.arrived))
@@ -399,26 +332,20 @@ impl Drive {
 }
 
 impl Machine<'_> {
-    /// Whether the next choice is one a rerun repeats.
     pub(crate) fn replaying(&self) -> bool {
         self.script.len() > self.choices.len()
     }
 
-    /// The arm to take at an undecided choice. Every one of `arms` is taken,
-    /// each on its own path, by rerunning the command. `None` when the command
-    /// may not make more choices, and the caller must handle it another way.
+    /// `None` when the command may make no more choices, and the caller must handle it another way.
     pub(crate) fn branch(&mut self, by: Sym, arms: usize, span: Span) -> Option<usize> {
         self.branch_at(by, arms, span, false)
     }
 
-    /// [`Machine::branch`] where no one-path summary is sound: a hot site
-    /// does not refuse it ([`Machine::branch_at`]).
+    /// [`Machine::branch`] where no one-path summary is sound, so a hot site does not refuse it.
     pub(crate) fn branch_needed(&mut self, by: Sym, arms: usize, span: Span) -> Option<usize> {
         self.branch_at(by, arms, span, true)
     }
 
-    /// [`Machine::branch`] when no other handling is sound: the paths cannot be merged. A hot site's fork backstop does
-    /// not refuse it.
     fn branch_at(&mut self, by: Sym, arms: usize, span: Span, needed: bool) -> Option<usize> {
         if arms < 2 {
             return (arms == 1).then_some(0);
@@ -435,15 +362,12 @@ impl Machine<'_> {
             return None;
         }
         let i = self.choices.len();
-        // A replay that meets another choice than its run did went another way: from here on its choices are new, every
-        // arm of each.
+        // A replay that meets another choice than its run did went another way, so its choices from
+        // here on are new.
         if self.script.get(i).is_some_and(|s| (s.arms, s.span) != (arms, span)) {
             self.script.truncate(i);
         }
         let scripted = i < self.script.len();
-        // Memory is no reason here: it differs between runs, and the hard stop takes it.
-        // A cut unwinding to the main loop reads nothing: no choice it
-        // meets is one the document makes.
         if !self.replayable
             || i >= usize::from(self.limits.choices)
             || (!scripted && self.runs >= RUNS)
@@ -455,7 +379,7 @@ impl Machine<'_> {
         if self.scan_spent(scripted) {
             return None;
         }
-        // Replays count toward the site's work. Only new choices are refused, so a replay follows its run.
+        // Only new choices are refused, so a replay follows its run.
         if !needed && self.hot_site(span) && !scripted && !self.forks_to_summarize(by, span) {
             return None;
         }
@@ -470,8 +394,6 @@ impl Machine<'_> {
         Some(arm)
     }
 
-    /// Whether [`Machine::page_arm`] takes the choice at `span` for a page being built (`true`) or for a command that
-    /// asked how full the page is.
     pub(super) fn page_building(&mut self, span: Span) -> Option<bool> {
         if !self.assumes("assume_page_one_arm", |a| a.assume_page_one_arm) {
             return None;
@@ -480,12 +402,10 @@ impl Machine<'_> {
         ((building || self.placing(span)) && self.out.output_forks >= self.limits.output_forks).then_some(building)
     }
 
-    /// Under `analysis.assume_page_one_arm`, after `limits.output_forks` such choices, a choice during page building
-    /// takes its first arm without forking. A float fits where it is tried, and a loop around a page ends. Following
-    /// every arm would widen everything the output routine writes. A command asking how full the page is
-    /// ([`Machine::placing`]) takes its last arm, where its box fits. A named assumption, reported once per site. A
-    /// site whose assumed arm repeated a loop ([`Machine::flip_page_arm`]), or assumed it `limits.heads_apart` times
-    /// with nothing read, takes the next arm.
+    /// Under `analysis.assume_page_one_arm`, after `limits.output_forks` page choices no further
+    /// one forks, since forking every time widens all the output routine writes. Page building
+    /// starts at the first arm (the float fits), a command asking how full the page is at the last
+    /// (its box fits), and a site met repeatedly without new source moves to its next arm.
     fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
         let building = self.page_building(span)?;
         self.diagnose(
@@ -501,56 +421,63 @@ impl Machine<'_> {
             }
             .to_string(),
         );
-        let arm = match self.scratch.page_flip.take() {
-            Some((at, arm)) if at == span => arm,
-            flip => {
-                self.scratch.page_flip = flip;
-                let read = self.source_progress - self.lines_read;
-                let rounds = self.scratch.page_rounds.entry(span).or_default();
-                *rounds = (read, if rounds.0 == read { rounds.1 + 1 } else { 0 });
-                let turn = rounds.1 / usize::from(self.limits.heads_apart).max(1) % arms;
-                if building { turn } else { arms - 1 - turn }
-            }
-        };
-        let next = if building { Some(arm + 1).filter(|&a| a < arms) } else { arm.checked_sub(1) };
-        let (step, choices) = (self.out.steps, self.choices.len());
-        self.scratch.page_assumed = Some(super::PageArm { span, next, step, choices });
-        Some(arm)
-    }
-
-    /// Whether a call meets the state of its last round (after `step`) after a [`Machine::page_arm`] choice that added
-    /// no state. Then the next meeting takes the next arm, or the loop repeats forever.
-    pub(super) fn flip_page_arm(&mut self, step: u64) -> bool {
-        match self.scratch.page_assumed {
-            Some(super::PageArm { span, next: Some(next), step: at, choices })
-                if at > step && choices == self.choices.len() =>
-            {
-                self.scratch.page_flip = Some((span, next));
-                self.scratch.page_assumed = None;
-                true
-            }
-            _ => false,
+        let read = self.source_progress - self.lines_read;
+        let site = self.scratch.page_turns.entry(span).or_default();
+        if site.read != read {
+            *site = PageTurn { read, ..PageTurn::default() };
+        } else if site.met >= usize::from(self.limits.heads_apart).max(1) {
+            (site.turn, site.met) = ((site.turn + 1) % arms, 0);
         }
+        site.met += 1;
+        let turn = site.turn.min(arms - 1);
+        let (step, choices) = (self.out.steps, self.choices.len());
+        self.scratch.page_assumed.retain(|a| a.span != span);
+        self.scratch.page_assumed.push(PageArm { span, arms, step, choices });
+        Some(if building { turn } else { arms - 1 - turn })
     }
 
-    /// Whether code at `span` still runs for the command asking how full the page is: it places a box there.
+    pub(super) fn assumed_page_arm_since(&self, step: u64) -> bool {
+        self.scratch.page_assumed.last().is_some_and(|a| a.step > step)
+    }
+
+    /// A loop that came back to its state since `step` tries the next combination of the arms assumed in that
+    /// round, the last choice first. `false` once all were tried.
+    pub(super) fn turn_page_arms(&mut self, step: u64) -> bool {
+        if self.scratch.page_turned > step {
+            return true;
+        }
+        let (choices, most) = (self.choices.len(), usize::from(self.limits.choices));
+        let Scratch { page_assumed, page_turned, page_turns, .. } = &mut self.scratch;
+        let round = page_assumed.iter().rev().take_while(|a| a.step > step && a.choices == choices).take(most);
+        let mut later = Vec::new();
+        for PageArm { span, arms, .. } in round {
+            let site = page_turns.get_mut(span).expect("an assumed arm has its turn");
+            if site.turn + 1 < *arms {
+                (site.turn, site.met) = (site.turn + 1, 0);
+                for span in later {
+                    page_turns.entry(span).and_modify(|site| (site.turn, site.met) = (0, 0));
+                }
+                *page_turned = self.out.steps;
+                return true;
+            }
+            later.push(*span);
+        }
+        false
+    }
+
     fn placing(&mut self, span: Span) -> bool {
         self.scratch.page_asked == Some(self.position_span()) && !self.own_file(span.file)
     }
 
-    /// Whether `\\clearpage`'s text is still read. Checks the input stack, as `within` also holds used-up calls.
     fn clearing_page(&self) -> bool {
         let Some(clear) = self.out.interner.lookup("clearpage") else { return false };
         self.input.iter().any(|f| matches!(f, Frame::Tokens { expanding: Some(s), .. } if *s == clear))
     }
 
-    /// The arm [`Machine::branch`] returned does not exist, nor does any later
-    /// one. The path is not a possible run of the document.
     pub(crate) fn no_arm(&mut self) {
         self.meet_fate(Fate::Absent);
     }
 
-    /// The path is refuted: no run of the document takes it. Other arms of its choices are still explored.
     pub(crate) fn refute(&mut self) {
         self.meet_fate(Fate::Refuted);
     }
@@ -559,20 +486,17 @@ impl Machine<'_> {
         (self.fate, self.halted) = (self.fate.max(fate), true);
     }
 
-    /// The path ends here as a run of its own (TeX loops forever, or an assumption fails). It is not refuted, so its
-    /// diagnostics stay and later arms still run.
+    /// Unlike [`Machine::refute`], the path's diagnostics stay.
     pub(crate) fn end_path(&mut self) {
         self.meet_fate(Fate::Ended);
     }
 
-    /// Whether the path took an arm over unknown or joined text. What follows holds only where that text has the arm's
-    /// shape.
+    /// What follows such an arm holds only where the unknown or joined text has the arm's shape.
     pub(crate) fn took_unknown_arm(&self) -> bool {
         self.enclosing_unknown_arm
             || self.choices.iter().any(|c| c.joined || c.by == self.unknown || self.is_unknown_name(c.by))
     }
 
-    /// The choice just made picks one of the meanings or texts a join left.
     pub(crate) fn joined_arm(&mut self) {
         if let Some(c) = self.choices.last_mut() {
             c.joined = true;
@@ -580,15 +504,11 @@ impl Machine<'_> {
         self.on_joined = true;
     }
 
-    /// Whether the run may be one of several paths, so its effects need not occur in every run.
     pub(crate) fn on_paths(&self) -> bool {
         self.parted || self.arm
     }
 
-    /// Runs commands on every path until `done` holds for all of them or they
-    /// end. Paths that reach `done` are joined and continue as one.
     pub(super) fn drive(&mut self, unit: Unit, done: impl Fn(&Self) -> bool) {
-        // A resumed run continues the saved drive.
         // A nested drive runs on its enclosing path, so that path's arms hold here too.
         let enclosing = self.enclosing_unknown_arm;
         let Drive { mut outer, outer_unit, nested, mut paths, keep_errors, mut mark, mut commands } =
@@ -597,7 +517,6 @@ impl Machine<'_> {
                 let outer =
                     (std::mem::take(&mut self.script), std::mem::take(&mut self.choices), self.runs, self.replayable);
                 let outer_unit = (std::mem::replace(&mut self.unit, unit), self.lone);
-                // Nested inside a command, whose rerun undoes what this drive counts.
                 let nested = self.replayable;
                 self.replayable = true;
                 let paths = Paths { top: !nested && matches!(unit, Unit::Command), ..Paths::default() };
@@ -611,9 +530,9 @@ impl Machine<'_> {
                     commands: 0,
                 }
             });
+        let entered_by = self.parted_by.clone().filter(|_| !paths.top);
         let mut ended = false;
         while !self.out.exhausted {
-            // Let the language server answer between top-level commands.
             if !ended && paths.top {
                 crate::util::progress::pause();
             }
@@ -641,11 +560,14 @@ impl Machine<'_> {
                 (self.undo_mark, self.undo_kept) = (NO_UNDO, 0);
             }
             let finished = ended || self.halted || done(self);
-            // Once no path compiles, dropped paths continue now and catch up to join.
             if (finished || paths.failed) && !paths.shelved.is_empty() && paths.waiting().next().is_none() {
                 self.settle(&mut paths, ended);
             }
             self.lone = paths.fork.is_none();
+            // One path again: the next choice is what parts it from others.
+            if self.lone && self.parted_by != entered_by {
+                self.parted_by.clone_from(&entered_by);
+            }
             if self.lone && paths.top {
                 (self.approximated, self.blind, self.on_joined, self.arm) = (false, false, false, false);
             }
@@ -657,7 +579,6 @@ impl Machine<'_> {
                 hot.by_paths[live_before.min(hot.by_paths.len() - 1)] += self.out.steps - steps_before;
             }
             self.waiting = paths.parked.len() + paths.done.len();
-            // The peak only matters past the lower one, so the walk over the groups is skipped.
             let below = paths.parked.len() < self.out.peak_paths.min(self.out.peak_output_paths);
             let peak = match !below && self.output_active() {
                 true => &mut self.out.peak_output_paths,
@@ -718,8 +639,6 @@ impl Machine<'_> {
                     false
                 }
                 Some(Next::None) => false,
-                // The last path is infeasible, and the run never stops with input left. Inside a command, the enclosing
-                // path drops it.
                 None if paths.fork.is_none() => {
                     match self.fate != Fate::Open && self.halted && self.input_left() && !nested {
                         true => {
@@ -740,7 +659,6 @@ impl Machine<'_> {
                         }
                     }
                     if !ended && !self.halted {
-                        // A scan that ended in unknown text stands for all its paths.
                         if self.scans.last().is_some_and(|a| a.hole)
                             && matches!(self.unit, Unit::Expand | Unit::Body { .. })
                         {
@@ -757,9 +675,8 @@ impl Machine<'_> {
                 }
             };
             let Some(fork) = paths.fork.take() else { continue };
-            // Paths wait at a join point until the running path is further on, between two commands in the same mode. A path at the
-            // end of an output routine inside a command keeps waiting, as the command may fire the routine again. Once joined, they
-            // continue behind the running path.
+            // A path waiting at the end of an output routine inside a command keeps waiting, as the
+            // command may fire the routine again.
             if live && !paths.arrived.is_empty() && self.passed(&paths) {
                 let first = self.join_arrived(&mut paths, &fork);
                 paths.parked.push(first);
@@ -774,7 +691,6 @@ impl Machine<'_> {
             if let Some(i) = self.behind(&paths, live) {
                 if live {
                     let config = self.save_config(&fork, ended);
-                    // An ended path waits for the end of the run and joins there.
                     match (ended && paths.top && self.fate == Fate::Open, self.job_ended) {
                         (true, true) => paths.job_ends.push(config),
                         (true, false) => paths.input_ends.push(config),
@@ -792,7 +708,6 @@ impl Machine<'_> {
                 let configs = std::mem::take(&mut paths.done);
                 if configs.is_empty() {
                     if !ended && self.input_left() {
-                        // Only dropped paths are left. They continue ([`Machine::settle`]).
                         if !paths.shelved.is_empty() {
                             (paths.failed, self.halted) = (true, true);
                             paths.fork = Some(fork);
@@ -804,8 +719,6 @@ impl Machine<'_> {
                         paths.heads.clear();
                         continue;
                     }
-                    // Out of input at the drive's own boundary (`run_tokens`):
-                    // the last path finished the drive, not the job.
                     let drive_end = done(self) && matches!(self.input.last(), Some(Frame::Boundary));
                     if ended && !drive_end && !self.out.exhausted {
                         self.end_with_the_job(&mut paths, &fork);
@@ -814,8 +727,8 @@ impl Machine<'_> {
                     self.env.unfork(fork);
                     break;
                 }
-                // A path cut in the scan leaves unknown text, which stands for what the others made too. No choice then,
-                // but a replayed one is taken.
+                // A path cut in the scan leaves unknown text, which stands for what the others made
+                // too.
                 let given_up = configs.iter().position(|c| c.state.guard_seen.cut);
                 let mut refused = false;
                 let joined = match given_up {
@@ -830,8 +743,9 @@ impl Machine<'_> {
                     }
                     None => self.join_done(&fork, &configs, true),
                 };
-                // Paths that cannot join (other open conditionals, unmergeable input) become a choice of the enclosing command.
-                // Once it may make none, they are joined anyway, with the deepest conditional and group stacks standing for all.
+                // Paths that cannot join become a choice of the enclosing command. Once it may make
+                // none they are joined anyway, the deepest conditional and group stacks standing
+                // for all.
                 let joined = match joined {
                     Some(joined) => joined,
                     None => {
@@ -839,11 +753,10 @@ impl Machine<'_> {
                         self.swap_choices(&mut outer);
                         let arm = self.branch_at(self.unknown, configs.len(), span, true);
                         self.swap_choices(&mut outer);
-                        // The choice was one too many for the number around it: the path that goes on is cut below.
                         refused = self.cutting();
-                        // A replay names an arm by its place among the paths of the run it repeats. A rerun that ended with another count (a
-                        // shared count refused a choice or summarized a loop) names no fixed path, so it follows the join of all paths. It runs
-                        // the same state, at most coarser, so the join covers the arms the index meant.
+                        // A rerun with another number of paths (a shared count refused a choice or
+                        // summarized a loop) cannot follow a replay's index. It takes the join of
+                        // all paths, which covers whichever arm was meant.
                         let replayed = outer.1.len().checked_sub(1).and_then(|i| outer.0.get(i));
                         let stale = arm.is_some() && replayed.is_some_and(|s| s.arms != configs.len());
                         let forced = match arm {
@@ -883,7 +796,6 @@ impl Machine<'_> {
                     self.cut();
                 }
             }
-            // Ended paths wait for the end of the run, so their fork stays.
             if paths.waiting().next().is_none() {
                 self.settle_closed(&mut paths);
             }
@@ -897,8 +809,8 @@ impl Machine<'_> {
                 paths.heads.clear();
                 self.paths_met(&mut paths);
             } else if idle {
-                // Only dropped paths wait. Rebase them and the recursion summaries onto the running path's state, so later forks start
-                // here, not at the error's command. Otherwise a join compares everything the document did since.
+                // Rebased so later forks start here, or a join compares everything the document did
+                // since the dropped path's command.
                 let shelved = paths.shelved.iter_mut().map(|s| &mut s.config.env);
                 let mut envs: Vec<&mut PathEnv> = shelved.chain(paths.cut.iter_mut().map(|c| &mut c.1.env)).collect();
                 if self.env.rebase(&fork, &mut envs) {
@@ -924,18 +836,8 @@ impl Machine<'_> {
         self.enclosing_unknown_arm = enclosing;
     }
 
-    /// All paths of a drive are one again, but for dropped ones: no arm left a loop it met, so the run itself decides
-    /// whether another pass comes (`\foreach` around an undecided `\if`), and that pass is a call
-    /// of its own. Such passes start from the exact join of the last one, where a summary leaves
-    /// the rest to run on unknown text: pgf parted 30 times as many paths on it as in 6 passes.
-    /// Only while they get somewhere: once a round changed nothing but unknown text ([`Machine::goes_round`]),
-    /// or past `limits.loop_steps` steps with no source read, they count as passes. A choice whose arms all met parts
-    /// no more paths than one: its site gets `limits.site_forks` afresh where the loop came nearer to an end satex knows.
-    /// Either a test compared known numbers it had not compared before (a counter), or less text is left than ever
-    /// (amsmath reads a display as one line of the document and asks for the largest box in every cell). A walk over
-    /// unknown text does neither: it spends its forks and is summarized. Text left runs out. Numbers may be new for
-    /// ever, which `limits.loop_steps` bounds. Not in a value scan, whose arms join where it ends
-    /// (`limits.scan_site_factor`).
+    /// All paths are one again. The passes are followed exactly only while the loop gets somewhere
+    /// (known numbers not compared before, or less text left than ever), and summarized after that.
     fn paths_met(&mut self, paths: &mut Paths) {
         if self.passes_spent() {
             return;
@@ -965,7 +867,6 @@ impl Machine<'_> {
         for id in met.into_iter().filter(|id| !idle.contains(id)) {
             self.scratch.loop_copies.remove(&id);
             self.scratch.loop_summaries.remove(&id);
-            // A later summary would else be taken for one this path already carries.
             if self.scratch.summary_of.contains(&id) {
                 Rc::make_mut(&mut self.scratch.summary_of).retain(|&s| s != id);
             }
@@ -974,14 +875,12 @@ impl Machine<'_> {
         paths.stopped.retain(|l| idle.contains(&l.id));
     }
 
-    /// The site gets `limits.site_forks` afresh. All its choices still count for the texts of a name.
     fn renew_forks(&mut self, site: (GuardKey, Span)) {
         if let Some(forks) = self.guard.forks.get_mut(&site) {
             forks.fresh = 0;
         }
     }
 
-    /// Whether passes were followed for `limits.loop_steps` steps since source was last read.
     fn passes_spent(&mut self) -> bool {
         if self.source_progress > self.scratch.met.0 {
             self.scratch.met = (self.source_progress, self.out.steps);
@@ -991,9 +890,8 @@ impl Machine<'_> {
         self.out.steps.saturating_sub(self.scratch.met.1) >= self.limits.loop_steps
     }
 
-    /// Whether the choice by `by` at `span`, out of `limits.site_forks`, forks again so that its loop is summarized.
-    /// A refused choice parts no path, so no loop head stands there and nothing else ends a loop around it. Once the
-    /// loop goes round or its steps are spent, the site gets its forks afresh, one time while no source is read.
+    /// A refused choice parts no path, so no loop head would stand there and nothing else would end
+    /// a loop around it.
     fn forks_to_summarize(&mut self, by: Sym, span: Span) -> bool {
         if self.scanning > 0 || !self.choices.is_empty() {
             return false;
@@ -1010,12 +908,9 @@ impl Machine<'_> {
         forks
     }
 
-    /// Whether loop `f`, met again, came back to a state it was in before but for unknown text: the same text to
-    /// read, and every name written since holds what the round before left it with. Known values alone decide how
-    /// it goes on, so it never ends by itself (tex.web § 366). Groups and conditionals each round leaves open change
-    /// no value it reads, so a round may end deeper than it began. A wrong yes costs precision only: the loop is
-    /// summarized. The first round is noted at the second meeting, later ones at each power of two, so a loop that
-    /// does get somewhere pays for a logarithm of its passes.
+    /// Whether `f` came back to an earlier state but for unknown text, so that it never ends by
+    /// itself (tex.web § 366). Groups and conditionals left open change no value it reads, and a
+    /// wrong yes only costs precision.
     fn goes_round(&self, f: &mut Followed) -> bool {
         if f.idle {
             return true;
@@ -1055,7 +950,6 @@ impl Machine<'_> {
                         })
                     });
                     if f.idle {
-                        // The cut hangs on all of this: a record of the run notes it as read.
                         now.iter().for_each(|(s, _)| _ = self.env.slot(*s));
                         let _ = &*self.natural;
                         self.use_streams();
@@ -1070,12 +964,10 @@ impl Machine<'_> {
         f.idle
     }
 
-    /// Whether two places read the same text but for the serials of unknown text.
     fn one_place(&self, a: &Place, b: &Place) -> bool {
         a == b || place_text(a).zip(place_text(b)).is_some_and(|(p, q)| self.same_round(p, q))
     }
 
-    /// [`Machine::one_place`] of two texts.
     fn same_round(&self, a: &[Token], b: &[Token]) -> bool {
         a.len() == b.len()
             && a.iter().zip(b).all(|(x, y)| {
@@ -1083,8 +975,8 @@ impl Machine<'_> {
             })
     }
 
-    /// The name of a rest or of typed digits without its serial. Digits keep their range: a count that grows is
-    /// no round.
+    /// A rest or typed digits without its serial. Digits keep their range, since a count that grows
+    /// is no round.
     fn serial_free(&self, tok: Tok) -> Option<u64> {
         use std::hash::BuildHasher;
         self.rest_word(tok).or_else(|| {
@@ -1097,7 +989,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Whether a name holds the same in both but for the serials of unknown text.
     fn one_binding(&self, a: &crate::engine::env::Binding, b: &crate::engine::env::Binding) -> bool {
         let meaning = |a: &Meaning, b: &Meaning| match (a, b) {
             (Meaning::Macro(p), Meaning::Macro(q)) => {
@@ -1109,7 +1000,6 @@ impl Machine<'_> {
         };
         let value = match (&a.value, &b.value) {
             (Value::Unknown, Value::Unknown) => true,
-            // What the number is made of is new in each round, its range is not.
             (Value::Num { quantity: p, num: m, .. }, Value::Num { quantity: q, num: n, .. }) => p == q && m == n,
             (Value::Toks(p), Value::Toks(q)) => self.same_round(p, q),
             (p, q) => p == q,
@@ -1122,21 +1012,20 @@ impl Machine<'_> {
         a.certain == b.certain && value && meaning(&a.meaning, &b.meaning) && may
     }
 
-    /// The running path as it stands, over `fork`.
     fn save_config(&mut self, fork: &Fork, ended: bool) -> Config {
         Config::new(self.save_path(), self.env.path(fork), ended)
     }
 
-    /// The run ends in the join of all paths that ended as the last one did (by `\end`, or by running out of input), never
-    /// in one of them alone. Where some ran `\end`, whichever ended last, the others stop at a fatal error
-    /// ("*** (job aborted, no legal \end found)", tex.web § 360): said ([`Machine::may_lack_end`]), their state no end of the run.
+    /// The run ends in the join of all paths that ended as the last one did, never in one alone. If
+    /// some ran `\end`, the others hit TeX's fatal error (tex.web § 360), so their state is no end
+    /// of the run.
     fn end_with_the_job(&mut self, paths: &mut Paths, fork: &Fork) {
         let (jobs, inputs) = (std::mem::take(&mut paths.job_ends), std::mem::take(&mut paths.input_ends));
         let aborted = !self.job_ended && !jobs.is_empty();
         if aborted {
-            self.may_lack_end(self.parted_by, self.ran_off);
+            self.may_lack_end(self.parted_by.clone(), self.ran_off);
         } else if self.job_ended {
-            inputs.iter().for_each(|c| self.may_lack_end(c.state.parted_by, c.state.ran_off));
+            inputs.iter().for_each(|c| self.may_lack_end(c.state.parted_by.clone(), c.state.ran_off));
         }
         let mut ends: Vec<Config> = match (aborted, self.job_ended) {
             (true, _) | (false, true) => jobs,
@@ -1148,22 +1037,19 @@ impl Machine<'_> {
         if ends.len() < 2 {
             return;
         }
-        // The run is over, so pending code or input that differs does not matter.
         let last = match self.join_done(fork, &ends, false) {
             Some(joined) => joined,
             None => {
                 let (last, rest) = ends.split_last().expect("not empty");
-                rest.iter().fold(last.clone_config(), |a, b| self.join_configs(fork, &a, b, None, true).0)
+                rest.iter().fold(last.clone_config(), |a, b| self.join_configs(fork, &a, b, (None, true, &[])).0)
             }
         };
         self.resume_config(fork, last);
     }
 
-    /// The path `by` parted from the others ran out of input, and another ended the job. The document's own choice
-    /// makes that a possible error. One library code made, or a scan that `ran_off` past the end, is assumed not to be.
-    fn may_lack_end(&mut self, by: Option<ControlDep>, ran_off: Option<Span>) {
+    fn may_lack_end(&mut self, by: Option<Rc<Parted>>, ran_off: Option<Span>) {
         let text = "*** (job aborted, no legal \\end found)";
-        let at = by.and_then(|by| self.out.graph.vertex(by.on)).map(|v| v.span);
+        let at = by.as_ref().and_then(|by| self.out.graph.vertex(by.on)).map(|v| v.span);
         let said =
             at.is_some_and(|at| self.own_file(at.file)) || !self.assumes("assume_compiles", |a| a.assume_compiles);
         let at = at.unwrap_or_else(|| self.position_span());
@@ -1171,20 +1057,18 @@ impl Machine<'_> {
             return self.report_dropped(text, at);
         }
         if self.said_before(OccKind::Message, text, at).is_none() {
-            let (cds, here) = (by.into_iter().collect(), self.occurrence_context());
+            let (cds, here) = (by.iter().flat_map(|by| by.deps()).collect(), self.occurrence_context());
             let context = crate::analysis::observe::OccContext { certain: false, call: None, site: None, cds, ..here };
             self.occurrence_in(OccKind::Message, text.into(), Some("errmessage".into()), at, &context);
         }
     }
 
-    /// Whether a file is still being read and the budget is not spent.
     pub(super) fn input_left(&self) -> bool {
         !self.out.exhausted && self.input.iter().any(|f| matches!(f, Frame::File { mouth, .. } if !mouth.ending()))
     }
 
-    /// Every path was dropped before the input ended, so an approximation went wrong. The run goes on from the last
-    /// path as after a cut: what that path wrote since the fork (`written`) and what the region assigned become
-    /// unknown, the token lists down to the file are dropped, and an unknown token stands for them.
+    /// Every path was dropped before the input ended, so an approximation went wrong. What the last
+    /// path wrote since the fork becomes unknown and it reads on as after a cut.
     fn read_on_dropped(&mut self, written: Vec<Sym>) {
         let span = self.position_span();
         if self.cfg.verbose >= 4 {
@@ -1217,9 +1101,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Called when no other path waits. If the running path failed with a certain error and nothing compiles, the
-    /// dropped paths continue with their errors kept. Otherwise they were not runs of the document, and their errors
-    /// are reported as drops.
     fn settle(&mut self, paths: &mut Paths, ended: bool) {
         let shelved = std::mem::take(&mut paths.shelved);
         if !paths.failed {
@@ -1240,8 +1121,6 @@ impl Machine<'_> {
         }
     }
 
-    /// How much the running command raised the counts of existing diagnostics,
-    /// read from `undo[mark..]`.
     fn made_counts(&self, mark: usize) -> Counts {
         let mut counts: Vec<(usize, u32)> = Vec::new();
         for u in &self.undo[mark..] {
@@ -1254,7 +1133,6 @@ impl Machine<'_> {
         counts
     }
 
-    /// Swaps the running drive's choices with the enclosing command's.
     fn swap_choices(&mut self, outer: &mut (Vec<Choice>, Vec<Choice>, usize, bool)) {
         std::mem::swap(&mut self.script, &mut outer.0);
         std::mem::swap(&mut self.choices, &mut outer.1);
@@ -1262,11 +1140,10 @@ impl Machine<'_> {
         std::mem::swap(&mut self.replayable, &mut outer.3);
     }
 
-    /// `path`, whose text a cut left unknown, with what holds on it or on one of `others`: values, names, boxes, codes.
-    /// Its place, its scans and their conditionals stay its own, as the unknown text is read there.
+    /// It keeps its own place and scans, since the unknown text is read there.
     fn cover_paths<'a>(&mut self, fork: &Fork, path: Config, others: impl Iterator<Item = &'a Config>) -> Config {
         others.fold(path, |path, other| {
-            let (joined, _) = self.join_passes(fork, &path, other, None, false);
+            let (joined, _) = self.join_passes(fork, &path, other, (None, false, &[]));
             let PathState { mut scans, scan_starts, conds, cds, halted, .. } = path.state;
             for (own, met) in scans.iter_mut().zip(&joined.state.scans) {
                 own.paired.retain(|l| met.paired.contains(l));
@@ -1276,11 +1153,9 @@ impl Machine<'_> {
         })
     }
 
-    /// Joins the paths that finished the drive's command. Their inputs join as one text ([`Machine::widen_input`]), so
-    /// a path that stopped elsewhere still reads its rest. A number scan ([`Unit::Number`]) and a definition body also
-    /// need equal conditionals, groups and scans. `None` if they cannot join.
+    /// A number scan and a definition body join only paths with equal conditionals, groups and
+    /// scans.
     fn join_done(&mut self, fork: &Fork, configs: &[Config], strict: bool) -> Option<Config> {
-        // A forced join starts from the path deepest in groups.
         let start = match strict {
             true => 0,
             false => {
@@ -1295,9 +1170,6 @@ impl Machine<'_> {
         (joined.len() == 1).then(|| joined.pop()).flatten()
     }
 
-    /// Runs one command on the running path, once for every combination of
-    /// arms its choices allow. Without `head` it is not checked against the
-    /// loop heads, because it starts from one.
     fn explore(&mut self, paths: &mut Paths, head: bool) -> Next {
         let (outer, depth) = (self.undo_mark, self.input.depth());
         let alone = paths.top && paths.fork.is_none() && paths.parked.is_empty() && paths.arrived.is_empty();
@@ -1306,21 +1178,17 @@ impl Machine<'_> {
             None => self.explore_command(paths, head),
         };
         self.undo_mark = outer;
-        // The command's trail is over, however it ended ([`Input::begin`]).
         self.input.end_to(depth);
         next
     }
 
-    /// The input `start` began with, from the trail of `epoch`, once.
     fn start_input(&self, start: &mut PathState, epoch: usize, rebuilt: &mut bool) {
         if !std::mem::replace(rebuilt, true) {
             start.input = self.input.at(epoch);
         }
     }
 
-    /// Runs commands that make no choice, one after another, as TeX's main loop does while nothing is due: the fast
-    /// tier ([`Machine::fast_lone`]) and certain commands. A choice met after all is refused. `paths` holds only this
-    /// path. `None`: the command at the head may make a choice.
+    /// `None`: the next command may make a choice.
     fn run_lone(&mut self, paths: &mut Paths) -> Option<Next> {
         loop {
             let start = self.out.steps;
@@ -1331,9 +1199,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether the main loop would go straight on after the command begun at step `start`. It looks at the input only
-    /// where a file is read on: not while two tokens or more are left in a list, nor inside a line
-    /// ([`Machine::checkpoint_due`]).
     fn nothing_due(&mut self, start: u64) -> bool {
         let steps = self.out.steps;
         let left = |f: &Frame| match f {
@@ -1341,7 +1206,6 @@ impl Machine<'_> {
             Frame::Returned(back) => Some(back.len().min(1)),
             _ => None,
         };
-        // Inside a line of a file that adds another token no checkpoint is settled.
         let in_line = |f: &Frame| {
             matches!(f, Frame::File { mouth, .. } if mouth.quiet_line_mark(&self.catcodes).is_none())
                 && self.checkpoints.quiet()
@@ -1381,10 +1245,7 @@ impl Machine<'_> {
         true
     }
 
-    /// One command of [`Machine::run_lone`]: [`Machine::explore_command`] with nothing to undo,
-    /// join or try next.
     fn run_certain(&mut self, paths: &mut Paths) -> Option<Next> {
-        // A site saves itself once per command ([`Site::save`]). One inside another begins here.
         if self.undo_mark != NO_UNDO {
             self.undo_mark = self.undo.len();
         }
@@ -1425,7 +1286,6 @@ impl Machine<'_> {
         Some(self.outcome(going))
     }
 
-    /// How a command that did not branch ends.
     fn outcome(&self, going: bool) -> Next {
         match (self.fate != Fate::Open, going) {
             (true, _) => Next::None,
@@ -1436,10 +1296,8 @@ impl Machine<'_> {
 
     fn explore_command(&mut self, paths: &mut Paths, head: bool) -> Next {
         let own = paths.fork.is_none();
-        // Begins the site's save once per command ([`Site::save`]).
         self.undo_mark = self.undo.len();
         let mut start = self.save_start();
-        // Its input is rebuilt from the trail only for a run that is undone.
         let epoch = self.input.begin();
         let mut rebuilt = false;
         let file = self.file_level();
@@ -1450,7 +1308,6 @@ impl Machine<'_> {
         let mut outcomes = Vec::new();
         let mut first = None;
         let mut dropped: Vec<(Config, String, Counts, Vec<usize>)> = Vec::new();
-        // Each rerun and each re-entry after a cut is charged, as in the drive.
         let mut mark = if head { self.out.steps.wrapping_sub(1) } else { self.out.steps };
         loop {
             self.charge(&mut mark);
@@ -1461,14 +1318,12 @@ impl Machine<'_> {
             }
             self.fate = Fate::Open;
             self.at_join = None;
-            // A top-level run starts with no pending error. A nested one keeps its path's.
             (self.dropping, self.dropping_possible, self.dropping_breaks, self.dropping_nested) = match paths.top {
                 true => Default::default(),
                 false => start.dropping.clone(),
             };
             let rows_from = self.raised_mark();
             self.raise_run(true);
-            // Top-level runs no longer retract raises by their place in the log.
             if paths.top {
                 self.trim_raised(rows_from);
             }
@@ -1485,19 +1340,16 @@ impl Machine<'_> {
             }
             self.runs += 1;
             first = first.or(self.choices.first().copied());
-            // A refuted run ends its arm combination. Its last choice's other arms come next (`next_script`).
             let refuted = self.fate.refuted();
             let next = next_script(&self.choices, self.fate == Fate::Absent);
             self.raise_run(false);
             let rows = rows_from..self.raised_mark();
-            // A refuted run raised no diagnostics.
             if refuted {
                 let raised = self.raised_rows(rows.clone());
                 self.retract(&raised);
             }
-            // In a nested drive, a path keeps an error only if TeX's recovery would break library code's brackets. The
-            // enclosing run then drops it if another path is certainly feasible. Other errors: TeX recovers where it
-            // stands.
+            // In a nested drive a path keeps an error only if TeX's recovery would break library
+            // code's brackets.
             if !paths.top {
                 match self.dropping_breaks {
                     true => self.dropping_nested = true,
@@ -1508,10 +1360,9 @@ impl Machine<'_> {
                 true => self.dropping.take().filter(|_| self.fate == Fate::Open),
                 false => None,
             };
-            // An error that may be an approximation artifact drops its path only if another path is certainly feasible
-            // (exact since the fork). Otherwise the path continues as TeX recovers, unless the recovery would break
-            // library brackets: then the fault is contained. Unsound where values of the document take the dropped path:
-            // `\FPround\x\x{1}` on texts of which only `5` is exact ends near 5.
+            // An error may come from an approximation, so it drops its path only if a path exact
+            // since the fork remains. This is unsound where the document's values take the dropped
+            // path.
             let error = match error {
                 Some(e) if self.dropping_possible && !Self::exact_other(paths, &outcomes) => {
                     if going && self.dropping_breaks && !self.dropping_nested {
@@ -1523,7 +1374,6 @@ impl Machine<'_> {
             };
             if outcomes.is_empty() && dropped.is_empty() && next.is_none() {
                 self.choices.clear();
-                // If other paths wait, this one is shelved with its certain error.
                 let others = !paths.parked.is_empty() || !paths.arrived.is_empty();
                 paths.failed |= error.is_some() && !others;
                 if let Some(error) = error.filter(|_| others) {
@@ -1535,14 +1385,12 @@ impl Machine<'_> {
                     paths.shelved.push(Shelved { config: Config::new(state, env, !going), error, at, counts, rows });
                     self.restore_path(*start);
                     self.env.rewind(&fork);
-                    // If this run created `paths.fork`, the shelved path still needs it.
                     if !own || paths.fork.is_none() {
                         self.env.unfork(fork);
                     }
                     self.undo_counters(counters);
                     return Next::None;
                 }
-                // An earlier refuted run set `paths.fork` to this fork. Unfork it only once.
                 if own {
                     paths.fork = None;
                 }
@@ -1580,7 +1428,6 @@ impl Machine<'_> {
         if !own {
             self.env.unfork(fork);
         }
-        // Keep the last path even with its error: the document has that error.
         if outcomes.is_empty() && paths.parked.is_empty() && paths.arrived.is_empty() {
             paths.failed |= !dropped.is_empty();
             outcomes.extend(dropped.drain(..).map(|d| d.0));
@@ -1593,8 +1440,8 @@ impl Machine<'_> {
             self.spare_start.0.push(start);
             return Next::None;
         }
-        // The last run may be a refuted arm, but the command goes on as its outcomes, so an enclosing run must not take
-        // it for refuted.
+        // The command goes on as its outcomes, so an enclosing run must not take a refuted last arm
+        // for its own.
         self.fate = Fate::Open;
         match first {
             Some(choice) if head => {
@@ -1609,21 +1456,16 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether the loop site at `span` may still fork. Once its budget is spent, the whole head is widened instead of
-    /// forking in the next pass.
     fn site_affords(&self, span: Span) -> bool {
         let limit = self.limits.site_forks;
         limit == 0 || self.site_forks(span).fresh < limit
     }
 
-    /// Whether the loop of choices by `by` at `span` was entered more than
-    /// `limits.loop_entries` times here. Every further entry counts as a re-entry.
     pub(crate) fn loop_capped(&self, span: Span, by: Sym) -> bool {
         let id = loop_id(span, by, self.source_progress);
         self.scratch.loop_summaries.get(&id).is_some_and(|c| c.1 > u32::from(self.cfg.limits.loop_entries))
     }
 
-    /// Whether another path is exact (approximated nothing since the fork).
     fn exact_other(paths: &Paths, outcomes: &[Config]) -> bool {
         let mut others = paths.waiting().chain(outcomes);
         others.any(|c| !c.state.approximated)
@@ -1815,7 +1657,7 @@ impl Machine<'_> {
         let mut pass = capped;
         let forced = match entered {
             Some(l) => {
-                let (joined, _) = self.join_passes(&fork, &paths.loops[l].joined, &here, None, true);
+                let (joined, _) = self.join_passes(&fork, &paths.loops[l].joined, &here, (None, true, &[]));
                 // A pass with strictly less left to read (stream lines, then bounded text) is not counted: such loops
                 // end by construction, with every state exact.
                 let before = mine.and_then(|b| b.0);
@@ -2016,7 +1858,8 @@ impl Machine<'_> {
                     crate::util::progress::note!("satex: recursion widened at {span:?}, input: {places:#?}");
                 }
                 let depth = paths.heads[level].config.key.places.len();
-                let (joined, _) = self.join_passes(&fork, &paths.heads[level].config, &here, Some(Reach::Havoc), false);
+                let (joined, _) =
+                    self.join_passes(&fork, &paths.heads[level].config, &here, (Some(Reach::Havoc), false, &[]));
                 self.resume_config(&fork, Config::new(here.state, joined.env, false));
                 let mut dropped = Vec::new();
                 while self.input.iter().filter_map(place).count() > depth {
@@ -2050,7 +1893,7 @@ impl Machine<'_> {
                     paths.cut[i].1 = summary;
                     cut = Config::new(PathState { input, ..cut.state }, cut.env, false);
                 }
-                let (joined, growth) = self.join_passes(&fork, &paths.cut[i].1, &cut, Some(Reach::Havoc), false);
+                let (joined, growth) = self.join_passes(&fork, &paths.cut[i].1, &cut, (Some(Reach::Havoc), false, &[]));
                 let growth =
                     Growth { parts: [growth.parts, if grew { vec!["input"] } else { vec![] }].concat(), ..growth };
                 if !growth.any() {
@@ -2068,7 +1911,7 @@ impl Machine<'_> {
                 on(&here.key) || paths.parked.iter().chain(&paths.arrived).any(|p| on(&p.key))
             };
             paths.heads.retain(|h| h.progress >= progress && live(h));
-            paths.heads.push_back(Head { span, progress, config: here, passes: 0, arrivals: 0, bound });
+            paths.heads.push_back(Head { span, progress, config: here, passes: 0, arrivals: 0, bound, moved: vec![] });
             keep_last(&mut paths.heads, self.limits.loop_heads);
             self.out.loop_heads = self.out.loop_heads.max(paths.heads.len());
             return Next::Many(outcomes);
@@ -2080,7 +1923,13 @@ impl Machine<'_> {
         let widen = paths.heads[h].passes >= widen_after || forced_join || crowd || !self.site_affords(span);
         // After a join at the head, the next pass runs from the join ([`Reach::Joined`]).
         let reach = widen.then_some(Reach::Joined);
-        let (joined, mut growth) = self.join_passes(&fork, &paths.heads[h].config, &here, reach, !widen);
+        // The first of `widen_after` passes moves nothing. A number each later one moved the same way is widened now,
+        // while the others are still joined.
+        let moved = if pass { self.moved(&fork, &paths.heads[h], &here.env) } else { vec![] };
+        let steady = widen_after.saturating_sub(1).max(1);
+        let moving: Vec<Sym> = moved.iter().filter(|m| m.down.max(m.up) >= steady).map(|m| m.sym).collect();
+        let how = (reach, !widen, &moving[..]);
+        let (joined, mut growth) = self.join_passes(&fork, &paths.heads[h].config, &here, how);
         if input_grew {
             growth.parts.push("input");
         }
@@ -2106,11 +1955,15 @@ impl Machine<'_> {
                 growth.parts
             );
         }
+        let widen = widen || !moving.is_empty();
         if widen && self.cfg.trace {
             self.trace_widening(&fork, by, span, (&paths.heads[h].config.env, &here.env, &joined.env), &growth.slots);
         }
         let head = &mut paths.heads[h];
         head.passes += u32::from(pass);
+        if pass {
+            head.moved = moved;
+        }
         head.arrivals += 1;
         head.bound = bound;
         head.config = Config::new(joined.state.clone(), joined.env.clone(), false);
@@ -2125,6 +1978,24 @@ impl Machine<'_> {
         );
         self.resume_config(&fork, joined);
         self.explore(paths, false)
+    }
+
+    /// The numbers whose ends the pass `now` moves past what `head` holds.
+    fn moved(&self, fork: &Fork, head: &Head, now: &PathEnv) -> Vec<Moved> {
+        let (last, head) = (&head.moved, &head.config.env);
+        let at_fork = |s| Some(self.env.at_fork(fork, s));
+        let held = |e: &PathEnv, s: Sym| {
+            let b = e.slots.get(&s.0).map_or_else(|| self.env.at_fork(fork, s.0), |(b, _)| b.clone());
+            b.map(|b| b.value).and_then(|v| v.num()).map(|(_, n)| n)
+        };
+        let ends = |sym: Sym| {
+            let ((a, b), kind) = ((held(head, sym), held(now, sym)?), self.out.interner.register_kind(sym));
+            let a = a.or_else(|| Value::unassigned(kind?).num().map(|(_, n)| n))?;
+            let (down, up) = last.iter().find(|m| m.sym == sym).map_or((0, 0), |m| (m.down, m.up));
+            let row = |moves: bool, before: u32| if moves { before + 1 } else { 0 };
+            Some(Moved { sym, down: row(b.lo < a.lo, down), up: row(b.hi > a.hi, up) }).filter(|m| m.down + m.up > 0)
+        };
+        head.differing_over(now, at_fork, &self.env.walked).into_iter().filter_map(|s| ends(Sym(s.0))).collect()
     }
 
     /// A `widen` trace event per number the head's join widened: what the head held ∇ what the pass
@@ -2254,7 +2125,7 @@ impl Machine<'_> {
         // the body runs once more from this join, and what that pass writes is widened when it meets the loop again
         // ([`Machine::end_covered`], [`Reach::Joined`]). With `cut`, no pass runs.
         let reach = if cut { Reach::Havoc } else { Reach::Joined };
-        let (joined, _) = self.join_passes(fork, &here, &summarized.joined, Some(reach), true);
+        let (joined, _) = self.join_passes(fork, &here, &summarized.joined, (Some(reach), true, &[]));
         // Names the first pass and this one disagree on are unknown after the skipped passes. The passes may not have
         // met a head to widen at (each deeper in conditionals or groups), so their join lists only the values seen so
         // far.
@@ -2458,22 +2329,18 @@ impl Machine<'_> {
         true
     }
 
-    /// How many conditionals and groups `t` closes, less those it opens.
-    /// `memo` holds the macros counted already: one per text whose meanings stay.
     pub(super) fn closing(&self, t: &Token, memo: &mut Closing) -> (i64, i64) {
         self.closing_in(t, &mut Vec::new(), memo)
     }
 
-    /// Charges `n` texts a walk opens: whether the step's walks stay within `limits.walk_texts`. Walks through macro
-    /// bodies or one-of texts pay here, so their work counts against the line ([`Machine::charge`]). Past the budget,
-    /// the walk over-approximates.
+    /// Walks through macro bodies or one-of texts charge their work here against
+    /// `limits.walk_texts`; past it the walk over-approximates.
     pub(crate) fn walk(&self, n: usize) -> bool {
         self.env.walked.spend(n, self.limits.walk_texts)
     }
 
-    /// [`Machine::closing`], looking through parameterless macros (`\close` for `\endgroup`) not already in `seen`.
-    /// Each macro is counted once (`memo`): a body naming one macro many times (acmart's `\@currentaffiliation`, grown
-    /// per `\and`) was walked once per path, exponentially.
+    /// `memo` counts each macro once, or a body naming one macro many times is walked exponentially
+    /// often (acmart's `\@currentaffiliation`).
     fn closing_in(&self, t: &Token, seen: &mut Vec<Sym>, memo: &mut Closing) -> (i64, i64) {
         use crate::engine::builtins::Primitive as P;
         let char_group = |cat: crate::engine::tex::Catcode| match cat {
@@ -2493,7 +2360,6 @@ impl Machine<'_> {
                     if let Some(&known) = memo.get(&sym) {
                         return known;
                     }
-                    // Paid, never cut: a cut would miscount.
                     self.walk(1);
                     seen.push(sym);
                     let mut sum = (0, 0);
@@ -2511,10 +2377,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Drops the token lists above `depth.0` input levels (never source text)
-    /// and closes what they opened: the conditionals and groups opened since
-    /// the lowest dropped list was pushed ([`Machine::close_since`]). If no
-    /// list was dropped, those above `depth.1` conditionals and `depth.2` groups. Returns whether one was.
+    /// Never drops source text.
     pub(super) fn unwind(&mut self, depth: (usize, usize, usize), span: Span) -> bool {
         self.soften_call_recs();
         let (mut at, mut dropped) = (None, Vec::new());
@@ -2526,12 +2389,10 @@ impl Machine<'_> {
         }
         self.mark_cut_scans();
         self.keep_braces(&dropped);
-        // What the dropped text closes itself is what running it would do, so it is no assumption.
         let memo = &mut Closing::default();
         let closes = dropped.iter().map(|t| self.closing(t, memo)).fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
         let any = at.is_some();
         let at = at.unwrap_or((depth.1, self.env.group_id_at(depth.2), 0));
-        // What the dropped text leaves open becomes "any number" of one kind (stacks as intervals).
         let from = self.env.depth_upto(at.1);
         let open = (self.conds.len().saturating_sub(at.0) as i64, (self.env.depth() - from) as i64);
         if (open.0 > closes.0 || open.1 > closes.1) && self.many_since(at.0, from) {
@@ -2550,9 +2411,6 @@ impl Machine<'_> {
         any
     }
 
-    /// Collapses the conditionals above `conds` and the groups from `groups`
-    /// up into one entry each standing for any number, if each is of one
-    /// kind. Returns whether it did.
     fn many_since(&mut self, conds: usize, groups: usize) -> bool {
         let frames = &self.conds[conds.min(self.conds.len())..];
         let alike = frames.iter().all(|f| (f.limit, f.at, f.kind) == (frames[0].limit, frames[0].at, frames[0].kind));
@@ -2570,24 +2428,18 @@ impl Machine<'_> {
         true
     }
 
-    /// The closers in `text` of conditionals opened before it (`\fi`,
-    /// `\else`, `\or`), and how many conditionals it leaves open.
     fn strays(&self, text: &[Token]) -> (Vec<usize>, usize) {
         strays_of(&self.cond_prims(text))
     }
 
-    /// What skipped text sees of each token of `text` ([`Machine::cond_prim`]).
     fn cond_prims(&self, text: &[Token]) -> Vec<Option<Primitive>> {
         text.iter().map(|&t| self.cond_prim(t)).collect()
     }
 
-    /// Whether `text` can be replaced by one token: its braces and
-    /// conditionals all close inside it.
     pub(super) fn whole(&self, text: &[Token]) -> bool {
         self.strays(text) == (Vec::new(), 0) && balanced(text)
     }
 
-    /// Per length `k`, whether `text[..k]` is [`Self::whole`], in one pass.
     fn whole_prefixes(&self, text: &[Token]) -> Vec<bool> {
         let (mut open, mut depth, mut broken) = (crate::analysis::machine::CondDepth::default(), 0i64, false);
         let mut out = vec![true];
@@ -2604,11 +2456,9 @@ impl Machine<'_> {
         out
     }
 
-    /// Settles paths dropped for an error in a file the running path has since closed, or read on past the line they
-    /// stood in. TeX reads the next line only once the lists above the file are used up (tex.web §§ 357-360), so the
-    /// running path got through that line without the error. The dropped paths settle as at the drive's end
-    /// ([`Machine::settle`]). Kept, they would hold the fork open: every later load would run on several paths, and no
-    /// later line of a package would be a checkpoint of its cache.
+    /// TeX reads a file's next line only once the lists above it are used up (tex.web §§ 357-360),
+    /// so the running path got past the dropped path's line without the error. Kept, such paths
+    /// would hold the fork open through every later load.
     fn settle_closed(&mut self, paths: &mut Paths) {
         if paths.failed || paths.shelved.is_empty() {
             return;
@@ -2632,7 +2482,6 @@ impl Machine<'_> {
                     _ => None,
                 })
                 .is_some_and(|(file, offset, source)| match open.iter().rev().find(|o| o.0 == file) {
-                    // Read on into a later line: the dropped path's line is done.
                     Some(&(_, read)) => {
                         source.get(offset..read.saturating_sub(1)).is_some_and(|text| text.contains(&'\n'))
                     }
@@ -2645,7 +2494,6 @@ impl Machine<'_> {
         self.report_shelved(gone);
     }
 
-    /// `analysis.assume_compiles`: a path that raised a certain error was dropped.
     fn report_dropped(&mut self, error: &str, span: Span) {
         self.diagnose(
             Code::AssumedCompiles,
@@ -2654,9 +2502,6 @@ impl Machine<'_> {
         );
     }
 
-    /// Called when every path is at a join point (`analysis.join_paths_at`).
-    /// Paths with the same conditionals, groups and scans whose inputs can be
-    /// merged are joined. The first continues, the rest keep waiting.
     fn join_arrived(&mut self, paths: &mut Paths, fork: &Fork) -> Config {
         let arrived = std::mem::take(&mut paths.arrived);
         paths.at_output = false;
@@ -2689,9 +2534,6 @@ impl Machine<'_> {
         first
     }
 
-    /// Joins each of `configs` into the first earlier one that `same` accepts
-    /// and whose input can be merged with it ([`Machine::join_two`]), until at
-    /// most `limit` are left. Also returns what the joins added.
     fn fold(
         &mut self,
         fork: &Fork,
@@ -2722,15 +2564,12 @@ impl Machine<'_> {
         (out, growth)
     }
 
-    /// Joins two paths ([`Machine::join_configs`]) including their input: kept
-    /// as is where both read the same, else merged into one text
-    /// ([`Machine::widen_input`]). `None` when they cannot be joined.
     fn join_two(&mut self, fork: &Fork, a: &Config, b: &Config) -> Option<(Config, Growth)> {
         let input = match a.key.places == b.key.places {
             true => None,
             false => Some(self.widen_input(&a.state.input, &b.state.input, self.position_span(), false, false)?),
         };
-        let (joined, mut growth) = self.join_configs(fork, a, b, None, true);
+        let (joined, mut growth) = self.join_configs(fork, a, b, (None, true, &[]));
         if a.tag.mode != b.tag.mode {
             growth.parts.push("mode");
         }
@@ -2739,8 +2578,6 @@ impl Machine<'_> {
         Some((Config::new(PathState { input, ..joined.state }, joined.env, joined.ended), growth))
     }
 
-    /// Whether the running path passed every path waiting at a join point
-    /// ([`Paths::arrived`]).
     fn passed(&self, paths: &Paths) -> bool {
         let file = |p: &Place| matches!(p, Place::File(..) | Place::Pseudo(..));
         self.input.iter().filter_map(place).all(|p| file(&p))
@@ -2751,22 +2588,15 @@ impl Machine<'_> {
             })
     }
 
-    /// The running path's source position, as [`Key`] counts it.
     fn place_progress(&self) -> u64 {
         self.source_progress - self.lines_read
     }
 
-    /// How many paths must wait at the place before two arms of a digit split join. 0 if no path holds a split number
-    /// differently ([`partner`]). Otherwise the largest number of arms a split made among the names they hold
-    /// differently. Arms differing only in satex's own slots (register values) count the running arm too, so they join
-    /// once all arms stand there. Arms differing in a macro or meaning (code or digits still to read, pgfmath parser
-    /// states) wait for one more. If their macros hold different digits of a split number (a lookahead `\def`d from
-    /// it), they stay apart until the statement ends (`usize::MAX`). Paths whose stack of groups (a toks or macro text
-    /// of `{…}` only, pgfmath's operation stack) differs in depth stay apart: a join would pop one of both tops, which
-    /// neither path holds with its rest.
+    /// `usize::MAX`: they join only where all input is files. That holds for paths whose stacks
+    /// differ in depth, or a join would pop a top neither holds with that rest.
     fn digits_apart(&self, a: &Config, b: &Config) -> usize {
-        // Both run a switch next, each set to another test (`\let\ifx\iftrue` on one, `\iffalse` on the other): joined,
-        // the test parts them again.
+        // Both run a switch next, each set to another test (`\let\ifx\iftrue` against `\iffalse`).
+        // Joined, the test would part them again.
         let test = |c: &Config, s| {
             c.env
                 .changed(s)
@@ -2794,8 +2624,6 @@ impl Machine<'_> {
         if most > 0 && differing.iter().all(slot) { most - 1 } else { most }
     }
 
-    /// Whether the macros two paths bind apart hold different digits of a split number (a lookahead `\def`d from it):
-    /// the paths are at different stages of reading it.
     fn split_digits_apart(&self, a: &Config, b: &Config, differing: &[Sym]) -> bool {
         let texts = |c: &Config, sym: Sym| {
             let b = c.env.changed(sym);
@@ -2806,16 +2634,13 @@ impl Machine<'_> {
         differing.iter().any(|&sym| texts(a, sym) != texts(b, sym))
     }
 
-    /// Joins the running path with a parked one at the same place ([`partner`]).
     fn meet(&mut self, paths: &mut Paths, fork: &Fork) {
-        // Cheap check first: a full key copies the path's state at every step.
         let (progress, conds, groups) = (self.place_progress(), self.conds.len(), self.env.depth());
         if paths
             .parked
             .iter()
             .any(|p| p.key.progress == progress && p.key.conds.len() == conds && p.key.groups.len() == groups)
         {
-            // Only a path with a parked one's key has a partner: the bindings are copied for no other.
             let (state, groups) = (self.save_path(), self.env.groups());
             let key = Key::new(&state, &groups);
             if !paths.parked.iter().any(|p| !p.ended && p.key == key) {
@@ -2829,10 +2654,8 @@ impl Machine<'_> {
         }
     }
 
-    /// Between two lines of a file, if a parked path is at the same place and in the same conditionals but in more
-    /// groups, both are widened to "any number" of the extra groups ([`Machine::widen_stacks`]) so they can join. In a
-    /// package, under `analysis.assume_packages_close_groups`, the extra groups are assumed closed, as a package closes
-    /// what it opens.
+    /// Lets a parked path at the same place but in more groups join, by widening both to any number
+    /// of the extra groups.
     fn close_extra_groups(&mut self, paths: &mut Paths, fork: &Fork) {
         let progress = self.place_progress();
         if !paths.parked.iter().any(|p| p.key.progress == progress && p.key.groups.len() != self.env.depth()) {
@@ -2867,7 +2690,6 @@ impl Machine<'_> {
         }
         let keep = paths.parked[i].key.groups.len().min(here.len());
         if paths.parked[i].key.groups.len() > here.len() {
-            // The waiting path is the deeper one, so it continues from here.
             let other = paths.parked.swap_remove(i);
             paths.parked.push(self.save_config(fork, false));
             self.resume_config(fork, other);
@@ -2885,15 +2707,10 @@ impl Machine<'_> {
         );
     }
 
-    /// How many paths a drive keeps apart before it joins those that are
-    /// alike (see [`Machine::crowd`]). At most [`Machine::path_bound`].
     fn alike_bound(&self) -> usize {
         usize::from(self.limits.alike).min(self.path_bound())
     }
 
-    /// How many paths a drive keeps apart: `limits.paths` between commands,
-    /// `limits.choices` inside a scan, where the arms of a choice should join
-    /// as soon as they can.
     fn path_bound(&self) -> usize {
         match self.unit {
             Unit::Command => usize::from(self.limits.paths),
@@ -2901,18 +2718,12 @@ impl Machine<'_> {
         }
     }
 
-    /// Called when more than `alike_bound` paths wait. Joins pairs that are
-    /// `alike` (same stacks, texts may differ) with their input widened
-    /// ([`widen_input`]), until the count is in bounds or no pair can be
-    /// joined. Arms at different stages of reading a split number (a parser
-    /// reading it char by char) never join here: joined, the parser meets
-    /// text no arm holds. Paths that are not alike keep
-    /// waiting; this is reported once.
+    /// Arms at different stages of reading a split number never join here, or the parser reading it
+    /// meets text no arm holds.
     fn crowd(&mut self, paths: &mut Paths, fork: &Fork) {
         let bound = self.alike_bound();
         let span = self.position_span();
         let (mut i, before) = (0, paths.parked.len());
-        // Each pair tried is work, charged as a step: a crowd of many paths spends the line's budget.
         let mut tried = 0;
         while paths.parked.len() > bound && i < paths.parked.len() {
             let joined = (i + 1..paths.parked.len()).find_map(|j| {
@@ -2939,11 +2750,10 @@ impl Machine<'_> {
             let b = paths.parked.swap_remove(j);
             let a = paths.parked.swap_remove(i);
             let widen = |c: Config| Config::new(PathState { input: input.clone(), ..c.state }, c.env, c.ended);
-            let (joined, _) = self.join_configs(fork, &widen(a), &widen(b), None, true);
+            let (joined, _) = self.join_configs(fork, &widen(a), &widen(b), (None, true, &[]));
             paths.parked.push(joined);
         }
         self.env.walked.add(tried);
-        // The rest cannot be joined now. Try again only when more paths wait.
         paths.parked.iter_mut().for_each(|c| c.crowded = true);
         paths.crowded = paths.parked.len();
         if paths.parked.len() == before {
@@ -2956,9 +2766,8 @@ impl Machine<'_> {
         );
     }
 
-    /// Whether the code two paths share above their differing inputs means the same on both. A name bound differently
-    /// there (a parser's `\next` in two states) makes the paths read what follows at different points of one run, so
-    /// they cannot join.
+    /// A name bound differently in the code both still read (a parser's `\next` in two states)
+    /// means the paths read it at different points of one run, so they cannot join.
     fn reads_alike(&self, a: &Config, b: &Config) -> bool {
         let (x, y) = (live_frames(&a.state.input), live_frames(&b.state.input));
         let ahead: Vec<&Frame> =
@@ -2973,14 +2782,11 @@ impl Machine<'_> {
         })
     }
 
-    /// Joins two texts by keeping their common prefix and suffix and replacing
-    /// the differing middle with one token. If the middle has unbalanced
-    /// braces or conditionals, the prefix and suffix shrink until it is whole.
+    /// The middle must have balanced braces and conditionals.
     fn widen_middle(&mut self, p: &[Token], q: &[Token], span: Span, widen: bool, pass: bool) -> Option<Vec<Token>> {
         let pre = p.iter().zip(q).take_while(|(x, y)| x.tok == y.tok).count();
         let suf = p.iter().rev().zip(q.iter().rev()).take_while(|(x, y)| x.tok == y.tok).count();
         let (mut pre, mut suf) = crate::engine::env::keep_ends(pre, suf, p.len().min(q.len()));
-        // Each shrink step rechecks the middle, so each token's meaning is looked up once ([`Machine::cond_prim`]).
         let (mut cp, mut cq) = (vec![None; p.len()], vec![None; q.len()]);
         let (a, b) = loop {
             let (a, b) = (&p[pre..p.len() - suf], &q[pre..q.len() - suf]);
@@ -3005,19 +2811,10 @@ impl Machine<'_> {
         Some(text)
     }
 
-    /// Joins the input stacks of two alike paths. When they are equally deep,
-    /// go level by level: equal levels are kept, and two token lists become
-    /// one token standing for either beginning ([`Machine::one_of`]) followed
-    /// by their common end. Otherwise keep the shared bottom levels and merge
-    /// everything above them into one such text, except the unread end of a
-    /// lowest list both read on in, which stays that list ([`keep_list`]).
-    /// `None` when a file or a boundary differs, or when code differs between
-    /// two paths that are not two passes of one loop (`pass`): they are at
-    /// different points.
+    /// `None` when a file or boundary differs, or code differs between paths that are not two
+    /// passes of one loop (`pass`), since they are at different points.
     fn widen_input(&mut self, a: &Input, b: &Input, span: Span, widen: bool, pass: bool) -> Option<Input> {
         let (a, b) = (live_frames(a), live_frames(b));
-        // Paths at different digits of one number are at different stages of reading it, and join only once it is read.
-        // Levels at one place hold the same text.
         let same = a.iter().zip(&b).take_while(|(x, y)| place(x) == place(y)).count();
         if self.digits_read(frames_text(&a[same..])) != self.digits_read(frames_text(&b[same..])) {
             return None;
@@ -3054,10 +2851,6 @@ impl Machine<'_> {
         Some(input.into_iter().collect())
     }
 
-    /// The digits of split numbers ([`Machine::digit_arms`]) that `text`
-    /// holds: each number and which slice of its spelling (the whole number
-    /// as `0, 0, 0`). Paths that differ here are at different stages of
-    /// reading the number.
     fn digits_read<'t>(&self, text: impl Iterator<Item = &'t Token>) -> Vec<(Sym, u32, u32, u32)> {
         let split = &self.scratch.split_digits;
         if split.is_empty() {
@@ -3075,17 +2868,13 @@ impl Machine<'_> {
         read
     }
 
-    /// Joins two texts still to be read: one token standing for either
-    /// beginning, followed by their common end. `None` when a beginning is not
-    /// brace balanced, since one token cannot stand for a `}` that closes a
-    /// group opened before it.
+    /// The beginnings must be brace balanced, since one token cannot stand for a `}` that closes an
+    /// earlier group. Otherwise the middle is widened.
     fn widen_text(&mut self, p: &[Token], q: &[Token], span: Span, widen: bool, pass: bool) -> Option<Vec<Token>> {
         let mut common = p.iter().rev().zip(q.iter().rev()).take_while(|(x, y)| x.tok == y.tok).count();
         if common == p.len() && common == q.len() {
             return Some(p.to_vec());
         }
-        // Shorten the common end until the differing beginnings are balanced,
-        // so an argument that grows inside its braces becomes one text.
         let (wp, wq) = (self.whole_prefixes(p), self.whole_prefixes(q));
         while common > 0 && !(wp[p.len() - common] && wq[q.len() - common]) {
             common -= 1;
@@ -3095,10 +2884,7 @@ impl Machine<'_> {
         if !self.whole(head) || !self.whole(other) {
             return self.widen_middle(p, q, span, widen, pass);
         }
-        // Passes differing only in digits (a loop counter) become text with unknown digits, which the next pass meets
-        // unchanged. Between different paths, digits in code are code: one of either ([`Machine::join_texts`]), unknown
-        // once widened. Passes differing only in numbers (`\int_step`'s counter) keep their hull as typed digits: as
-        // digit text they would lose the sign and the bounds.
+        // Numbers keep their hull as typed digits, since digit text would lose sign and bounds.
         if pass && let Some(mut text) = self.join_numbers_in(head, other, widen, true, span) {
             text.extend_from_slice(tail);
             return Some(text);
@@ -3112,19 +2898,15 @@ impl Machine<'_> {
             text.extend_from_slice(tail);
             return Some(text);
         }
-        // Keep the common beginning when the differing rest is balanced. A recursion whose passes differ in a letter at
-        // the end of their input (`\__int_to_Base:nnnN`) joins at that letter, and its calls stay text a scan can read.
         let shared = head.iter().zip(other).take_while(|(x, y)| x.tok == y.tok).count();
         let shared = if self.whole(&head[shared..]) && self.whole(&other[shared..]) { shared } else { 0 };
-        // At the end of a number scan, texts differing only in numbers become the digits of each hull.
         if matches!(self.unit, Unit::Number)
             && let Some(mut text) = self.join_numbers_in(head, other, widen, false, span)
         {
             text.extend_from_slice(tail);
             return Some(text);
         }
-        // Data that code still to run will read is code, so paths differing there differ in code. Data read first (a
-        // value being scanned) is just data.
+        // Data that code still to run will read is code, so paths differing there differ in code.
         if !pass && self.holds_code(&head[..shared]) {
             return None;
         }
@@ -3135,9 +2917,8 @@ impl Machine<'_> {
         Some(text)
     }
 
-    /// Reads `\\fi`s that are next in token lists now, as TeX's main loop
-    /// would. Arms that leave a recursion at different depths then end up at
-    /// one place and join when parked.
+    /// A `\fi` next in a list is read now, so arms that leave a recursion at different depths end
+    /// up at one place and join.
     fn read_pending_fis(&mut self) {
         while self.conds.last().is_some_and(|c| !c.many) && self.testing.last() != Some(&self.conds.len()) {
             let next = self.input.iter().rev().find_map(|f| match f {
@@ -3150,8 +2931,6 @@ impl Machine<'_> {
                 .flatten()
                 .filter(|t| t.cs().is_some_and(|s| matches!(self.env.meaning(s), Meaning::Primitive(Primitive::Fi))));
             let Some(fi) = fi else { break };
-            // Stop when the read is refused (cut or budget) or the `\fi` cannot
-            // be closed here (output routine): no progress.
             let open = self.conds.len();
             if self.next_token().is_none() {
                 break;
@@ -3163,29 +2942,23 @@ impl Machine<'_> {
         }
     }
 
-    /// Parks `config`, joined with any parked path at its place ([`partner`]).
     fn park(&mut self, paths: &mut Paths, fork: &Fork, config: Config) {
         let config = self.absorb(paths, fork, config, false);
         paths.parked.push(config);
     }
 
-    /// Joins `config` with every parked path at its place ([`partner`]) and
-    /// removes those from the parked list. With `first`, `config`'s state is
-    /// the one kept.
     fn absorb(&mut self, paths: &mut Paths, fork: &Fork, mut config: Config, first: bool) -> Config {
         while !config.ended
             && let Some(i) = partner(&paths.parked, &config, &|a, b| self.digits_apart(a, b))
         {
             let other = paths.parked.swap_remove(i);
             let (a, b) = if first { (&config, &other) } else { (&other, &config) };
-            config = self.join_configs(fork, a, b, None, true).0;
+            config = self.join_configs(fork, a, b, (None, true, &[])).0;
         }
         config
     }
 
-    /// The parked path to run next, if the running one is ahead of it: the one
-    /// furthest back, by source position and then input. Paths ahead thus
-    /// wait where the others will reach them and join.
+    /// Paths ahead wait, so the others reach them and join.
     fn behind(&self, paths: &Paths, live: bool) -> Option<usize> {
         let i = (0..paths.parked.len()).min_by(|&i, &j| {
             let (a, b) = (&paths.parked[i].key, &paths.parked[j].key);
@@ -3199,8 +2972,6 @@ impl Machine<'_> {
         (p.progress == self.place_progress() && place_order(&p.places, &here).is_lt()).then_some(i)
     }
 
-    /// Restores the counters that decide when the run gives up to their
-    /// values at the start of the running command.
     pub(super) fn undo_counters(
         &mut self,
         (mark, assignments, gaps, gap_depth, errors): (usize, u64, u64, Option<usize>, u32),
@@ -3220,18 +2991,14 @@ impl Machine<'_> {
         self.undo_kept = self.undo_kept.min(self.undo.len());
         (self.env.assignments, self.gaps_raised, self.gap_depth, self.tex_errors, self.scratch.repeat_cut) =
             (assignments, gaps, gap_depth, errors, None);
-        (self.scratch.page_assumed, self.scratch.page_flip) = (None, None);
+        (self.scratch.page_assumed, self.scratch.page_turned) = (Vec::new(), 0);
     }
 
-    /// A token that stands for one of `texts`. Each text is one of its
-    /// meanings, as a parameterless macro. A path that executes it splits per
-    /// text; anything else sees unknown text. A member that is itself such a
-    /// token contributes its own texts. The name encodes the set, so every
-    /// path and pass that builds the same set gets the same token with the
-    /// same meaning. With more than `meaning_set` texts it is unknown text.
+    /// A token standing for one of `texts`, each a meaning of it. The name encodes the set, so
+    /// every path and pass gets the same token for it. Past `limits.meaning_set` texts, those
+    /// differing only in unknown runs merge, and if that merges none the result is unknown text.
     pub(crate) fn one_of(&mut self, texts: Vec<Rc<[Token]>>, span: Span) -> Token {
         let prefix = format!("{UNKNOWN_NAME}{ONE_OF}");
-        // Unknown text already contains every text.
         if texts.iter().any(|text| matches!(&**text, [t] if t.tok == Tok::Cs(self.unknown))) {
             let texts: Vec<&[Token]> = texts.iter().map(|t| &**t).collect();
             return self.unknown_of(&texts, span);
@@ -3255,9 +3022,6 @@ impl Machine<'_> {
                 }
             }
         }
-        // Texts that are all numbers become the typed digits of their hull,
-        // so the bounds survive the join. While few, the digits keep each
-        // number: a test reads the set, not the hull.
         let numbers: Option<Vec<Num>> = members.iter().map(|t| printed_number(t, &self.out.interner)).collect();
         if members.len() > 1
             && let Some(numbers) = numbers
@@ -3268,8 +3032,6 @@ impl Machine<'_> {
         {
             return token;
         }
-        // Hex-like texts with an unknown part become typed text of their class and longest length, as numbers become
-        // the digits of their hull.
         let hex = TextClass::new(TextClass::DIGIT.0 | TextClass::LETTER.0 | TextClass::OTHER.0 | TextClass::HEX.0);
         let data = |m: &Self, t: &Token| matches!(t.tok, Tok::Chr(..)) || m.typed_text_of(*t).is_some();
         if members.len() > 1
@@ -3282,8 +3044,6 @@ impl Machine<'_> {
             }
         }
         if members.len() > usize::from(self.limits.meaning_set) {
-            // Too many texts: first join those of one shape, keeping their unknown runs apart and the tokens between
-            // ([`crate::engine::env::unknown_runs_apart`]). Decimals split by spaces stay so.
             let syms = self.typed_syms();
             let typed = crate::engine::env::typed!(self, syms);
             let mut shapes: Vec<Vec<Token>> = Vec::new();
@@ -3309,7 +3069,6 @@ impl Machine<'_> {
         let owner = self.scratch.owning.take();
         self.carried.owners.entry(sym).and_modify(|o| *o = o.filter(|o| Some(*o) == owner)).or_insert(owner);
         match self.env.slot(sym).and_then(|b| b.may.clone()) {
-            // Rebuilt on a path that had narrowed it: restore all its texts.
             Some(had) if had.len() != may.len() => self.env.refine_may(sym, &may, &[]),
             Some(_) => {}
             None => {
@@ -3321,7 +3080,6 @@ impl Machine<'_> {
         Token::new(Tok::Cs(sym), span)
     }
 
-    /// The name of the one-of token for `members`, and its meanings.
     pub(crate) fn one_of_sym(&mut self, members: Vec<Rc<[Token]>>) -> (Sym, Vec<Meaning>) {
         let mut named: Vec<(u128, Rc<[Token]>)> =
             members.into_iter().map(|t| (text_hash(&t, |s| self.name(s).to_owned()), t)).collect();
@@ -3329,17 +3087,12 @@ impl Machine<'_> {
         let class = self.class_name(named.iter().map(|n| &n.1[..]));
         let ids = named.iter().map(|n| n.0).collect::<Vec<_>>();
         let sym = self.intern(&format!("{UNKNOWN_NAME}{ONE_OF}{ids:x?}{class}"));
-        // The name spells the set. The arms stand in the order of their texts,
-        // which tokens TeX ignores before the command leave as it is.
         named.sort_by(|a, b| self.text_order(&a.1, &b.1, 0).then(a.0.cmp(&b.0)));
         (sym, named.into_iter().map(|(_, text)| text_meaning(text)).collect())
     }
 
-    /// The order of two texts by what they spell: characters before names, a
-    /// one-of token by its texts, other names by their spelling with numbers
-    /// as numbers ([`natural_order`]). A number's name counts the steps of its
-    /// line, so a hash of the names would order the same texts another way
-    /// after a `\relax` more.
+    /// By what the texts spell, not by hash: a number's name counts the steps of its line, so one
+    /// more `\relax` would reorder the same texts.
     fn text_order(&self, a: &[Token], b: &[Token], depth: u16) -> std::cmp::Ordering {
         use std::cmp::Ordering;
         for (x, y) in a.iter().zip(b) {
@@ -3363,27 +3116,19 @@ impl Machine<'_> {
         a.len().cmp(&b.len())
     }
 
-    /// One token for either of two balanced texts. Data with unknown parts
-    /// becomes typed text, so a loop over it ends. Other data becomes a
-    /// one-of token. Differing code is only joined between two passes of one
-    /// loop (`pass`), as unknown text that may hold either. Two paths that
-    /// differ in code are at different points and never join (`None`).
+    /// `None` for code that differs outside two passes of one loop (`pass`): those paths are at
+    /// different points.
     fn join_texts(&mut self, x: &[Token], y: &[Token], widen: bool, pass: bool, span: Span) -> Option<Token> {
-        // The token gets the span of the text it replaces, so its gaps are
-        // distinguished from those of other joins in the same call.
         let span = x.first().or(y.first()).map_or(span, |t| t.span);
         if self.holds_code(x) || self.holds_code(y) {
             return pass.then(|| self.unknown_text(Unk::Of(&[x, y]), span));
         }
-        // Data, typed or not: a one-of token, exact until widened.
         let marked = |t: &[Token]| {
             t.iter().any(|t| t.cs().is_some() && self.typed_text_of(*t).is_none() && self.one_of_members(*t).is_none())
         };
         if !widen && !marked(x) && !marked(y) {
             return Some(self.one_of(vec![Rc::from(x), Rc::from(y)], span));
         }
-        // Flatten one-of tokens into their texts. The class is the union,
-        // and the result may be empty if a member is.
         let mut texts: Vec<Vec<Token>> = Vec::new();
         for text in [x, y] {
             let mut flat = Vec::new();
@@ -3398,7 +3143,6 @@ impl Machine<'_> {
                     None => flat.push(*t),
                 }
             }
-            // If every token is typed text that may be empty, the text may be empty.
             if flat.iter().all(|t| self.typed_shape(*t).is_some_and(|(_, one, _)| !one)) {
                 texts.push(Vec::new());
             }
@@ -3408,9 +3152,6 @@ impl Machine<'_> {
         Some(self.unknown_text(Unk::Of(&texts), span))
     }
 
-    /// Joins `x` and `y` token by token, replacing places where both spell
-    /// numbers ([`printed_number`]) with the digits of their hull. `None`
-    /// when they differ in anything else, or no number is typed digits unless `plain`.
     fn join_numbers_in(
         &mut self,
         x: &[Token],
@@ -3420,8 +3161,6 @@ impl Machine<'_> {
         span: Span,
     ) -> Option<Vec<Token>> {
         let typed = |m: &Self, t: &Token| t.cs().is_some_and(|s| m.is_unknown_digits(s));
-        // Length of the number at the start: the sign `\the` prints, then one
-        // typed token or a run of digits.
         let run = |m: &Self, t: &[Token]| {
             let sign = usize::from(t.first().is_some_and(|t| t.tok == Tok::Chr('-', Catcode::Other)));
             let digits = match t.get(sign) {
@@ -3442,11 +3181,11 @@ impl Machine<'_> {
             let (m, n) = (run(self, &x[i..]), run(self, &y[j..]));
             let (p, q) = (&x[i..i + m], &y[j..j + n]);
             let (a, b) = (printed_number(p, &self.out.interner)?, printed_number(q, &self.out.interner)?);
-            // When widening, a hull that grew jumps to the end of its range.
             let hull = if widen { a.widen(&a.join(&b)) } else { a.join(&b) };
             any |= p.iter().chain(q).any(|t| typed(self, t));
-            // A token this join made and that holds the hull stays, so the passes settle. Any other names one number
-            // (`\the\K` of the first pass): kept for both, a test of the hull would decide that number too.
+            // A token made by this join that already holds the hull stays, so the passes settle.
+            // Any other names one number, and keeping it for both would let a test decide that
+            // number too.
             match p {
                 [t] if a == hull && t.cs().is_some_and(|s| self.scratch.hull_digits.contains(&s)) => out.push(*t),
                 _ => {
@@ -3460,22 +3199,15 @@ impl Machine<'_> {
         (any || plain).then_some(out)
     }
 
-    /// Whether `text` holds code still to run: a control sequence or an active
-    /// character, except typed data or a one-of token of data texts.
     fn holds_code(&self, text: &[Token]) -> bool {
         let code = |t: &Token| match t.tok {
             Tok::Chr(_, Catcode::Active) => true,
             Tok::Cs(_) => self.typed_text_of(*t).is_none(),
             _ => false,
         };
-        // One level is enough, since `one_of` keeps its members flat.
         text.iter().any(|t| code(t) && self.one_of_members(*t).is_none_or(|ms| ms.iter().any(|m| m.iter().any(code))))
     }
 
-    /// Widens a text that grows at its end (an `\\aftergroup` per pass, an
-    /// append) to the common part followed by "any number of repetitions" of
-    /// what one side adds ([`Machine::repeat_token`]). An existing repetition
-    /// absorbs one more. Any other difference becomes unknown text.
     pub(crate) fn repeat_join(&mut self, x: &[Token], y: &[Token], span: Span) -> Vec<Token> {
         let (short, long) = if x.len() <= y.len() { (x, y) } else { (y, x) };
         if !same_text(short, &long[..short.len()]) || !balanced(&long[short.len()..]) {
@@ -3484,16 +3216,12 @@ impl Machine<'_> {
         let added = &long[short.len()..];
         let rep = self.repeat_token(added, span);
         let mut text = short.to_vec();
-        // `D* D` is `D*`, and so is `D* D*`.
         if text.last().is_none_or(|t| t.tok != rep.tok) {
             text.push(rep);
         }
         text
     }
 
-    /// The name part that spells the class of `texts` for a one-of token
-    /// ([`crate::engine::env::Typed::one_of_class`]): the mark, the class, `+` when no
-    /// text is empty.
     fn class_name<'t>(&mut self, texts: impl Iterator<Item = &'t [Token]>) -> String {
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
@@ -3507,7 +3235,6 @@ impl Machine<'_> {
             }
         }
         let mut name = format!("{}{}{}", crate::engine::env::CLASS_MARK, class.spell(), if one { '+' } else { '_' });
-        // For lists of names, the name also lists which names they may hold.
         for n in typed.names_of(&texts, self.env.sets.text_names).map(|(n, _)| n).unwrap_or_default() {
             name.push(UNKNOWN_NAME_GAP);
             name.push_str(&n);
@@ -3515,10 +3242,6 @@ impl Machine<'_> {
         name
     }
 
-    /// A token for any number of repetitions of `text` (`text*`): either the
-    /// empty text, or `text` followed by the token itself. When executed it
-    /// splits like any [`Machine::one_of`] token, and the resulting loop
-    /// converges by fixpoint.
     pub(crate) fn repeat_token(&mut self, text: &[Token], span: Span) -> Token {
         if let [t] = text
             && self.name(t.cs().unwrap_or(self.unknown)).starts_with(&format!("{UNKNOWN_NAME}{ONE_OF}*"))
@@ -3538,8 +3261,6 @@ impl Machine<'_> {
         token
     }
 
-    /// The texts a token from [`Machine::one_of`] stands for. `None` for
-    /// any other token.
     pub(crate) fn one_of_members(&self, t: Token) -> Option<Vec<Rc<[Token]>>> {
         let sym = t.cs().filter(|&sym| {
             self.out.interner.own(sym)
@@ -3550,7 +3271,6 @@ impl Machine<'_> {
         Some(may.iter().filter_map(|m| m.as_macro().map(|m| m.replacement_text.rc())).collect())
     }
 
-    /// [`Machine::case_shifted`] of text that is not known: each text it may be, or its class.
     pub(crate) fn unknown_shifted(&mut self, table: CodeTable, t: Token) -> Token {
         use crate::engine::tex::{UNKNOWN_ANY, UNKNOWN_LETTER};
         const NUMBER: TextClass = TextClass(TextClass::NUMBER.0 | TextClass::SPACE.0);
@@ -3573,7 +3293,6 @@ impl Machine<'_> {
             },
         };
         let stays = |c| self.char_code_known(table, c).is_some_and(|code| shifted_char(c, code) == c);
-        // A number whose characters all stay is the same text. Other text is any of its categories, no longer itself.
         if NUMBER.contains(class) && "0123456789+-., ".chars().all(stays) {
             return t;
         }
@@ -3581,11 +3300,8 @@ impl Machine<'_> {
         self.unknown_text(Unk::Class(TextClass(kept), one, len, &cs), t.span)
     }
 
-    /// [`Machine::one_of_members`] for a walk that goes into the texts. A text may hold its own token (a repetition,
-    /// [`Machine::repeat_token`]) or nest one-of tokens pass by pass, so the walk ends at a token it is already inside
-    /// ([`Nested::Again`]), one past `limits.meaning_set` levels ([`Nested::Deep`]), or past the step's walk budget
-    /// ([`Machine::walk`]). Texts naming a one-of many times would make a tree far larger than the texts. The texts
-    /// stay open until the value is dropped.
+    /// A text may hold its own token or nest one-of tokens each pass, so the walk ends at a token
+    /// it is already inside, past `limits.meaning_set` levels or past the walk budget.
     pub(crate) fn one_of_nested(&self, t: Token) -> Nested {
         let Some(texts) = self.one_of_members(t) else { return Nested::No };
         let sym = t.cs().expect("a one-of token is a name");
@@ -3600,7 +3316,6 @@ impl Machine<'_> {
         Nested::Open(Opened { texts, open: Open(self.one_of_open.0.clone()) })
     }
 
-    /// At `-vvvv`, prints the sizes of the main tables at each new 256 MiB high.
     fn report_memory(&mut self, paths: &Paths) {
         let mb = crate::analysis::budget::in_use() >> 28;
         if mb <= self.out.memory_reported {
@@ -3665,12 +3380,8 @@ impl Machine<'_> {
         );
     }
 
-    /// At `-vvvv`, prints where the waiting paths are, most crowded places
-    /// first, to show why they do not join.
     fn report_paths(&self, paths: &Paths, commands: u64) {
-        /// Commands between two reports.
         const EVERY: u64 = 20_000;
-        /// Places a report names.
         const SHOWN: usize = 6;
         if paths.parked.is_empty() || !commands.is_multiple_of(EVERY) {
             return;
@@ -3689,7 +3400,6 @@ impl Machine<'_> {
             );
             places.entry(at).or_default().push(i);
         }
-        // The openers of groups that some paths are in but the shallowest is not.
         let floor = paths.parked.iter().map(|p| p.key.groups.len()).min().unwrap_or(0);
         let mut openers: HashMap<String, usize> = HashMap::default();
         for p in &paths.parked {
@@ -3713,7 +3423,6 @@ impl Machine<'_> {
             crate::util::plural(places.len(), "place")
         );
         for (at, which) in places.into_iter().take(SHOWN) {
-            // What keeps the first two paths apart.
             let apart = match which.as_slice() {
                 [x, y, ..] => {
                     let (a, b) = (&paths.parked[*x], &paths.parked[*y]);
@@ -3745,7 +3454,6 @@ impl Machine<'_> {
     }
 
     fn describe_place(&self, place: &Place) -> String {
-        /// How many tokens of a list a report shows.
         const TOKENS: usize = 8;
         match place {
             Place::File(file, offset, ..) => format!("{}@{offset}", self.out.short_name(*file)),
@@ -3763,42 +3471,36 @@ impl Machine<'_> {
         }
     }
 
-    /// Continues as `config`.
     fn resume_config(&mut self, fork: &Fork, config: Config) {
         self.restore_path(config.state);
         self.env.resume(fork, config.env);
-        (self.scratch.page_assumed, self.scratch.page_flip) = (None, None);
+        (self.scratch.page_assumed, self.scratch.page_turned) = (Vec::new(), 0);
     }
 
-    /// [`Machine::join_configs`] for passes of one loop or recursion. After
-    /// such a join, an earlier one-of token mixes several passes' choices, so
-    /// later splits must no longer narrow it ([`Machine::split_one_of_groups`]).
+    /// After a join of passes an earlier one-of token mixes several passes' choices, so later
+    /// splits must not narrow it.
     fn join_passes(
         &mut self,
         fork: &Fork,
         a: &Config,
         b: &Config,
-        widen: Option<Reach>,
-        paired: bool,
+        how: (Option<Reach>, bool, &[Sym]),
     ) -> (Config, Growth) {
         self.carried.passes_joined = self.carried.passes_joined.wrapping_add(1);
-        self.join_configs(fork, a, b, widen, paired)
+        self.join_configs(fork, a, b, how)
     }
 
-    /// The least upper bound of two paths at one place, and what it adds over
-    /// `a`. The bindings stay relative to `fork`.
+    /// The bindings of the result stay relative to `fork`.
     fn join_configs(
         &mut self,
         fork: &Fork,
         a: &Config,
         b: &Config,
-        reach: Option<Reach>,
-        paired: bool,
+        how: (Option<Reach>, bool, &[Sym]),
     ) -> (Config, Growth) {
-        let widen = reach.is_some();
+        let widen = how.0.is_some();
         let span = self.position_span();
         self.out.heat(|h| &mut h.joins, span);
-        // Many joins can run in one step, so check `limits.memory` here too.
         if crate::analysis::budget::over() {
             self.check_budget();
         }
@@ -3810,8 +3512,6 @@ impl Machine<'_> {
             .map(|(x, y)| {
                 (!same_text(x, y)).then(|| match widen {
                     true => self.repeat_join(x, y, span),
-                    // Paths that differ in this code never join ([`same_code`]),
-                    // so only passes of one loop get here.
                     false => self.join_texts(x, y, false, true, span).into_iter().collect(),
                 })
             })
@@ -3819,11 +3519,10 @@ impl Machine<'_> {
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
         self.out.joined_slots += (a.env.len() + b.env.len()) as u64;
-        let (env, slots, waiting) = self.env.join_paths(fork, &a.env, &b.env, &typed, (reach, paired), &after);
+        let (env, slots, waiting) = self.env.join_paths(fork, &a.env, &b.env, &typed, how, &after);
         self.mint();
-        // When widening, a name built from a number (`\csname f\the\i`) belongs to a family that may be defined
-        // ([`Wild`]). Its members stay defined, and one more member is no growth, or a loop defining one more such name
-        // per pass never converges.
+        // A name built from a number (`\csname f\the\i`) may gain members without that being
+        // growth, or a loop defining one per pass never converges.
         let slots = match widen {
             false => slots,
             true => slots
@@ -3854,22 +3553,16 @@ impl Machine<'_> {
         // Every field is listed, so a new one must say how two paths join in it.
         #[rustfmt::skip]
         let PathState {
-            // Joined below.
             mode: _, list: _, cds: _, conds: _, parted_by: _, material: _, call_recs: _, learn_forks: _,
             approximated: _, blind: _, on_joined: _, arm: _, read_outside: _, ran_off: _, dropping: _, scan_starts: _,
             loop_bounds: _, cut_taint: _, page_touched: _, page_grew: _, outputs: _, pending: _, natural: _,
             main_tail: _, main_depth: _, wild: _, scans: _, catcodes: _, end_line: _, streams: _,
             after_assignment: _, script_pending: _, math_operand: _, halted: _, align_state: _, cell_base: _,
             last_named_cs: _, doc_mark: _,
-            // Alike, or the caller's to join ([`Key`], [`same_code`], [`Machine::widen_input`]).
             input: _, source_progress: _, lines_read: _, prefixes: _, script_groups: _, job_ended: _,
-            // Follow the input's files and calls.
             packages: _, file_depth: _, within: _, env_stack: _, nullfont_ends: _, file_calls: _, identifying: _,
-            // Set around the scan both run in, or used up by its command.
             par: _, long_argument: _, runaway: _, edef_depth: _, pdf_string: _, noexpanded: _,
-            // Where paths part, meet and are cut: the analysis' own, no TeX state.
             summary_of: _, at_join: _, fi_mark: _, mode_split: _, guard_seen: _, path_id: _, saved: _,
-            // Only place or describe what is reported.
             section: _, call_shape: _, last_file: _, file_call: _, pages: _, loaded: _, quantity: _,
             recent_file_spans: _, reader: _,
         } = y;
@@ -3878,13 +3571,13 @@ impl Machine<'_> {
             growth.parts.push("mode");
         }
         (x.mode, x.list) = mode;
-        // Keep the longer dependency list whole, with the conditionals that
-        // pushed it, so their `\fi`s pop it in step.
+        // The longer dependency list is kept together with its conditionals, so their `\fi`s pop it
+        // in step.
         if y.cds.len() > x.cds.len() {
             (x.cds, x.conds) = (y.cds.clone(), y.conds.clone());
         }
         if x.parted_by != y.parted_by {
-            x.parted_by = None;
+            x.parted_by = x.parted_by.as_ref().zip(y.parted_by.as_ref()).and_then(|(p, q)| p.join(q)).map(Rc::new);
         }
         *x.material |= *y.material;
         Self::join_call_recs(&mut x.call_recs, &y.call_recs);
@@ -3895,8 +3588,7 @@ impl Machine<'_> {
         x.arm |= y.arm;
         x.read_outside |= y.read_outside;
         x.ran_off = x.ran_off.or(y.ran_off);
-        // The join keeps a pending error only if every joined path has one.
-        // A path without one is a feasible run that covers the other's recovery.
+        // A path without a pending error is a feasible run that covers the other's recovery.
         x.dropping = match (x.dropping.0.take(), &y.dropping) {
             (Some(e), (Some(_), p, b, n)) => (Some(e), x.dropping.1 || *p, x.dropping.2 || *b, x.dropping.3 || *n),
             _ => (None, false, false, false),
@@ -3904,8 +3596,6 @@ impl Machine<'_> {
         for (p, q) in x.scan_starts.iter_mut().zip(&y.scan_starts) {
             p.1 |= q.1;
         }
-        // For each loop, keep the larger bound its last pass started with, so a
-        // pass counts as shrinking only if it is below both.
         x.loop_bounds.join(&y.loop_bounds);
         x.cut_taint = match (x.cut_taint, y.cut_taint) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -3913,22 +3603,19 @@ impl Machine<'_> {
         };
         x.page_touched |= y.page_touched;
         x.page_grew |= y.page_grew;
-        // The files may hold what either path wrote (tex.web § 1370).
         self.note_parted(&x.outputs, &y.outputs, &x.pending, &y.pending);
         x.outputs = super::join_outputs(&x.outputs, &y.outputs, usize::from(self.limits.meaning_set));
         x.pending = super::join_pending(&x.pending, &y.pending, usize::from(self.limits.meaning_set));
-        // A word still being set on one path and finished on the other: settle
-        // the pending characters on both, so the sizes join instead of widening.
+        // A word unfinished on one path and finished on the other is settled on both, so their
+        // sizes join instead of widening.
         let (p, q) = match (*x.natural.peek(), *y.natural.peek()) {
             (Some(p), Some(q)) if p.pending != q.pending => {
                 (Some(self.settled_for_join(p)), Some(self.settled_for_join(q)))
             }
             pair => pair,
         };
-        // The join looks at both paths' lists.
         x.natural.adopt(&y.natural);
         *x.natural = crate::engine::mode::join_natural(p, q);
-        // A pass that changed the list's length may run any number of times.
         if widen && let (Some(p), Some(q), Some(n)) = (p, q, x.natural.as_mut()) {
             if p.along != q.along {
                 n.along = crate::engine::mode::Dim::ANY;
@@ -3940,21 +3627,15 @@ impl Machine<'_> {
         *x.main_tail = x.main_tail.merge(*y.main_tail);
         *x.main_depth =
             crate::engine::mode::Dim::range(x.main_depth.lo.min(y.main_depth.lo), x.main_depth.hi.max(y.main_depth.hi));
-        // The length of the list a pass built is state like a binding. A join
-        // that grew it (a page with one more rule) runs another pass, so the
-        // skipped passes are covered by the widened one.
+        // A list of another length counts as growth, so the loop runs another pass.
         let length = |n: Option<crate::engine::mode::Natural>| n.map(|n| (n.along, n.para.along));
         if length(*x.natural.peek()) != length(*a.state.natural.peek()) {
             growth.parts.push("list");
         }
-        // A new family of names defined by a pass is growth, since the join's
-        // bindings do not contain it.
         if x.wild.lacks(&y.wild) {
             growth.parts.push("names");
         }
         x.wild.union(&y.wild, self.env.sets.meanings);
-        // Join what the scans in progress produced: the common beginning and
-        // end, with one token for either middle.
         for (p, q) in x.scans.iter_mut().zip(&y.scans) {
             p.paired.retain(|l| q.paired.contains(l));
             if let Some(joined) = self.join_accum(p, q, widen, span) {
@@ -3962,8 +3643,6 @@ impl Machine<'_> {
                 growth.parts.push("scan");
             }
         }
-        // Category codes (tex.web § 232), the line end (§ 240), a waiting token
-        // (§ 1269) and `\openin` streams (§ 480) that differ become unknown.
         let catcodes = x.catcodes.clone();
         x.catcodes.join_widen(&y.catcodes, widen);
         if x.catcodes != catcodes {
@@ -3979,8 +3658,6 @@ impl Machine<'_> {
             growth.parts.push("streams");
         }
         x.streams = streams;
-        // A waiting `\afterassignment` token (tex.web § 1269) joins like the
-        // `\aftergroup` ones: one token for either, or none.
         if x.after_assignment.map(|t| t.tok) != y.after_assignment.map(|t| t.tok) {
             let text = |t: Option<Token>| -> Rc<[Token]> { Rc::from(t.into_iter().collect::<Vec<_>>()) };
             let joined = match widen {
@@ -3994,20 +3671,15 @@ impl Machine<'_> {
             }
             x.after_assignment = Some(joined);
         }
-        // Passes that differ in what they await of the next token await nothing:
-        // no path is charged another's missing operand.
         if a.tag.awaited != b.tag.awaited {
             (x.script_pending, x.math_operand) = (None, None);
         }
-        // Passes that end their cell at different `&`: which one does is not known, so none is
-        // taken for it as it is read.
         if a.tag.braces != b.tag.braces && x.cell_base.take().is_some() {
             growth.parts.push("cell");
         }
         if x.last_named_cs != y.last_named_cs {
             x.last_named_cs = Some(self.unknown);
         }
-        // Either may have written since its own mark.
         x.doc_mark = x.doc_mark.min(y.doc_mark);
         x.halted = false;
         (Config::new(state, env, a.ended && b.ended), growth)
@@ -4015,10 +3687,8 @@ impl Machine<'_> {
 }
 
 impl Machine<'_> {
-    /// Joins what two paths produced in one scan. `None` when the texts are
-    /// equal. When widening, or when the differing middle is not brace balanced
-    /// (one token cannot stand for a `}`), the middle becomes unknown text. An
-    /// unknown token already there absorbs what follows, so the join settles.
+    /// Widening, or a middle that is not brace balanced, gives unknown text. An unknown token
+    /// already there absorbs what follows, so the join settles.
     fn join_accum(&mut self, a: &Accum, b: &Accum, widen: bool, span: Span) -> Option<Accum> {
         if a.name.is_some() || b.name.is_some() {
             return join_names(a, b, usize::from(self.limits.meaning_set));
@@ -4032,7 +3702,6 @@ impl Machine<'_> {
         if same_text(&p, &q) {
             return None;
         }
-        // Two typed-digit numbers count as alike, and their hull replaces them.
         let typed =
             |m: &Self, t: &Token| t.cs().filter(|&s| m.typed_slice(s).is_none()).and_then(|s| m.typed_digits_of(s));
         let alike = |m: &Self, x: &Token, y: &Token| x.tok == y.tok || (typed(m, x).is_some() && typed(m, y).is_some());
@@ -4042,7 +3711,6 @@ impl Machine<'_> {
         let aligned: Vec<usize> = (0..head).chain(p.len() - tail..p.len()).collect();
         for i in aligned {
             let j = if i < head { i } else { q.len() - (p.len() - i) };
-            // When widening, a hull that grew jumps to the end of its range.
             if p[i].tok != q[j].tok
                 && let (Some(x), Some(y)) = (typed(self, &p[i]), typed(self, &q[j]))
                 && let hull = if widen { x.widen(&x.join(&y)) } else { x.join(&y) }
@@ -4052,8 +3720,6 @@ impl Machine<'_> {
                 p[i] = t;
             }
         }
-        // When widening, unknown and typed text next to the change is included
-        // in it, so repeated growth is absorbed by one token.
         let (mut head, mut tail) = (head, tail);
         if widen {
             let open = |m: &Self, t: &Token| {
@@ -4078,8 +3744,7 @@ impl Machine<'_> {
         } else if widen && mp.iter().chain(mq).any(|t| t.tok == unknown) {
             text.push(self.unknown_of(&[mp, mq], span));
         } else if !balanced(mp) || !balanced(mq) {
-            // One token cannot stand for a brace. It covers the characters of
-            // both sides, with braces counted as other characters.
+            // One token cannot stand for a brace.
             let brace = |t: &&Token| matches!(t.tok, Tok::Chr(_, Catcode::Begin | Catcode::End));
             let bare = |t: &[Token]| -> Vec<Token> { t.iter().filter(|t| !brace(t)).copied().collect() };
             let braces = mp.iter().chain(mq).any(|t| brace(&t));
@@ -4103,8 +3768,6 @@ impl Machine<'_> {
     }
 }
 
-/// Joins two [`Unit::Number`] results: the value if equal, else their hull,
-/// else unknown.
 fn join_numbers(
     a: Option<(Option<i64>, Option<Num>)>,
     b: Option<(Option<i64>, Option<Num>)>,
@@ -4116,9 +3779,6 @@ fn join_numbers(
     }
 }
 
-/// Joins two names being built. `None` when they are equal. Otherwise the
-/// set of names either built, up to `meaning_set` of them, and beyond that
-/// one name with an unknown part ([`join_name_parts`]).
 fn join_names(a: &Accum, b: &Accum, limit: usize) -> Option<Accum> {
     let mut n = a.name.as_deref().cloned().unwrap_or_default();
     let other = b.name.as_deref().cloned().unwrap_or_default();
@@ -4160,14 +3820,10 @@ fn join_names(a: &Accum, b: &Accum, limit: usize) -> Option<Accum> {
     Some(Accum { name: Some(Box::new(n)), ..a.with(Vec::new()) })
 }
 
-/// Joins two names, each `(prefix, name)` (the prefix is set once an unknown
-/// part was met), into the common beginning, an unknown part, and the common
-/// end after it.
 pub(crate) fn join_name_parts(x: (&Option<String>, &String), y: (&Option<String>, &String)) -> (String, String) {
     let (px, sx) = (x.0.as_deref().unwrap_or(x.1), x.1.as_str());
     let (py, sy) = (y.0.as_deref().unwrap_or(y.1), y.1.as_str());
     let prefix: String = px.chars().zip(py.chars()).take_while(|(c, d)| c == d).map(|(c, _)| c).collect();
-    // Compare the ends only after the shared beginning, so the two do not overlap.
     let rest = |whole: bool, s: &str| if whole { s[prefix.len().min(s.len())..].to_string() } else { s.to_string() };
     let (sx, sy) = (rest(x.0.is_none(), sx), rest(y.0.is_none(), sy));
     let mut suffix: Vec<char> =
@@ -4176,21 +3832,15 @@ pub(crate) fn join_name_parts(x: (&Option<String>, &String), y: (&Option<String>
     (prefix, suffix.into_iter().collect())
 }
 
-/// Whether two parked paths are alike except for the text they still read
-/// before reaching their common input: same source place, same conditionals
-/// and groups, same code waiting.
 fn alike(a: &Config, b: &Config) -> bool {
     same_code(&a.tag, &b.tag) && !a.ended && !b.ended && a.key.progress == b.key.progress && same_stacks(a, b)
 }
 
-/// Whether two paths are in the same conditionals, groups and scans.
 fn same_stacks(a: &Config, b: &Config) -> bool {
     let (x, y) = (&a.key, &b.key);
     x.conds == y.conds && x.groups == y.groups && x.scans == y.scans
 }
 
-/// The text the input levels hold, in reading order. `None` when one of
-/// them is a file, which is not a token list.
 fn pending(frames: &[&Frame]) -> Option<Vec<Token>> {
     let mut text = Vec::new();
     for frame in frames.iter().rev() {
@@ -4203,13 +3853,7 @@ fn pending(frames: &[&Frame]) -> Option<Vec<Token>> {
     Some(text)
 }
 
-/// Which of two input stacks (bottom first) is further back. At the first
-/// level where they differ: the earlier position in the same file or list, or
-/// the longer remaining text of two lists. If one is a prefix of the other,
-/// the deeper one is further back, since it has more to read first.
 fn place_order(a: &[Place], b: &[Place]) -> std::cmp::Ordering {
-    // One key per level, compared in order, giving the total order `sort_by`
-    // needs. Text further back (more left to read) comes first.
     let key = |p: &Place| match p {
         Place::File(f, i, ..) => (0, *f as usize, (*i as u64, 0)),
         Place::Pseudo(at, _, i) => (1, at.file as usize, (u64::from(at.line) << 32 | u64::from(at.col), *i)),
@@ -4221,24 +3865,20 @@ fn place_order(a: &[Place], b: &[Place]) -> std::cmp::Ordering {
     a[..n].iter().map(key).cmp(b[..n].iter().map(key)).then_with(|| b.len().cmp(&a.len()))
 }
 
-/// The componentwise minimum of `at` and the stamp of `frame`, if it is a token list.
 pub(super) fn lower(at: Option<(usize, u64, u64)>, frame: Option<&Frame>) -> Option<(usize, u64, u64)> {
     let Some(Frame::Tokens { at: b, .. }) = frame else { return at };
     Some(at.map_or(*b, |a| (a.0.min(b.0), a.1.min(b.1), a.2.min(b.2))))
 }
 
-/// The stamp for a list joined from `frames`: the lowest of theirs, or `now`
-/// for put-back text (dropping it loses no earlier writes).
+/// Put-back text takes `now`, since dropping it loses no earlier writes.
 fn stamp(frames: &[&Frame], now: (usize, u64, u64)) -> (usize, u64, u64) {
     frames.iter().fold(None, |at, f| lower(at, Some(f))).unwrap_or(now)
 }
 
-/// The input levels that still have something to read.
 fn live_frames(input: &Input) -> Vec<&Frame> {
     input.iter().filter(|frame| place(frame).is_some()).collect()
 }
 
-/// The token an expansion reads next, `None` at a file.
 fn next_token(input: &Input) -> Option<Token> {
     match live_frames(input).last()? {
         Frame::Tokens { toks, pos, .. } => toks.get(*pos).copied(),
@@ -4247,7 +3887,6 @@ fn next_token(input: &Input) -> Option<Token> {
     }
 }
 
-/// The tokens the token lists of `frames` still have to read.
 fn frames_text<'f>(frames: &'f [&Frame]) -> impl Iterator<Item = &'f Token> {
     frames.iter().flat_map(|f| match f {
         Frame::Tokens { toks, pos, .. } => &toks[*pos..],
@@ -4256,8 +3895,7 @@ fn frames_text<'f>(frames: &'f [&Frame]) -> impl Iterator<Item = &'f Token> {
     })
 }
 
-/// How much each input level has left to read, the outermost first: what stands further out counts more, as reading it
-/// ends all that stands in it. A file is told by [`Machine::source_progress`].
+/// Outermost first, since reading an outer level ends all that stands in it.
 fn text_left<'f>(input: impl Iterator<Item = &'f Frame>) -> Vec<usize> {
     let left = |f: &Frame| match f {
         Frame::Tokens { toks, pos, .. } => toks.len() - pos,
@@ -4268,7 +3906,6 @@ fn text_left<'f>(input: impl Iterator<Item = &'f Frame>) -> Vec<usize> {
     input.map(left).filter(|&n| n > 0).collect()
 }
 
-/// The position of one input level, `None` once it is used up.
 pub(super) fn place(frame: &Frame) -> Option<Place> {
     match frame {
         Frame::File { mouth, .. } => Some(Place::File(
@@ -4284,9 +3921,8 @@ pub(super) fn place(frame: &Frame) -> Option<Place> {
     }
 }
 
-/// A 128-bit hash of a text, used to name it (collisions are not expected in
-/// practice). Control sequences hash by name, not symbol number, so names and
-/// set order do not depend on what the run interned before.
+/// Control sequences hash by name, not symbol number, so names and set order do not depend on what
+/// was interned before.
 pub(super) fn text_hash(text: &[Token], name: impl Fn(Sym) -> String) -> u128 {
     use std::hash::{Hash, Hasher};
     let half = |salt: u8| {
@@ -4303,7 +3939,6 @@ pub(super) fn text_hash(text: &[Token], name: impl Fn(Sym) -> String) -> u128 {
     (u128::from(half(0)) << 64) | u128::from(half(1))
 }
 
-/// Two names in order, their runs of digits compared as numbers.
 fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut x, mut y) = (a.as_bytes(), b.as_bytes());
     let digits = |s: &[u8]| s.iter().take_while(|c| c.is_ascii_digit()).count();
@@ -4327,10 +3962,7 @@ fn natural_order(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-/// Splits a name that ends in digits (a loop counter, `l_test_flag12`)
-/// before the digits: the prefix, and an empty suffix.
 fn digit_run(name: &str) -> Option<(String, String)> {
-    // satex's own names (`\count10`'s slot, markers) are not a generated family.
     if name.starts_with('\u{2}') {
         return None;
     }
@@ -4338,9 +3970,6 @@ fn digit_run(name: &str) -> Option<(String, String)> {
     (!prefix.is_empty() && prefix.len() < name.len()).then(|| (prefix.to_string(), String::new()))
 }
 
-/// Whether two keys are at the same place except for digits in their token
-/// lists: same number of levels, same conditionals and groups, and every
-/// level equal or the same text once runs of digits are collapsed.
 fn alike_places(a: &Key, b: &Key, typed: &crate::engine::env::Typed) -> bool {
     a.progress == b.progress
         && a.conds == b.conds
@@ -4350,9 +3979,6 @@ fn alike_places(a: &Key, b: &Key, typed: &crate::engine::env::Typed) -> bool {
         && a.places.iter().zip(&b.places).all(|(x, y)| same_place(x, y, typed))
 }
 
-/// `key` without the token lists above the entry's `places` levels that hold
-/// only `\fi`, and without the conditionals they close. `None` unless they
-/// close every conditional opened after the entry's `conds`.
 fn fi_tail(key: &Key, (places, conds): (usize, usize), is_fi: &dyn Fn(Tok) -> bool) -> Option<Key> {
     let mut fis = 0;
     let mut kept = Vec::with_capacity(key.places.len());
@@ -4371,7 +3997,6 @@ fn fi_tail(key: &Key, (places, conds): (usize, usize), is_fi: &dyn Fn(Tok) -> bo
     })
 }
 
-/// `input` without the `\fi`-only token lists above `places` live levels.
 fn fi_frames_dropped(input: &Input, places: usize, is_fi: &dyn Fn(Tok) -> bool) -> Input {
     let mut live = 0;
     let mut out = Vec::with_capacity(input.len());
@@ -4387,7 +4012,6 @@ fn fi_frames_dropped(input: &Input, places: usize, is_fi: &dyn Fn(Tok) -> bool) 
     Input(out, Default::default(), Default::default())
 }
 
-/// The text a token-list level still has to read.
 fn place_text(p: &Place) -> Option<&[Token]> {
     match p {
         Place::Tokens(t, i) => Some(&t[*i..]),
@@ -4396,14 +4020,11 @@ fn place_text(p: &Place) -> Option<&[Token]> {
     }
 }
 
-/// Whether `x` and `y` read the same text, ignoring unknown digits.
 fn same_place(x: &Place, y: &Place, typed: &crate::engine::env::Typed) -> bool {
     if x == y {
         return true;
     }
     let (Some(p), Some(q)) = (place_text(x), place_text(y)) else { return false };
-    // Before the first unknown text, the runs are the texts: known tokens apart there set the places apart without
-    // building runs.
     let plain = |t: &Token| typed.classify(t).is_none();
     let first = p.iter().zip(q).position(|(a, b)| a.tok != b.tok || !plain(a) || !plain(b));
     match first {
@@ -4415,16 +4036,13 @@ fn same_place(x: &Place, y: &Place, typed: &crate::engine::env::Typed) -> bool {
     same_text(&runs(p), &runs(q))
 }
 
-/// Whether `key` has moved past a frame below the head `head`: at the first
-/// level where they differ, it is further on in the same file or token list.
-/// Only that is final. A frame popped and pushed again (a tail call,
-/// `\unspace`'s loop) may bring the head back, so it stays.
+/// Only a position further on in the same list is final, since a popped frame may be pushed again
+/// (a tail call).
 fn left(head: &Key, key: &Key, typed: &crate::engine::env::Typed) -> bool {
     let below = &head.places[..head.places.len().saturating_sub(1)];
     below.iter().zip(&key.places).find(|(x, y)| !same_place(x, y, typed)).is_some_and(|(x, y)| further(x, y))
 }
 
-/// Whether `y` is `x` read further: the same file or token list, further on.
 fn further(x: &Place, y: &Place) -> bool {
     match (x, y) {
         (Place::File(f, i, ..), Place::File(g, j, ..)) => f == g && j > i,
@@ -4434,15 +4052,12 @@ fn further(x: &Place, y: &Place) -> bool {
     }
 }
 
-/// Shortens the common `tail` of `p` and `q`, else their common `head`, until both middles are balanced: `\out{a}` and
-/// `\gdef\x{}` share a `}`, but each closes a brace of its own. Both stay where no shortening does.
 fn whole_middles(p: &[Token], q: &[Token], head: usize, tail: usize) -> (usize, usize) {
     let depth = |t: &Token| match t.tok {
         Tok::Chr(_, Catcode::Begin) => 1i64,
         Tok::Chr(_, Catcode::End) => -1,
         _ => 0,
     };
-    // The braces a middle leaves open, and the lowest depth in it.
     let level = |text: &[Token]| {
         text.iter().fold((0i64, 0i64), |(open, low), t| {
             let open = open + depth(t);
@@ -4473,7 +4088,6 @@ fn whole_middles(p: &[Token], q: &[Token], head: usize, tail: usize) -> (usize, 
     if now == whole { (kept, tail) } else { (head, tail) }
 }
 
-/// Whether every `{` in `text` is closed in it and every `}` opened.
 pub(crate) fn balanced(text: &[Token]) -> bool {
     let mut depth = 0i64;
     for t in text {
@@ -4489,20 +4103,16 @@ pub(crate) fn balanced(text: &[Token]) -> bool {
     depth == 0
 }
 
-/// Keeps only the newest `n` entries of a drive's loop table ([`crate::project::config::Limits::loop_heads`]).
-/// A deque: entries hold path states, and dropping the front moves none of the others.
+/// A deque, since entries hold path states and dropping the front moves none of the others.
 fn keep_last<T>(table: &mut std::collections::VecDeque<T>, n: u16) {
     let excess = table.len().saturating_sub(usize::from(n.max(1)));
     table.drain(..excess);
 }
 
-/// Whether two token lists are the same text.
 pub(crate) fn same_text(a: &[Token], b: &[Token]) -> bool {
     a.iter().map(|t| t.tok).eq(b.iter().map(|t| t.tok))
 }
 
-/// The meaning a one-of token has for one of its texts: a parameterless
-/// macro ([`Machine::one_of`]).
 pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
     Meaning::Macro(Rc::new(MacroDef {
         parameter_text: Default::default(),
@@ -4514,16 +4124,12 @@ pub(crate) fn text_meaning(text: Rc<[Token]>) -> Meaning {
     }))
 }
 
-/// Whether two paths run the same code at their group ends and after the next assignment (same prefixes: `\global` on
-/// one path only is another assignment), await the same of the next token (a script's operand), and end an alignment's
-/// cell at the same `&` (§ 342). If not, they are at different points.
+/// Paths that differ in this are at different points of the program.
 fn same_code(a: &Tag, b: &Tag) -> bool {
     let code = |t: &Tag| (t.after_assignment, t.prefixes, t.awaited, t.braces);
     a.after == b.after && a.ends == b.ends && code(a) == code(b)
 }
 
-/// The groups a stack holds: a toks or macro text of top-level `{…}`
-/// groups only, at least one.
 fn stack_depth(b: &Binding) -> Option<usize> {
     let text: &[Token] = match (&b.value, &b.meaning) {
         (Value::Toks(t), _) => t,
@@ -4545,12 +4151,9 @@ fn stack_depth(b: &Binding) -> Option<usize> {
     (groups > 0 && level == 0).then_some(groups)
 }
 
-/// The parked path that `config` joins at its place: one with the same tag, or one running the same code that either
-/// closed the same conditional last (both arms of an `\if…` meet after its `\fi`), or the first there once
-/// [`PARTITIONS`] tags in its mode are at the place, or any path between two lines of a file. Paths in other modes stay
-/// apart: a join would pair either mode with either path's next code. Digit-split arms join only once as many paths
-/// wait as the split made (`apart`), or the statement is over. Joined earlier, a 1-digit arm would pair with a 2-digit
-/// arm a pass behind.
+/// Inside an expansion, paths in other modes stay apart, or either mode would get the other's next
+/// code. Digit-split arms wait for all the split made, or a 1-digit arm pairs with a 2-digit arm a
+/// pass behind.
 fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) -> usize) -> Option<usize> {
     let (key, tag) = (&config.key, &config.tag);
     let here: Vec<usize> = (0..parked.len()).filter(|&i| !parked[i].ended && parked[i].key == *key).collect();
@@ -4559,7 +4162,6 @@ fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) 
             && parked[i].state.fi_mark == config.state.fi_mark
             && (config.state.fi_mark.is_none_or(|m| !m.2) || parked[i].state.mode == config.state.mode)
     };
-    // Arms of one mode split join once they are in the same mode (see `Machine::mode_split`).
     let arms = |i: usize| {
         config.state.mode_split.is_some()
             && parked[i].state.mode_split == config.state.mode_split
@@ -4567,7 +4169,6 @@ fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) 
     };
     let file = key.places.iter().all(|p| matches!(p, Place::File(..) | Place::Pseudo(..)));
     let merge = here.len() >= PARTITIONS || file;
-    // Arms of a digit split wait for as many paths as the split made.
     let own = |i: usize| file || here.len() >= apart(&parked[i], config);
     here.iter().copied().find(|&i| parked[i].tag == *tag && own(i)).or_else(|| {
         here.iter().copied().find(|&i| {
@@ -4577,9 +4178,6 @@ fn partner(parked: &[Config], config: &Config, apart: &dyn Fn(&Config, &Config) 
     })
 }
 
-/// The arms for the next run of a command: the last choice with an arm left
-/// advances to it, and the choices after it start over. With `absent`, the
-/// last choice's arm did not exist, nor does any later one.
 fn next_script(choices: &[Choice], absent: bool) -> Option<Vec<Choice>> {
     let mut script = choices.to_vec();
     if absent {
@@ -4594,10 +4192,6 @@ fn next_script(choices: &[Choice], absent: bool) -> Option<Vec<Choice>> {
     None
 }
 
-/// Whether two paths differ only in data: satex's internal names (`slot`: a
-/// register's or a code table's entry) and macros whose texts are numbers.
-/// Any other difference is code the paths will run: a macro's text, a
-/// meaning given to a name, or a name left undefined or unknown.
 fn data_apart(
     a: &Config,
     b: &Config,
@@ -4622,10 +4216,6 @@ fn data_apart(
     })
 }
 
-/// Where two stacks differ, if every frame above that point is the same kind
-/// (ignoring whether it stands for many). Returns the kind and the index where
-/// "any number of it" starts, one lower if the last shared frame already
-/// stands for many. `None` when the stacks are equal or differ otherwise.
 fn many_from<T: PartialEq + Copy>(a: &[(T, bool)], b: &[(T, bool)]) -> Option<(usize, T)> {
     let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let t = a.get(n).or(b.get(n))?.0;
@@ -4635,8 +4225,6 @@ fn many_from<T: PartialEq + Copy>(a: &[(T, bool)], b: &[(T, bool)]) -> Option<(u
     Some((if n > 0 && a[n - 1] == (t, true) { n - 1 } else { n }, t))
 }
 
-/// What keeps the waiting paths from joining. `SATEX_WHY_APART` prints it,
-/// and dev mode (`trace_state`) shows it per trace step.
 fn why_apart(paths: &Paths, at: Span, out: &Analysis) -> String {
     let s = |s: Span| format!("{}:{}", out.short_name(s.file), s.line);
     let p = &paths.parked;
@@ -4699,16 +4287,12 @@ fn why_apart(paths: &Paths, at: Span, out: &Analysis) -> String {
     )
 }
 
-/// The closers in a text of conditionals opened before it (`\fi`, `\else`,
-/// `\or`), and how many it leaves open, from its tokens' [`Machine::cond_prim`].
 fn strays_of(prims: &[Option<Primitive>]) -> (Vec<usize>, usize) {
     let mut open = crate::analysis::machine::CondDepth::default();
     let strays = (0..prims.len()).filter(|&i| open.feed(prims[i]).is_some()).collect();
     (strays, open.0)
 }
 
-/// Whether `text` closes a brace or conditional opened before it, and
-/// whether it leaves one open; `prims` are its tokens' [`Machine::cond_prim`].
 fn unclosed_of(text: &[Token], prims: &[Option<Primitive>]) -> (bool, bool) {
     let (strays, open) = strays_of(prims);
     let (mut depth, mut low) = (0i64, 0i64);
@@ -4723,10 +4307,8 @@ fn unclosed_of(text: &[Token], prims: &[Option<Primitive>]) -> (bool, bool) {
     (!strays.is_empty() || low < 0, open > 0 || depth > low)
 }
 
-/// When two joined paths both read on in one token list `x`, `y`, its unread
-/// end stays that list, so the list keeps its identity and a later call read
-/// from it is no loop pass ([`Machine::loop_head`]). `text` is the joined
-/// text of the levels from `x` up, and keeps only what lies before that end.
+/// Keeping the unread end as the same list keeps its identity, so a later call read from it is no
+/// loop pass.
 fn keep_list(x: &Frame, y: &Frame, text: &mut Vec<Token>) -> Option<Frame> {
     let (Frame::Tokens { toks: t, pos: i, .. }, Frame::Tokens { toks: u, pos: j, .. }) = (x, y) else { return None };
     if !Rc::ptr_eq(t, u) {
@@ -4839,16 +4421,13 @@ mod loop_table_tests {
     }
 }
 
-/// Tokens [`Machine::certain_head`] looks ahead at most: operands beyond are not certain.
 const AHEAD: usize = 48;
 
-/// How deep [`Machine::certain_expansion`] follows macros in an `\edef` body, and the tokens it looks at. Past either,
-/// the body is not certain, which keeps the check cheap.
+/// Keeps the check cheap: past either bound the body is not certain.
 const EXPANSION_DEPTH: u8 = 4;
 
 const EXPANSION_TOKENS: u16 = 256;
 
-/// Whether a command meaning `m` may be one [`Machine::certain_command`] accepts.
 #[inline]
 fn may_be_certain(m: &Meaning) -> bool {
     use crate::engine::tex::RegKind::{Count, Dimen};
@@ -4869,23 +4448,15 @@ fn may_be_certain(m: &Meaning) -> bool {
     )
 }
 
-/// Commands whose run makes no choice ([`Machine::explore_command`] runs them with no start).
 impl Machine<'_> {
-    /// Whether the command on top of a list makes no choice: a `\relax`, characters in horizontal mode (also typed in a
-    /// file), a macro call whose arguments lie whole in the list, `\let` or `\def` with operands there, or a count
-    /// register set by digits ending in the list. Its meanings and operands are certain and nothing is pending, so the
-    /// main loop needs no start to rerun it.
+    /// A certain head needs no saved start, so nothing about its operands may be open.
     pub(super) fn certain_head(&self) -> bool {
-        // Most refused heads (`\ifx`, `\expandafter`, `\fi`, `\begingroup`) fail on their meaning alone, before state
-        // or tokens are read.
         let top = match self.input.last() {
             Some(Frame::Tokens { toks, pos, .. }) => toks.get(*pos..).filter(|t| !t.is_empty()),
             _ => None,
         };
-        // Plain text typed in a file: a character reads no further than itself.
         let typed = matches!(self.input.last(), Some(Frame::File { mouth, .. })
             if mouth.types_next(&self.catcodes) && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL));
-        // A command typed in a file: only its head is looked at, and the read that follows takes it.
         let looked = match self.file_ahead() {
             Some(mouth)
                 if !typed
@@ -4936,8 +4507,6 @@ impl Machine<'_> {
         if let (Some(t), Some(l)) = (looked, found) {
             return self.certain_list(&[t]) || self.certain_typed(l);
         }
-        // Most heads and their operands stand in the list on top: a copy across frames only where
-        // the top list ends before an operand that needs reading (a call whose arguments follow it).
         if let Some(top) = top {
             if self.certain_list(top) {
                 return true;
@@ -4951,8 +4520,6 @@ impl Machine<'_> {
         self.certain_list(&ahead)
     }
 
-    /// The file the next command is read from, past the lists read out above it. Those go with its read
-    /// ([`Machine::take_token`]), as a command that parts starts in front of it.
     fn file_ahead(&self) -> Option<&crate::engine::tex::Mouth> {
         self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(Some(&**mouth)),
@@ -4968,8 +4535,6 @@ impl Machine<'_> {
         })?
     }
 
-    /// Whether the call typed in a file that `l` found reads undelimited arguments lying whole in its line, by their
-    /// characters: what [`Machine::certain_call`] asks of list tokens.
     fn certain_typed(&self, l: crate::engine::tex::Looked) -> bool {
         let Some(Meaning::Macro(m)) = self.certain_meaning(l.sym) else { return false };
         let Some(mouth) = self.file_ahead() else { return false };
@@ -4988,8 +4553,6 @@ impl Machine<'_> {
             && mouth.holds_arguments(l, m.parameter_text.arity, &self.catcodes, &self.out.interner, plain)
     }
 
-    /// Whether the head of `ahead` reads operands after it: a command [`Machine::certain_list`] may
-    /// accept once more tokens are seen.
     fn reads_on(&self, t: Token) -> bool {
         t.cs().and_then(|s| self.certain_meaning(s)).is_some_and(|m| {
             !matches!(m, Meaning::Primitive(p) if crate::engine::builtins::expandable(*p)
@@ -4997,7 +4560,6 @@ impl Machine<'_> {
         })
     }
 
-    /// [`Machine::certain_head`] on the tokens `ahead` of the main loop.
     fn certain_list(&self, ahead: &[Token]) -> bool {
         let Some((&t, rest)) = ahead.split_first() else { return false };
         let Tok::Cs(sym) = t.tok else { return self.certain_chars(t, rest) };
@@ -5006,13 +4568,11 @@ impl Machine<'_> {
             .is_some_and(|m| self.certain_command(sym, m, rest, false))
     }
 
-    /// Whether the command `sym` meaning `m`, read before `rest`, makes no choice; `global` when
-    /// `\global` stands before it (tex.web § 1211).
+    /// `global`: `\global` stands before it (tex.web § 1211).
     fn certain_command(&self, sym: Sym, m: &Meaning, rest: &[Token], global: bool) -> bool {
         use crate::engine::builtins::Prefix;
         match m {
             Meaning::Primitive(Primitive::Relax | Primitive::BeginGroup) => !global,
-            // It ends the group on top, known to be a `\begingroup`'s with no list of its own (tex.web § 1063).
             Meaning::Primitive(Primitive::EndGroup) => {
                 !global
                     && self.env.group_kind() == Some(GroupKind::SemiSimple)
@@ -5035,20 +4595,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether `t` is concrete and means for certain what it means, if anything.
     fn certain_operand(&self, t: &Token) -> bool {
         self.concrete(t) && t.cs().is_none_or(|s| self.env.peek(s.0).is_none_or(|b| b.certain && b.may.is_none()))
     }
 
-    /// Whether `\futurelet` reads a name and two tokens of certain meaning from `rest` (tex.web § 1221).
     fn certain_futurelet(&self, rest: &[Token]) -> bool {
         matches!(rest, [n, a, b, ..] if n.cs().is_some() && self.concrete(n) && self.certain_operand(a) && self.certain_operand(b))
     }
 
-    /// Whether expanding `toks` as an `\edef` body does (tex.web § 478) makes no choice: characters,
-    /// unexpandable commands, protected macros, `\noexpand` and `\unexpanded` texts, and
-    /// parameterless macros whose texts are such. `top` reads `toks` up to the body's `}` and
-    /// gives the tokens read; a macro's text is read whole. `budget` bounds the tokens looked at.
+    /// As an `\edef` body expands (tex.web § 478). With `top`, reads up to the body's `}`.
     fn certain_expansion(&self, toks: &[Token], top: bool, depth: u8, budget: &mut u16) -> Option<usize> {
         let (mut level, mut i) = (0usize, 0);
         while let Some(t) = toks.get(i) {
@@ -5074,7 +4629,6 @@ impl Machine<'_> {
                         self.certain_expansion(&m.replacement_text, false, depth - 1, budget)?;
                     }
                     Meaning::Primitive(Primitive::NoExpand) => i += usize::from(self.concrete(toks.get(i)?)),
-                    // `\unexpanded` takes a balanced text that follows at once (eTeX manual § 3.4).
                     Meaning::Primitive(Primitive::Reinject) => {
                         toks.get(i).filter(|t| matches!(t.tok, Tok::Chr(_, Catcode::Begin)))?;
                         let mut d = 0usize;
@@ -5100,8 +4654,6 @@ impl Machine<'_> {
         (!top && level == 0).then_some(i)
     }
 
-    /// The lists the main loop reads next, through tokens given back (`true`: last one first) and
-    /// lists used up, up to the first file, pseudo file or the output routine's text ([`Machine::read`]).
     fn lists_ahead(&self) -> impl Iterator<Item = (&[Token], bool)> {
         self.input.iter().rev().map_while(|frame| match frame {
             Frame::Returned(back) => Some((&back[..], true)),
@@ -5115,12 +4667,10 @@ impl Machine<'_> {
         })
     }
 
-    /// The next token of [`Machine::lists_ahead`].
     fn token_ahead(&self) -> Option<Token> {
         self.lists_ahead().find_map(|(list, back)| if back { list.last() } else { list.first() }.copied())
     }
 
-    /// Adds the next [`AHEAD`] tokens of [`Machine::lists_ahead`] to `out`, fewer where they end.
     fn tokens_ahead(&self, out: &mut smallvec::SmallVec<[Token; AHEAD]>) {
         for (list, back) in self.lists_ahead() {
             let room = AHEAD - out.len();
@@ -5134,17 +4684,14 @@ impl Machine<'_> {
         }
     }
 
-    /// The meaning of `sym` where it is one, read unlogged: the command's run logs its own reads.
     fn certain_meaning(&self, sym: Sym) -> Option<&Meaning> {
         self.env.peek(sym.0).filter(|b| b.certain && b.may.is_none()).map(|b| &b.meaning)
     }
 
-    /// Whether `s` certainly means an unexpandable primitive.
     fn unexpandable(&self, s: Sym) -> bool {
         matches!(self.certain_meaning(s), Some(Meaning::Primitive(p)) if !crate::engine::builtins::expandable(*p))
     }
 
-    /// Whether `t` is a token whose read decides nothing: no unknown character or name, no active character.
     fn concrete(&self, t: &Token) -> bool {
         match t.tok {
             Tok::Cs(s) => !self.out.interner.own(s),
@@ -5153,13 +4700,10 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether `t` and the characters after it are typeset in horizontal mode up to a token that
-    /// ends the main loop's lookahead without expanding (tex.web § 1038): a brace or a primitive.
     fn certain_chars(&self, t: Token, rest: &[Token]) -> bool {
         let text = |t: &Token| {
             matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other | Catcode::Space)) && self.concrete(t)
         };
-        // `{` opens a simple group (tex.web § 1063).
         if matches!(t.tok, Tok::Chr(_, Catcode::Begin)) {
             return !self.between_rows();
         }
@@ -5172,8 +4716,6 @@ impl Machine<'_> {
             })
     }
 
-    /// Whether `\let` reads a name, an optional `=` and one space, and a token of certain meaning
-    /// from `rest` (tex.web § 1221).
     fn certain_let(&self, rest: &[Token]) -> bool {
         let Some((_, mut rest)) = rest.split_first().filter(|(n, _)| n.cs().is_some() && self.concrete(n)) else {
             return false;
@@ -5186,8 +4728,6 @@ impl Machine<'_> {
         rest.first().is_some_and(|t| self.certain_operand(t))
     }
 
-    /// Whether `\def` reads a name, a parameter text and a balanced text that lie whole and
-    /// concrete in `rest` (tex.web § 473); `expand` (`\edef`) whose expansion makes no choice.
     fn certain_def(&self, rest: &[Token], expand: bool) -> bool {
         if rest.first().is_none_or(|n| n.cs().is_none_or(|s| self.is_one_of_names(s))) {
             return false;
@@ -5218,8 +4758,7 @@ impl Machine<'_> {
         false
     }
 
-    /// Whether a call of `m` reads arguments that lie whole in `rest`, concrete, of certain
-    /// meaning, with no `\outer` name and, unless `\long`, no `\par` (tex.web §§ 336, 392).
+    /// tex.web §§ 336, 392.
     fn certain_call(&self, sym: Sym, m: &Rc<MacroDef>, rest: &[Token]) -> bool {
         let text = &m.parameter_text;
         if m.arg_spec.is_some() || text.brace_end || self.call_hooked(sym, m) {
@@ -5238,8 +4777,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Whether `m` sets or changes a count register (tex.web §§ 1224, 1236) by a number written in
-    /// digits that ends in `rest`, before a token that does not expand (§ 444).
     fn certain_write(&self, m: &Meaning, mut rest: &[Token]) -> bool {
         let operand = |r: &[Token]| r.first().and_then(|t| t.cs()).and_then(|s| self.certain_meaning(s));
         use crate::engine::tex::RegKind;
@@ -5253,7 +4790,6 @@ impl Machine<'_> {
             Some(Meaning::Primitive(Primitive::Register(kind @ (RegKind::Count | RegKind::Dimen)))) => (false, *kind),
             _ => return false,
         };
-        // A dimension is set or advanced by one; any register is multiplied or divided by a number.
         let dimen = kind == RegKind::Dimen && matches!(arith, None | Some(crate::engine::builtins::Arith::Advance));
         if self.after_assignment.is_some() || self.mode.meets(crate::engine::mode::Modes::ANY_MATH) {
             return false;
@@ -5266,7 +4802,6 @@ impl Machine<'_> {
         };
         let digit = |t: &Token| matches!(t.tok, Tok::Chr('0'..='9', Catcode::Other));
         let space = |t: &Token| matches!(t.tok, Tok::Chr(' ', Catcode::Space));
-        // The register's number, then blanks: its optional space and those before `=` or `by`.
         if !named && skip(&mut rest, &digit) == 0 {
             return false;
         }
@@ -5283,7 +4818,6 @@ impl Machine<'_> {
         if skip(&mut rest, &digit) == 0 {
             return false;
         }
-        // A dimension's fraction and unit (tex.web §§ 448, 458), then its optional space.
         if dimen {
             if is(rest.first(), '.', Catcode::Other) || is(rest.first(), ',', Catcode::Other) {
                 rest = &rest[1..];

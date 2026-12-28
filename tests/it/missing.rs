@@ -15,20 +15,18 @@ const DOC: &str = "\\documentclass{article}\n\\usepackage{satexhue}\n\\begin{doc
 const HUE: &str = "\\ProvidesPackage{satexhue}\n\\RequirePackage{satextint}\n\\newcommand\\Hue{\\Tint}\n";
 const TINT: &str = "\\ProvidesPackage{satextint}\n\\newcommand\\Tint{t}\n";
 
-/// A repository in `dir`, as its address: `satexhue` needs `satextint`, whose archive is relocatable. `broken`: the
-/// archives are not the ones its list names.
 fn repository(dir: &Path, broken: bool) -> String {
     let at = dir.join("repo");
     let mut list = "name 00texlive.config\ndepend release/2026\n\n".to_string();
-    for (name, depend, inside, listed, text) in [
+    for (name, more, inside, listed, text) in [
         ("satexhue", "depend satextint\n", "texmf-dist/tex/latex/satexhue/satexhue.sty", "texmf-dist", HUE),
-        ("satextint", "", "tex/latex/satextint/satextint.sty", "RELOC", TINT),
+        ("satextint", "relocated 1\n", "tex/latex/satextint/satextint.sty", "RELOC", TINT),
     ] {
         let info = format!("tlpkg/tlpobj/{name}.tlpobj");
         let packed = xz(&tar(&[(inside, text.as_bytes()), (&info, b"name")]));
         let sum = if broken { "0".repeat(128) } else { satex::util::digest::sha512(&packed) };
         list += &format!(
-            "name {name}\n{depend}containersize {}\ncontainerchecksum {sum}\nrunfiles size=1\n {listed}/tex/latex/{name}/{name}.sty\n\n",
+            "name {name}\n{more}containersize {}\ncontainerchecksum {sum}\nrunfiles size=1\n {listed}/tex/latex/{name}/{name}.sty\n\n",
             packed.len()
         );
         std::fs::create_dir_all(at.join("archive")).unwrap();
@@ -51,12 +49,10 @@ fn config(dir: &Path, broken: bool) -> Config {
     cfg
 }
 
-/// What `answer` to the question brings: whether to run again, what the user's config holds then, and the files there.
 fn answered(name: &str, answer: &str, change: impl Fn(&mut Config), broken: bool) -> (bool, String, usize, String) {
     let dir = scratch(name);
     let mut cfg = config(&dir, broken);
     change(&mut cfg);
-    // of the tests' own cache, which holds the kernel: that of `dir` is new and holds no package either
     let analysis = Machine::analyze(DOC, None, &crate::support::config());
     let (global, mut out) = (dir.join("satex.yaml"), Vec::new());
     let again = offer(&analysis, &cfg, true, Some(&global), &mut Cursor::new(answer), &mut out);
@@ -66,7 +62,6 @@ fn answered(name: &str, answer: &str, change: impl Fn(&mut Config), broken: bool
     (again, kept, there, String::from_utf8(out).unwrap())
 }
 
-/// Yes and never are kept, Enter and an end of input are "not now", and no answer but yes touches the network.
 #[test]
 fn a_package_comes_only_with_a_yes() {
     let ask = |_: &mut Config| {};
@@ -83,14 +78,12 @@ fn a_package_comes_only_with_a_yes() {
     assert!(!again && there == 0 && said.is_empty(), "{said}");
 }
 
-/// An archive that is not the one the package list names is not unpacked.
 #[test]
 fn an_archive_with_another_digest_is_refused() {
     let (again, _, there, said) = answered("digest", "y\n", |_| {}, true);
     assert!(!again && there == 0 && said.contains("SHA-512"), "{said}");
 }
 
-/// The package list of yesterday does not refuse the archive of today.
 #[test]
 fn an_archive_newer_than_the_kept_list_is_read_by_a_new_list() {
     let dir = scratch("renewed");
@@ -106,7 +99,6 @@ fn an_archive_newer_than_the_kept_list_is_read_by_a_new_list() {
     assert!(run(&mut said), "{}", String::from_utf8(said).unwrap());
 }
 
-/// A package that is there, but whose file the run does not find, is no reason to run again: `lint` did so without end.
 #[test]
 fn a_file_missing_from_a_package_that_came_starts_no_run() {
     let dir = scratch("gone");
@@ -121,7 +113,6 @@ fn a_file_missing_from_a_package_that_came_starts_no_run() {
     assert!(!run(), "nothing came, yet another run is to follow");
 }
 
-/// A missing picture or chapter is the author's own file: no question, no package of that name.
 #[test]
 fn a_missing_picture_is_no_missing_package() {
     if !crate::support::installed() {
@@ -137,7 +128,6 @@ fn a_missing_picture_is_no_missing_package() {
     assert!(!again && said.is_empty(), "{}", String::from_utf8(said).unwrap());
 }
 
-/// The run goes on with what it lacked where the user's config says so. A project's own `satex.yaml` allows nothing.
 #[test]
 fn a_lint_reads_what_it_downloaded() {
     if !crate::support::installed() {
@@ -172,7 +162,6 @@ fn a_lint_reads_what_it_downloaded() {
     );
     std::fs::remove_file(project.join("satex.yaml")).unwrap();
     std::fs::write(user.join("satex.yaml"), &allowed).unwrap();
-    // read by satex, and still not there for LaTeX
     let reads = |found: &str| !found.contains("unresolved-file") && found.contains("uninstalled-package");
     let (found, said) = lint();
     assert!(reads(&found) && said.contains("downloaded 2 packages"), "{found} {said}");
@@ -180,8 +169,6 @@ fn a_lint_reads_what_it_downloaded() {
     assert!(reads(&found) && !said.contains("downloaded"), "{found} {said}");
 }
 
-/// The editor asks once, keeps the answer, and its findings are those of the run with the packages,
-/// which LaTeX still lacks.
 #[test]
 fn the_editor_asks_and_runs_again() {
     if !crate::support::installed() {

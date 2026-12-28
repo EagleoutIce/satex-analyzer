@@ -1,14 +1,5 @@
-//! Packages as they ship: a folder, a `.zip` or a `.tar` (plain, `.gz`, `.xz` or `.bz2`).
-//!
-//! An archive becomes a project root of its own: its files are unpacked once into a folder named by the
-//! archive's SHA-256 under the cache folder, and later runs reuse it. Every entry is checked on the way
-//! (no absolute path, no `..`, no link made) and the sizes against [`Archive`], so no archive writes
-//! outside its folder or fills the disk. The unpacking is pure Rust and the same on every target.
-//!
-//! A package is analyzed as itself: each documented source, each package or class file no batch file
-//! writes, and each document of it is a root. A `.dtx` with an `.ins` has no `.sty` yet. The `.ins` runs
-//! in the engine (`load.unpack`, [`crate::project::literate`]), so `\usepackage{pkg}` reads what docstrip
-//! writes, and the package's folders stand on the search path ahead of the distribution.
+//! Packages as a folder, `.zip` or `.tar`, unpacked once into the cache folder under the archive's hash. Every entry is
+//! checked, so no archive writes outside its folder or fills the disk.
 
 use crate::util::ends::{BATCH, Ends as _};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,21 +8,15 @@ use std::path::{Path, PathBuf};
 
 use crate::project::config::{Archive, Config};
 
-/// What a package given as a path comes to.
 #[derive(Debug, Clone)]
 pub struct Package {
-    /// The folder with its files.
     pub root: PathBuf,
-    /// The files that are analyzed as themselves, the one that stands for the package first.
     pub roots: Vec<PathBuf>,
-    /// Every docstrip batch file it ships.
     pub batches: Vec<PathBuf>,
-    /// Every folder that holds files a run may read, for the search path.
     pub dirs: Vec<PathBuf>,
 }
 
 impl Package {
-    /// The names `\\usepackage` loads its styles by, those its documented sources are named for included.
     pub fn loadable(&self) -> Vec<String> {
         let style = |p: &&PathBuf| p.extension().is_some_and(|e| e == "dtx") || p.is_package_file();
         let names: BTreeSet<String> =
@@ -40,14 +25,11 @@ impl Package {
     }
 }
 
-/// The package `path` is: a folder, or an archive unpacked. `None` for any other file (a `.dtx`, a `.sty`
-/// or a document), which a run reads as it is.
 pub fn open(path: &Path, cfg: &Config) -> Result<Option<Package>, String> {
     let fail = |e: String| format!("{}: {e}", path.display());
     let root = if path.is_dir() {
         path.to_path_buf()
     } else {
-        // What it is stands in its first tar header: only an archive is read whole here.
         if crate::util::head(path, 512).ok().and_then(|head| Format::sniff(&head)).is_none() {
             return Ok(None);
         }
@@ -57,8 +39,6 @@ pub fn open(path: &Path, cfg: &Config) -> Result<Option<Package>, String> {
     discover(&root, cfg).map(Some).map_err(fail)
 }
 
-/// The `--set` assignments that put `package` on the search path ahead of the distribution and let its
-/// batch files write what the run reads.
 pub fn settings(package: &Package) -> Vec<String> {
     let list = |paths: &[PathBuf]| {
         serde_json::to_string(&paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>()).unwrap_or_default()
@@ -85,7 +65,6 @@ enum Format {
 }
 
 impl Format {
-    /// What the first bytes say, not the name: a download keeps no extension.
     fn sniff(bytes: &[u8]) -> Option<Format> {
         match bytes {
             [b'P', b'K', 3 | 5, 4 | 6, ..] => Some(Format::Zip),
@@ -98,27 +77,23 @@ impl Format {
     }
 }
 
-/// The files an archive holds, checked against the limits as they come.
 struct Files<'a> {
     limits: &'a Archive,
     files: BTreeMap<PathBuf, Vec<u8>>,
-    /// The folders `files` lie in, each one made on the disk.
     folders: BTreeSet<PathBuf>,
     size: u64,
 }
 
-/// The longest name of an entry: no system opens a longer path.
 const LONGEST_NAME: usize = 4096;
 
 impl Files<'_> {
-    /// `name` as a path below the archive's folder. `None` for the folder itself.
     fn path(name: &str) -> Result<Option<PathBuf>, String> {
         if name.len() > LONGEST_NAME {
             return Err(format!("an entry's name has {} bytes, past the {LONGEST_NAME} of a path", name.len()));
         }
         let name = name.replace('\\', "/");
-        // On Windows a drive in any part starts a path of its own (`pkg/C:x.sty`). Refused everywhere, so an archive is
-        // read the same on every system. `fig:x.pdf` is a name.
+        // On Windows a drive in any part starts a path of its own. It is refused everywhere, so an archive reads the
+        // same on every system.
         let drive = |part: &str| matches!(part.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
         if name.starts_with('/') || name.contains('\0') || name.split('/').any(drive) {
             return Err(format!("entry `{name}` is an absolute path"));
@@ -133,7 +108,6 @@ impl Files<'_> {
         Ok((!out.as_os_str().is_empty()).then_some(out))
     }
 
-    /// Whether a file of `size` bytes still fits.
     fn fits(&self, name: &str, size: u64) -> Result<(), String> {
         let (max_file, max_size) = (self.limits.max_file.as_u64(), self.limits.max_size.as_u64());
         if size > max_file {
@@ -145,7 +119,6 @@ impl Files<'_> {
         self.counted(1)
     }
 
-    /// Whether `more` files or folders still fit.
     fn counted(&self, more: usize) -> Result<(), String> {
         match self.files.len() + self.folders.len() + more > self.limits.max_files {
             true => Err(format!("it holds more than archive.max_files ({}) files and folders", self.limits.max_files)),
@@ -158,7 +131,6 @@ impl Files<'_> {
         self.fits(name, data.len() as u64)?;
         self.size += data.len() as u64;
         for folder in path.ancestors().skip(1).filter(|f| !f.as_os_str().is_empty()) {
-            // those above a known one are known
             if !self.folders.insert(folder.to_path_buf()) {
                 break;
             }
@@ -168,13 +140,11 @@ impl Files<'_> {
         Ok(())
     }
 
-    /// An entry that is no file (a folder, a link, a device): never made, its name is checked all the same.
     fn skip(name: &str) -> Result<(), String> {
         Self::path(name).map(|_| ())
     }
 }
 
-/// The files of the archive `bytes`, checked against `limits` as they come.
 fn read<'a>(bytes: &[u8], limits: &'a Archive) -> Result<Files<'a>, String> {
     let mut found = Files { limits, files: BTreeMap::new(), folders: BTreeSet::new(), size: 0 };
     match Format::sniff(bytes).ok_or("not an archive")? {
@@ -184,12 +154,15 @@ fn read<'a>(bytes: &[u8], limits: &'a Archive) -> Result<Files<'a>, String> {
     Ok(found)
 }
 
-/// Each file of the archive `bytes` by its path inside it.
 pub fn files(bytes: &[u8], limits: &Archive) -> Result<BTreeMap<PathBuf, Vec<u8>>, String> {
     Ok(read(bytes, limits)?.files)
 }
 
-/// The one file `bytes` packs (`.xz`, `.gz`, `.bz2`), at most `archive.max_size` long.
+/// Whether `bytes` are an archive or a packed file, by how they begin.
+pub fn is_packed(bytes: &[u8]) -> bool {
+    Format::sniff(bytes).is_some()
+}
+
 pub fn unpacked(bytes: &[u8], limits: &Archive) -> Result<Vec<u8>, String> {
     match Format::sniff(bytes) {
         Some(Format::Tar(compression)) => decompress(compression, bytes, limits),
@@ -199,7 +172,6 @@ pub fn unpacked(bytes: &[u8], limits: &Archive) -> Result<Vec<u8>, String> {
 
 const MARKER: &str = ".satex-unpacked";
 
-/// `bytes` unpacked below the cache folder, once per archive: the folder it unpacks to.
 #[allow(clippy::disallowed_methods)] // only into a folder made anew
 fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     Format::sniff(bytes).ok_or("not an archive")?;
@@ -209,7 +181,6 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     let dir = store.join(&crate::util::digest::sha256(bytes)[..32]);
     let marker = dir.join(MARKER);
     if let Ok(done) = crate::util::read_to_string(&marker) {
-        // the limits hold for a folder a looser run unpacked as for a new one
         let mut counts = done.split_whitespace().filter_map(|n| n.parse::<u64>().ok());
         let (files, size) = (counts.next().unwrap_or(u64::MAX), counts.next().unwrap_or(u64::MAX));
         if files > cfg.archive.max_files as u64 || size > cfg.archive.max_size.as_u64() {
@@ -239,7 +210,6 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
         _ = std::fs::remove_dir_all(&part);
         return Err(format!("unpacking: {e}"));
     }
-    // another run may have unpacked the same archive meanwhile: its folder stands
     if std::fs::rename(&part, &dir).is_err() {
         _ = std::fs::remove_dir_all(&part);
         if !marker.exists() {
@@ -249,7 +219,6 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
     Ok(single(&dir))
 }
 
-/// The one folder an archive holds at its top (`pkg-1.0/`), else the folder itself.
 fn single(dir: &Path) -> PathBuf {
     let top: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
@@ -264,8 +233,7 @@ fn single(dir: &Path) -> PathBuf {
     }
 }
 
-/// The deflate stream `data` begins with, at most `limit` bytes unpacked, and how many of `data` it took. `Err(None)`:
-/// it unpacks to more.
+/// `Err(None)`: it unpacks to more than `limit`.
 fn inflated(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Option<String>> {
     use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus, inflate::stream::InflateState};
     let mut state = InflateState::new_boxed(DataFormat::Raw);
@@ -286,14 +254,13 @@ fn inflated(data: &[u8], limit: usize) -> Result<(Vec<u8>, usize), Option<String
     }
 }
 
-/// `bytes` without their compression, at most `archive.max_size` long.
 fn decompress(compression: Compression, bytes: &[u8], limits: &Archive) -> Result<Vec<u8>, String> {
     let limit = limits.max_size.as_u64() as usize;
     let too_large = || format!("it unpacks to more than archive.max_size ({limit} bytes)");
     match compression {
         Compression::None => Ok(bytes.to_vec()),
         Compression::Gzip => {
-            // One member after the other makes the file (RFC 1952 § 2.2).
+            // tex.web § 2.2
             let (mut out, mut rest) = (Vec::new(), bytes);
             while !rest.is_empty() {
                 let (mut at, flags) = (10, *rest.get(3).ok_or("truncated gzip")?);
@@ -314,9 +281,7 @@ fn decompress(compression: Compression, bytes: &[u8], limits: &Archive) -> Resul
                 let body = rest.get(at..).ok_or("truncated gzip")?;
                 let (part, taken) = inflated(body, limit - out.len()).map_err(|e| e.unwrap_or_else(too_large))?;
                 out.extend(part);
-                // its checksum and length
                 rest = body.get(taken + 8..).ok_or("truncated gzip")?;
-                // `tar` pads a file to whole blocks
                 if rest.iter().all(|&b| b == 0) {
                     break;
                 }
@@ -348,7 +313,6 @@ fn le32(b: &[u8], at: usize) -> Result<usize, String> {
         .ok_or_else(|| "truncated archive".into())
 }
 
-/// The entries of a zip file, by its central directory.
 fn unzip(bytes: &[u8], out: &mut Files) -> Result<(), String> {
     let from = bytes.len().saturating_sub(22 + 65535);
     let end = bytes[from..]
@@ -378,7 +342,6 @@ fn unzip(bytes: &[u8], out: &mut Files) -> Result<(), String> {
         if flags & 1 != 0 {
             return Err(format!("`{name}` is encrypted"));
         }
-        // the sizes are checked before the bytes are made
         out.fits(&name, size as u64)?;
         if bytes.get(local..local + 4) != Some(b"PK\x03\x04") {
             return Err(format!("`{name}` has no local header"));
@@ -399,18 +362,15 @@ fn unzip(bytes: &[u8], out: &mut Files) -> Result<(), String> {
     Ok(())
 }
 
-/// A tar field's text up to its first NUL.
 fn text(field: &[u8]) -> String {
     String::from_utf8_lossy(field.split(|&b| b == 0).next().unwrap_or_default()).into_owned()
 }
 
-/// A `key=value` record of a pax header (`LEN key=value`).
 fn pax(body: &[u8], key: &str) -> Option<String> {
     let text = String::from_utf8_lossy(body);
     text.lines().find_map(|line| line.split_once(' ')?.1.strip_prefix(key)?.strip_prefix('=').map(String::from))
 }
 
-/// The files of a tar stream. Folders, links and devices are named safely but not made.
 fn untar(data: &[u8], out: &mut Files) -> Result<(), String> {
     let (mut at, mut long, mut spelled) = (0, None::<String>, None::<String>);
     while at + 512 <= data.len() {
@@ -447,7 +407,6 @@ fn untar(data: &[u8], out: &mut Files) -> Result<(), String> {
     Ok(())
 }
 
-/// The package files below `root`, and which of them are analyzed as themselves.
 fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
     let walk = walkdir::WalkDir::new(root).max_depth(8).into_iter().filter_entry(|e| {
         let name = e.file_name().to_string_lossy();
@@ -458,7 +417,6 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
     files.sort();
     let ext = |p: &Path| p.extension().and_then(|e| e.to_str()).unwrap_or_default().to_string();
     let batches: Vec<PathBuf> = files.iter().filter(|p| ext(p) == BATCH).cloned().collect();
-    // what the batch files write is no root: the documented source it comes from is
     let written = crate::project::literate::unpacked(&batches, cfg);
     let stem = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut roots: Vec<PathBuf> = files
@@ -473,8 +431,6 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         })
         .cloned()
         .collect();
-    // the one that stands for the package first: a documented source a batch file is named for, then any
-    // documented source, then a package or class, then a document
     let rank = |p: &PathBuf| {
         let kind = match ext(p).as_str() {
             "dtx" if batches.iter().any(|b| stem(b) == stem(p)) => 0,
@@ -491,7 +447,6 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
         );
     }
     roots.extend(batches.first().filter(|_| roots.is_empty()).cloned());
-    // every folder: a run may ask for any name
     let mut dirs: Vec<PathBuf> = files.iter().filter_map(|p| p.parent().map(Path::to_path_buf)).collect();
     dirs.insert(0, root.to_path_buf());
     dirs.sort_by_key(|d| d.components().count());
@@ -503,7 +458,6 @@ fn discover(root: &Path, cfg: &Config) -> Result<Package, String> {
 mod broken_input {
     use super::*;
 
-    /// An archive cut or garbled anywhere is refused or unpacked.
     #[test]
     fn no_archive_is_too_broken() {
         let limits = crate::project::config::Config::default().archive;
@@ -522,7 +476,6 @@ mod broken_input {
         for bytes in crate::util::damaged(&zip) {
             let _ = unzip(&bytes, &mut fresh());
         }
-        // the first record and a block of its data: every byte of 1536 overwritten is past the time
         for bytes in crate::util::damaged(&tar[..600]) {
             let mut padded = bytes;
             padded.resize(1536, 0);

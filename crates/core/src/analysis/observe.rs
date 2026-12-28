@@ -1,9 +1,9 @@
-//! Facts the interpreter notes as a construct runs, rather than by
-//! modeling the command that caused it: `\write` lines and their keys,
-//! what a `\csname` was formed for, payloads handed to the PDF writer.
+//! Facts noted as a construct runs: `\write` lines and their keys, what a `\csname` was formed for, payloads of the PDF
+//! writer.
 
 use crate::analysis::facts::Code;
 use crate::analysis::facts::CsnameRole;
+use crate::analysis::graph::ControlDep;
 use crate::analysis::machine::Machine;
 use crate::analysis::roles::Ty;
 use crate::engine::builtins::{Cond, OccKind, PdfOp, Primitive};
@@ -13,7 +13,6 @@ use crate::plugins::bib::{BIBDATA, DATASOURCE};
 use crate::util::ends::Ends as _;
 use std::rc::Rc;
 
-/// TeX read the token at `span` as `ty`: a fact of the user's own files.
 pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
     if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
         return;
@@ -22,17 +21,14 @@ pub fn arg_type(m: &mut Machine, span: Span, ty: Ty) {
     typed(m, span, ty);
 }
 
-/// [`arg_type`] without the open-record note. Repeats change nothing, so a replay makes it once.
 pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
     if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
         return;
     }
-    // A `\csname`'s token stands at the name's first character: a name reader (`\def`) reads it.
     if ty == Ty::Cs && m.out.facts.slots.contains_key(&span) {
         return;
     }
     let slot = m.out.facts.types.entry(span).or_insert(crate::analysis::roles::Ty::Bottom);
-    // Likewise a register formed by `\csname`, and an overlay spec: readers see its parts.
     if ty == Ty::Overlay {
         *slot = ty;
     }
@@ -40,7 +36,6 @@ pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
         return;
     }
     *slot = slot.join(ty);
-    // Lengths record the font their `em` and `ex` read in.
     if matches!(ty, Ty::Dimen | Ty::Glue | Ty::Reg(RegKind::Dimen | RegKind::Skip)) {
         let font = m.observed_font_state();
         let fonts = m.out.facts.length_fonts.entry(span).or_default();
@@ -50,8 +45,6 @@ pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
     }
 }
 
-/// The arguments a parameter text reads between literal `<` and `>` (`\\def\\a<#1>`): overlay
-/// specifications, typed at their first token.
 pub fn between_angles(m: &mut Machine, text: &crate::engine::tex::ParameterText, arguments: &[Vec<Token>]) {
     use crate::engine::tex::ParamItem as P;
     let angle = |i: Option<&P>, c: char| matches!(i, Some(P::Lit(Tok::Chr(d, Catcode::Other))) if *d == c);
@@ -67,18 +60,15 @@ pub fn between_angles(m: &mut Machine, text: &crate::engine::tex::ParameterText,
     }
 }
 
-/// Fonts kept per length: a length read in more is shown against these.
 const LENGTH_FONTS: usize = 8;
 
-/// A `\csname` formed `name` from the user's text at `at`, its first `from`
-/// characters put before it by the code: the kind of name the text is
-/// (`pgf@sh@ns@` a node, `r@` a label, `color@` a color).
+/// `name` was formed by `\csname` from the user's text at `at`, after `from` characters the code put before it. That
+/// prefix tells the kind of name (`pgf@sh@ns@` a node, `r@` a label, `color@` a color).
 pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
     if from == 0 || !m.own_file(at.file) || m.out.facts.slots.len() >= m.cfg.limits.facts {
         return;
     }
     let prefix: String = name.chars().take(from).collect();
-    // A color or listings-language name: the text is such a name.
     if let Some((_, kind)) = NAMED.iter().find(|(p, _)| *p == prefix) {
         arg_type(m, at, crate::analysis::roles::Ty::Key(*kind));
     }
@@ -86,9 +76,8 @@ pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
     m.out.facts.slots.entry(at).or_insert(prefix);
 }
 
-/// A `\csname…\endcsname` just formed `name`, `next` behind it where the input stands elsewhere.
 pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
-    // `\end{x}` forms `endx` while the body's font still holds. Once its group closes, the font is the outer one.
+    // `\end{x}` forms `endx` while the body's font still holds.
     if let Some(environment) = name.strip_prefix("end")
         && m.in_nullfont()
         && !m.nullfont_ends.iter().any(|e| &**e == environment)
@@ -97,50 +86,39 @@ pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
     }
     let role = role(m, span, next);
     m.note_csname(span, role);
-    // `\let\x=\csname…\endcsname` reads the name like a use: cleveref's
-    // `\cref@getref` takes `\r@⟨label⟩@cref` this way.
     if matches!(role, CsnameRole::Use | CsnameRole::Test | CsnameRole::LetTo) {
         read_name(m, name);
         named_color(m, name, role, span);
     }
 }
 
-/// An `\ifcsname…\endcsname` just tested `name`: a read, and a color's test (`\@ifundefinedcolor`).
 pub fn tested(m: &mut Machine, name: &str, span: Span) {
     read_name(m, name);
     named_color(m, name, CsnameRole::Test, span);
 }
 
-/// A use of `name` where it is a color's control sequence.
 fn named_color(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
-    // A document color's name has an extra `\@backslashchar` before `color@`, unlike
-    // xcolor's dispatch macros like "color@rgb": COLOR_NAME_PREFIX tells them apart.
+    // A document color is `\@backslashchar` then `color@`. xcolor's dispatch macros such as `color@rgb` lack the
+    // backslash.
     if let Some(color_name) = name.strip_prefix(COLOR_NAME_PREFIX).filter(|c| !c.is_empty()) {
         color_use(m, name, color_name, role, span);
     }
 }
 
-/// A color control sequence's name prefix: `\@backslashchar` then `color@`.
 const COLOR_NAME_PREFIX: &str = "\\color@";
 
-/// What listings forms a language's driver under: `\lstlang@⟨language⟩$⟨dialect⟩`, lowercase
-/// (listings.sty, `\lst@DefDriver`).
 pub const LISTINGS_PREFIX: &str = "lstlang@";
 
-/// The prefixes a `\csname` puts before the text of a kind of name.
 const NAMED: [(&str, crate::analysis::roles::KeyKind); 2] = [
     (COLOR_NAME_PREFIX, crate::analysis::roles::KeyKind::Color),
     (LISTINGS_PREFIX, crate::analysis::roles::KeyKind::Language),
 ];
 
-/// A use, test, or `\colorlet` source of `\color@⟨name⟩`. `full` is the
-/// control sequence's own name text, for looking its meaning up.
 fn color_use(m: &mut Machine, full: &str, color_name: &str, role: CsnameRole, span: Span) {
-    // Package uses are recorded too: a replay pushes the cached fact again, so hit and miss agree.
+    // Recorded for packages too, so that a cache hit and a miss give the same facts.
     if m.out.facts.color_uses.len() >= m.cfg.limits.facts {
         return;
     }
-    // the document's call, not the package macro that formed the name
     let span = m.call_site(span);
     let defined = color_name_defined(m, full);
     let call = m.file_call.map(|(_, at)| m.own_site(at));
@@ -161,38 +139,29 @@ fn color_name_defined(m: &mut Machine, full: &str) -> bool {
     sym.is_some_and(|sym| !matches!(m.env.meaning(sym), crate::engine::tex::Meaning::Undefined))
 }
 
-/// The control sequence of color `name` as facts hold it, in the engine's encoding.
 fn color_cs(name: &str) -> String {
     format!("{COLOR_NAME_PREFIX}{}", crate::engine::source::recode(name))
 }
 
-/// Whether color `name` is defined, as a use of it now says ([`color_use`]).
 pub(crate) fn color_defined(m: &mut Machine, name: &str) -> bool {
     color_name_defined(m, &color_cs(name))
 }
 
-/// A use of color `name` a kept effect makes again ([`color_use`]), at the call standing now.
 pub(crate) fn color_use_named(m: &mut Machine, name: &str, role: CsnameRole, span: Span) {
     color_use(m, &color_cs(name), name, role, span);
 }
 
-/// `\color@⟨name⟩` was just (re)defined or `\let`-aliased: xcolor stores
-/// every color as `\xcolor@{cls}{drv}{model}{spec}` in one of its core
-/// models (xcolor § 2.5, `\XC@definec@lor`). Fired from
-/// [`crate::analysis::machine::Machine::define`], so `\definecolor`, `\providecolor`,
-/// `\colorlet` and `\definecolorset` all arrive here alike.
+/// A color was defined or `\let`: xcolor stores it as `\xcolor@{cls}{drv}{model}{spec}` (§ 2.5, `\XC@definec@lor`).
+/// Called from [`crate::analysis::machine::Machine::define`], so every way of defining a color arrives here.
 pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Meaning, by: Sym, span: Span) {
     let Some(color_name) = name.strip_prefix(COLOR_NAME_PREFIX) else { return };
-    // A package-defined color is recorded too (see `color_use`).
     if color_name.is_empty() || m.out.facts.colors.len() >= m.cfg.limits.facts {
         return;
     }
     let value = meaning.as_macro().and_then(|mac| parse_stored_color(m, &mac.replacement_text));
     let via = m.file_call.map(|(sym, _)| sym);
-    // A package's own call declares nothing the document wrote.
     let from_document = m.file_call.is_some_and(|(_, at)| m.project_file(at.file));
     let declared = from_document.then(|| declared_spec(m, color_name)).flatten();
-    // The name's slot ([`slot`]) says how much of it the code put before the document's text.
     let shown = (m.name_token.and_then(|t| m.out.facts.slots.get(&t.span)))
         .and_then(|prefix| name.strip_prefix(prefix.as_str()))
         .filter(|rest| !rest.is_empty())
@@ -213,9 +182,8 @@ pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Mean
     });
 }
 
-/// `\@currentlabel` was just defined by a `\refstepcounter`: of the environment itself while its
-/// `\begin` or `\end` runs or in its display, of a list under a document `\item` (source2e,
-/// ltlists.dtx `\@item`), else of a command in a body (`\section` in `multicols`).
+/// `\@currentlabel` was defined by `\refstepcounter`: it numbers the environment while its `\begin`, `\end` or display
+/// runs, a list under a document `\item` (source2e, ltlists.dtx `\@item`), else a command in the body.
 pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
     if name != "@currentlabel" {
         return;
@@ -236,8 +204,6 @@ pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
     }
     let Some(mac) = meaning.as_macro() else { return };
     let label = crate::engine::tex::label_text_of(&mac.replacement_text, &m.out.interner);
-    // `\usecounter{\@enumctr}` keeps the name behind a macro: follow
-    // parameterless one-token bodies to the text.
     let mut counter = m.out.interner.lookup("@listctr");
     let mut text = None;
     for _ in 0..4 {
@@ -264,12 +230,9 @@ pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
     m.out.facts.items.push(crate::analysis::facts::ListItem { span, counter, value, label, certain });
 }
 
-/// `\xcolor@{cls}{drv}{model}{spec}`, as `\XC@definec@lor` stores every
-/// color (xcolor.sty): read the last two groups back as a [`Colors`].
 fn parse_stored_color(m: &Machine, body: &[Token]) -> Option<crate::engine::value::Colors> {
     let xcolor_at = m.out.interner.lookup("xcolor@");
     let found = body.iter().position(|t| matches!(t.tok, Tok::Cs(sym) if Some(sym) == xcolor_at));
-    // without xcolor the macro holds what setting the color writes (color.sty § "driver interface")
     let Some(start) = found else {
         let plain = body.iter().all(|t| matches!(t.tok, Tok::Chr(..)));
         let color = plain.then(|| set_color(&crate::engine::tex::text_of(body, &m.out.interner)))??;
@@ -283,8 +246,6 @@ fn parse_stored_color(m: &Machine, body: &[Token]) -> Option<crate::engine::valu
     Some(crate::engine::value::Colors::exact(color))
 }
 
-/// The color a driver's operators set: PDF's `r g b rg r g b RG` (`g`, `k` alike), or dvips'
-/// and xdvipdfmx's `rgb r g b` (`gray`, `cmyk` alike).
 fn set_color(operators: &str) -> Option<crate::engine::value::Color> {
     use crate::engine::value::Model;
     let words: Vec<&str> = operators.split_whitespace().collect();
@@ -294,7 +255,6 @@ fn set_color(operators: &str) -> Option<crate::engine::value::Color> {
         "rgb" => (Model::Rgb, rest),
         "cmyk" => (Model::Cmyk, rest),
         _ => {
-            // the fill operators, then the same in upper case for strokes
             let half = words.len() / 2;
             let (fill, stroke) = words.split_at(half);
             let (&op, parts) = fill.split_last()?;
@@ -311,22 +271,17 @@ fn set_color(operators: &str) -> Option<crate::engine::value::Color> {
     crate::engine::value::parse_color(model, &parts.join(","))
 }
 
-/// `\XC@definec@lor` expansions with five arguments, by the color name each read,
-/// oldest first, and how many were scanned: [`declared_spec`] reads only new ones
-/// (quadratic per color under beamer's themes).
+/// `\XC@definec@lor` expansions with five arguments by color name, oldest first. [`declared_spec`] scans only new ones,
+/// else it is quadratic under beamer's themes.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ColorSpecs {
     scanned: usize,
     by_name: Vec<(usize, String)>,
 }
 
-/// The model and spec text `\XC@definec@lor` read for `color_name`, from the
-/// kept argument capture. `None` when arguments aren't kept, so `declared`
-/// stays unclaimed rather than guessed.
 fn declared_spec(m: &mut Machine, color_name: &str) -> Option<(crate::engine::value::Model, String, Span)> {
     let target = m.out.interner.lookup("XC@definec@lor")?;
     let (expansions, index) = (&m.out.facts.expansions, &mut m.color_specs);
-    // Expansions only grow (a reset clears both), so a shorter list is another run's.
     if index.scanned > expansions.len() {
         *index = ColorSpecs::default();
     }
@@ -346,8 +301,6 @@ fn declared_spec(m: &mut Machine, color_name: &str) -> Option<(crate::engine::va
     })
 }
 
-/// Split `toks` into `n` balanced brace groups written back to back
-/// (`{a}{b}{c}{d}`), as xcolor always writes them.
 fn brace_groups(toks: &[Token], n: usize) -> Option<Vec<&[Token]>> {
     let mut out = Vec::with_capacity(n);
     let mut i = 0;
@@ -363,9 +316,7 @@ fn brace_groups(toks: &[Token], n: usize) -> Option<Vec<&[Token]>> {
     Some(out)
 }
 
-/// What a `\pdfcolorstack` does to the drawing, as a literal: a set color is
-/// its operators (xcolor's `0 1 0 rg 0 1 0 RG`), a push the same after
-/// [`PUSH_COLOR`], a pop is [`POP_COLOR`]. The picture's reader keeps the stack.
+/// A set color stands as its operators, a push as the same after [`PUSH_COLOR`], a pop as [`POP_COLOR`].
 pub fn color_literal(m: &mut Machine, color: Option<(&[Token], bool)>, span: Span) {
     let text = match color {
         Some((tokens, push)) => {
@@ -377,7 +328,6 @@ pub fn color_literal(m: &mut Machine, color: Option<(&[Token], bool)>, span: Spa
     color_set(m, text.into(), span);
 }
 
-/// The literal `text` of a color change, here or where a replay changes it again.
 pub(crate) fn color_set(m: &mut Machine, text: std::rc::Rc<str>, span: Span) {
     if m.out.facts.literals.len() >= m.cfg.limits.facts {
         return;
@@ -388,36 +338,30 @@ pub(crate) fn color_set(m: &mut Machine, text: std::rc::Rc<str>, span: Span) {
     }
 }
 
-/// Records the literal `text` written by the call at `at`, room left for it or not.
 fn literal(m: &mut Machine, at: Span, text: String) {
     let (chars, page) = (m.out.facts.text.at.len() as u32, m.output_active());
     m.out.facts.literals.push(crate::analysis::facts::Literal { at, text, chars, page });
 }
 
-/// The literal a `\pdfcolorstack … pop` stands as, and the mark a push's
-/// operators follow: no PDF operator spells them.
 pub const POP_COLOR: &str = "%pop-color";
 pub const PUSH_COLOR: &str = "%push-color";
-/// The literal a box placed in a drawing stands as: `%place x y n a:b …`, see [`placed`].
 pub const PLACE: &str = "%place";
 
-/// Whether the call running now drew the last literal but for colors, room left for more.
 pub fn drawing(m: &Machine) -> bool {
     let (at, lits) = (m.file_call.map(|(_, at)| at), &m.out.facts.literals);
     lits.len() < m.cfg.limits.facts && lits.iter().rev().take_while(|l| Some(l.at) == at).any(|l| !only_colors(&l.text))
 }
 
-/// Whether a literal only changes the color. A colored text is no drawing: its box needs no note.
+/// A colored text is no drawing, so its box needs no note.
 fn only_colors(text: &str) -> bool {
     text.starts_with(PUSH_COLOR)
         || text == POP_COLOR
         || matches!(text.split_whitespace().last(), Some("g" | "G" | "rg" | "RG" | "k" | "K"))
 }
 
-/// A box with text put on a horizontal list while the same call draws (pgf puts a node's
-/// text by `\hskip x \raise y \hbox{…}`): where its origin lands, `?` where not known,
-/// the literals written in it (from literal `from` on) and the characters it holds. The
-/// picture's reader moves them there.
+/// A box with text put on a list while the call draws (pgf sets a node by `\hskip x \raise y \hbox{…}`): records where
+/// its origin lands (`?` if unknown), its literals from `from` on and its characters, so the picture's reader can move
+/// them.
 pub fn placed(m: &mut Machine, from: u32, ranges: &[(u32, u32)], shift: crate::engine::mode::Dim) {
     let n = (m.out.facts.literals.len() as u32).saturating_sub(from);
     if (ranges.is_empty() && n == 0) || m.list_kind() != Some(true) {
@@ -427,7 +371,7 @@ pub fn placed(m: &mut Machine, from: u32, ranges: &[(u32, u32)], shift: crate::e
     let pt = |v: Option<i64>| v.map_or("?".to_string(), |v| format!("{}", v as f64 / UNIT as f64));
     let along = m.natural.and_then(|n| n.along.known());
     let (at, chars) = (at.expect("drawing"), m.out.facts.text.at.len() as u32);
-    // the ranges count back from `chars`, so they move with it when a rerun shifts the text
+    // Ranges count back from `chars`, so that they move with it when a rerun shifts the text.
     let mut text = format!("{PLACE} {} {} {n}", pt(along), pt(shift.known().map(|s| -s)));
     for (a, b) in ranges {
         text.push_str(&format!(" {}:{}", chars.saturating_sub(*a), chars.saturating_sub(*b)));
@@ -435,13 +379,12 @@ pub fn placed(m: &mut Machine, from: u32, ranges: &[(u32, u32)], shift: crate::e
     literal(m, at, text);
 }
 
-/// The literals a box going into register `r` (`?` unknown) holds, with its text: `%boxed n r a:b …`,
-/// the `n` literals before this one and the ranges counted back as [`placed`] counts them.
-/// Where the box is placed later, they are drawn (pgf's nodes positioned later, forest's).
+/// `%boxed n r a:b …`: the box going into register `r` (`?` unknown) holds the `n` literals before this one, with its
+/// text. They are drawn where the box is placed later (pgf's and forest's nodes).
 pub const BOXED: &str = "%boxed";
 
-/// The literal a register's box used while the same call draws stands as: `%used r`, `%used r copy`
-/// where the register keeps it.
+/// The literal a register's box, used while the same call draws, stands as: `%used r`, or `%used r copy` where the
+/// register keeps it.
 pub const USED: &str = "%used";
 
 pub fn used(m: &mut Machine, register: i64, take: bool) {
@@ -450,13 +393,11 @@ pub fn used(m: &mut Machine, register: i64, take: bool) {
     }
 }
 
-/// The literal that says the running call [`used`] a register's box just now.
 fn just_used(m: &Machine) -> Option<u32> {
     let lits = &m.out.facts.literals;
     (lits.last().is_some_and(|l| l.text.starts_with(USED)) && drawing(m)).then(|| lits.len() as u32 - 1)
 }
 
-/// That box went on the list, moved by `shift`.
 pub fn used_at(m: &mut Machine, shift: crate::engine::mode::Dim) {
     if let Some(from) = just_used(m) {
         let ranges = m.fetched.clone();
@@ -464,7 +405,6 @@ pub fn used_at(m: &mut Machine, shift: crate::engine::mode::Dim) {
     }
 }
 
-/// That box went into `register` (`\setbox1=\box2`).
 pub fn reboxed(m: &mut Machine, register: Option<i64>, ranges: &[(u32, u32)]) {
     if let Some(from) = just_used(m) {
         boxed(m, register, from, ranges);
@@ -486,10 +426,8 @@ pub fn boxed(m: &mut Machine, register: Option<i64>, from: u32, ranges: &[(u32, 
     literal(m, at, text);
 }
 
-/// A `\pdfcolorstack` the run executed (pdfTeX manual § 4.19): `stack` is
-/// `None` when [`Machine::scan_int`] could not decide it.
+/// pdfTeX manual § 4.19
 pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::facts::StackOp, span: Span) {
-    // Driver stacks count too (pdftex.def sets the page's start color): a package's unbalanced push is reported.
     if m.out.facts.color_stack.len() >= m.cfg.limits.facts {
         return;
     }
@@ -499,7 +437,6 @@ pub fn color_stack(m: &mut Machine, stack: Option<i64>, op: crate::analysis::fac
     }
 }
 
-/// Where an occurrence recorded once the run has ended belongs.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OccContext {
     pub package: Option<crate::engine::tex::Sym>,
@@ -510,17 +447,12 @@ pub struct OccContext {
     pub cds: Vec<crate::analysis::graph::ControlDep>,
     pub section: Option<std::rc::Rc<str>>,
     pub certain: bool,
-    /// [`Occurrence::written`].
     pub written: Box<[Span]>,
-    /// [`Occurrence::typed`].
     pub typed: crate::analysis::facts::Typed,
-    /// The braced and bracketed parts of the call's own text, as far as it was read ([`call_parts`]).
     #[serde(default)]
     pub parts: std::rc::Rc<[Part]>,
 }
 
-/// A braced or bracketed part of a call's text, or a member of its list: where it starts, and the delimiter closing
-/// its argument.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Part {
     text: String,
@@ -535,8 +467,6 @@ impl AsRef<str> for Part {
 }
 
 impl OccContext {
-    /// [`Occurrence::arg`](crate::analysis::facts::Occurrence::arg) of `key` at `from`. A file's name may gain
-    /// its extension on the way (`pic` for `pic.png`), a graphic the folder it was found in (`img/pic.png`).
     pub fn arg(&self, kind: OccKind, key: &str, from: Span) -> Option<(Span, Span)> {
         let place = |p: &Part| (p.at.line, p.at.col);
         let found_in = |name: &str, text: &str| name.strip_suffix(text).is_some_and(|dir| dir.ends_with('/'));
@@ -552,47 +482,35 @@ impl OccContext {
     }
 }
 
-/// The `.aux` lines that name the files BibTeX reads: its databases and its style.
 const TOOL_FILES: [&str; 2] = [BIBDATA, "bibstyle"];
 
-/// A line a `\write` handed a file: its leading command (empty for text like a
-/// `.bcf`'s XML), its arguments, and the names defined where the file is read back.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WrittenLine {
-    /// The file it went to, where that is known.
     file: Option<String>,
     head: String,
-    /// The XML element each of `args` is the content of.
     elements: Vec<String>,
     args: Vec<String>,
-    /// The arguments that are text the document gave the writing call,
-    /// each where its own text stands.
     keys: Vec<(String, Span)>,
-    /// The braced texts of a command the document wrote to another file through this line, each
-    /// where that command stands (`\label{k}` of a margin note), if the call's own text has it.
     carried: Vec<(String, Option<Span>)>,
     defined: Defined,
     span: Span,
     context: OccContext,
-    /// The line is the writing call's own source, as far as it was read (memoize's `.memo` of
-    /// `\begin{x}…`): a copy TeX reads back, naming no key for another program.
+    /// The line repeats the writing call's own source (memoize's `.memo`), so it names no key.
     copies: bool,
 }
 
-/// The names a written line defines, once asked for: a line that carries no key of the document's is run only when
-/// one after it is, whose meaning may hang on it ([`run_waiting`]).
+/// A line carrying no document key is run only if a later one is, since the later one's meaning may depend on it
+/// ([`run_waiting`]).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Defined {
     Names(Vec<String>),
     Waits(String),
-    /// Nothing defines the line's `head` at `\begin{document}`: the text waits for its file to be read back
-    /// ([`read_back`]) or for the end of the run ([`settle`]).
+    /// Nothing defines the line's command at `\begin{document}`: it waits for its file to be read back ([`read_back`])
+    /// or for the end of the run ([`settle`]).
     Held(String),
-    /// Not a line of its own, but what a held one, of the same call and arguments, defined where its file was read.
     Read(Vec<String>),
 }
 
-/// Two runs that wrote the same lines may have come to ask about one of them only in the longer.
 impl PartialEq for Defined {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -615,30 +533,25 @@ impl std::ops::Deref for Defined {
 }
 
 impl WrittenLine {
-    /// Whether `line` is of the same writing call and arguments.
     fn is_of_call(&self, line: &WrittenLine) -> bool {
         (self.span, &self.file, &self.head, &self.args) == (line.span, &line.file, &line.head, &line.args)
     }
 
-    /// Where the writing call stands.
     pub(crate) fn place(&self) -> Span {
         self.span
     }
 
-    /// The key texts alone, for matching against the names the line defined.
     fn keys(&self) -> Vec<String> {
         self.keys.iter().map(|(key, _)| key.clone()).collect()
     }
 
-    /// Where an occurrence of `key` belongs: at the key's own text, with the
-    /// writing call kept as what expanded it. amsmath defers a display's
-    /// `\label` to the `\end`, so the write is not where the key stands.
+    /// Placed at the key's own text, with the writing call as what expanded it: amsmath defers a display's `\label` to
+    /// `\end`, away from the key.
     fn at(&self, key: &str) -> (Span, OccContext) {
         let Some(span) = self.keys.iter().find(|(k, _)| k == key.trim()).map(|(_, s)| *s) else {
             return (self.span, self.context.clone());
         };
         let mut context = self.context.clone();
-        // a key that stands at the call itself keeps the place of the macro body's command that wrote it
         if span != self.span {
             context.expanded = Some(self.span);
         }
@@ -646,11 +559,9 @@ impl WrittenLine {
     }
 }
 
-/// The names body calls read, each read once: a loop in a call reads its names alike again.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct NameReads {
     pub list: crate::fixed::Chunked<NameRead>,
-    /// Where each name read at a call site stands in `list`.
     at: crate::fixed::SharedMap<(crate::engine::tex::Sym, Span), Vec<u32>>,
 }
 
@@ -662,7 +573,6 @@ impl NameReads {
         }
     }
 
-    /// Adds `read` unless the same call read the name alike before.
     fn push(&mut self, read: NameRead) {
         let key = (read.name, read.span);
         if !self.at.get(&key).is_some_and(|same| same.iter().any(|&i| self.list[i as usize] == read)) {
@@ -671,7 +581,6 @@ impl NameReads {
         }
     }
 
-    /// `list`, indexed anew.
     pub(crate) fn of(list: crate::fixed::Chunked<NameRead>) -> NameReads {
         let mut reads = NameReads::default();
         for (i, read) in list.iter().enumerate() {
@@ -683,19 +592,16 @@ impl NameReads {
 }
 
 impl NameRead {
-    /// Where the reading call stands.
     pub(crate) fn place(&self) -> Span {
         self.span
     }
 }
 
-/// A name a call in the document body read.
 #[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct NameRead {
     pub(crate) name: crate::engine::tex::Sym,
     call: crate::engine::tex::Sym,
     span: Span,
-    /// Where the read's occurrence stands ([`Machine::own_site`]).
     site: Span,
     context: OccContext,
 }
@@ -706,9 +612,8 @@ impl NameRead {
     }
 }
 
-/// What a stretch of a document's own file leaves for [`relate`]: the names its calls read,
-/// the lines it wrote and the names it built of keys. A package cache keeps it with the
-/// stretch's effect (`cache.files`), the vertices numbered by [`Left::map_nodes`].
+/// What a stretch of a document file leaves for [`relate`]: names read, lines written, names built of keys. A package
+/// cache keeps it with the stretch.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Left {
     reads: Vec<NameRead>,
@@ -716,12 +621,9 @@ pub(crate) struct Left {
     keys: Vec<KeyName>,
 }
 
-/// A name a document call built of its own arguments: the name, the key in it, the call,
-/// its place and where an occurrence of it belongs ([`defined_name`]).
 pub type KeyName = (String, String, crate::engine::tex::Sym, Span, OccContext);
 
 impl Left {
-    /// What the run left since it held `at` name reads, written lines and key names.
     pub(crate) fn since(m: &Machine, at: [usize; 3]) -> Left {
         Left {
             reads: m.name_reads.list.iter_from(at[0]).cloned().collect(),
@@ -730,12 +632,10 @@ impl Left {
         }
     }
 
-    /// How many of each the run holds: where the next [`Left::since`] begins.
     pub(crate) fn mark(m: &Machine) -> [usize; 3] {
         [m.name_reads.list.len(), m.written_lines.len(), m.key_names.len()]
     }
 
-    /// Every vertex a context names becomes `f` of it. A context drops one `f` has none for.
     pub(crate) fn map_nodes(
         &mut self,
         mut f: impl FnMut(crate::engine::env::NodeId) -> Option<crate::engine::env::NodeId>,
@@ -748,7 +648,6 @@ impl Left {
         }
     }
 
-    /// The run goes on as one that read the stretch.
     pub(crate) fn give(self, m: &mut Machine) {
         self.reads.into_iter().for_each(|read| m.name_reads.push(read));
         run_waiting(m, None);
@@ -757,23 +656,19 @@ impl Left {
     }
 }
 
-/// A definition made while a written line runs in the sandbox.
 pub fn defined_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     if let Some(defined) = &mut m.line_defined {
         defined.push(sym);
         return;
     }
-    // Otherwise a name a document call defines from its own arguments: one
-    // `\csname` built from text, not a token of the code (`\reserved@a`
-    // holds no key `a`).
     if m.package().is_some() || m.reading_format() || m.last_named_cs != Some(sym) {
         return;
     }
     key_name(m, sym);
 }
 
-/// A name `\csname` built was defined here: a key, where the document call around gave part of it.
-/// A replay asks again, its own call may give another.
+/// A `\csname`-built name defined here is a key if the document call around it gave part of it. A replay asks again,
+/// since its call may give another.
 pub(crate) fn key_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     if m.env.memo_recording() {
         m.memo_did(crate::analysis::machine::Deed::Name(sym), 0..0, Default::default());
@@ -791,13 +686,10 @@ pub(crate) fn key_name(m: &mut Machine, sym: crate::engine::tex::Sym) {
     m.key_names.push((name, key, call, span, context));
 }
 
-/// [`Machine::occurrence_context`] with the parts of the call at `span`.
 pub(crate) fn call_context(m: &mut Machine, span: Span) -> OccContext {
     OccContext { parts: call_parts(m, span), ..m.occurrence_context() }
 }
 
-/// What the call at `span` in a document file was given: the contents of
-/// its braced arguments, so far as it has read them.
 fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[Part]> {
     if !m.own_file(span.file) {
         return std::rc::Rc::from([]);
@@ -814,12 +706,9 @@ fn call_parts(m: &mut Machine, span: Span) -> std::rc::Rc<[Part]> {
     parts
 }
 
-/// The contents of the braced groups and bracketed options in `text`, at every depth: a key in an
-/// argument's argument (`\textbf{see \ref{a}}`) or an option (`\hyperref[a]{text}`) is a part too.
 fn argument_parts(text: &str, call: Span) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut open: Vec<(char, usize)> = Vec::new();
-    // where each byte of `text` stands
     let mut places = Vec::with_capacity(text.len());
     let mut here = call;
     for c in text.chars() {
@@ -830,14 +719,12 @@ fn argument_parts(text: &str, call: Span) -> Vec<Part> {
         match c {
             '{' | '[' => open.push((c, at + 1)),
             '}' | ']' => {
-                // a bracket inside braces (`{a]b}`) closes nothing
                 let opener = if c == '}' { '{' } else { '[' };
                 let Some(depth) = open.iter().rposition(|o| o.0 == opener) else { continue };
                 if c == ']' && depth + 1 != open.len() {
                     continue;
                 }
                 if let Some((_, start)) = open.drain(depth..).next() {
-                    // a list's members are parts too (`\cref{a,b}`)
                     let part = &text[start..at];
                     let members =
                         part.split(',').scan(start, |from, m| Some((std::mem::replace(from, *from + m.len() + 1), m)));
@@ -857,8 +744,6 @@ fn argument_parts(text: &str, call: Span) -> Vec<Part> {
     parts
 }
 
-/// The argument a name is made of, whole and bounded by what is not a
-/// letter or digit, and the shape around it: the one that leaves least.
 fn within<'a, S: AsRef<str> + ?Sized + 'a>(
     name: &str,
     args: impl IntoIterator<Item = &'a S>,
@@ -873,18 +758,15 @@ fn within<'a, S: AsRef<str> + ?Sized + 'a>(
         .map(|(a, p, s)| (a.to_string(), p.to_string(), s.to_string()))
 }
 
-/// Where a key may begin in `name`: at its start and behind each character that is no letter or digit.
 fn starts(name: &str) -> impl Iterator<Item = usize> {
     let behind = name.char_indices().filter(|(_, c)| !c.is_alphanumeric()).map(|(at, c)| at + c.len_utf8());
     std::iter::once(0).chain(behind)
 }
 
-/// Whether a key may end in front of `rest`.
 fn bounds(rest: &str) -> bool {
     !rest.starts_with(char::is_alphanumeric)
 }
 
-/// Those of `keys` that [`within`] finds in `name`, however many they are.
 fn keys_in<'n, S: std::borrow::Borrow<str> + Eq + std::hash::Hash>(
     name: &'n str,
     keys: &crate::fixed::HashSet<S>,
@@ -897,11 +779,10 @@ fn keys_in<'n, S: std::borrow::Borrow<str> + Eq + std::hash::Hash>(
         .filter(|key| keys.contains(*key))
 }
 
-/// A hit of [`within`] with the blanks around the key as part of it: `\cite{k }` asks for `b@k `, which `k` does not
-/// declare. latex.ltx's `\@citex` drops the blank before a key alone, `\ref` none.
+/// Blanks around a key belong to it: `\cite{k }` asks for `b@k `, which `k` does not declare. latex.ltx `\@citex` drops
+/// only the leading blank, `\ref` none.
 fn with_blanks((key, prefix, suffix): (String, String, String)) -> (String, String, String) {
     let (before, after) = (prefix.trim_end(), suffix.trim_start());
-    // a robust command's inner name is the command and a blank, and words side by side are no key
     if before.is_empty() || before.ends_with(char::is_alphanumeric) || after.starts_with(char::is_alphanumeric) {
         return (key, prefix, suffix);
     }
@@ -909,14 +790,11 @@ fn with_blanks((key, prefix, suffix): (String, String, String)) -> (String, Stri
     (format!("{}{key}{}", blanks.0, blanks.1), before.to_string(), after.to_string())
 }
 
-/// A name a body call read, used, tested, or taken by `\let`: matched
-/// against what written lines define once the run has ended.
 pub fn read_name(m: &mut Machine, name: &str) {
     let name = m.intern(name);
     read_sym(m, name);
 }
 
-/// [`read_name`] of an interned name: a replayed call reads again what its run read.
 pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
     if m.line_defined.is_some() || m.package().is_some() || m.reading_format() {
         return;
@@ -931,12 +809,7 @@ pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
     }
 }
 
-/// The kernel's warning for a reference to a label no `.aux` line defined
-/// (latex.ltx `\@setref`, cleveref's and hyperref's own): `Reference `⟨key⟩' on page
-/// ⟨n⟩ undefined`, `Hyper reference …`. On a first run it is the only trace a reference leaves.
 pub fn warned(m: &mut Machine, text: &str, span: Span) {
-    // latex.ltx's `\@latex@warning` and cleveref's `\PackageWarning`
-    // prefix the text with who says it.
     let Some(at) = text.find("eference `").filter(|&at| text[..at].ends_with(['R', 'r'])) else { return };
     let rest = &text[at + "eference `".len()..];
     let Some((key, tail)) = rest.split_once('\'') else { return };
@@ -947,12 +820,9 @@ pub fn warned(m: &mut Machine, text: &str, span: Span) {
     m.occurrence(OccKind::Ref, key.to_string(), None, at);
 }
 
-/// The environment the kernel is in: `\begin{x}` sets `\@currenvir` to `x`
-/// inside the group it opens (latex.ltx).
 pub fn current_environment(m: &mut Machine) -> Option<Rc<str>> {
     let sym = environment_name(m)?;
     let crate::engine::tex::Meaning::Macro(mac) = m.env.observed_meaning(sym) else { return None };
-    // Same definition, same text: cached with it.
     if let Some((had, text)) = &m.currenvir.1
         && std::rc::Rc::ptr_eq(had, &mac)
     {
@@ -970,10 +840,6 @@ fn environment_name(m: &mut Machine) -> Option<Sym> {
     m.currenvir.0
 }
 
-/// `\begin{x}` sets `\@currenvir` to `x` in the group it opens (latex.ltx):
-/// a new value there is an environment beginning, and so is the same one where the group
-/// had none yet (`fresh`, [`environment_set`]): a list in a list. `\begin{document}`
-/// starts the document.
 pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, fresh: bool, span: Span) {
     let Some(name) = current_environment(m).filter(|n| !n.is_empty()) else { return };
     if outer.as_deref() == Some(&*name) && !fresh && &*name != "document" {
@@ -987,14 +853,11 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, fresh: bool, 
         if m.out.document_depth.is_some() {
             return;
         }
-        // `\@execute@begin@hook` closes the group `\begin` opened, so the
-        // body is read one level out.
         m.out.document_depth = Some(m.env.group_level().saturating_sub(1) as u16);
         m.out.preamble_cost = Some((m.out.files.len(), m.out.tex_steps()));
         m.out.preamble = Some(Box::new((m.env.snapshot(), (*m.catcodes).clone())));
         m.line_sandbox = None;
     } else {
-        // `document` is not on the stack: `document_depth` marks it. Only user environments nest here.
         let sym = m.intern(&name);
         crate::push_shared(&mut m.env_stack, sym);
     }
@@ -1005,25 +868,22 @@ pub fn environment_opened(m: &mut Machine, outer: Option<Rc<str>>, fresh: bool, 
     }
 }
 
-/// Whether the innermost group is a `\begingroup` that set `\@currenvir` itself, as `\begin`'s does. No read of the name:
-/// a kept call that closes groups of its own holds in every environment.
+/// Whether the innermost group is a `\begingroup` that set `\@currenvir`, as `\begin` does. It reads no name, so a kept
+/// call that closes its own groups holds in every environment.
 pub fn environment_set(m: &mut Machine) -> bool {
     m.env.group_kind() == Some(crate::engine::env::GroupKind::SemiSimple)
         && environment_name(m).is_some_and(|s| m.env.level_of(s.0) as usize == m.env.depth())
 }
 
-/// Whether the `\end` of `name` was read under `\nullfont`, forgetting that it was.
 fn take_nullfont_end(m: &mut Machine, name: &str) -> bool {
     let at = m.nullfont_ends.iter().position(|e| &**e == name);
     at.inspect(|&at| _ = std::rc::Rc::make_mut(&mut m.nullfont_ends).remove(at)).is_some()
 }
 
-/// The group of the environment `inner` closed ([`environment_set`]): it ended here.
 pub fn environment_closed(m: &mut Machine, inner: Rc<str>, span: Span) {
     if inner.is_empty() {
         return;
     }
-    // the kernel names `document` before any `\begin`
     if &*inner == "document" && current_environment(m).is_some_and(|now| Rc::ptr_eq(&now, &inner) || now == inner) {
         return;
     }
@@ -1034,8 +894,8 @@ pub fn environment_closed(m: &mut Machine, inner: Rc<str>, span: Span) {
             std::rc::Rc::make_mut(&mut m.env_stack).remove(pos);
         }
     }
-    // amsmath reads a display's body as one argument (`\collect@@body#1\end#2`):
-    // the `\end` was matched as a delimiter, so the call is still the `\begin`.
+    // amsmath reads a display as one argument (`\collect@@body#1\end#2`), so at this `\end` the call is still the
+    // `\begin`.
     let call = m.file_call.map(|(_, at)| at);
     let begun = m
         .out
@@ -1053,7 +913,6 @@ pub fn environment_closed(m: &mut Machine, inner: Rc<str>, span: Span) {
         }
         _ => call.unwrap_or(span),
     };
-    // Where no font is set the body's bare text shows nothing: what the environment shows, it draws.
     let draws = take_nullfont_end(m, &inner);
     if let Some(node) = m.occurrence(OccKind::EndEnvironment, inner.clone(), None, at) {
         let recorded = &m.out.facts.occurrences;
@@ -1065,8 +924,6 @@ pub fn environment_closed(m: &mut Machine, inner: Rc<str>, span: Span) {
     }
 }
 
-/// What the command an `\expandafter` held back does with the name: only a
-/// `\csname` that `\expandafter` expanded directly is its operand.
 fn role(m: &mut Machine, span: Span, next: Option<Token>) -> CsnameRole {
     let primitive = |m: &Machine, token: Token| token.cs().and_then(|sym| m.env.meaning(sym).prim());
     let mut frames = m.held.iter().rev().copied();
@@ -1077,7 +934,6 @@ fn role(m: &mut Machine, span: Span, next: Option<Token>) -> CsnameRole {
     match primitive(m, held) {
         Some(Primitive::Def { global, expand }) => CsnameRole::Define { global, expand },
         Some(Primitive::Let { future: false, .. }) => CsnameRole::Let,
-        // The operand the name is compared with follows `\endcsname`.
         Some(Primitive::If(Cond::IfX)) => {
             let next = next.or_else(|| m.peek());
             match next.and_then(|t| primitive(m, t)) {
@@ -1097,18 +953,14 @@ fn role(m: &mut Machine, span: Span, next: Option<Token>) -> CsnameRole {
     }
 }
 
-/// A `\write` to a file (stream 18 is the shell, and a stream never opened
-/// writes to the terminal, tex.web § 1370): `tokens` as expanded when
-/// `immediate`, otherwise as shipout expands them.
+/// tex.web § 1370
 pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     if m.line_defined.is_some() || stream == 18 {
         return;
     }
     let Some((_, span)) = m.file_call else { return };
-    // An unopened stream writes to the log (tex.web § 1370). Without `\begin{document}`
-    // no `\@auxout` opens, so a fragment's writes there stand for `.aux` lines, as a
-    // probe's do (it starts where the run ended, its files closed). A package writing
-    // to a closed stream (`\typeout` to `\@unused`) only logs.
+    // An unopened stream writes to the log (tex.web § 1370). A fragment without `\begin{document}` has no `\@auxout`,
+    // so such writes count as `.aux` lines, as in a probe. A package's (`\typeout` to `\@unused`) only logs.
     let file = m.stream_file(stream).cloned();
     match &file {
         Some(file) => {
@@ -1119,8 +971,7 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
             && m.package().is_none() => {}
         None => return,
     }
-    // `\newlinechar` ends a line of the file (tex.web § 58): a command starting the next is read back as its own
-    // (biblatex writes `\bibstyle` and `\bibdata` with one `\write`).
+    // tex.web § 58
     let file = file.map(|file| Machine::output_name(&file));
     let newline = m.newline_char();
     let (mut from, mut depth) = (0, 0i32);
@@ -1135,9 +986,6 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     line(m, &tokens[from..], file, span);
 }
 
-/// A deferred `\write` expands at shipout, where `\protect` acts as `\noexpand`
-/// (latex.ltx, `\@outputpage`). Its page is the current one only under
-/// `analysis.assume_forced_page_breaks` (pages break only where forced); else `\count0` is unknown.
 pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     m.env.push_group(crate::engine::env::GroupKind::SemiSimple, Span::default());
     if !m.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
@@ -1155,10 +1003,9 @@ pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     out
 }
 
-/// [`shipped`] for a `\write` made now: the shipout closes the groups its command
-/// opened since the last source token (`\protected@write` lets `\thepage` be `\relax` only in its own group).
-/// A fatal stop met here is the shipout's, which meets it again if the page is shipped: the run goes on till then, and
-/// neither the text nor its errors stand.
+/// [`shipped`] for a `\write` made now: the shipout closes the groups opened since the last source token
+/// (`\protected@write` makes `\thepage` `\relax` only in its own group). A fatal stop here does not end the run yet,
+/// since the shipout meets it again.
 pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     let (running, errors, approximated) = (!m.halted, m.tex_errors, m.approximated);
     let facts = &m.out.facts;
@@ -1188,12 +1035,9 @@ fn shown_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     out
 }
 
-/// A written line, run where its file is read back: the kernel state at
-/// `\begin{document}`. A line an argument carries (`\@writefile{toc}{\contentsline…}`) is written onward.
 fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
     let context = call_context(m, span);
     let Some((head, mut at)) = head(m, tokens) else {
-        // Text, not a command: the element contents of an XML file.
         let text = m.text_of(tokens);
         let (elements, args) = text
             .split('<')
@@ -1224,15 +1068,13 @@ fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
     let here = extent.as_ref().map(|(here, _)| *here);
     let own = extent.as_ref().map(|(_, text)| own_text(span, text));
     let mut list = String::new();
-    // A build file read back (`.aux` passing `\contentsline` on to the `.toc`)
-    // holds the run's own text, not keys the document gave.
-    // A probe's arguments stand in for the document's ([`crate::analysis::probe`]).
+    // A build file read back (`.aux` passing `\contentsline` to `.toc`) holds the run's text, not the document's keys.
+    // A probe's arguments count as the document's ([`crate::analysis::probe`]).
     let document = m.own_file(span.file) || m.probe.as_ref().is_some_and(|w| w.file == span.file);
     while let Some((group, end)) = group_span(tokens, at) {
         onward(m, &group, span, &list, &head);
         let text = characters(&group).trim().to_string();
         list.clone_from(&text);
-        // A line written onward carries its own keys.
         if document && self::head(m, &group).is_none() {
             keys.extend(given(m, &group, span, here));
         } else if document {
@@ -1241,8 +1083,6 @@ fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
         args.push(text);
         at = end;
     }
-    // A key the writing call itself carries stands at that call: the call is
-    // the command to point at, and the key text is only its argument.
     for (_, at) in &mut keys {
         let inside = |own: Span| {
             at.file == span.file
@@ -1266,8 +1106,6 @@ fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
         let current = m.out.interner.lookup("@currentcounter").and_then(|s| m.env.slot(s)?.meaning.as_macro().cloned());
         let counter = current.map(|mac| m.text_of(&mac.replacement_text)).unwrap_or_default();
         let restyled = !counter.is_empty() && printer_restyled(m, &format!("the{counter}"), 4);
-        // The code that set the text named its counter beside it (`\refstepcounter`, `\equation`). A text set
-        // elsewhere (`\def\@currentlabel{H1}`) is no number of `\@currentcounter`.
         let set_in = |name: &str| {
             let slot = m.out.interner.lookup(name).and_then(|s| m.env.slot(s))?;
             let files = slot.defs.iter().map(|d| m.out.graph.vertex(d.site).map(|v| v.span.file));
@@ -1279,7 +1117,6 @@ fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
             m.out.facts.label_counters.push((key.clone(), counter, restyled));
         }
     }
-    // Before `\begin{document}` the state a line is read in still changes: now is its only time.
     let asked = !keys.is_empty() || m.out.preamble.is_none();
     let defined = Defined::Waits(text);
     m.written_lines.push(WrittenLine {
@@ -1299,8 +1136,7 @@ fn line(m: &mut Machine, tokens: &[Token], file: Option<String>, span: Span) {
     }
 }
 
-/// Runs the lines that wait, in the order written: each finds what those before it defined. Those are the last, but
-/// where the lines of two runs were put together. `until`: all up to that one.
+/// Runs the waiting lines in the order written, up to `until`, so that each finds what earlier ones defined.
 fn run_waiting(m: &mut Machine, until: Option<usize>) {
     let waits = |l: &WrittenLine| matches!(l.defined, Defined::Waits(_));
     let last = m.written_lines.iter().rposition(|l| !waits(l)).filter(|_| until.is_none());
@@ -1312,15 +1148,13 @@ fn run_waiting(m: &mut Machine, until: Option<usize>) {
     }
 }
 
-/// TeX reads back `file`, which the run wrote: its held lines are run in the state it is read in, in the order
-/// written, whether their first command is defined by now or not. A reading that only some paths make says nothing
-/// where it finds nothing: another may come.
+/// TeX reads back `file`: its held lines run in that state. A reading that only some paths make draws no conclusion
+/// where it finds nothing.
 pub(crate) fn read_back(m: &mut Machine, file: &str) {
     let held = |l: &WrittenLine| matches!(l.defined, Defined::Held(_)) && l.file.as_deref() == Some(file);
     if m.line_defined.is_some() || !m.written_lines.iter().any(held) {
         return;
     }
-    // A reading stands behind the lines: none before it may wait.
     run_waiting(m, None);
     let Some(mut sandbox) = sandbox_as_is(m) else { return };
     let lines: Vec<WrittenLine> = m.written_lines.iter().filter(|l| held(l)).cloned().collect();
@@ -1334,8 +1168,8 @@ pub(crate) fn read_back(m: &mut Machine, file: &str) {
     }
 }
 
-/// The run ends: a held line defines what the readings of its file found. One never read back is run now if the run
-/// ever defined its first command. The rest are for another program, as makeindex's `\indexentry`.
+/// At the end a held line never read back runs if its command was ever defined. The rest are for other programs
+/// (makeindex's `\indexentry`).
 fn settle(m: &mut Machine) {
     let lines = std::mem::take(&mut m.written_lines).into_iter();
     let (readings, mut lines): (Vec<_>, Vec<_>) = lines.partition(|l| matches!(l.defined, Defined::Read(_)));
@@ -1366,8 +1200,6 @@ fn settle(m: &mut Machine) {
     m.written_lines = lines;
 }
 
-/// Where the writing call's own text ends: at the next control sequence
-/// after its name, which is a command of its own and reads what follows.
 fn own_text(call: Span, text: &str) -> Span {
     let (mut line, mut col) = (call.line, call.col);
     for (i, c) in text.char_indices() {
@@ -1382,11 +1214,8 @@ fn own_text(call: Span, text: &str) -> Span {
     Span::new(call.file, line, col)
 }
 
-/// The keys the document gave a written argument: what the write leaves
-/// after full expansion, split at commas (`\citation{a,b}`, cite.sty). A
-/// run with a character from the author's files, in the calling one no later
-/// than it has been read, is kept whole, so a counter or macro lands in the key
-/// it names (`\label{sec:\thechapter}`). A run only a package wrote is no key.
+/// What the write leaves after expansion, split at commas (`\citation{a,b}`). A run with a character of the user's
+/// files is kept whole, so that `\label{sec:\thechapter}` is one key. A run only a package wrote is none.
 fn given(m: &mut Machine, group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)> {
     let Some(here) = here else { return Vec::new() };
     let mut keys = Vec::new();
@@ -1420,8 +1249,6 @@ fn given(m: &mut Machine, group: &[Token], call: Span, here: Option<Span>) -> Ve
     keys
 }
 
-/// The braced texts of commands in the written `line`, split at commas, each where `source`, the
-/// writing call's own text from `call` on, has that command.
 fn carrying(line: &str, call: Span, source: &str) -> Vec<(String, Option<Span>)> {
     let place = |text: &str| {
         let before = &source[..source[..source.find(&format!("{{{text}}}"))?].rfind('\\')?];
@@ -1440,16 +1267,9 @@ fn carrying(line: &str, call: Span, source: &str) -> Vec<(String, Option<Span>)>
         .collect()
 }
 
-/// A line written onward to a list file, `\contentsline{⟨level⟩}{⟨title⟩}…`
-/// (ltsect, `\addcontentsline`): one for the table of contents (`list` is
-/// `toc`), or of a level with a running head of its own (`\sectionmark`),
-/// is a sectioning unit. The other lines a list file gets (`by` is the kernel's `\@writefile`) are
-/// [`OccKind::Contents`]: captions, and what the document writes there itself.
 fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str, by: &str) {
     let Some((name, at)) = head(m, tokens) else { return };
-    // a probe asks what an argument is, and a title or caption is only text
     let listed = by == "@writefile" && !list.is_empty() && m.probe.is_none() && m.own_file(span.file);
-    // `\chapter` writes spacing into the lists too: the document's own line starts with a command it wrote itself
     let first = tokens.iter().find(|t| !t.is_cat(Catcode::Space)).map(|t| t.span.file);
     if listed && name != "contentsline" && first.is_some_and(|f| m.own_file(f)) {
         let text = crate::engine::tex::text_with_groups(tokens, &m.out.interner);
@@ -1458,7 +1278,6 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str, by: &str) {
     }
     let Some((level, end)) = group_span(tokens, at) else { return };
     let Some((mut title, mut end)) = group_span(tokens, end) else { return };
-    // `\beamer@subsectionintoc{1}{2}{⟨title⟩}…` puts more numbers before the title
     while name != "contentsline"
         && title.iter().all(|t| matches!(t.tok, Tok::Chr(c, _) if c.is_ascii_digit()))
         && let Some(more) = group_span(tokens, end)
@@ -1466,38 +1285,34 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str, by: &str) {
         (title, end) = more;
     }
     let level = characters(&level).trim().to_string();
-    // an empty level would ask for the primitive `\mark`: an index or glossary line is no heading
     let heads =
         !level.is_empty() && m.out.interner.lookup(&format!("{level}mark")).is_some_and(|s| m.env.is_defined(s));
-    let kind = match heads || list == "toc" {
+    let entry = name == "contentsline";
+    let kind = match list == "toc" || entry && heads {
         true => OccKind::Section,
-        false if listed => OccKind::Contents,
+        false if entry && listed => OccKind::Contents,
         false => return,
     };
-    // The title follows the number, set as a command's argument
-    // (`\numberline{1}`) or as text before a command (`I\hspace{1em}`, a
-    // part's). A leading command's argument with text after it is part of
-    // that prefix; `\protect` is gone once shipped.
+    let numbered = number_before(m, &title, &level);
     let command = |t: &Token| t.cs().is_some() && escaped(m, t).is_none();
     let first_cs = title.iter().position(command);
-    let mut start = match first_cs {
-        Some(k)
+    let mut start = match (&numbered, first_cs) {
+        (Some((_, end)), _) => *end,
+        (None, Some(k))
             if k > 0 && title[..k].iter().all(|t| matches!(t.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other))) =>
         {
             k
         }
         _ => 0,
     };
-    while title.get(start).is_some_and(command) {
+    while numbered.is_none() && title.get(start).is_some_and(command) {
         let rest = |end: usize| title[end..].iter().any(|t| !t.is_cat(Catcode::Space));
         let prefix = group_span(&title, start + 1)
             .filter(|(g, end)| characters(g).chars().all(|c| c.is_ascii_digit() || c == '.') || rest(*end));
         start = prefix.map_or(start + 1, |(_, end)| end);
     }
-    // `\&` and its like are the characters they set
     let spelled: Vec<Token> = (title[start.min(title.len())..].iter())
         .map(|t| {
-            // an active character stands for itself (the bytes of `ü`), a tie for a space
             let active = match t.tok {
                 Tok::Chr('~', Catcode::Active) => Some(' '),
                 Tok::Chr(c, Catcode::Active) => Some(c),
@@ -1508,13 +1323,32 @@ fn onward(m: &mut Machine, tokens: &[Token], span: Span, list: &str, by: &str) {
         })
         .collect();
     let key = characters(&spelled).trim().to_string();
-    if !key.is_empty() {
-        m.occurrence(kind, key, Some(level), span);
+    if key.is_empty() {
+        return;
+    }
+    let before = m.out.facts.occurrences.len();
+    m.occurrence(kind, key, Some(level), span);
+    if m.out.facts.occurrences.len() > before {
+        m.out.facts.occurrences[before].number = numbered.map(|(number, _)| number);
     }
 }
 
-/// The command a line starts with, as a token or as the characters
-/// `\string` made of it, and where its arguments start.
+/// The number of `level` a contents line starts with, and where its title starts: `\numberline {1}Intro` holds
+/// it in a group, `I\hspace {1em}Theory` before one command that sets it apart.
+fn number_before(m: &mut Machine, title: &[Token], level: &str) -> Option<(String, usize)> {
+    let the = m.out.interner.lookup(&format!("the{level}")).filter(|&s| m.env.is_defined(s))?;
+    let command = title.iter().position(|t| t.cs().is_some())?;
+    let after = group_span(title, command + 1);
+    let (number, end) = match command {
+        0 => after?,
+        _ => (title[..command].to_vec(), after.map_or(command + 1, |(_, end)| end)),
+    };
+    let the = Token { tok: Tok::Cs(the), ..title[command] };
+    let printed = m.aside(|m| m.expand_tokens([the].into()));
+    let number = m.text_of(&number).trim().to_string();
+    (!number.is_empty() && number == m.text_of(&printed).trim()).then_some((number, end))
+}
+
 fn head(m: &Machine, tokens: &[Token]) -> Option<(String, usize)> {
     let at = tokens.iter().position(|t| !t.is_cat(Catcode::Space))?;
     match tokens[at].cs() {
@@ -1523,16 +1357,11 @@ fn head(m: &Machine, tokens: &[Token]) -> Option<(String, usize)> {
     }
 }
 
-/// What the written line `text` defines, run in a copy of the kernel's state at `\begin{document}` kept for the
-/// whole run. Before it the state still changes (latex.ltx defines `\newlabel` late), so each line gets a copy of its
-/// own. Held where nothing defines its `head` there.
 fn sandbox_run(m: &mut Machine, head: &str, text: String, at: Span) -> Defined {
-    // text of an XML file defines nothing
     if text.is_empty() {
         return Defined::Names(Vec::new());
     }
     let kept = m.line_sandbox.take().filter(|_| m.out.preamble.is_some());
-    // A fragment has no `\begin{document}`: its state as it stands.
     let mut sandbox = kept.unwrap_or_else(|| match m.out.preamble {
         Some(_) => line_sandbox(m),
         None => sandbox_as_is(m),
@@ -1551,7 +1380,6 @@ fn sandbox_run(m: &mut Machine, head: &str, text: String, at: Span) -> Defined {
     defined
 }
 
-/// The names the written line `text` defines, run in `sandbox`.
 fn run_in(m: &mut Machine, sandbox: &mut Machine, text: &str, at: Span) -> Vec<String> {
     let names = sandbox.run_line(text);
     if m.out.timings.is_enabled() {
@@ -1560,15 +1388,12 @@ fn run_in(m: &mut Machine, sandbox: &mut Machine, text: &str, at: Span) -> Vec<S
     names
 }
 
-/// A machine to run written lines in, from the state at `\begin{document}`.
 fn line_sandbox<'a>(m: &Machine<'a>) -> Option<Box<Machine<'a>>> {
     let mut sandbox = Machine::sandbox(m.base_cfg, &m.out, crate::analysis::probe::State::Preamble)?;
-    // Only the names a line defines are asked for.
     sandbox.record_nothing(true);
     Some(Box::new(sandbox))
 }
 
-/// [`line_sandbox`], from the state as it stands.
 fn sandbox_as_is<'a>(m: &mut Machine<'a>) -> Option<Box<Machine<'a>>> {
     let now = Box::new((m.env.snapshot(), (*m.catcodes).clone()));
     let preamble = m.out.preamble.replace(now);
@@ -1577,8 +1402,6 @@ fn sandbox_as_is<'a>(m: &mut Machine<'a>) -> Option<Box<Machine<'a>>> {
     sandbox
 }
 
-/// A shape `prefix⟨key⟩suffix`, the command whose line declares names of
-/// it and the one whose line names keys of it.
 type Shape = (String, String, Option<String>, Option<String>);
 
 fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
@@ -1591,7 +1414,6 @@ fn shape(shapes: &mut Vec<Shape>, prefix: &str, suffix: &str) -> usize {
     }
 }
 
-/// Whether a macro body holds `text` as a word of its own, as `\\csname b@#1\\endcsname` holds `b@`.
 fn spells(body: &[Token], text: &str) -> bool {
     let char_of = |t: &Token| match t.tok {
         Tok::Chr(c, _) => Some(c),
@@ -1601,16 +1423,13 @@ fn spells(body: &[Token], text: &str) -> bool {
         .any(|word| word.iter().filter_map(char_of).eq(text.chars()))
 }
 
-/// Whether some macro builds names of the shape `prefix⟨key⟩suffix`: it spells what stands around the key. A name put
-/// together of other parts (`\\OT1/cmr/m/n`, a font's family, series and shape) only holds a word like the key.
+/// Whether a macro spells what stands around the key. A name assembled from parts (`\OT1/cmr/m/n`) only holds a word
+/// like the key.
 fn built_by_macros(m: &Machine, prefix: &str, suffix: &str) -> bool {
     m.env.macros().any(|(_, body)| [prefix, suffix].iter().all(|part| part.is_empty() || spells(body, part)))
 }
 
-/// Whether some macro cites keys of the shape `prefix⟨key⟩`: one that writes a line and spells the prefix, as `\\@citex`
-/// writes `\\citation{k}` and reads `\\b@k`. It tells a `\\bibitem` from a `\\label` where the document cites nothing.
 fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
-    // `\\write` may be a macro around TeX's own (latex2e-first-aid-for-external-files.ltx)
     let prim = |s: Sym| m.env.peek(s.0).and_then(|b| b.meaning.prim()) == Some(Primitive::Write);
     let around = |s: Sym| {
         let mac = m.env.peek(s.0).and_then(|b| b.meaning.as_macro());
@@ -1620,10 +1439,8 @@ fn cited_by_macros(m: &Machine, prefix: &str) -> bool {
     m.env.macros().any(|(_, body)| spells(body, prefix) && body.iter().any(write))
 }
 
-/// Gives a key read back from a file the run wrote to the call that wrote it there: a margin
-/// note's `\label` or `\cite` goes to the `.slnc` and is run as its page ships, far from the note.
-/// The key is the argument in a name the line defines, or its call reads. One of a citation
-/// stands in the note's own text: a number a package wrote is none.
+/// Gives a key read back from a written file to the call that wrote it: a margin note's `\label` goes through `.slnc`
+/// and runs at shipout, far from the note. A number a package wrote is no citation key.
 fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chunked<NameRead>) {
     let mut carried: crate::fixed::HashMap<String, (Option<Span>, Span, OccContext)> = crate::fixed::HashMap::default();
     for line in lines.iter() {
@@ -1639,7 +1456,6 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
     for line in lines.iter().filter(|l| l.defined.is_empty() && traced(l)) {
         args_at.entry(line.span).or_default().extend(line.args.iter().cloned());
     }
-    // Where each argument was read last, in a name of its call. One call may read many names and write many lines.
     let mut read_last: crate::fixed::HashMap<(Span, &str), usize> = crate::fixed::HashMap::default();
     let mut met: crate::fixed::HashSet<(Span, Sym)> = crate::fixed::HashSet::default();
     for (i, read) in reads.iter().enumerate().rev() {
@@ -1662,22 +1478,17 @@ fn trace_back(m: &Machine, lines: &mut [WrittenLine], reads: &crate::fixed::Chun
         let Some(span) = at.or((!line.defined.is_empty()).then_some(call)) else { continue };
         line.keys.push((key, span));
         line.context = context;
-        // a citation is told by the names read at its own call
         if !line.defined.is_empty() {
             line.span = span;
         }
     }
 }
 
-/// A name a call built from a key: what stands around the key, the key, the call, and where.
 type ShapedName = ((String, String), String, Sym, Span, OccContext);
-/// The family a key was declared in, the first place, and whether while the call ran.
 type Declared = (usize, (Span, bool));
 
-/// What tells apart the things one word names: the shapes of names that calls make or read of one
-/// key together (`c@step`, `cl@step`, `p@step`) are of one family, a label's `r@step` of another.
-/// Only a key declared while running may stand for two things, a counter and a label; for any other
-/// the family is 0.
+/// Tells apart the things one word names: shapes used of one key together (`c@step`, `cl@step`) form a family, a
+/// label's `r@step` another. Only keys declared while running can name two things, so others get 0.
 fn families(
     m: &Machine,
     names: &[ShapedName],
@@ -1700,7 +1511,6 @@ fn families(
     for (at, key, i) in declared.iter().chain(named).filter(|d| own.contains(&d.1)) {
         touch(lines[*i].span, key, (shapes[*at].0.clone(), shapes[*at].1.clone()));
     }
-    // the reads of one call share its parts
     let mut last: Option<(&std::rc::Rc<[Part]>, Vec<&Part>)> = None;
     for read in reads {
         let parts = &read.context.parts;
@@ -1728,8 +1538,6 @@ fn families(
     move |key, shape| if own.contains(key) { of.get(shape).copied().unwrap_or(usize::MAX) } else { 0 }
 }
 
-/// The names a call at each place reads, and of them those that hold a key of a line it writes, each once and in the
-/// order read. These are few.
 #[allow(clippy::type_complexity)]
 fn names_read(
     m: &Machine,
@@ -1750,15 +1558,10 @@ fn names_read(
     (read_at, holding)
 }
 
-/// Relates what was written to what was read, once the run has ended. A
-/// name a written line defined (`\newlabel{k}` defines `\r@k`) is a key the
-/// writing call declares. A name of the same shape (`r@⟨key⟩`) a body call
-/// reads is a use of that key, declared or not. A line that defines nothing
-/// but whose argument its own call reads in such a name (`\cite{k}` writes
-/// `\citation{k}` and reads `\b@k`) is a citation, and declarations of that
-/// shape are bibliography entries. What is left names files: the databases.
+/// Relates written lines to reads after the run. A name a line defines (`\newlabel{k}` defines `\r@k`) declares a key.
+/// A read of the same shape `r@⟨key⟩` uses it. A line defining nothing whose argument its call reads so (`\cite{k}`
+/// writes `\citation{k}`, reads `\b@k`) is a citation. What is left names files: the databases.
 pub fn relate(m: &mut Machine) {
-    // The names of a line that holds a key another line carried are asked for ([`trace_back`]).
     let carried: crate::fixed::HashSet<&String> =
         m.written_lines.iter().flat_map(|l| &l.carried).map(|(key, _)| key).collect();
     let waits = |l: &WrittenLine| matches!(l.defined, Defined::Waits(_));
@@ -1770,9 +1573,6 @@ pub fn relate(m: &mut Machine) {
     let mut lines = std::mem::take(&mut m.written_lines);
     let reads = std::mem::take(&mut m.name_reads).list;
     trace_back(m, &mut lines, &reads);
-    // A key the call's text gives (`fragile` of `\begin{frame}[fragile]`), stored as a macro taking its value:
-    // not the keys the package's own code sets on the way (a theme's colour boxes).
-    // The reads of one call share its parts.
     let mut last: Option<(&std::rc::Rc<[Part]>, crate::fixed::HashSet<&str>)> = None;
     let mut given = |name: &str, parts| {
         if !last.as_ref().is_some_and(|(of, _)| std::rc::Rc::ptr_eq(of, parts)) {
@@ -1807,9 +1607,8 @@ pub fn relate(m: &mut Machine) {
             declared.push((at, key, i));
         }
     }
-    // Two lines of one call (`\label`, cleveref's `\newlabel{⟨key⟩@cref}`) each give a key:
-    // the inner one is the document's, the rest a package's addition. Not so two places the
-    // document spells (an `align` writes all its labels at its end).
+    // Of two lines of one call (`\label`, cleveref's `\newlabel{k@cref}`) the inner key is the document's, the other a
+    // package's addition. Not so two places the document spells, as `align` writes all labels at its end.
     let spelled: Vec<Span> = declared.iter().map(|d| lines[d.2].at(&d.1).0).collect();
     let spans: Vec<Span> = declared.iter().map(|d| lines[d.2].span).collect();
     let mut at_span: crate::fixed::HashMap<Span, Vec<usize>> = crate::fixed::HashMap::default();
@@ -1830,7 +1629,6 @@ pub fn relate(m: &mut Machine) {
                 .unwrap_or_else(|| declared[j].1.clone())
         })
         .collect();
-    // The package's addition joins the shape: `\r@⟨key⟩@cref` is of shape `r@…@cref`.
     for (d, key) in declared.iter_mut().zip(canon) {
         if let Some(off) = d.1.find(key.as_str()).filter(|_| key != d.1) {
             let (prefix, suffix) = (&shapes[d.0].0, &shapes[d.0].1);
@@ -1853,31 +1651,26 @@ pub fn relate(m: &mut Machine) {
     let loads = |line: &WrittenLine, key: &str| loads_at.get(&line.span).into_iter().flatten().any(|l| file(l, key));
     let mut named: Vec<(usize, String, usize)> = Vec::new();
     let mut named_at: crate::fixed::HashSet<(String, usize)> = crate::fixed::HashSet::default();
-    // `\bibdata` and `\bibstyle` name the bibliography tool's files, never entries
     let citing = |(i, l): &(usize, &WrittenLine)| {
         !declaring.contains(i) && !l.head.is_empty() && !l.copies && !TOOL_FILES.contains(&l.head.as_str())
     };
-    // The heads of lines with a key a package named before the body.
     let mut package: crate::fixed::HashSet<&str> = crate::fixed::HashSet::default();
     let mut built: crate::fixed::HashMap<(String, String), bool> = crate::fixed::HashMap::default();
     for (i, line) in lines.iter().enumerate().filter(citing) {
         let keys = line.keys();
-        // A key with a name the run knew before the body (`\l@ngerman`) is a package's, written for itself
-        // (babel's language): the `.aux` or `.bbl` read in the body names an entry.
+        // A key the run knew before the body (`\l@ngerman`) is the package's own.
         let known = |name: Sym| m.out.preamble.as_ref().is_some_and(|start| start.0.is_defined(name));
         let mut named_before = |key: &String| {
             let reads = reads_at.get(&line.span).into_iter().flatten().filter(|name| known(**name));
             let mut hits = reads.filter_map(|name| within(m.name(*name), std::slice::from_ref(key)));
             hits.any(|(_, p, s)| *built.entry((p, s)).or_insert_with_key(|(p, s)| built_by_macros(m, p, s)))
         };
-        // a name built from unknown text shows no shape of a key
         let reads = reads_at.get(&line.span).into_iter().flatten();
         for name in reads.filter(|name| !m.is_unknown_name(**name)) {
             let hit = within(m.name(*name), &keys).filter(|(_, p, s)| !p.is_empty() || !s.is_empty());
             if let Some((key, prefix, suffix)) = hit.map(with_blanks) {
                 let at = shape(&mut shapes, &prefix, &suffix);
                 shapes[at].3.get_or_insert_with(|| line.head.clone());
-                // the file the call loads (`\include{k}` writes `\@setckpt{k}`), no citation
                 let loaded = loads(line, &key);
                 if named_before(&key) {
                     package.insert(&line.head);
@@ -1887,23 +1680,19 @@ pub fn relate(m: &mut Machine) {
             }
         }
     }
-    // A command with such a key whose lines define the names of a shape or only read one (`\babel@aux`, by whether
-    // the language is loaded yet) writes a package's state: no entry and no citation.
     let state = |at: usize| {
         let (_, _, declares, cites) = &shapes[at];
         declares == cites && declares.as_ref().is_some_and(|head| package.contains(head.as_str()))
     };
     declared.retain(|d| !state(d.0));
     named.retain(|n| !state(n.0));
-    // A shape the document declares and never uses: its macros tell what uses it. `\end{document}`, which reads the
-    // `.aux` back, uses none, nor does the call that declares it (natbib's `\bibitem`). The name of a
-    // file the call loads (`\include`) is no key.
+    // A declared shape that nothing reads as such counts as cited if the macros read it. Reads by a written line's own
+    // command, by the declaring call, and of file names the call loads do not count.
     let heads: crate::fixed::HashSet<&str> = shapes.iter().filter_map(|s| s.2.as_deref()).collect();
     let declarers: crate::fixed::HashSet<Span> = declaring.iter().map(|&i| lines[i].span).collect();
     let open: Vec<usize> = (0..shapes.len())
         .filter(|&at| shapes[at].2.is_some() && shapes[at].3.is_none() && !shapes[at].0.is_empty())
         .collect();
-    // Few names are asked for: the reads of any other are not looked at.
     let whole = |d: &(usize, String, usize)| format!("{}{}{}", shapes[d.0].0, d.1, shapes[d.0].1);
     let asked: crate::fixed::HashSet<String> = declared.iter().filter(|d| open.contains(&d.0)).map(whole).collect();
     let used: crate::fixed::HashSet<&str> = reads
@@ -1924,10 +1713,6 @@ pub fn relate(m: &mut Machine) {
         shapes[at].3 = Some(String::new());
     }
     let declaring: crate::fixed::HashSet<usize> = declared.iter().map(|d| d.2).collect();
-    // Keys document calls declared while they ran: not a name the call
-    // read as its own (`\begin{document}` reads `\document`), nor a file
-    // it loaded (`\usepackage{x}` defines `\ver@x.sty`) or included, its
-    // extension left out (`\includegraphics{x}` caching `x.pdf`).
     let names: Vec<_> = std::mem::take(&mut m.key_names)
         .into_iter()
         .filter(|n| !m.out.interner.lookup(&n.1).is_some_and(|name| read_at.contains(&(n.3, name))))
@@ -1940,9 +1725,6 @@ pub fn relate(m: &mut Machine) {
         .collect();
     let family = families(m, &names, &declared, &named, &shapes, &lines, &reads);
     let written_shape = |at: usize| (shapes[at].0.clone(), shapes[at].1.clone());
-    // The first call to declare a key, written or while running, declares
-    // it. A later one in another shape (`\ac{k}` marking `k` used) uses it,
-    // and one in the same shape declares it again.
     let order = |s: &Span| (s.file != m.out.main_file, s.file, s.line, s.col);
     let mut declares: crate::fixed::HashMap<String, Vec<Declared>> = crate::fixed::HashMap::default();
     let written = declared.iter().map(|(at, k, i)| (k, family(k, &written_shape(*at)), lines[*i].span, false));
@@ -1975,12 +1757,9 @@ pub fn relate(m: &mut Machine) {
         }
     }
     let running = |key: &str, shape: &(String, String)| first(key, shape).is_some_and(|f| f.1);
-    // A key a call declared while running is an entry where a line names
-    // it for another program (`\glossaryentry`), not a citation.
     named.retain(|n| !running(&n.1, &written_shape(n.0)));
     let use_kind =
         |key: &str, shape: &(String, String)| if running(key, shape) { OccKind::KeyUse } else { OccKind::Ref };
-    // A reference the kernel warned about is recorded already.
     let mut seen: crate::fixed::HashSet<(OccKind, String, Span, Option<Span>)> = m
         .out
         .facts
@@ -2005,7 +1784,6 @@ pub fn relate(m: &mut Machine) {
         };
         kinds.push((kind, key, i));
     }
-    // A call that writes a key and one that reads it late (amsmath's display `\label`) name it once.
     let placed: crate::fixed::HashSet<(OccKind, &str, Option<Span>)> = kinds
         .iter()
         .filter(|(_, key, i)| lines[*i].keys.iter().any(|(k, _)| k == key.trim()))
@@ -2018,7 +1796,6 @@ pub fn relate(m: &mut Machine) {
         if !own && placed.contains(&(*kind, key.as_str(), call)) {
             continue;
         }
-        // by the key's own place: two rows of one `align` write theirs from one call
         let (at, context) = line.at(key);
         if seen.insert((*kind, key.clone(), at, call)) {
             m.occurrence_in(*kind, key.clone(), Some(line.head.clone()), at, &context);
@@ -2031,9 +1808,6 @@ pub fn relate(m: &mut Machine) {
             m.occurrence_in(OccKind::Cite, key.clone(), Some(line.head.clone()), at, &context);
         }
     }
-    // The uses: a read of a name of a declared shape by a call given the
-    // key, not by the line of the file being read back, nor by the call
-    // that declares the key.
     let heads: crate::fixed::HashSet<&str> =
         shapes.iter().flat_map(|s| [s.2.as_deref(), s.3.as_deref()]).flatten().collect();
     let mut every: Vec<((String, String), bool)> = (0..shapes.len())
@@ -2042,10 +1816,8 @@ pub fn relate(m: &mut Machine) {
         .collect();
     every.extend(names.iter().map(|n| (n.0.clone(), true)));
     every.sort_by_key(|((p, s), _)| std::cmp::Reverse(p.len() + s.len()));
-    // One entry per shape: a later copy never matches where the first did not.
     let mut kept = crate::fixed::HashSet::default();
     every.retain(|e| kept.insert(e.clone()));
-    // A name is held only against the shapes whose prefix it starts with.
     let mut by_prefix: crate::fixed::HashMap<&str, Vec<usize>> = crate::fixed::HashMap::default();
     for (at, ((prefix, _), _)) in every.iter().enumerate() {
         by_prefix.entry(prefix).or_default().push(at);
@@ -2063,24 +1835,20 @@ pub fn relate(m: &mut Machine) {
         let key = fitting.into_iter().find_map(|at| {
             let (shape, run) = &every[at];
             let key = name[shape.0.len()..].strip_suffix(shape.1.as_str())?;
-            // A declared key is told by the shape alone: a body that builds it (`\\ref{sec:#1}` in
-            // `\\body{1}`) does not spell it in the file. An undeclared one must stand in the call;
-            // only a key a written line declares is read by code that walks them all (acro's `\\begin{document}`).
+            // A declared key is told by the shape alone, since a body (`\ref{sec:#1}`) need not spell it. An undeclared
+            // one must stand in the call.
             let typed = if *run { key } else { key.trim() };
             let told =
                 first(key, shape).is_some_and(|f| !f.1) || read.context.parts.iter().any(|part| part.text == typed);
             (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
         let Some((key, declared, run)) = key else { continue };
-        // the declaring call's own read is no use, when the call declares the key as it runs (`\\newcounter`
-        // reads `\\c@x`); a key a written line declares (`\\newlabel` in the `.aux`) is read there by a use,
-        // even from the same call (`\\label{sec:#1} \\ref{sec:#1}` in one macro)
+        // The declaring call's own read is no use (`\newcounter` reads `\c@x`). A key a written line declares may be
+        // used by the same call (`\label{sec:#1} \ref{sec:#1}`).
         if declared.is_some_and(|f| f.1 && f.0 == read.span) {
             continue;
         }
         let kind = if declared.map_or(run, |f| f.1) { OccKind::KeyUse } else { OccKind::Ref };
-        // a use already seen there, or the declaration itself when the call declares as it runs; a key a
-        // written line declares may be used at its own declaring site (one macro labels and refers)
         let written = declared.is_some_and(|f| !f.1);
         let related = [OccKind::Ref, OccKind::KeyUse, OccKind::Label, OccKind::BibItem, OccKind::Key]
             .iter()
@@ -2113,20 +1881,15 @@ pub fn relate(m: &mut Machine) {
             m.occurrence_in(kind, key.clone(), Some(head), *span, context);
         }
     }
-    // The other lines name files, the bibliography databases and style;
-    // the rest of their keys are entries for the program that reads them.
     let (mut tried, mut files) = (crate::fixed::HashSet::default(), crate::fixed::HashSet::default());
     let naming: crate::fixed::HashSet<usize> = named.iter().map(|n| n.2).collect();
     for (i, line) in lines.iter().enumerate() {
         if declaring.contains(&i) || naming.contains(&i) {
             continue;
         }
-        // The databases this line names first: one it names again is read twice.
         let mut here: Vec<String> = Vec::new();
         for (n, arg) in line.args.iter().enumerate() {
-            // What BibTeX (`\bibdata`) or biber (`bcf:datasource`) reads names databases, found or not.
             let by = match line.elements.get(n) {
-                // an XML file's other elements list no files: biber's data model names the field `library`
                 Some(element) if element != DATASOURCE => continue,
                 Some(element) => element.as_str(),
                 None => line.head.as_str(),
@@ -2148,14 +1911,12 @@ pub fn relate(m: &mut Machine) {
                 }
                 let found = crate::plugins::bib::resolve(&m.out, &name, by);
                 if name.ends_with(".bib") || by.is_some() || found.is_some() {
-                    // The build reads it: the bibliography tool's input, unless a run of it wrote it.
                     if let Some(path) = found.filter(|path| crate::plugins::bib::made(&m.out, path).is_none()) {
                         m.note_read_file(&path);
                     }
                     if by.is_some() {
                         here.push(name.clone());
                     }
-                    // Written later, it stands where the document's call gave the name.
                     let given = m.out.facts.occurrences.iter().find(|o| o.kind == OccKind::Key && o.key == name);
                     let at = given.map_or(line.span, |o| o.span);
                     files.insert(name.clone());
@@ -2164,7 +1925,6 @@ pub fn relate(m: &mut Machine) {
                 }
             }
         }
-        // a key the call already uses or defines (`\gls` writing its entry) is that occurrence
         let call = line.context.call.map(|c| c.1);
         let names = |key: &String| line.args.iter().any(|a| crate::engine::tex::comma_split(a).contains(key));
         for (key, at) in &line.keys {
@@ -2182,8 +1942,7 @@ pub fn relate(m: &mut Machine) {
     }
 }
 
-/// The most `\bibdata` lines of one file that name the database `name`. BibTeX stops at the second. A package that
-/// makes several bibliographies (bibunits) writes one to each of its files.
+/// The most `\bibdata` lines of one file naming `name`. BibTeX stops at the second, bibunits writes one to each file.
 fn bibdata_lines(files: &std::collections::BTreeMap<String, Option<String>>, name: &str) -> usize {
     let names = |line: &&str| {
         let list = line.strip_prefix("\\bibdata{").and_then(|l| l.strip_suffix('}'));
@@ -2192,9 +1951,7 @@ fn bibdata_lines(files: &std::collections::BTreeMap<String, Option<String>>, nam
     files.values().flatten().map(|text| text.lines().filter(names).count()).max().unwrap_or(0)
 }
 
-/// A control sequence name `\string` spelled out at `at`: the escape
-/// character and the letters after it (tex.web § 262), and the index after
-/// them.
+/// tex.web § 262
 fn stringified(tokens: &[Token], at: usize) -> Option<(String, usize)> {
     let Tok::Chr('\\', Catcode::Other) = tokens[at].tok else { return None };
     let mut name = String::new();
@@ -2209,8 +1966,6 @@ fn stringified(tokens: &[Token], at: usize) -> Option<(String, usize)> {
     (!name.is_empty()).then_some((name, end))
 }
 
-/// The balanced group that starts at `start`, braces stripped, and the
-/// index after its closing brace.
 fn group_span(tokens: &[Token], start: usize) -> Option<(Vec<Token>, usize)> {
     let mut at = start;
     while tokens.get(at)?.is_cat(Catcode::Space) {
@@ -2223,8 +1978,6 @@ fn group_span(tokens: &[Token], start: usize) -> Option<(Vec<Token>, usize)> {
     Some((tokens[at + 1..end].to_vec(), end + 1))
 }
 
-/// An image the call places, read now or before (`\pdfrefximage`): an
-/// occurrence at the call, and where its name resolves.
 pub fn placed_image(m: &mut Machine, name: &str, span: Span) -> Option<std::path::PathBuf> {
     let at = m.file_call.map_or(span, |(_, at)| at);
     let base = m.base().to_path_buf();
@@ -2234,11 +1987,6 @@ pub fn placed_image(m: &mut Machine, name: &str, span: Span) -> Option<std::path
     path
 }
 
-/// An image primitive (`\pdfximage`, pdfTeX manual § "Graphics") opens a
-/// file: the image the call includes, under the name the driver handed the
-/// engine and where that name resolves. Names the driver tried first
-/// (`\Ginput@path`, `\Gin@extensions`) are the package's business. Only the
-/// file the engine opens is recorded.
 pub fn image(m: &mut Machine, name: &str, span: Span) -> Option<std::path::PathBuf> {
     let name = name.trim();
     if name.is_empty() {
@@ -2251,9 +1999,7 @@ pub fn image(m: &mut Machine, name: &str, span: Span) -> Option<std::path::PathB
     path
 }
 
-/// `\accent⟨8-bit number⟩⟨character⟩` (tex.web § 1123): the accent is
-/// placed over the character by the typesetter, so the word it stands in
-/// is no longer one TeX can hyphenate (The TeXbook, appendix H).
+/// tex.web § 1123
 pub fn accent(m: &mut Machine, span: Span) -> Option<i64> {
     let code = m.scan_named(crate::engine::exec::Names::Char, span);
     let at = m.own_site(span);
@@ -2261,19 +2007,13 @@ pub fn accent(m: &mut Machine, span: Span) -> Option<i64> {
     code
 }
 
-/// The payload of a PDF primitive, in the syntax the pdfTeX manual gives
-/// (`\pdfliteral [shipout] [direct|page] ⟨general text⟩`, `\pdfobj
-/// [useobjnum n] [stream [attr ⟨general text⟩]] [file] ⟨general text⟩`) and
-/// the LuaTeX manual gives for `\pdfextension literal` and `obj`.
 pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     let op = match op {
         PdfOp::Extension if m.scan_keyword("literal") => PdfOp::Literal,
         PdfOp::Extension if m.scan_keyword("obj") => PdfOp::Object,
-        // Others read what follows by their own syntax, which the run leaves in the input as before.
         PdfOp::Variable => return m.expand_pdf_variable(span),
         PdfOp::Extension => {
             use crate::engine::builtins::Syntax as S;
-            // `\pdfextension ⟨name⟩` is pdfTeX's `\pdf⟨name⟩`, syntax and all.
             const COMMANDS: [(&str, S); 9] = [
                 ("colorstack", S::PdfColorStack),
                 ("startlink", S::PdfStartLink),
@@ -2340,7 +2080,6 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             "object"
         }
         PdfOp::Special | PdfOp::Extension | PdfOp::Variable => {
-            // Every engine looks for the keyword, so the text may stand behind a file's end.
             m.scan_keyword("shipout");
             "special"
         }
@@ -2349,8 +2088,6 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
     record_pdf(m, &payload, detail, span);
 }
 
-/// A link's action, an annotation or catalog entries: kept where an action in it does more than jump or open a web
-/// page ([`crate::plugins::pdf::actions`]).
 pub(crate) fn pdf_action(m: &mut Machine, payload: &[Token], span: Span) {
     let expanded = m.expand_tokens(payload.into());
     let text = crate::engine::tex::text_with_groups(&expanded, &m.out.interner);
@@ -2361,14 +2098,11 @@ pub(crate) fn pdf_action(m: &mut Machine, payload: &[Token], span: Span) {
 }
 
 pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) {
-    // The engine expands the text when it writes it (pdfTeX manual,
-    // `\pdfliteral`), which for a literal inside a box is at shipout.
     let expanded = m.expand_tokens(payload.into());
     let text = crate::engine::tex::text_with_groups(&expanded, &m.out.interner);
     let at = m.file_call.map_or(span, |(_, at)| at);
     if matches!(detail, "literal" | "special") {
         match m.output_active() {
-            // xdvipdfmx is told the text's color and the page's size, which paint nothing
             true if ["color ", "pdf:pagesize ", "papersize="].iter().any(|s| text.starts_with(s)) => {}
             true => m.out.facts.text.page_drawn = true,
             false => m.text_fill = Some(Fill::Drawn),
@@ -2382,36 +2116,26 @@ pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) 
     m.occurrence_written(OccKind::Pdf, text, Some(detail.to_string()), at, Box::default(), typed);
 }
 
-/// The character an escape sets: `\&`, `\%`, `\$`, `\#`, `\_`, `\{` and `\}`, the ones
-/// LaTeX defines because the bare character is syntax.
 fn escaped(m: &Machine, t: &Token) -> Option<char> {
     let mut name = m.out.interner.name(t.cs()?).trim_end().chars();
     name.next().filter(|c| "&%$#_{}".contains(*c) && name.next().is_none())
 }
 
-/// The characters of an expanded argument: a control sequence that survived
-/// expansion is not text.
 fn characters(tokens: &[Token]) -> String {
     tokens
         .iter()
         .filter_map(|t| match t.tok {
             Tok::Chr(c, cat) if !matches!(cat, Catcode::Begin | Catcode::End | Catcode::Active) => Some(c),
-            // a letter past ASCII that inputenc makes active prints itself (`ü` in OT1)
             Tok::Chr(c, Catcode::Active) if !c.is_ascii() && c.is_alphabetic() => Some(c),
             _ => None,
         })
         .collect()
 }
 
-/// `\ver@⟨file⟩` was defined: the kernel's record of what a file says it is
-/// (clsguide, "Identification"; `\ProvidesPackage`, `\ProvidesClass` and
-/// `\ProvidesFile` write it, `\@ifpackagelater` reads it). Made by the call
-/// the file itself read, it identifies that file.
 pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Meaning) {
     let Some(file) = name.strip_prefix("ver@") else { return };
     let Some(mac) = meaning.as_macro() else { return };
     let Some((_, span)) = m.file_call else { return };
-    // A recorded path is a `PathBuf`'s text, whose separator is not `/` on every host.
     let file = &*crate::engine::source::as_written(file);
     let path = std::path::Path::new(m.out.file_name(span.file));
     if path.file_name().and_then(|n| n.to_str()) != Some(file) {
@@ -2421,7 +2145,6 @@ pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex:
     if seen {
         return;
     }
-    // The text is looked at: when it holds a copied text, that is read.
     if let Some(sym) = m.out.interner.lookup(name)
         && m.env.carries(sym)
     {
@@ -2433,7 +2156,6 @@ pub fn version_record(m: &mut Machine, name: &str, meaning: &crate::engine::tex:
     m.occurrence(OccKind::Identification, key, Some(info), span);
 }
 
-/// A number typeset, while letters may still follow it.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Run {
     number: String,
@@ -2443,24 +2165,19 @@ struct Run {
     unit_span: Span,
     via: Option<crate::engine::tex::Sym>,
     within: std::rc::Rc<[crate::engine::tex::FileId]>,
-    /// Every character of it was set on every run.
     certain: bool,
 }
 
-/// The number and unit tracker's state, held by the [`Machine`].
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Quantities {
     run: Option<Run>,
-    /// `H2O` is a word, not a quantity.
     after_letter: bool,
 }
 
-/// A rule the document set, between the characters around it: a table's
-/// `|` (`\vrule`), `\hline` (`\hrule`) or a `\rule` bar, by its
-/// `scan_rule_spec` sizes (tex.web § 463). A strut, no wider or taller than
-/// nothing, is not drawn. Paths setting it again add none.
+/// A rule of the document between its characters: a table's `|`, `\hline` or a `\rule`, sized by `scan_rule_spec`
+/// (tex.web § 463). A strut is not drawn.
 pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Option<i64>>; 3], span: Span) {
-    // A package's load sets no text: a font state row made there would be missing from its replay.
+    // A state row made while a package loads would be missing from its replay.
     if m.package().is_some() || m.reading_format() || m.output_active() {
         return;
     }
@@ -2468,9 +2185,7 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
     if zero(width) && vertical || !vertical && zero(height) && (depth.is_none() || zero(depth)) {
         return;
     }
-    // More than an assignment, also where the last row says the same.
     m.side_effects += 1;
-    // a rule in a line may stand under the box placed next: `\colorbox`'s `\color@block`
     if vertical {
         m.text_fill = Some(match width.flatten() {
             Some(w) => Fill::Rule(m.observed_font_state(), w),
@@ -2485,7 +2200,6 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
         true => crate::analysis::facts::Rule::Vertical,
         false => crate::analysis::facts::Rule::Horizontal,
     };
-    // Where the document asks for it: the rule's own token typed there, else the call of the file that led to it.
     let (here, place) = (m.call_site(span), |s: Span| (s.line, s.col));
     let call = m.file_call.map(|c| c.1).filter(|c| m.own_file(c.file));
     let typed = here.file == span.file && place(span) < place(here);
@@ -2501,17 +2215,12 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
     }
 }
 
-/// What the run drew in a line since the last character it set.
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Fill {
-    /// A rule this wide, in the color of this font state.
     Rule(u16, crate::engine::value::Scaled),
-    /// A literal or special: drawn, in a color satex does not read.
     Drawn,
 }
 
-/// A box with the characters `ranges` placed `width` wide: over the [`Fill`] drawn since the last
-/// character, when that covers it. A rule that may be narrower draws an unknown background.
 pub fn background(m: &mut Machine, ranges: &[(u32, u32)], width: crate::engine::mode::Dim) {
     if !ranges.iter().any(|r| r.0 < r.1) {
         return;
@@ -2528,7 +2237,6 @@ pub fn background(m: &mut Machine, ranges: &[(u32, u32)], width: crate::engine::
     }
 }
 
-/// `\pdfsetmatrix{a b c d}`: the box placed next stands under it. Anything but four numbers is none.
 pub fn set_matrix(m: &mut Machine, text: &[Token]) {
     let text = crate::engine::tex::text_with_groups(&m.expand_tokens(text.into()), &m.out.interner);
     let numbers: Option<Vec<i32>> =
@@ -2536,7 +2244,6 @@ pub fn set_matrix(m: &mut Machine, text: &[Token]) {
     m.text_pose = numbers.and_then(|v| v.try_into().ok());
 }
 
-/// The box with the characters `ranges` is placed under the matrix set before it.
 pub fn posed(m: &mut Machine, ranges: &[(u32, u32)]) {
     let set = ranges.iter().filter(|r| r.0 < r.1);
     if let Some((from, to)) = set.clone().map(|r| r.0).min().zip(set.map(|r| r.1).max())
@@ -2547,8 +2254,6 @@ pub fn posed(m: &mut Machine, ranges: &[(u32, u32)]) {
     }
 }
 
-/// An alignment's part, between the characters around it, where
-/// [`typeset`] would keep a character.
 pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
     if m.package().is_some() || m.reading_format() {
         return;
@@ -2561,8 +2266,8 @@ pub fn align(m: &mut Machine, mark: crate::analysis::facts::Align) {
     }
 }
 
-/// A paragraph in an alignment's cell ends. A `null` one makes no line (tex.web § 1096), so its begin goes too:
-/// LaTeX's `\everypar` ends each paragraph so, then begins it again after the hooks.
+/// tex.web § 1096: an empty paragraph makes no line, so its begin is removed too. LaTeX's `\everypar` in a cell ends
+/// and restarts paragraphs.
 pub fn cell_paragraph_ends(m: &mut Machine, null: bool) {
     use crate::analysis::facts::Align;
     let text = &mut *m.out.facts.text;
@@ -2574,8 +2279,6 @@ pub fn cell_paragraph_ends(m: &mut Machine, null: bool) {
     }
 }
 
-/// Glue the user's text sets that may stretch or shrink, as an alignment mark with its spec:
-/// infinite stretch in a line is a [`crate::analysis::facts::Align::Fill`]. Not the output routine's.
 pub fn glue(m: &mut Machine, g: crate::engine::value::Glue, vertical: bool) {
     use crate::analysis::facts::Align;
     if g.stretch.amount == 0 && g.shrink.amount == 0 || m.output_active() {
@@ -2585,7 +2288,6 @@ pub fn glue(m: &mut Machine, g: crate::engine::value::Glue, vertical: bool) {
     align(m, if fill { Align::Fill(g) } else { Align::Glue(g, vertical) });
 }
 
-/// The page passed another `\vsize` since the last page shipped ([`crate::analysis::facts::Text::fills`]).
 pub fn page_fill(m: &mut Machine) {
     if m.package().is_some() || m.reading_format() || m.output_active() {
         return;
@@ -2595,13 +2297,11 @@ pub fn page_fill(m: &mut Machine) {
         return;
     }
     let length = m.page_length();
-    // TeX breaks once the page is past its goal (tex.web § 1005), not when it is full
+    // tex.web § 1005: a page breaks at the best legal breakpoint, not where it passes its goal.
     let past = |l: crate::engine::value::Scaled, goal: crate::engine::value::Scaled| (l.max(1) - 1) / goal;
     let sure = past(length.lo, goal.hi);
-    // a length with no upper bound may have filled one more page by here, or any number
     let open = goal.lo <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
     let may = if open { sure + 1 } else { past(length.hi, goal.lo) };
-    // pdfTeX breaks a page that fills, surely or maybe: satex does not, so it names the assumption once
     if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == Code::ForcedPageBreaks) {
         let span = m.call_site(Span::default());
         m.diagnose(Code::ForcedPageBreaks,
@@ -2611,7 +2311,7 @@ pub fn page_fill(m: &mut Machine) {
     }
     let text = &mut *m.out.facts.text;
     let shipped = text.pages.len() as u32;
-    // the length counts all since the last page: once bounded again, it bounds the fills before
+    // The length counts since the last page, so once bounded it bounds the earlier fills too.
     match (open, text.open_pages.last() == Some(&shipped)) {
         (true, false) => text.open_pages.push(shipped),
         (false, true) => drop(text.open_pages.pop()),
@@ -2622,7 +2322,7 @@ pub fn page_fill(m: &mut Machine) {
         (sure_have, maybe) = if f.1 { (sure_have + 1, (maybe - 1).max(0)) } else { (sure_have, maybe + 1) };
     }
     let mut have = sure_have + maybe;
-    // a break that may have come before is sure by here: it moves here, sure ([`crate::analysis::facts::Text::filled`])
+    // A break that may have come is certain by here, so it moves here ([`crate::analysis::facts::Text::filled`]).
     for _ in sure_have..sure.min(have) {
         text.fills.push((last_break(text), true, shipped));
     }
@@ -2632,9 +2332,6 @@ pub fn page_fill(m: &mut Machine) {
     }
 }
 
-/// Whether the counter printer `name` (`\thesection`), or a printer its text calls
-/// (`\thesubsection` calls `\thesection`), means other than at `\begin{document}`: the body
-/// restyled the numbers, as `\appendix` does with `\@Alph`.
 fn printer_restyled(m: &Machine, name: &str, depth: u8) -> bool {
     let Some(sym) = m.out.interner.lookup(name) else { return false };
     let Some(preamble) = m.out.preamble.as_deref() else { return false };
@@ -2650,16 +2347,13 @@ fn printer_restyled(m: &Machine, name: &str, depth: u8) -> bool {
         })
 }
 
-/// The last place a page may break by now (tex.web § 1005 breaks at the best legal breakpoint, not
-/// where the page passes its goal): no page breaks after a paragraph a `\nobreak` follows
-/// ([`crate::analysis::facts::Text::kept`]), so one of a single line goes to the next page whole.
+/// tex.web § 1005
 fn last_break(text: &crate::analysis::facts::Text) -> u32 {
     use crate::analysis::facts::LineEnd;
     let floor = text.fills.last().map(|f| f.0).max(text.pages.last().map(|p| p.0));
     let mut at = text.at.len() as u32;
     while text.kept.binary_search(&at).is_ok() {
         let Some(start) = text.par_starts.iter().rev().map(|s| s.0).find(|&s| s < at) else { break };
-        // more lines, or lines not known: it may break inside
         let k = text.lines.partition_point(|l| l.0 <= start);
         if text.lines[k..] != [(at, LineEnd::Line)] || floor.is_some_and(|f| start <= f) {
             break;
@@ -2669,13 +2363,11 @@ fn last_break(text: &crate::analysis::facts::Text) -> u32 {
     at
 }
 
-/// `\shipout` sends a page out.
 pub fn page(m: &mut Machine, span: Span) {
     if m.package().is_some() || m.reading_format() {
         return;
     }
     let site = m.call_site(span);
-    // a page only some paths ship may not exist
     let sure = m.exact();
     let text = &mut *m.out.facts.text;
     if text.pages.len() < m.cfg.limits.facts {
@@ -2683,9 +2375,6 @@ pub fn page(m: &mut Machine, span: Span) {
     }
 }
 
-/// A math atom of math code `code` (`\\mathchar`, a `\\mathchardef` constant, `\\delimiter`'s
-/// small variant): its slot as the character when the family is a text font's (0, 1), else a
-/// placeholder the symbol table replaces by the glyph it knows for the code.
 pub fn math_atom(m: &mut Machine, code: i64, span: Span) {
     if m.package().is_some() || m.reading_format() || m.in_nullfont() {
         return;
@@ -2695,12 +2384,10 @@ pub fn math_atom(m: &mut Machine, code: i64, span: Span) {
     set(m, c, Some(code), span);
 }
 
-/// What a math atom without a text character stands as in the typeset text.
 pub const GLYPH: char = '\u{2b1a}';
 
-/// A character typeset outside package code: a digit run and the letters set
-/// right after it become a [`crate::analysis::facts::Quantity`]. A space token ends
-/// the run, so `2 ms` is not one.
+/// A digit run and the letters right after it form a [`crate::analysis::facts::Quantity`]. A space token ends it, so `2
+/// ms` is none.
 pub fn typeset(m: &mut Machine, c: char, span: Span) {
     if m.package().is_some() || m.reading_format() {
         *m.quantity = Quantities::default();
@@ -2715,12 +2402,8 @@ pub fn typeset(m: &mut Machine, c: char, span: Span) {
     quantity(m, c, span);
 }
 
-/// The part of [`typeset`] that reads quantities. Also for a character the font lacks: TeX prints nothing for the
-/// Greek mu of `5\u{3bc}m`, but the document's unit has it.
 pub fn quantity(m: &mut Machine, c: char, span: Span) {
-    // A space after `\nobreak` (a tie, `~`) is no breakpoint (tex.web
-    // § 831): the number and the unit stay together on the line, spaced
-    // by hand, and the run goes on.
+    // tex.web § 831: a space after `\nobreak` (a tie) is no breakpoint, so number and unit stay on one line.
     let tied = c == ' '
         && m.quantity.run.as_ref().is_some_and(|q| q.unit.is_empty())
         && m.natural.is_some_and(|n| matches!(n.tail[0], crate::engine::mode::Last::Penalty(p) if p >= 10_000));
@@ -2736,7 +2419,6 @@ pub fn quantity(m: &mut Machine, c: char, span: Span) {
                 q.number_end = span;
             }
             _ => {
-                // A digit right after the unit: one word (a hash `10d214f`), no quantity.
                 flush(m, run.take().filter(|q| q.unit.is_empty()));
                 run = (!after_letter).then(|| Run {
                     number: c.to_string(),
@@ -2757,8 +2439,6 @@ pub fn quantity(m: &mut Machine, c: char, span: Span) {
             }
         }
     } else if run.as_ref().is_some_and(|q| unit_char(c, !q.unit.is_empty())) {
-        // A separator with no digit after it ends the number: `$N_1,N_2$`
-        // lists, it sets no `1,` newton.
         if run.as_ref().is_some_and(|q| q.unit.is_empty() && q.number.ends_with(['.', ','])) {
             m.quantity.run = None;
             return;
@@ -2779,22 +2459,18 @@ pub fn quantity(m: &mut Machine, c: char, span: Span) {
     m.quantity.run = run;
 }
 
-/// A letter or unit sign, and after the unit's first one what joins and raises its factors (`m/s\u{b2}`).
 fn unit_char(c: char, begun: bool) -> bool {
     c.is_alphabetic()
         || "%\u{b0}\u{2030}\u{2103}\u{2109}\u{2032}\u{2033}".contains(c)
         || begun && "/\u{b7}\u{22c5}\u{b2}\u{b3}\u{207b}\u{b9}".contains(c)
 }
 
-/// Where the unit's first character stands. A sign that a command or active character typed after the number printed from
-/// a package's file (`\textdegree`, `\u00b0` in pdfTeX) stands where that was typed.
 fn unit_at(m: &mut Machine, c: char, span: Span, number_end: Span) -> Span {
     let after = |at: Span| at.file == number_end.file && (at.line, at.col) > (number_end.line, number_end.col);
     let call = m.file_call.map(|(_, at)| at);
     call.filter(|&at| !c.is_ascii() && !m.own_file(span.file) && m.own_file(at.file) && after(at)).unwrap_or(span)
 }
 
-/// An `\unskip` took the glue last on a horizontal list, which the text holds as a space.
 pub fn unskip(m: &mut Machine) {
     if m.package().is_some() || m.reading_format() || !m.exact() {
         return;
@@ -2805,8 +2481,7 @@ pub fn unskip(m: &mut Machine) {
     }
 }
 
-/// A macro's argument scan skipped a space token (tex.web § 393). One read straight from the
-/// document shows in the source and sets nothing.
+/// tex.web § 393
 pub fn eaten_space(m: &mut Machine, span: Span) {
     if m.package().is_some() || m.reading_format() || m.last_file != Some(span.file) {
         return;
@@ -2815,8 +2490,6 @@ pub fn eaten_space(m: &mut Machine, span: Span) {
     text.eaten.push((text.at.len() as u32, span));
 }
 
-/// A `\/` or a paragraph's end: the last character's overhang is taken
-/// back or has nothing after it on its line.
 pub fn close_overhang(m: &mut Machine) {
     let text = &mut *m.out.facts.text;
     let at = text.at.len() as u32;
@@ -2825,27 +2498,22 @@ pub fn close_overhang(m: &mut Machine) {
     }
 }
 
-/// A group boundary breaks TeX's word, so no ligature joins across it
-/// (tex.web § 1034), but `12{,}5 km` is still one quantity.
+/// A group boundary stops ligatures (tex.web § 1034), but `12{,}5 km` is one quantity.
 pub fn word_break(m: &mut Machine) {
     m.text_broken = true;
     m.text_breaks[0] += 1;
 }
 
-/// A box began or ended, or a box's list was placed: the next character
-/// set may stand anywhere on the page relative to the last one.
 pub fn box_break(m: &mut Machine) {
     m.text_apart = true;
     m.text_breaks[2] += 1;
     text_break(m);
 }
 
-/// The strongest break made since `was` ([`Machine::text_breaks`]): 3 a box's, 0 none.
 pub fn breaks_since(m: &Machine, was: [u64; 3]) -> u8 {
     (0..3).rev().find(|&i| m.text_breaks[i] != was[i]).map_or(0, |i| i as u8 + 1)
 }
 
-/// The break a kept effect makes again ([`breaks_since`]): a stronger one makes the weaker too.
 pub fn break_again(m: &mut Machine, strongest: u8) {
     match strongest {
         0 => {}
@@ -2855,8 +2523,6 @@ pub fn break_again(m: &mut Machine, strongest: u8) {
     }
 }
 
-/// The same, and the number-and-unit run ends too: `\sum_{i=1}^{N}` sets a
-/// `1` and an `N`, not one newton.
 pub fn text_break(m: &mut Machine) {
     m.text_breaks[1] += 1;
     word_break(m);
@@ -2867,8 +2533,7 @@ pub fn text_break(m: &mut Machine) {
 
 fn flush(m: &mut Machine, run: Option<Run>) {
     let Some(q) = run else { return };
-    // One token printed the number and the unit, as `\\the` prints a length (tex.web § 465):
-    // the document typed no quantity there.
+    // tex.web § 465: `\the` prints a length's number and unit at once, so that is no typed quantity.
     if q.unit.is_empty() || q.unit_span == q.span || m.out.facts.quantities.len() >= m.cfg.limits.facts {
         return;
     }
@@ -2884,9 +2549,6 @@ fn flush(m: &mut Machine, run: Option<Run>) {
     });
 }
 
-/// The AMS symbol fonts have no fixed family (amssymb takes the next free one): a math code in
-/// the family `\textfont` gives msam or msbm becomes family 14 or 15, where the symbol table
-/// ([`crate::project::config::Conventions::math_symbols`]) keeps them.
 fn ams_family(m: &mut Machine, code: i64) -> i64 {
     let fam = (code >> 8) & 0xf;
     if fam < 4 {
@@ -2901,11 +2563,7 @@ fn ams_family(m: &mut Machine, code: i64) -> i64 {
     }
 }
 
-/// Add `c` to [`crate::analysis::facts::Text`], the characters the document set in
-/// order. A character is `broken` from the one before it when something
-/// that is not a character came between them, or the two don't stand side
-/// by side in one line of one file: TeX's ligature program joins neither
-/// (tex.web § 1034).
+/// tex.web § 1034
 fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     if m.out.facts.text.at.len() >= m.cfg.limits.facts {
         return;
@@ -2913,28 +2571,25 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     m.text_fill = None;
     let font_state = m.observed_font_state();
     let certain = m.exact();
-    let first = m.cds.first().copied().or(m.parted_by);
+    let deps: Vec<_> = match (certain, m.cds.first()) {
+        (true, _) => Vec::new(),
+        (false, Some(&open)) => vec![open],
+        (false, None) => m.parted_by.iter().flat_map(|by| by.deps()).collect(),
+    };
     let site = m.call_site(span);
     let text = &mut *m.out.facts.text;
-    // Both paths through an undecided conditional digest what follows it,
-    // so the one character on the page arrives here once per path.
+    // Both paths of an undecided conditional set what follows, so one character arrives once per path.
     if !certain && text.at.last().is_some_and(|last| last.span == span) && text.chars.ends_with(c) {
-        // The same arm setting it again is a loop pass; the other arm of
-        // the same conditional setting it puts it in both.
+        // The same arm again is a loop pass. The other arm puts it in both.
         let last = text.at.len() as u32 - 1;
-        let tags = text.arms.iter().rev().take_while(|a| a.0 == last);
-        let (mut same, mut other) = (false, false);
-        for &(_, on, arm) in tags {
-            same |= first.is_some_and(|cd| (on, arm) == (cd.on, cd.arm));
-            other |= first.is_some_and(|cd| on == cd.on);
-        }
+        let from = text.arms.partition_point(|a| a.0 < last);
+        let tagged = |cd: &ControlDep| text.arms[from..].iter().any(|&(_, on, arm)| (on, arm) == (cd.on, cd.arm));
+        let same = deps.iter().any(tagged);
+        let mut new: Vec<_> = deps.iter().filter(|cd| !tagged(cd)).map(|cd| (last, cd.on, cd.arm)).collect();
+        new.retain(|&(_, on, _)| text.arms[from..].iter().any(|a| a.1 == on));
+        text.arms.extend(new);
         if same && text.repeats.last() != Some(&last) {
             text.repeats.push(last);
-        } else if other
-            && !same
-            && let Some(cd) = first
-        {
-            text.arms.push((last, cd.on, cd.arm));
         }
         return;
     }
@@ -2944,7 +2599,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     } else {
         None
     };
-    // a variable code takes its family from `\fam` where that names one (tex.web § 1151): `\mathcal`
+    // tex.web § 1151
     let code = code.map(|v| {
         let fam = m.intern("fam");
         match m.env.value(fam) {
@@ -2971,8 +2626,6 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
             Some([m.int_parameter("pretolerance")?, m.int_parameter("tolerance")?, emergency])
         })(),
     });
-    // what the list holds before the first character: the indent box, or nothing. A space set as a
-    // character first (tagging's fake spaces) may stand before the indent box: then not known.
     let mut margin = || {
         let [width, reach] = m.line_shape();
         let left = m.glue_natural("leftskip").known()?;
@@ -3003,14 +2656,12 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         .last()
         .is_some_and(|last| (last.span.file, last.span.line, last.span.col + 1) == (span.file, span.line, span.col));
     let broken = std::mem::take(&mut m.text_broken) || !side_by_side;
-    if let Some(cd) = first.filter(|_| !certain) {
-        text.arms.push((text.at.len() as u32, cd.on, cd.arm));
-    }
+    let at = text.at.len() as u32;
+    text.arms.extend(deps.iter().map(|cd| (at, cd.on, cd.arm)));
     let apart = std::mem::take(&mut m.text_apart);
     text.chars.push(c);
     text.at.push(crate::analysis::facts::Spot { span, font_state, modes: m.mode, broken, apart, certain });
     text.site.push(site);
-    // a script of one character ends with it
     if m.script_pending.take().is_some() && m.mode.within(crate::engine::mode::Modes::ANY_MATH) {
         align(m, crate::analysis::facts::Align::ScriptEnd);
     }

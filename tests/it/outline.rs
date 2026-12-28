@@ -1,9 +1,5 @@
-//! `satex query outline`: headings, captions and the lines a document adds to its lists, with the numbers, pages
-//! and labels the build gives them.
-
 use satex::queries::query::{Filter, Query, run};
 
-/// The outline of `files` (the first is the main one), a row as `kind|number|title|page|label|file:line`.
 fn outline(name: &str, files: &[(&str, &str)]) -> Vec<String> {
     let dir = crate::support::tmp_root().join(format!("outline-{name}"));
     for (file, text) in files {
@@ -27,8 +23,7 @@ fn body(class: &str, text: &str) -> String {
     format!("\\documentclass{{{class}}}\n\\begin{{document}}\n{text}\n\\end{{document}}\n")
 }
 
-/// The outline is the document's plan in the order of the source. pdflatex writes the figure's line before
-/// the section's, since the float is shipped first.
+/// pdflatex writes the figure's line before the section's, since the float is shipped first.
 #[test]
 fn headings_captions_and_labels_in_reading_order() {
     if !crate::support::installed() {
@@ -42,7 +37,6 @@ fn headings_captions_and_labels_in_reading_order() {
     );
 }
 
-/// What the document adds itself is there too, and a starred heading, which no list has.
 #[test]
 fn added_lines_and_starred_headings() {
     if !crate::support::installed() {
@@ -61,8 +55,6 @@ fn added_lines_and_starred_headings() {
     );
 }
 
-/// `\chapter` writes spacing into the lists of figures and tables (report.cls). That is the class's line, not the
-/// document's. The same line from a macro of the document is the document's.
 #[test]
 fn spacing_a_class_writes_is_no_entry() {
     if !crate::support::installed() {
@@ -73,7 +65,6 @@ fn spacing_a_class_writes_is_no_entry() {
     assert_eq!(rows, ["chapter|1|A|1|-|m.tex:4", "added|-|\\bigskip|-|-|m.tex:6", "chapter|2|B|2|-|m.tex:7"]);
 }
 
-/// Every `\include` has an `.aux` file of its own. Two sections of one title get their own numbers.
 #[test]
 fn equal_titles_in_included_files_keep_their_numbers() {
     if !crate::support::installed() {
@@ -94,7 +85,6 @@ fn equal_titles_in_included_files_keep_their_numbers() {
     );
 }
 
-/// The heading `\tableofcontents` prints stands in no list, nor do the entries it prints count twice.
 #[test]
 fn a_table_of_contents_repeats_no_entry() {
     if !crate::support::installed() {
@@ -105,7 +95,6 @@ fn a_table_of_contents_repeats_no_entry() {
     assert_eq!(rows, ["unlisted|-|Contents|-|-|m.tex:3", "section|1|One|1|-|m.tex:4", "table|1|Short|1|-|m.tex:6"]);
 }
 
-/// No heading, no row. A number the run cannot know is left out rather than guessed.
 #[test]
 fn nothing_is_made_up() {
     if !crate::support::installed() {
@@ -117,7 +106,6 @@ fn nothing_is_made_up() {
     assert_eq!(rows, ["section|-|Any|1|-|m.tex:4"]);
 }
 
-/// hyperref adds an anchor to every entry, and KOMA-Script numbers in its own command (`\nonumberline`).
 #[test]
 fn packages_that_change_the_entries() {
     if !crate::support::installed() {
@@ -129,8 +117,7 @@ fn packages_that_change_the_entries() {
     assert_eq!(rows, ["section|1|One|1|s:one|m.tex:3", "section|-|Plain|1|-|m.tex:5"]);
 }
 
-/// A title is what the list prints: umlauts, math, a font change at its start. pdfTeX reads `ü` as two active bytes.
-/// `Chapter 1` above the title is part of the heading, not a second one.
+/// pdfTeX reads `ü` as two active bytes.
 #[test]
 fn titles_keep_umlauts_math_and_fonts() {
     if !crate::support::installed() {
@@ -149,7 +136,6 @@ fn titles_keep_umlauts_math_and_fonts() {
     );
 }
 
-/// beamer's lines have numbers where LaTeX's have the level (`\beamer@subsectionintoc{1}{1}{Sub}…`).
 #[test]
 fn beamer_sections_have_their_titles() {
     if !crate::support::installed() {
@@ -161,8 +147,6 @@ fn beamer_sections_have_their_titles() {
     assert_eq!(rows, ["section|-|Intro|-|-|m.tex:3", "subsection|-|Sub|-|-|m.tex:4"]);
 }
 
-/// Bug pinned: each of 70 sections stood on "page 1" though pdflatex sets them on ten pages. Pages break only where
-/// forced (`analysis.assume_forced_page_breaks`), so behind a page that filled a number is the least there is.
 #[test]
 fn a_page_number_behind_a_full_page_is_a_least_one() {
     if !crate::support::installed() {
@@ -172,4 +156,35 @@ fn a_page_number_behind_a_full_page_is_a_least_one() {
     let rows = outline("filled", &[("m.tex", &body("article", &sections))]);
     let page = |row: &String| row.split('|').nth(3).unwrap().to_string();
     assert_eq!((page(&rows[0]), page(&rows[69])), ("1".to_string(), "1+".to_string()), "{rows:?}");
+}
+
+/// `\thepart` stands before `\hspace {1em}` in the contents line, without `\numberline`.
+#[test]
+fn a_number_is_known_by_its_counter_and_not_by_the_command_around_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = outline("part", &[("m.tex", &body("book", "\\part{Theory}\n\\chapter{Basics}\nx"))]);
+    assert_eq!(rows, ["part|I|Theory|1|-|m.tex:3", "chapter|1|Basics|3|-|m.tex:4"]);
+    let rows = outline("bare", &[("m.tex", &body("book", "\\chapter{Basics}"))]);
+    assert_eq!(rows, ["chapter|1|Basics|1|-|m.tex:3"], "the heading ends the document");
+    let own = "\\newcommand\\mynumber[1]{\\hbox to 2em{#1\\hfil}}\n\\newcounter{unit}\\stepcounter{unit}\n";
+    let line = "\\addcontentsline{toc}{unit}{\\protect\\mynumber{\\theunit}Opening}\nx";
+    let rows = outline("own", &[("m.tex", &body("article", &format!("{own}{line}")))]);
+    assert_eq!(rows, ["unit|1|Opening|1|-|m.tex:5"]);
+    let rows = outline(
+        "word",
+        &[("m.tex", &body("article", "\\section*{A}\n\\addcontentsline{toc}{section}{Re \\emph{al}}\nx"))],
+    );
+    assert!(rows.contains(&"section|-|Re al|1|-|m.tex:4".to_string()), "{rows:?}");
+}
+
+/// beamer writes `\@writefile{snm}{\beamer@slide {fr:two}{1}}` for a label.
+#[test]
+fn only_contents_lines_of_a_list_file_are_entries() {
+    if !crate::support::installed() || !crate::support::installed_file_has("beamer.cls", "") {
+        return;
+    }
+    let slide = body("beamer", "\\begin{frame}\\label{fr:two}x\\end{frame}");
+    assert_eq!(outline("list", &[("m.tex", &slide)]), Vec::<String>::new());
 }

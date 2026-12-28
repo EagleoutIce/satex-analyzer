@@ -1,21 +1,3 @@
-//! Every primitive, in every context and next to every kind of partner, against the engines' answers.
-//!
-//! The cases are the product of data files in `tests/compliance`: `probes.txt` (what each primitive does),
-//! `contexts.txt` (what it can stand in), `combinations.txt` (what one primitive writes and another reads) and
-//! `adjacent.txt` (the primitives real packages put side by side). The primitives come from
-//! [`satex::engine::builtins::initial_meanings`], so a new one is probed without a new test.
-//!
-//! What the engines answer is stored in `tests/compliance/answers/ENGINE.txt`, written by
-//! `SATEX_COMPLIANCE=record cargo test --test it compliance_matrix::the_stored_answers_are_the_engines`,
-//! so the normal run needs no TeX. The files name the engine and a hash of the cases: a changed case fails
-//! until they are written again, and the full tier compares them with the installed engine.
-//!
-//! A case is one line of a batch document: it resets the state the witnesses read, runs, and leaves its answer in
-//! `\zR` and three witnesses (`\zX` registers, `\zY` codes and meanings, `\zZ` groups, mode, streams and parameters).
-//! A case that breaks the batch, as the engine shows, runs in a document of its own on the same line. satex's
-//! certain answer must be the engine's, an uncertain one must contain it, and a primitive of verdict `Exact` may
-//! be uncertain only in the contexts marked `widen`.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -27,36 +9,27 @@ use satex::engine::builtins::{self, Primitive, Verdict};
 use satex::engine::tex::Meaning;
 use satex::project::config::{Config, Engine, Interaction, Load, Texmf};
 
-/// Line 1 of every batch: the category codes a format sets, the stream the engine answers on.
 const PRELUDE: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6 \catcode`\^=7 \catcode`\$=3 \catcode`\&=4 \catcode`\_=8 \immediate\openout9=zout ";
 
-/// LuaTeX's INITEX hides its extensions until `tex.enableprimitives` (LuaTeX manual, "Enabling primitives").
 const LUA_PRELUDE: &str = r#"\directlua{tex.enableprimitives("",tex.extraprimitives())}"#;
 
-/// The fonts, families and macros the probes name.
 const FONTS: &str = r#"\font\zrm=cmr10 \font\zrms=cmr7 \font\zrmss=cmr5 \font\zmi=cmmi10 \font\zmis=cmmi7 \font\zmiss=cmmi5 \font\zsy=cmsy10 \font\zsys=cmsy7 \font\zsyss=cmsy5 \font\zex=cmex10 \font\zss=cmss10 \textfont0=\zrm \scriptfont0=\zrms \scriptscriptfont0=\zrmss \textfont1=\zmi \scriptfont1=\zmis \scriptscriptfont1=\zmiss \textfont2=\zsy \scriptfont2=\zsys \scriptscriptfont2=\zsyss \textfont3=\zex \scriptfont3=\zex \scriptscriptfont3=\zex \delcode`(="028300 \delcode`)="029301 \delcode`/="02F30E \def\zempty{}\def\gobble#1{}"#;
 
-/// The state each case starts from, so one that leaks cannot make the next pass by accident.
+/// Each case starts from this state, so one that leaks cannot make the next pass by accident.
 const RESET: &str = r"\global\let\zR\relax \global\let\zT\relax \global\let\zX\relax \global\let\zY\relax \global\let\zZ\relax \global\let\zc\relax \count255=1 \dimen255=1pt \skip255=1pt plus 1pt \muskip255=1mu \toks255={q}\count0=1 \dimen0=1pt \skip0=1pt \toks0={q}\everyhbox={}\everyvbox={}\setbox255=\hbox{}\setbox0=\hbox{}\def\victim{v}\chardef\cvictim=7 \lccode`\A=`\a \uccode`\a=`\A \sfcode`\A=1000 \catcode`\@=12 \escapechar=92 \closein0 \closein3 \hsize=0pt \tolerance=10000 \nullfont ";
 
 /// A hook a case set globally runs when the next case's box opens, before its reset.
-/// An interaction mode it set would end the run at a later case's error.
 const HOOKS: &str = r"\batchmode \global\everyvbox={}\global\everyhbox={}\global\everypar={}\global\everymath={}";
 
-/// The state a construct could have touched, whatever its own value: a widening has to cover all of it.
 const WITNESSES: &str = r"\edef\zX{\the\count255;\the\dimen255;\the\skip255;\the\muskip255;\the\toks255;\the\wd255;\the\ht255;\the\dp255;\the\count0;\the\dimen0;\the\skip0;\the\toks0;\the\wd0}\edef\zY{\the\catcode`\@;\the\lccode`\A;\the\uccode`\a;\the\sfcode`\A;\the\mathcode`\A;\the\escapechar;\the\endlinechar;\meaning\victim;\meaning\cvictim;\meaning\zabsent;\meaning\zc}\edef\zZ{\the\currentgrouplevel;\the\currentiflevel;\ifvmode V\else\ifhmode H\else\ifmmode M\else X\fi\fi\fi;\ifinner I\else O\fi;\ifeof0 E\else N\fi;\ifeof3 E\else N\fi;\the\hsize;\the\tolerance;\the\everypar;\fontname\font}\newlinechar=-1 \escapechar=92 ";
 
-/// The macros an answer is read from.
 const SLOTS: [&str; 4] = ["zR", "zX", "zY", "zZ"];
 
-/// Cases in one document: more save no start-up, fewer lose less to a case that breaks it.
 const BATCH: usize = 100;
 
-/// Members of a kind that meet each context. All of a bigger kind run one code path (the integer parameters), so its
-/// members take turns.
+/// Members of a bigger kind run one code path, so they take turns.
 const TURNS: usize = 3;
 
-/// The seeds of a context marked `seeds`, one engine run each. The others run under the first.
 const SEEDS: [u32; 4] = [1, 2, 3, 5];
 
 const ENGINES: [Engine; 3] = [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX];
@@ -74,7 +47,6 @@ fn text(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// A data file's lines without comments, split at `::`, with one space around it.
 fn lines(name: &str) -> Vec<Vec<String>> {
     let lines = text(name);
     let kept = lines.lines().filter(|l| !l.is_empty() && !l.starts_with('%'));
@@ -90,10 +62,7 @@ fn lines(name: &str) -> Vec<Vec<String>> {
     kept.map(fields).collect()
 }
 
-// The primitives, and what a data file's key names.
-
 struct Prim {
-    /// The cheapest engine that has it, which answers for it, and all that do.
     engine: Engine,
     engines: Vec<Engine>,
     name: String,
@@ -102,7 +71,6 @@ struct Prim {
     verdict: Verdict,
 }
 
-/// Every primitive of every engine.
 fn table() -> Vec<Prim> {
     let mut seen: BTreeMap<String, Prim> = BTreeMap::new();
     for engine in ENGINES {
@@ -119,7 +87,6 @@ fn table() -> Vec<Prim> {
     seen.into_values().collect()
 }
 
-/// Whether `text` is `pattern`, in which `*` stands for any text.
 fn glob(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == text,
@@ -129,7 +96,6 @@ fn glob(pattern: &str, text: &str) -> bool {
     }
 }
 
-/// A key is names (`\skip \vskip*`) or a kind as `Debug` prints it.
 fn named(key: &str) -> bool {
     key.starts_with('\\')
 }
@@ -138,11 +104,9 @@ fn matches(key: &str, prim: &Prim) -> bool {
     if !named(key) {
         return glob(key, &prim.kind);
     }
-    // `\ ` is the one name with a space.
     key.split(' ').any(|name| glob(if name.is_empty() { "\\ " } else { name }, &format!("\\{}", prim.name)))
 }
 
-/// `body` with the primitive's placeholder `\cs` spelled `name`, `first` only once.
 fn spell(body: &str, name: &str, first: bool) -> String {
     let mut out = String::new();
     let mut rest = body;
@@ -157,24 +121,18 @@ fn spell(body: &str, name: &str, first: bool) -> String {
     out + rest
 }
 
-/// What stands before and after the first `\cs`.
 fn primitive_in(body: &str) -> Option<(&str, &str)> {
     let at = body.match_indices("\\cs").find(|(i, _)| !body[i + 3..].starts_with(|c: char| c.is_ascii_alphabetic()))?.0;
     Some((&body[..at], &body[at + 3..]))
 }
 
-// The cases.
-
 struct Case {
     engine: Engine,
-    /// What is probed, a group of the answers file, and the context, unique in it.
     group: String,
     tag: String,
     verdict: Verdict,
-    /// The line before the witnesses, `%W%` where they belong, and the file it reads as `%FILE%`.
     line: String,
     file: Option<String>,
-    /// satex may be uncertain, the answer is not made on the line, one run per seed, a document of its own.
     widen: bool,
     outside: bool,
     seeds: bool,
@@ -199,10 +157,8 @@ fn contexts() -> Vec<Context> {
     lines("contexts.txt").into_iter().map(read).collect()
 }
 
-/// Operand placeholders and what fills them where the context does not.
 const OPERANDS: [(&str, &str); 5] = [("I", "7"), ("S", "3"), ("T", "3"), ("N", "3"), ("D", "3pt")];
 
-/// A primitive's bodies in `probes.txt`: all lines with its name, else the first with its kind.
 fn bodies<'a>(probes: &'a [(String, String)], prim: &Prim) -> Vec<&'a str> {
     let of = |names: bool| {
         probes.iter().filter(move |(key, _)| named(key) == names && matches(key, prim)).map(|(_, b)| b.as_str())
@@ -215,7 +171,6 @@ fn probes() -> Vec<(String, String)> {
     lines("probes.txt").into_iter().map(|f| (f[0].clone(), boxed(&f[1..].join(" :: ")))).collect()
 }
 
-/// `h:`, `v:`, `m:`: the body in an hbox, a vbox or a formula, whose size, badness and list tail are the answer.
 fn boxed(body: &str) -> String {
     const TAIL: &str = r"\xdef\zT{\the\lastskip,\the\lastkern,\the\lastpenalty}";
     const READ: &str = r"\edef\zR{\the\wd%I%,\the\ht%I%,\the\dp%I%,\the\badness;\zT}";
@@ -227,12 +182,10 @@ fn boxed(body: &str) -> String {
     }
 }
 
-/// A number no analysis can know and every run seeded alike agrees on, one below what follows it.
 fn deviate(engine: Engine) -> &'static str {
     if engine == Engine::PdfTeX { r"\pdfuniformdeviate " } else { r"\uniformdeviate " }
 }
 
-/// `body` of `prim` in `context`, `None` where it has nothing the context works on.
 fn case(prim: &Prim, body: &str, context: &Context) -> Option<Case> {
     let flag = |name: &str| context.flags.get(name);
     let set = |(key, _): &&(&str, &str)| flag(key).is_some();
@@ -279,7 +232,6 @@ fn case(prim: &Prim, body: &str, context: &Context) -> Option<Case> {
     })
 }
 
-/// Every primitive in every context, the big kinds' members in turns.
 fn single_cases(table: &[Prim]) -> Vec<Case> {
     let (probes, contexts) = (probes(), contexts());
     let kind = |p: &Prim| p.kind.replace(|c: char| c.is_ascii_digit(), "");
@@ -296,7 +248,6 @@ fn single_cases(table: &[Prim]) -> Vec<Case> {
             if turn >= TURNS && !context.flags.contains_key("all") {
                 continue;
             }
-            // A context without the body asks something of the name alone.
             let alone = !["%B%", "%BB%", "%A%"].iter().any(|b| context.line.contains(b)) && context.file.is_none();
             let bodies = if alone { vec!["\\cs"] } else { bodies(&probes, prim) };
             let bodies = bodies.into_iter().filter(|b| !b.starts_with("! ") && !prim.name.is_empty());
@@ -306,15 +257,12 @@ fn single_cases(table: &[Prim]) -> Vec<Case> {
     out
 }
 
-/// One side of a combination: the text, and for a left side what reads it (`%Q%` on the right).
 struct Side {
     key: String,
     text: String,
     quantity: String,
 }
 
-/// The sections of `combinations.txt`: each kind of left line meets each kind of right line, and each primitive a
-/// line names is used at least once.
 fn combined_cases(table: &[Prim]) -> Vec<Case> {
     let mut sections: Vec<(Context, Vec<Side>, Vec<Side>)> = Vec::new();
     for fields in lines("combinations.txt") {
@@ -328,7 +276,6 @@ fn combined_cases(table: &[Prim]) -> Vec<Case> {
                 let flags = flags.map(|f| (f.to_string(), String::new())).collect();
                 sections.push((Context { tag, flags, line: fields[1].clone(), file: None }, Vec::new(), Vec::new()));
             }
-            // `+ NAME`: the right lines of an earlier section too.
             "+" => {
                 let shared = sections.iter().find(|s| s.0.tag == key).expect("an earlier section").2.iter();
                 let shared = shared.map(|s| Side { key: s.key.clone(), text: s.text.clone(), quantity: String::new() });
@@ -355,7 +302,6 @@ fn combined_cases(table: &[Prim]) -> Vec<Case> {
                     let rounds = l[i].len().div_ceil(right.len()).max(r[j].len().div_ceil(left.len())).max(1);
                     for round in 0..rounds {
                         let (p, q) = (turn(&l[i], j + round * right.len()), turn(&r[j], i + round * left.len()));
-                        // Pairs an earlier engine has too are its own.
                         if ![p, q].iter().flatten().any(|p| p.engine == engine) && engine != Engine::PdfTeX {
                             continue;
                         }
@@ -394,7 +340,6 @@ fn pair(engine: Engine, join: &Context, (a, p): (&Side, Option<&Prim>), (b, q): 
     }
 }
 
-/// The pairs `adjacent.txt` counts in the installed kernels and packages: the second's probe with the first before it.
 fn adjacent_cases(table: &[Prim]) -> Vec<Case> {
     let probes = probes();
     let find = |name: &str| table.iter().find(|p| p.name == name);
@@ -409,7 +354,6 @@ fn adjacent_cases(table: &[Prim]) -> Vec<Case> {
         for body in bodies(&probes, q).into_iter().filter(|b| !b.starts_with("! ") && primitive_in(b).is_some()) {
             let body = spell(body, &format!("\\{first}\\{second}"), true);
             let mut case = case(q, &body, &plain(second)).expect("no operand asked for");
-            // What the first makes of the second is no plain use of either.
             (case.engine, case.verdict) = (*engine, Verdict::Approximated);
             case.group = format!("adjacent \\{first}");
             out.push(case);
@@ -418,7 +362,6 @@ fn adjacent_cases(table: &[Prim]) -> Vec<Case> {
     out
 }
 
-/// One engine's cases in the order of its documents. Equal labels are numbered.
 fn cases(engine: Engine) -> Vec<Case> {
     let table = table();
     let all = [single_cases(&table), combined_cases(&table), adjacent_cases(&table)];
@@ -434,7 +377,6 @@ fn cases(engine: Engine) -> Vec<Case> {
     out
 }
 
-/// 64-bit FNV-1a over everything the engines read.
 fn hash(cases: &[Case]) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     let parts = cases.iter().flat_map(|c| [&c.group, &c.tag, &c.line, c.file.as_ref().unwrap_or(&c.tag)]);
@@ -446,10 +388,6 @@ fn hash(cases: &[Case]) -> String {
     format!("{hash:016x}")
 }
 
-// The documents.
-
-/// Case `i`'s line. The engine's writes the answers out and shows, before the case, that the one before left no group,
-/// conditional or paragraph open.
 fn line(case: &Case, i: usize, written: bool) -> String {
     let mut payload = String::from(WITNESSES);
     if written {
@@ -468,14 +406,12 @@ fn line(case: &Case, i: usize, written: bool) -> String {
     }
 }
 
-/// `\noindent\par` sets TeX's error count back (tex.web § 1096), or a hundred errors end the run (§ 82). It comes behind
-/// the levels: a `\par` a case let to `}` would close the group that case left open, and hide it.
+/// `\noindent\par` resets TeX's error count (tex.web § 1096), else a hundred errors end the run (§ 82).
 fn guard(i: usize) -> String {
     let levels = format!(r"\immediate\write9{{Q{i}g:\the\currentgrouplevel,\the\currentiflevel,\zc}}");
     format!(r"\edef\zc{{\ifvmode V\else H\fi}}{levels}\setbox254=\vbox{{\noindent\par}}")
 }
 
-/// The batch with the lines `runs` picks, the others empty, so each case keeps its line in every document.
 fn document(cases: &[Case], first: &str, written: bool, runs: impl Fn(usize) -> bool) -> String {
     let mut out = format!("{PRELUDE}{first}\n");
     for (i, case) in cases.iter().enumerate() {
@@ -484,12 +420,11 @@ fn document(cases: &[Case], first: &str, written: bool, runs: impl Fn(usize) -> 
     if written {
         out += &guard(cases.len());
     }
-    // Reading the terminal in batch mode ends the engine at once. `\end` would run the output routine a case left, for
-    // good where that never empties the page.
+    // Reading the terminal in batch mode ends the engine at once, while `\end` may loop in an output routine a case
+    // left.
     out + r"\immediate\closeout9 " + if written { r"\batchmode\read-1 to\zR " } else { r"\end" } + "\n"
 }
 
-/// A fresh directory with the files the cases read. What a probe asks of a file does not depend on when it was made.
 fn scratch(tag: &str, cases: &[Case]) -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/compliance").join(tag);
     let _ = std::fs::remove_dir_all(&dir);
@@ -498,15 +433,17 @@ fn scratch(tag: &str, cases: &[Case]) -> PathBuf {
         std::fs::copy(entry.path(), dir.join(entry.file_name())).expect("a copy");
     }
     let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(EPOCH);
-    let probe = std::fs::File::options().append(true).open(dir.join("zprobe.tex")).expect("zprobe.tex");
-    probe.set_modified(old).expect("a time");
+    // `.tex` is what an empty name reads: without one here it is the installation's
+    for name in ["zprobe.tex", ".tex"] {
+        let file = std::fs::File::options().append(true).open(dir.join(name)).expect(name);
+        file.set_modified(old).expect("a time");
+    }
     for (i, file) in cases.iter().enumerate().filter_map(|(i, c)| Some((i, c.file.as_ref()?))) {
         std::fs::write(dir.join(format!("zb{i}.tex")), format!("{file}%\n")).expect("a file");
     }
     dir
 }
 
-/// The clock of [`crate::support::config`].
 const EPOCH: u64 = 1_767_268_800;
 
 fn binary(engine: Engine) -> &'static str {
@@ -517,13 +454,11 @@ fn binary(engine: Engine) -> &'static str {
     }
 }
 
-/// The engine's own first `--version` line.
 fn banner(engine: Engine) -> Option<String> {
     let out = std::process::Command::new(binary(engine)).arg("--version").output().ok()?;
     Some(String::from_utf8_lossy(&out.stdout).lines().next()?.to_string())
 }
 
-/// Removes what an earlier run left in the scratch directory: `zout.tex` and what its cases wrote.
 fn remove_written(dir: &Path) {
     let files = data().join("files");
     for entry in std::fs::read_dir(dir).expect("the scratch directory").flatten() {
@@ -535,7 +470,6 @@ fn remove_written(dir: &Path) {
     }
 }
 
-/// What the engine wrote for each `Q⟨case⟩⟨slot⟩:`.
 fn run_engine(
     engine: Engine,
     dir: &Path,
@@ -558,10 +492,8 @@ fn run_engine(
     command.env("MKTEXTFM", "0").env("MKTEXPK", "0").env("MKTEXMF", "0");
     let ran =
         satex::util::process::output_unless(&mut command, late).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    // Ended by a signal (pdfTeX divides by zero on some input): not an answer of the engine.
     let crashed = ran.status.code().is_none();
     let out = std::fs::read(dir.join("zout.tex")).unwrap_or_default();
-    // pdfTeX without a format writes ASCII, the others UTF-8.
     let text = String::from_utf8_lossy(&out);
     let answers = text.lines().filter_map(|l| l.strip_prefix('Q')?.split_once(':'));
     let mut answers: BTreeMap<String, String> = answers.map(|(k, v)| (k.into(), v.into())).collect();
@@ -571,27 +503,19 @@ fn run_engine(
     answers
 }
 
-// The engines' answers.
-
-/// One run's answer.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Answer {
-    /// The slots, in the order of [`SLOTS`].
     Read([String; 4]),
-    /// The run ended or swallowed the line.
     Stopped,
-    /// Another run answers otherwise: a time, an address.
     Volatile,
 }
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Recorded {
     alone: bool,
-    /// The distinct answers, one per seed at most.
     answers: BTreeSet<Answer>,
 }
 
-/// The text of a macro with a parameter text, from its `\meaning`. Reading it out by its use is an error of the read-out.
 fn body(meaning: &str) -> Option<String> {
     let (parameters, body) = meaning.split_once("macro:")?.1.split_once("->")?;
     (!parameters.is_empty()).then(|| body.to_string())
@@ -608,15 +532,11 @@ fn answer(out: &BTreeMap<String, String>, i: usize) -> Answer {
     }
 }
 
-/// Runs one batch: the cases that leave it as they found it in one document, the others alone.
 fn record_batch(engine: Engine, tag: &str, cases: &[Case]) -> Vec<Recorded> {
     let dir = scratch(tag, cases);
-    // A file one case writes, `}.tex` for `\openout\relax}`, would answer a later one's `\openin`.
     let writes = |c: &Case| c.line.contains("openout");
     let mut shared: Vec<bool> = cases.iter().map(|c| !c.own && !writes(c)).collect();
     let mut from = 0;
-    // Each round finds the first case after which the state is not the one before it. The last is over all that are left:
-    // the document the answers are read from, where an early case may still stop a later one.
     loop {
         let live = |i: usize| i >= from && shared[i];
         let out = run_engine(engine, &dir, SEEDS[0], cases, live);
@@ -651,7 +571,6 @@ fn record_batch(engine: Engine, tag: &str, cases: &[Case]) -> Vec<Recorded> {
     out
 }
 
-/// `work` on each of `0..n`, on as many threads as `threads`, the results in order.
 fn parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let mut out: Vec<(usize, T)> = std::thread::scope(|scope| {
@@ -682,9 +601,6 @@ fn record(engine: Engine, cases: &[Case]) -> Vec<Recorded> {
     parallel(batches.len(), cores(), run).into_iter().flatten().collect()
 }
 
-// The file the answers are kept in.
-
-/// The witnesses a case that touches nothing leaves.
 fn baseline(cases: &[Case], recorded: &[Recorded]) -> Vec<String> {
     let mut seen: BTreeMap<&[String], usize> = BTreeMap::new();
     for answer in recorded.iter().flat_map(|r| &r.answers) {
@@ -696,7 +612,6 @@ fn baseline(cases: &[Case], recorded: &[Recorded]) -> Vec<String> {
     seen.into_iter().max_by_key(|(_, n)| *n).map(|(w, _)| w.to_vec()).unwrap_or_default()
 }
 
-/// `=⟨\zR⟩`, then `⟨witness⟩.⟨field⟩=⟨value⟩` for what is not the baseline's.
 fn write_answer(answer: &Answer, base: &[String]) -> String {
     let slots = match answer {
         Answer::Stopped => return "!".into(),
@@ -739,8 +654,6 @@ fn read_answer(text: &str, base: &[String]) -> Answer {
     Answer::Read(slots)
 }
 
-/// The file: its engine and cases, then per group `:⟨answered cases⟩ TAB ⟨group⟩`, `+⟨tags that ran alone⟩`, and `⟨tags⟩ TAB ⟨answer⟩`,
-/// where `*` is every tag not named.
 fn write_answers(banner: &str, cases: &[Case], recorded: &[Recorded]) -> String {
     let base = baseline(cases, recorded);
     let mut out = format!("% {banner}\n% cases {}\n% renew with {RENEW}\n{}\n", hash(cases), base.join("\t"));
@@ -749,7 +662,6 @@ fn write_answers(banner: &str, cases: &[Case], recorded: &[Recorded]) -> String 
         groups.entry(&case.group).or_default().push(i);
     }
     for (group, members) in groups {
-        // The count is what the wiki's primitive coverage shows.
         let read = |i: &&usize| recorded[**i].answers.iter().any(|a| matches!(a, Answer::Read(_)));
         let _ = writeln!(out, ":{}\t{group}", members.iter().filter(read).count());
         let alone: Vec<&str> = members.iter().filter(|i| recorded[**i].alone).map(|i| cases[*i].tag.as_str()).collect();
@@ -762,7 +674,6 @@ fn write_answers(banner: &str, cases: &[Case], recorded: &[Recorded]) -> String 
                 by.entry(write_answer(answer, &base)).or_default().push(&cases[*i].tag);
             }
         }
-        // A case with an answer per seed is named at each.
         let single = |tags: &[&str]| tags.iter().all(|t| by.values().filter(|v| v.contains(t)).count() == 1);
         let most = by.iter().filter(|(_, tags)| tags.len() > 1 && single(tags)).max_by_key(|(_, tags)| tags.len());
         let most = most.map(|(answer, _)| answer.clone());
@@ -774,7 +685,6 @@ fn write_answers(banner: &str, cases: &[Case], recorded: &[Recorded]) -> String 
     out
 }
 
-/// The stored answers of `cases`, which the file has to be about.
 fn read_answers(engine: Engine, cases: &[Case]) -> Vec<Recorded> {
     let file = format!("answers/{}.txt", binary(engine));
     let text = text(&file);
@@ -803,9 +713,6 @@ fn read_answers(engine: Engine, cases: &[Case]) -> Vec<Recorded> {
     cases.iter().map(recorded).collect()
 }
 
-// satex's answers.
-
-/// satex as the engines are started: INITEX, batch mode, DVI, no format, and no TeX installation.
 fn satex_config(engine: Engine) -> Config {
     Config {
         engine: Some(engine),
@@ -818,25 +725,20 @@ fn satex_config(engine: Engine) -> Config {
     }
 }
 
-/// A text satex gave a slot: its spelling, whether it is certain, its tokens.
 type Given = (String, bool, Vec<satex::engine::tex::Token>);
 
-/// Every text satex gave a slot, by line.
 fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<Given>> {
     let slot_of = |name| SLOTS.iter().copied().find(|s| *s == analysis.interner.name(name));
-    // Line 1 is the prelude, and `zb⟨case⟩.tex` is what the case's line reads.
     let line = |span: satex::engine::tex::Span| {
         let path = analysis.files.get(usize::from(span.file)).map(|f| Path::new(&f.path)).filter(|p| *p != main);
         let Some(path) = path else { return Some(span.line) };
         Some(path.file_stem()?.to_str()?.strip_prefix("zb")?.parse::<u32>().ok()? + 2)
     };
     let defs = || analysis.facts.defs.iter().filter_map(|d| Some((slot_of(d.name)?, line(d.span)?, d)));
-    // The engine reads a slot where the witnesses are: one made deeper was taken back when its group ended.
     let mut depth: BTreeMap<u32, u16> = BTreeMap::new();
     depth.extend(defs().filter(|(slot, _, d)| *slot != "zR" && d.mac.is_some()).map(|(_, line, d)| (line, d.depth)));
     let mut out: BTreeMap<(u32, &'static str), Vec<Given>> = BTreeMap::new();
     for (slot, line, def) in defs() {
-        // The reset `\let`s the slots away, so only a macro counts.
         let Some(mac) = &def.mac else { continue };
         if !def.global && depth.get(&line).is_some_and(|d| *d < def.depth) {
             continue;
@@ -849,21 +751,17 @@ fn given(analysis: &Analysis, main: &Path) -> BTreeMap<(u32, &'static str), Vec<
     out
 }
 
-/// Without what a `\write` changes: spaces, and `##`.
 fn normal(text: &str) -> String {
     text.replace("##", "#").split_whitespace().collect()
 }
 
-/// What satex got wrong in one slot of a case, `None` for nothing.
 fn compare(case: &Case, slot: &str, engine: &str, satex: Option<&Vec<Given>>, analysis: &Analysis) -> Option<String> {
     let Some(given) = satex else {
-        // Neither has a macro: the slot is still what the reset left.
         let left = engine.trim() == "\\relax" || engine.trim() == format!("\\{slot}");
         return (!left).then(|| format!("satex never sets it, the engine gives {:?}", normal(engine)));
     };
     let got = || given.iter().map(|(t, sure, _)| normal(t) + if *sure { "" } else { " (unsure)" }).collect::<Vec<_>>();
     let unsure = given.iter().any(|(_, sure, _)| !sure);
-    // Some path's text, read with what its unknown parts stand for, spells the engine's.
     if !given.iter().any(|(_, _, tokens)| satex_oracle::covers_text(tokens, analysis, engine)) {
         let how = if unsure { "UNCOVERED" } else { "WRONG" };
         return Some(format!("{how}: satex gives {:?}, the engine {:?}", got(), normal(engine)));
@@ -872,7 +770,6 @@ fn compare(case: &Case, slot: &str, engine: &str, satex: Option<&Vec<Given>>, an
         .then(|| format!("UNSURE though exact: satex gives {:?}, the engine {:?}", got(), normal(engine)))
 }
 
-/// What one document's cases disagree on: the case, and what.
 fn check(engine: Engine, dir: &Path, cases: &[Case], recorded: &[Recorded], picked: &[usize]) -> Vec<(usize, String)> {
     let main = dir.join("zbatch.tex");
     let source = document(cases, FONTS, false, |i| picked.contains(&i));
@@ -882,7 +779,6 @@ fn check(engine: Engine, dir: &Path, cases: &[Case], recorded: &[Recorded], pick
     let mut out = Vec::new();
     for i in picked {
         let case = &cases[*i];
-        // Line 1 is the prelude.
         let line = u32::try_from(*i).expect("a small batch") + 2;
         for answer in &recorded[*i].answers {
             let Answer::Read(slots) = answer else { continue };
@@ -895,8 +791,7 @@ fn check(engine: Engine, dir: &Path, cases: &[Case], recorded: &[Recorded], pick
     out
 }
 
-/// A batch's disagreements. One in the shared document is asked again alone: a precision lost to an earlier case is no
-/// failure, a certain wrong answer is one either way.
+/// A precision lost to an earlier case in the shared document is no failure, so that case is asked again alone.
 fn check_batch(engine: Engine, tag: &str, cases: &[Case], recorded: &[Recorded]) -> Vec<(usize, String)> {
     let dir = scratch(tag, cases);
     let run = |i: &usize| recorded[*i].answers.iter().any(|a| matches!(a, Answer::Read(_)));
@@ -914,7 +809,6 @@ fn check_batch(engine: Engine, tag: &str, cases: &[Case], recorded: &[Recorded])
     out
 }
 
-/// The disagreements, those of one context and slot together.
 fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: usize) -> Vec<String> {
     println!("{}: {checked} cases, {} disagree", binary(engine), wrong.len());
     let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -933,14 +827,11 @@ fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: 
     by.iter().map(|group| format!("{}: {}", binary(engine), examples(group))).collect()
 }
 
-/// Part `k` of the batches of `cases`, as ranges of them.
 fn batches(cases: &[Case], k: usize) -> Vec<Range<usize>> {
     let ranges = (0..cases.len()).step_by(BATCH).map(|at| at..(at + BATCH).min(cases.len()));
     crate::part(ranges, k).collect()
 }
 
-/// Part `k` of every engine's cases, against the stored answers. satex answers as the engine installed, so where that is
-/// another release than the stored one, a batch that disagrees is asked of it.
 fn answers_match(k: usize) {
     let mut failed = Vec::new();
     for engine in ENGINES {
@@ -966,12 +857,9 @@ fn answers_match(k: usize) {
 }
 
 parts! {
-    /// Every primitive in every context, every kind of writer before every kind of reader, every pair packages use:
-    /// satex's certain answers are the engine's, its uncertain ones contain them. No TeX is needed.
     satex_answers_as_the_engines_did => answers_match
 }
 
-/// Writes `engine`'s answers to every case.
 fn renew(engine: Engine) {
     let Some(banner) = banner(engine) else { return };
     let cases = cases(engine);
@@ -980,10 +868,8 @@ fn renew(engine: Engine) {
     std::fs::write(data().join(format!("answers/{}.txt", binary(engine))), answers).expect("the answers");
 }
 
-/// Part `k` of every engine's cases, asked of the installed engine. `SATEX_COMPLIANCE=record` writes the files.
 fn engines_answer(k: usize) {
     if std::env::var("SATEX_COMPLIANCE").is_ok_and(|v| v == "record") {
-        // one part writes: a file holds every case
         if k == 0 {
             ENGINES.into_iter().for_each(renew);
         }
@@ -1006,10 +892,8 @@ fn engines_answer(k: usize) {
         });
         let file = data().join(format!("answers/{}.txt", binary(engine)));
         if of_stored {
-            // the other parts' cases as stored, so the whole file is written again
             let mut now = read_answers(engine, &cases);
             for (i, mut fresh) in batches.iter().cloned().flatten().zip(recorded.into_iter().flatten()) {
-                // a time may be the same in both runs by chance
                 if now[i].answers.contains(&Answer::Volatile) {
                     fresh.answers = std::mem::take(&mut now[i].answers);
                 }
@@ -1033,13 +917,9 @@ fn engines_answer(k: usize) {
 }
 
 parts! {
-    /// The stored answers are the installed engine's. Another version of the engine is compared with satex on its own
-    /// answers instead; CI's job `answers` sets `SATEX_COMPLIANCE=required`, which fails on any other version.
     the_stored_answers_are_the_engines => engines_answer
 }
 
-/// A primitive has a probe or a reason why none can be, and one satex calls exact is compared by equality at least
-/// once, on an answer the engine gave.
 #[test]
 fn every_primitive_is_probed_or_says_why_not() {
     let probes = probes();
@@ -1056,7 +936,6 @@ fn every_primitive_is_probed_or_says_why_not() {
         let mut equal: BTreeSet<&str> = BTreeSet::new();
         for (case, recorded) in cases.iter().zip(&recorded) {
             let read = recorded.answers.iter().all(|a| matches!(a, Answer::Read(_)));
-            // The meaning alone says nothing of what the primitive does.
             if read && !case.widen && !case.outside && case.verdict == Verdict::Exact && case.tag != "meaning" {
                 equal.insert(&case.group);
             }
@@ -1071,8 +950,7 @@ fn every_primitive_is_probed_or_says_why_not() {
     assert!(open.is_empty(), "{}", open.join("\n"));
 }
 
-/// `\end` ends the run (tex.web § 1054), so no answer can come from after it: nothing is read behind it whether the page
-/// is empty, must ship out first, or a group is open. Inside a box it is an error, and the run goes on.
+/// tex.web § 1054: nothing is read behind `\end`.
 #[test]
 fn end_stops_the_run() {
     let ends = [("", true), ("\\hbox{}", true), ("\\begingroup", true), ("\\setbox1=\\vbox{", false)];

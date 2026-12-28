@@ -3,55 +3,24 @@
 
 use crate::engine::value::{Glue, Scaled};
 
-/// One item of a paragraph's horizontal list, as `line_break` reads it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kp {
-    /// A box, rule or character (`chr`: font and code; `lig`: letters, see [`lig_letter`]).
-    Box {
-        w: Scaled,
-        h: Scaled,
-        d: Scaled,
-        chr: Option<(u32, u32)>,
-        lig: u32,
-        /// A line set by the breaker (§ 889): its natural width, which `\unhbox` adds.
-        line: Option<Scaled>,
-        /// What `\lastbox` finds (§ 1081), in a vertical list.
-        kind: Kind,
-    },
-    /// Width, stretch and shrink, each with its order.
-    Glue {
-        w: Scaled,
-        st: Scaled,
-        sto: u8,
-        sh: Scaled,
-        sho: u8,
-    },
-    /// `explicit` from `\kern` or `\/`, else a font kern.
-    Kern {
-        w: Scaled,
-        explicit: bool,
-    },
+    Box { w: Scaled, h: Scaled, d: Scaled, chr: Option<(u32, u32)>, lig: u32, line: Option<Scaled>, kind: Kind },
+    Glue { w: Scaled, st: Scaled, sto: u8, sh: Scaled, sho: u8 },
+    Kern { w: Scaled, explicit: bool },
     Penalty(i64),
-    /// It stays in its line, as a node of no size.
     Whatsit,
-    /// An insert or adjust: it leaves its line or box with what it holds (§ 655), an adjust's list where recorded. That
-    /// is a list of this arena, so a [`VList`] has none.
     Moved(Option<u32>),
-    /// A discretionary: pre-break box (none after a `\hyphenchar`, § 1039), replaced item count
-    /// (§ 145 `replace_count`), post-break box.
     Disc(Option<Dims>, u8, Option<Dims>),
-    /// A mark of a class, its text by index into [`Arena::texts`] or a [`VList`] (§ 141).
     Mark(i64, u32),
 }
 
-/// The node a [`Kp::Box`] stands for, as far as it is followed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     #[default]
     Any,
     H,
     V,
-    /// Several items of a page folded into one ([`fold_page`]): a break may lie in it.
     Lines,
 }
 
@@ -59,11 +28,9 @@ impl Kp {
     pub fn glue(g: Glue) -> Kp {
         Kp::Glue { w: g.width, st: g.stretch.amount, sto: g.stretch.order, sh: g.shrink.amount, sho: g.shrink.order }
     }
-    /// A box that is no character and no line of the breaker's.
     pub fn boxed(w: Scaled, h: Scaled, d: Scaled) -> Kp {
         Kp::Box { w, h, d, chr: None, lig: 0, line: None, kind: Kind::Any }
     }
-    /// Width, height and depth of `items` set side by side.
     pub fn extent(items: &[Kp]) -> (Scaled, Scaled, Scaled) {
         items.iter().fold((0, 0, 0), |(w, h, d), k| match *k {
             Kp::Box { w: bw, h: bh, d: bd, .. } => (w + bw, h.max(bh), d.max(bd)),
@@ -76,11 +43,9 @@ impl Kp {
             _ => 0,
         }
     }
-    /// § 148 `precedes_break`: glue after it is a breakpoint.
     pub fn non_discardable(self) -> bool {
         matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Disc(..) | Kp::Mark(..))
     }
-    /// § 655: whether it leaves its line or box for the list around it.
     pub fn moves_out(self) -> bool {
         matches!(self, Kp::Moved(_) | Kp::Mark(..))
     }
@@ -131,27 +96,19 @@ pub fn fold_page(items: &[Kp]) -> Vec<Kp> {
     out
 }
 
-/// A box's width, height and depth.
 pub type Dims = (Scaled, Scaled, Scaled);
 
 pub const INF_BAD: i64 = 10000;
 
-/// tex.web § 157 `inf_penalty` and `eject_penalty`: never break, always break.
 pub const INF_PENALTY: i64 = INF_BAD;
 
 pub const EJECT_PENALTY: i64 = -INF_PENALTY;
 
-/// A line's fitness class is not known.
 pub const UNFIT: u8 = 4;
 
-/// The parameters `line_break` reads (tex.web §§ 236-247), all known, with `\looseness` 0 and
-/// `\lastlinefit` 0 or less. Other values are not followed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Params {
-    /// The width of every line (`\hsize`, or a uniform `\parshape`).
     pub width: Scaled,
-    /// `\linepenalty`, `\adjdemerits`, `\doublehyphendemerits`,
-    /// `\finalhyphendemerits`, `\hyphenpenalty`, `\exhyphenpenalty`.
     pub dem: [i64; 6],
     pub tolerance: i64,
     pub pretolerance: i64,
@@ -163,7 +120,6 @@ pub struct Params {
 }
 
 impl Params {
-    /// The parameters `cx` gives through `int` and `glue`; `None` where one is not known.
     pub fn read<C>(
         width: Scaled,
         emergency: Option<Scaled>,
@@ -198,13 +154,12 @@ impl Params {
 mod tests {
     use super::*;
 
-    /// Bug: the page's record named every line, so a run after an edit met no state of the last one until the page was
-    /// shipped.
+    /// The page's record must not name every line, or a run after an edit meets no state of the
+    /// last one until the page is shipped.
     #[test]
     fn a_folded_page_forgets_how_a_line_in_it_was_set() {
         let line = |h, d| Kp::boxed(100, h, d);
         let glue = |w, st| Kp::Glue { w, st, sto: 0, sh: 0, sho: 0 };
-        // Lines 12 apart, the second one deeper on one of the pages.
         let page = |d| [line(7, 0), glue(5, 0), line(7, d), glue(0, 1), glue(5 - d, 0), Kp::Mark(0, 0), line(7, 2)];
         let folded = fold_page(&page(0));
         assert_eq!(folded, fold_page(&page(3)));
@@ -218,7 +173,6 @@ mod tests {
         };
         assert_eq!(length(&folded), length(&page(3)));
         assert!(folded.contains(&Kp::Mark(0, 0)) && folded.contains(&glue(0, 1)), "{folded:?}");
-        // Another line on the page folds as if all were folded at once.
         let more = [glue(5, 0), line(7, 0)];
         assert_eq!(fold_page(&[&folded[..], &more].concat()), fold_page(&[&page(3)[..], &more].concat()));
     }

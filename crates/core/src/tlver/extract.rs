@@ -7,6 +7,7 @@ use super::{
     DbError, EXTRACTOR, Flags, MAX_RELEASES, NameKind, PackageFact, Presence, Provider, Runs, Store, VerSet,
     VersionInfo,
 };
+use crate::plugins::provider::packages::PackageList;
 use crate::util::ends::{CLS, Ends as _, package_file};
 pub use satex_tex::tlver::extract::*;
 use serde::{Deserialize, Serialize};
@@ -510,11 +511,11 @@ pub fn walk(root: &Path, id: &str) -> Result<Shard, DbError> {
         .ok_or_else(|| DbError::Corrupt(format!("{}: no \\fmtversion", ltx.display())))?;
     let kernel_date = version.replace('/', "-");
     let release = format!("{kernel_date} patch level {patch}");
-    let owners: HashMap<String, String> = super::tlpdb::read(root)
+    let owners: HashMap<String, String> = PackageList::of(root)
+        .map(|list| list.read())
         .unwrap_or_default()
         .into_iter()
-        .flat_map(|p| p.files.into_iter().map(move |(_, f)| (f, p.name.clone())))
-        .filter_map(|(f, p)| Some((f.strip_prefix("texmf-dist/")?.to_string(), p)))
+        .flat_map(|p| p.files.into_iter().filter_map(move |f| Some((f.path.in_tree()?.to_string(), p.name.clone()))))
         .collect();
     let mut files = Vec::new();
     for entry in FOLDERS.iter().flat_map(|f| walkdir::WalkDir::new(dist.join(f))).flatten() {
@@ -836,7 +837,7 @@ pub struct Report {
 /// An installation's snapshot name: its path and its package database's time, which
 /// `tlmgr update` changes.
 pub fn tree_id(root: &Path) -> String {
-    let stamp = std::fs::metadata(super::tlpdb::file(root)).and_then(|m| m.modified()).ok();
+    let stamp = PackageList::of(root).and_then(|list| std::fs::metadata(list.file).and_then(|m| m.modified()).ok());
     let stamp = stamp.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     format!("{}@{stamp}", root.display())
 }

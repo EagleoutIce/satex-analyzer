@@ -2,11 +2,9 @@
 
 # The semantics SaTeX assumes
 
-This document states what `satex` assumes TeX, ε-TeX and LaTeX2e do. Every
-claim here describes the engines. Where `satex`
-deliberately departs from them, the departure is marked **[abstraction]** and
-justified.
-After [why TeX is hard](doc/wiki/challenges.md), this chapter says what TeX does. The [abstract domains](doc/wiki/domains.md) come next.
+What do TeX, ε-TeX and LaTeX2e do with a document, and where does `satex` answer differently? Each
+section states the rules `satex` follows, with the place they come from. Where `satex` deliberately departs
+from the engines, the text is marked **[abstraction]**.
 
 Sources: [*TeXbook*][texbook] (Knuth, *The TeXbook*, cited by chapter, since it has no
 numbered sections), [*tex.web*][tex.web] (Knuth, *TeX: The Program*, cited by module
@@ -18,11 +16,13 @@ and [*usrguide*][usrguide] (LaTeX Project), [*expl3*][expl3] (the interface docu
 
 ## 1. Processing model
 
-TeX reads in three stages. The **mouth** turns characters into tokens, the
-**gullet** expands expandable tokens, and the **stomach** executes everything
-else. ([*TeXbook*][texbook] ch. 7, [*TeX by Topic*][tex-by-topic] ch. 1–2.)
+Given `\def\x{1}\x`, TeX first cuts the characters into the tokens `\def`, `\x`,
+`{`, `1`, `}`, `\x`. It stores the definition, then replaces the second `\x` by `1`, and typesets the `1`.
+The part that cuts tokens is the **mouth**, the part that replaces macros is the **gullet**, and the part that
+stores definitions and builds the page is the **stomach**.
+([*TeXbook*][texbook] ch. 7, [*TeX by Topic*][tex-by-topic] ch. 1–2.)
 
-`satex` implements the same three stages. Of the fourth, typesetting, it
+`satex` implements the same three stages. Of typesetting, it
 computes what a later command can read: box sizes, line breaks and the page
 builder ([how SaTeX works, stage 8](doc/wiki/how-satex-works.md#8-typesetting)).
 It places no ink, and what only affects the look of the output is a
@@ -34,29 +34,28 @@ default is `nonstopmode`, the mode of unattended builds. In `\batchmode` and `\n
 the terminal is a fatal error that ends the job ([tex.web § 484][tw-484]). LaTeX's
 prompt for a missing file (`\@missingfileerror`) is such a read.
 
-SaTeX recovers the errors TeX itself raises the way tex.web does, never by
-widening: a `\csname` that meets an unexpandable token has its `\endcsname`
-inserted and the token read again ([§ 373][tw-373]), an extra `\endcsname`,
-`\else` or `\fi` is ignored (§§ 510, 1135), a missing number is zero
-(§ 446), an argument that runs into a `}` gets `\par` inserted before the
-brace and the call ends in a runaway (§§ 395–396), and a runaway drops the
-call. Each is raised as the error TeX prints (`raised-error`, like
-`\errmessage`) and counted: the hundredth error in one paragraph ends the
-run, as it does in every TeX mode but errorstopmode ([§ 82][tw-82]), and a
-paragraph's end clears the count (§ 1096).
-
-Two errors TeX goes on from. The first drops a token, the second puts in a value:
+After an error of TeX's own, SaTeX goes on exactly as tex.web does:
 
 ```tex
 \iftrue a\fi\fi   % the second \fi is ignored (§ 510)
-\count1=a         % missing number: 0 is used, `a` is typeset (§ 446)
+\count1=a         % missing number: \count1 becomes 0, `a` is typeset (§ 446)
 ```
+
+* A `\csname` that meets an unexpandable token gets an `\endcsname` inserted, and the token is read again
+  ([§ 373][tw-373]).
+* An extra `\endcsname`, `\else` or `\fi` is ignored (§§ 510, 1135).
+* A missing number is zero (§ 446).
+* An argument that runs into a `}` gets `\par` inserted before the brace. The call is then a runaway and is
+  dropped (§§ 395–396).
+
+Each is reported as the error TeX prints (`raised-error`, as for `\errmessage`) and counted. The hundredth
+error in one paragraph ends the run, as in every TeX mode but errorstopmode ([§ 82][tw-82]). The end of a
+paragraph resets the count (§ 1096).
 
 ## 2. Category codes
 
-Every character carries one of 16 category codes, and the code is fixed at the
-moment the character is tokenized, not when the token is used. ([*TeXbook*][texbook] ch. 7,
-[tex.web § 232][tw-232].)
+After ``\catcode`\@=11``, `\a@b` is one name, because `@` now counts as a letter. Every character gets one of 16 category codes when it is cut into a token, and keeps it,
+even if the table changes before the token is used. ([*TeXbook*][texbook] ch. 7, [tex.web § 232][tw-232].)
 
 * A run without a format starts from INITEX's table: letters 11, `\` 0,
   `%` 14, `^^@` 9, `^^M` 5, space 10, `^^?` 15, every other character 12
@@ -85,8 +84,8 @@ moment the character is tokenized, not when the token is used. ([*TeXbook*][texb
 
 ## 3. The line reader
 
-What one input character is depends on the engine. `tex` and `pdftex` are
-8-bit. They read a file byte by byte, and a byte past 127 takes its category
+The file holds `é` as two bytes. `pdftex` reads two characters there, `xetex` and `luatex` read one.
+`tex` and `pdftex` are 8-bit. They read a file byte by byte, and a byte past 127 takes its category
 from the catcode table like any other character, 12 by default ([tex.web § 232][tw-232]). A two-byte UTF-8 character is two character tokens there. `xetex` and
 `luatex` read UTF-8 characters instead. `satex` decides this once, from the
 settled engine, and every source its mouth reads is decoded that way. A
@@ -118,7 +117,7 @@ appends the character `\endlinechar` (13 by default, category 5)
 The last line of a file is a line even without a final newline, and gets the
 `\endlinechar` like any other ([tex.web § 31][tw-31]).
 
-Reading then runs a three-state machine, new line `N`, skipping blanks `S`,
+Reading is in one of three states: new line `N`, skipping blanks `S` or
 middle of line `M`. With the appended character in category 5, state `N`
 yields `\par`, `M` a space, `S` nothing. In any other category it is read
 like any character of that category: in category 10 (after
@@ -129,7 +128,7 @@ word, including a one-letter one, and after a control symbol whose character
 has category 10 (the control space `\ `, or `\~` under expl3), but after no other
 control symbol. ([*TeXbook*][texbook] ch. 8, [tex.web § 303][tw-303], [§§ 343][tw-343]–[354][tw-354], [§ 240][tw-240].)
 
-In this example the same blanks are skipped after a command and a line end is a space or a `\par`, depending on the state:
+Blanks after a command name are skipped, and a line end gives a space or a `\par` depending on the state:
 
 ```tex
 \def\a{x}\a  y   % the blanks after \a are skipped (state S): xy
@@ -149,7 +148,9 @@ as they would on any other platform.
 
 ## 4. Tokens and their equality
 
-A token is either a control sequence or a (character, category code) pair.
+The `a` read as a letter and the `a` that `\string` produces (category 12) are different tokens, so
+`\ifx` and delimited parameters tell them apart. A token is a control sequence or a pair of a character and a
+category code.
 Two character tokens are equal when both components agree. Two control
 sequence tokens are equal when their names agree. Source position is not part of a
 token. ([*TeXbook*][texbook] ch. 7.)
@@ -159,10 +160,10 @@ code 32 whatever the source character was. ([tex.web § 348][tw-348].)
 
 ## 5. Meanings
 
-Every control sequence has a *meaning*: a primitive, a macro, a character
+After `\def\b{1}\let\a\b\def\b{2}`, `\a` gives `1` and `\b` gives `2`: `\let` copied what `\b` meant
+at that moment. Every control sequence has such a *meaning*: a primitive, a macro, a character
 (`\chardef`, or `\let` to a character token), a register, or undefined.
-`\let\a\b` copies the *current* meaning of `\b` into `\a`: the two are
-`\ifx`-equal until either is redefined. ([*TeXbook*][texbook] ch. 20.) A copy of a
+After `\let\a\b` the two are `\ifx`-equal until either is redefined. ([*TeXbook*][texbook] ch. 20.) A copy of a
 primitive is that primitive: `\let\e\escapechar` makes `\e=-1` set
 `\escapechar`, `\meaning\e` prints `\escapechar`, and `\ifx` tells copies of
 two different primitives apart. ([tex.web § 1221][tw-1221], [§ 507][tw-507].)
@@ -172,7 +173,9 @@ and `\c` in the input. ([*TeXbook*][texbook] ch. 20.)
 
 ## 6. Macro definition
 
-`\def⟨control sequence⟩⟨parameter text⟩{⟨replacement text⟩}`.
+With `\def\pair#1,#2.{(#2/#1)}`, the call `\pair ab,cd.` gives `(cd/ab)`. The form is
+`\def⟨control sequence⟩⟨parameter text⟩{⟨replacement text⟩}`. Here `#1,#2.` is the parameter text and
+`(#2/#1)` the replacement text.
 
 * In the parameter text, `#1`…`#9` are parameters, numbered consecutively
   from 1, and any other token is a delimiter the argument list must match
@@ -204,24 +207,25 @@ and `\c` in the input. ([*TeXbook*][texbook] ch. 20.)
 
 ## 7. Argument matching
 
-A macro's parameter text is a pattern, and reading the arguments matches it
-against the input with no expansion. A delimited argument is a cut of the
-input: what lies before the delimiter at brace level 0. Over unknown text
-`satex` lists every cut that may begin the delimiter ([formal model](doc/wiki/formal-semantics.md)).
+With `\def\two#1#2{<#1|#2>}`, the call `\two a {bc}d` gives `<a|bc>d`: `#1` is `a`, the space is
+skipped, and `#2` is the group without its braces. Reading arguments never expands anything. A parameter
+followed by other tokens in the parameter text is *delimited*: its argument is what comes before those tokens
+at brace level 0. Where the input is unknown text, `satex` follows every place where the delimiter may begin
+([formal model](doc/wiki/formal-semantics.md)).
 
 * An **undelimited** argument is the next token, or, if that token begins a
   group, the whole group with one level of braces removed. Leading spaces are
   skipped. ([*TeXbook*][texbook] ch. 20.)
-* A **delimited** argument does *not* skip leading spaces.
 * Without `\long`, a `\par` token in any argument is a runaway-argument
   error. `\long` permits it. ([*TeXbook*][texbook] ch. 20.)
-* A **delimited** argument runs to the next occurrence of its delimiter at
+* A **delimited** argument does *not* skip leading spaces. It runs to the next occurrence of its delimiter at
   brace level 0. If the collected text is wholly enclosed in one pair of
   braces, that pair is removed. ([*TeXbook*][texbook] ch. 20.)
 
 ## 8. The gullet
 
-Expandable: macros, conditionals, `\csname`, `\expandafter`, `\noexpand`,
+In `\edef\y{\x\def}`, the macro `\x` is replaced by its text while `\def` stays as it is. The commands
+the gullet replaces are called expandable: macros, conditionals, `\csname`, `\expandafter`, `\noexpand`,
 `\the`, `\number`, `\romannumeral`, `\string`, `\meaning`, `\jobname`,
 `\fontname`, `\input`, `\endinput`, and the mark primitives `\topmark`,
 `\firstmark`, `\botmark`, `\splitfirstmark`, `\splitbotmark`. ε-TeX adds
@@ -295,14 +299,14 @@ Everything else is executed by the stomach.
 
 ## 9. Conditionals
 
-`\if…⟨test⟩⟨true text⟩\else⟨false text⟩\fi`. Conditionals are expanded in the
-gullet. The branch that is not taken is skipped without expansion, so a `\def`
-inside it does not happen. `\ifcase⟨number⟩` selects among `\or`-separated
+`\ifnum\count1>2 big\else small\fi` leaves `big` when `\count1` is 3. The form is
+`\if…⟨test⟩⟨true text⟩\else⟨false text⟩\fi`. The branch that is not taken is skipped without expansion, so a
+`\def` inside it does not happen. `\ifcase⟨number⟩` selects among `\or`-separated
 cases and falls back to `\else`. ([*TeXbook*][texbook] ch. 20.)
 
 While skipping, TeX recognizes conditionals, `\or`, `\else` and `\fi` by
-their **meaning**, not their name, so `\let\myif\iftrue` affects the nesting
-count and a `\csname if…\endcsname` does not. Braces are not tracked while
+their **meaning**, not their name. After `\let\myif\iftrue`, a skipped `\myif` opens a nested conditional.
+After `\def\myif{\iftrue}` it does not, so the next `\fi` ends the outer one. Braces are not tracked while
 skipping: grouping and conditional nesting are independent.
 ([*TeX by Topic*][tex-by-topic], "Incorrect matching".) A file that ends while TeX is
 skipping ends the skip with an inserted `\fi` ("Incomplete \if…").
@@ -317,7 +321,7 @@ other. A token behind `\noexpand` is not expanded. An active character there
 counts as itself only where its meaning expands or is undefined, else by its
 meaning: under `\let!=a`, `\if\noexpand!a` is true. ([tex.web § 506][tw-506], [*TeX by Topic*][tex-by-topic].)
 
-A conditional is on the condition stack while its test is read. A conditional
+A conditional is on the condition stack already while its test is read. A conditional
 that the test itself starts and leaves open (`\if e\ifx AB x\else y\fi …`)
 sits above it: the next `\else` or `\fi` belongs to the inner one, and when
 the outer one skips its false text, the inner `\fi` it passes ends the inner
@@ -328,9 +332,10 @@ A number built by conditionals that close only after the `\ifcase`
 so the `\fi` the skip meets first is theirs and not the `\ifcase`'s, and an
 `\or` of theirs counts for no case.
 
-Decidable when the operands are known: `\iftrue`, `\iffalse`, `\ifx`,
+These tests are decided when the operands are known: `\iftrue`, `\iffalse`, `\ifx`,
 `\ifdefined`, `\ifcsname`, `\if`, `\ifcat`, `\ifnum`, `\ifdim`, `\ifodd`.
-Mode-dependent: `\ifvmode`, `\ifhmode`, `\ifmmode`, `\ifinner` follow
+
+**Modes.** `\ifvmode`, `\ifhmode`, `\ifmmode`, `\ifinner` follow
 the mode ([tex.web §§ 211][tw-211], [1045][tw-1045]–[1200][tw-1200]). A run starts in vertical mode.
 Horizontal material (a letter or other character, `\char`, a `\chardef`
 character, `\unhbox`, `\vrule`, `\hskip` and the `\hfil` family, `\accent`,
@@ -344,14 +349,18 @@ restricted horizontal mode it is an error instead ([tex.web § 1095][tw-1095]). 
 `\eqno` and a `{` in math begin a list of their own in the mode that list
 has (with `\everyhbox`, `\everyvbox`, `\everymath`, `\everydisplay`), and
 its end restores the modes around it. `\currentgrouptype` reports the group
-code. **[abstraction]** The run keeps the *set* of modes it may be in: paths
+code.
+
+**[abstraction]** The run keeps the *set* of modes it may be in: paths
 that disagree join to their union, a command of unknown meaning may start or
 end a paragraph, and a test is decided only when every mode in the set
 answers alike. Where the set matters to what a token does (a paragraph start
 with a non-empty `\everypar`, vertical material under a redefined `\par`),
 the run splits into one path per mode. Alignment cells and rows share one
 mode set (restricted horizontal or internal vertical), `\left` may make a
-display inner, and the output routine never runs. Box registers are tracked by kind ([tex.web §§ 1077][tw-1077]–[1110][tw-1110]): a register is
+display inner, and the output routine never runs.
+
+**Boxes.** Box registers are tracked by kind ([tex.web §§ 1077][tw-1077]–[1110][tw-1110]): a register is
 void until `\setbox` fills it when its box ends (so the box's own text still
 sees the old contents), locally or with `\global` globally. `\box` and
 `\unhbox`/`\unvbox` empty it in place without a save-stack entry, `\copy`
@@ -372,9 +381,9 @@ makes `satex query controls` able to say what a package option governs.
 
 ## 10. Grouping and the save stack
 
-A group makes assignments temporary: the first local write to a name in a
+`\def\x{a}{\def\x{b}}\x` gives `a`. The first local write to a name in a
 group saves the old entry, and the group's end puts it back. Two numbers
-decide a save: the level the entry was set at and the current level. Where
+decide whether a write saves: the level the entry was set at and the current level. Where
 `satex` cannot tell either exactly (a loop left groups open, a loop was
 summarized), it records that the name may have been saved, and the name is
 unknown at the group's end ([formal model](doc/wiki/formal-semantics.md)).
@@ -420,7 +429,7 @@ already pushed for that name are not removed. They are discarded instead of
 restored when the group ends, which is why alternating local and global
 assignments to one name make the save stack grow. ([tex.web § 279][tw-279], [§ 283][tw-283], [*TeX by Topic*][tex-by-topic], "Save size".)
 
-A local, a global and again a local definition of one name in one group. The global one stays:
+A local, a global and again a local definition of one name in one group. The global one survives:
 
 ```tex
 \def\x{0}
@@ -443,7 +452,8 @@ category code change, which LaTeX undoes explicitly. ([*clsguide*][clsguide] § 
 
 ## 11. Base types
 
-TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue⟩ and
+`\number\dimexpr 1in\relax` prints `4736286`: TeX holds every length as a whole number of scaled points
+(sp). Its internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue⟩ and
 ⟨token list⟩. ([*TeXbook*][texbook] ch. 10, [tex.web § 410][tw-410].)
 
 * A scanned dimension is a signed integer of scaled points, `1pt = 65536sp`, with
@@ -562,16 +572,12 @@ TeX's internal quantities are ⟨number⟩, ⟨dimen⟩, ⟨glue⟩, ⟨muglue�
 
 ## 12. The LaTeX2e layer
 
-`satex` reads the installation's own [`latex.ltx`][latex.ltx], class and package files, so
-the kernel is not assumed and, apart from the optional user stubs of § 16, nothing
-about it is stubbed: `\newcommand`,
-`\newenvironment`, `\NewDocumentCommand`, `\newcounter`, `\newlength`,
-`\newif`, `\DeclareOption`, `\ProcessOptions`, `\define@key` and the rest run
-for real, the way the engine would run them. Every one of them ends in an
-ordinary primitive, `\def`, `\let`, a register allocation, which `satex`
-records as one kind of `Definition` fact (`by` names whichever command the
-file actually called, a user's own wrapper included). There is no separate
-record type per LaTeX concept.
+What does `satex` record for `\newcounter{fig}`? It runs the real `\newcounter` from the installation's
+[`latex.ltx`][latex.ltx], sees that a count register was allocated, and records a counter. The same holds for
+`\newcommand`, `\newif`, `\DeclareOption`, `\define@key` and the rest: the kernel, class and package files run
+as the engine runs them, apart from the optional user stubs of § 16. Each ends in an ordinary primitive
+(`\def`, `\let`, a register allocation), recorded as a `Definition` fact whose `by` names the command the file
+called, a user's own wrapper included.
 
 A format is what the installation makes for the engine (`fmtutil.cnf`), not the kernel's file alone. `satex`
 starts from that file where the installation has it: `pdflatex.ini`, `xelatex.ini`, `lualatex.ini`, and for
@@ -642,14 +648,12 @@ the arity stays unknown.
 
 ### Command signatures
 
-The signature `explain` reports comes from running every command,
-`\NewDocumentCommand` included. It is not read off the names of the kernel's
-dispatchers or off a spec table (§ 12). A copy of the machine at the
-end of the run, or at `\begin{document}` for the preamble, reads the command
-followed by probe input and stops when the main loop takes a probe character
-itself, which the command then did not consume. The probe's own effects are
-not kept. Only the notes below are recorded.
-The probe input is `⟨p⟩`, what is known to be taken so far, followed by
+For `\newcommand\hl[2][red]{…}`, `explain` reports `O{red} m`: an optional argument with default `red`, then a mandatory one. It
+finds this by running the command. A copy of the machine reads `\hl{X}{X}{X}…` and stops at the first `X` that
+the main loop takes itself, because `\hl` did not consume it. Here `\hl` consumes one `{X}`.
+
+The copy starts at the end of the run, or at `\begin{document}` for the preamble, and nothing it assigns is
+kept. Its input is `⟨p⟩`, what is known to be taken so far, followed by
 `{X}{X}…`. `n` is how much of that the command consumes. The run also notes:
 
 - where a parameter text was not matched ([tex.web § 398][tw-398], "doesn't match its
@@ -690,19 +694,15 @@ signature is only compared with this (`expl3-signature-mismatch`).
 
 ### Meanings and their context
 
-A name can mean different things at different places in a run beyond the
-preamble/document split ([Queries, Several definitions](doc/wiki/queries.md#several-definitions)): `\item`
-outside any list raises the kernel's error, inside `enumerate` or `itemize`
-(both built on `\trivlist`) it typesets one.
-
-The same command outside and inside a list:
+`\item` outside a list raises the kernel's error, inside `itemize` it starts a list item:
 
 ```tex
 \item a                               % "Lonely \item": the kernel's error
 \begin{itemize}\item a\end{itemize}   % a list item
 ```
 
-Every recorded definition carries the environment stack in force where it
+So one name can mean different things at different places
+([Queries, Several definitions](doc/wiki/queries.md#several-definitions)). Every recorded definition carries the environment stack in force where it
 was made, `\@currenvir` generalized to however deeply the run had nested.
 The stack is tracked the same way as the document's boundary (§ 9), read from the `\begin`/`\end` the run executes, never
 from a table of environment names. `explain` groups a name's definitions by
@@ -718,259 +718,287 @@ up instead.
 
 ## 14. Where `satex` is not exact
 
-The semantics above are what `satex` is built to follow. Tests check the Rust
-code against them, no proof does: the [Lean model](semantics/PROOF-STATUS.md)
-proves a part of the rules and domains, and it does not read the Rust. Where a
-real run's answer cannot be known, `satex` **over-approximates**: it takes every outcome that the engine
-could take. The aim is that nothing real is missed. By design it neither picks
-one outcome in silence nor invents a meaning. Known departures are listed in
-[mapping.md](semantics/mapping.md). Where an over-approximation
-would be useless (where floats land, positions on the page), a named
-assumption (`analysis.assume_*`) takes its place. It is reported where it is
-made, and the findings after it say they rest on it
-([soundness invariant](doc/wiki/domains.md#soundness-invariant)).
+In `\ifnum\pdfuniformdeviate 10>4 \def\x{A}\else\def\x{B}\fi`, no analysis can know which `\x` a run
+gets. `satex` **over-approximates** there: it takes every outcome the engine could take, so afterwards `\x` is
+`A` or `B`. The aim is that nothing real is missed. Tests check the Rust code against the rules above, no proof
+does: the [Lean model](semantics/PROOF-STATUS.md) proves a part of the rules and domains, and it does not read
+the Rust. Known departures are listed in [mapping.md](semantics/mapping.md).
 
-* **Undecided conditionals.** Every choice `satex` cannot decide is made the
-  same way: an undecided conditional (`\ifcase` over an interval included), a
-  name a join left with several meanings, a set of modes, unknown digits at
-  `\futurelet`, an unknown character that may be active, or a conditional
-  crossing a file end. The choice takes every arm it allows, each on a path of
-  its own. Past `limits.choices` (8) choices on one path, or past 64 runs of
-  one command, the choice no longer splits. This over-approximates: both arms
-  are skipped to their `\fi`, what their code may do is still done, and the
-  arms give unknown text. The run reports this as the assumption
-  `undecided-condition`.
-* **Arms join.** Inside a body read while expanding (`\edef`, `\xdef`,
-  `\message`, `\write`, `\expanded`), each token the scan reads is one step of a path.
-  The arms split at the choice and join where they meet again in the body, at
-  the latest at its `}`. The body keeps what both arms made, and one token
-  stands for either arm's text in between, or an unknown token when that text
-  is not brace balanced. So `k` independent tests in one body cost `k` splits,
-  not `2^k` runs, and no arm is skipped. A `\csname` joins its arms at
-  `\endcsname` the same way. Elsewhere, such as a number scan or an argument,
-  the command is re-run from its start with the arm chosen, so the choice is
-  followed like one the main loop reads. With `arm_joins` off, every choice is
-  made that way, and the arms' environments are merged (§ 9). A name defined
-  in any arm then exists afterwards and carries the control dependency that
-  made it.
-* **Undecided loops** are analyzed to a fixpoint. **[abstraction]** A
-  command that branches this way is a *loop head* while its paths run. A
-  path that comes back to the head at the same place (below) with nothing
-  read from the source since is a pass of a loop whose exit is undecided
-  (`\loop … \ifhbox … \repeat`, pgfmath's `\let\next\pgfmathdivide@@ …
-  \next`). Its state is joined into the head's (the join of the bindings
-  below, the modes united), and it goes on only when that grew the head's
-  state, from the join, which covers every earlier round. Nothing grown is
-  the fixpoint, and the last round's paths are the loop's result, forevery
-  number of passes. After `widen_after` rounds (3) every binding that still
-  grows is **widened**: a meaning set to an unknown meaning (a switch to an
-  undecided switch), a moving bound of an interval to the end of TeX's
-  range, other values to unknown. A head still growing after
-  `2 × widen_after` passes is summarized, so every loop ends within
-  `2 × widen_after + 1` rounds. A head met deeper in its input each time is
-  a recursion: past `limits.recursion_depth` (100) deeper levels it is
-  widened and the run says so (Imprecision `recursion-widened`).
-* **Numbers are intervals.** **[abstraction]** A count or dimension whose
-  value is not known is still a number of its kind, in an interval
-  `[lo, hi]` within TeX's 32-bit range and, when there are at most
-  `value_set` (8) of them, one of a set of values. A box dimension or a
-  node size starts from the whole 32-bit range. An unknown count, and
-  widening, starts from the whole range too, which `\advance` can reach. An
-  unseen dimen register starts from ±`\maxdimen`: every scan of a dimension
-  clamps there ([tex.web § 448][tw-448], [§ 460][tw-460]), and `\the` of one past it
-  prints unknown digits, never a known value. Glue amounts of unknown value
-  keep ±`\maxdimen` though `\advance` may pass it: an open imprecision.
-  `\advance`, `\multiply`, `\divide` and every step of `\numexpr` and
-  `\dimexpr` are TeX's exact operation (§ 11) on every combination of
-  members when there are few (at most 64), else the operation on
-  unbounded integers at the corners of the intervals with each cut at
-  zero (each operation is monotone in each argument where the sign is
-  constant, truncation and rounding included). A corner past the bound
-  is an error: the in-range results lie in the clipped hull, joined with
-  the unchanged register (`\multiply`, `\divide`) or with 0 (an
-  expression, whose error makes the whole result 0). A zero divisor in
-  the interval is likewise an error. A wrapping `\advance` (or −2³¹ ÷ −1)
-  whose corner may leave 32 bits is any 32-bit number. An expression
-  every member of which errs is 0. `\ifnum`, `\ifdim` and `\ifodd` are
-  decided whenever the intervals (or every pair of members) decide them.
-  `\ifcase` is decided when the selector's interval lies in one case (all
-  negative is the `\else` text), and otherwise splits only into the arms
-  from its lowest to its highest value, and the `\else` text when it may
-  be negative or past the last arm. An undecided `\ifnum`/`\ifdim` of a register
-  against a known number narrows the register on each arm to the values
-  that take it (`\ifdim\wd0>5pt` leaves more than 5pt on the true arm).
-  A `\glueexpr` with an unknown operand is unknown. Text of the number
-  (`\the`, `\number`) is unknown digits. A number that is bounded (an
-  interval, or `\pdfuniformdeviate n`, between 0 and n, n excluded) prints as one
-  token of unknown digits typed with its bound, its `-` included when it
-  may be negative. A scan that reads the token back keeps the bound, and
-  so does a macro that takes it as an argument and puts it back into a
-  number, so `\number\numexpr` and expl3's `\int_eval:n` keep bounds
-  through text, `\ifx` of `-` or of a digit the bound rules out against
-  it is decided, and a recursion that divides the number until it is
-  small (`\int_to_Hex:n` over `\int_rand:n`) ends where the bound says.
-  Two such texts join to the digits typed with their hull. pdfTeX's
-  `\pdflastobj`, `\pdflastannot`, `\pdflastlink`, `\pdflastxform` and
-  `\pdflastximage` are object numbers in [0, `\maxdimen`], so `\ifabsnum`
-  of one against `\maxdimen` (expl3's intarray overflow test) is decided.
-  A brace met by `\csname` after an unknown part of its name ends the
-  name, which is unknown, and leaves what follows the brace where it is.
-* **Paths join by program point.** Paths wait on a worklist and join where
-  they stand at the same place, the same input, the same conditionals, the
-  same groups and the same source progress, so a dispatch that passes its
-  continuation along, as pgfmath's parser does, does not multiply the
-  paths. Paths at one place that differ in what a join loses (mode,
+Where every outcome would be useless (where floats land, positions on the page), a named assumption
+(`analysis.assume_*`) decides instead. It is reported where it is made, and the findings after it say they rest
+on it ([soundness invariant](doc/wiki/domains.md#soundness-invariant)).
+
+### Undecided choices
+
+The example above splits the run: one path takes each arm. The same happens for every choice `satex` cannot
+decide: an undecided conditional (`\ifcase` over an interval included), a
+name a join left with several meanings, a set of modes, unknown digits at
+`\futurelet`, an unknown character that may be active, or a conditional
+crossing a file end.
+
+Past `limits.choices` (8) choices on one path, or past 64 runs of
+one command, a choice no longer splits. Both arms
+are then skipped to their `\fi`, the assignments their code may make are still applied, and the
+arms give unknown text. The run reports the assumption `undecided-condition`.
+
+### Arms inside an expansion
+
+In `\edef\y{\ifnum\x>0 a\else b\fi c}` with unknown `\x`, the two arms meet again before `c`, and `\y` holds
+one token that stands for `a` or `b`, then `c`. So in a body read while expanding (`\edef`, `\xdef`,
+`\message`, `\write`, `\expanded`), `k` independent tests cost `k` splits, not `2^k` runs, and no arm is
+skipped. The arms join at the latest at the body's `}`. The body keeps what both arms assigned. If an arm's
+text is not brace balanced, the token stands for unknown text.
+
+A `\csname` joins its arms at `\endcsname` the same way. Elsewhere, such as in a number scan or an argument,
+the command is run again from its start with the other arm chosen. With `arm_joins` off, every choice is
+made that way, and the arms' environments are merged (§ 9). A name defined
+in any arm then exists afterwards and carries the control dependency that
+made it.
+
+### Loops
+
+**[abstraction]** `\loop\advance\count1 1 \ifnum\count1<\pdfuniformdeviate 100 \repeat` may run any number of
+times. `satex` cannot follow each, so it analyzes the loop to a fixpoint.
+
+A command that branches is a *loop head* while its paths run. A path that comes back to the head at the same
+place (below) with nothing read from the source since is one more pass (`\loop … \ifhbox … \repeat`,
+pgfmath's `\let\next\pgfmathdivide@@ … \next`). Its state is joined into the head's (the bindings as
+under [joins](#joins), the modes united). It goes on only if the join grew the head's state, and then from the
+join, which covers every earlier pass. When nothing grows, the head has its fixpoint and the last paths are the
+loop's result for every number of passes.
+
+After `limits.widen_after` passes (3), every binding that still grows is **widened**: a set of meanings becomes
+an unknown meaning (a switch an undecided switch), the moving bound of an interval goes to the end of TeX's
+range, other values become unknown. In the example the bound of `\count1` that still moves is widened instead
+of growing by one more. A head still growing after `2 × widen_after` passes is summarized, so every loop ends
+within `2 × widen_after + 1` passes.
+
+A head met deeper in its input each time is a recursion. Past `limits.recursion_depth` (100) levels it is
+widened and the run reports `recursion-widened`.
+
+### Numbers are intervals
+
+**[abstraction]** After `\count1=\pdfuniformdeviate 10`, `\count1` is a number in `[0, 9]`, so
+`\ifnum\count1<10` is decided. A count or dimension whose value is not known is an interval `[lo, hi]` within
+TeX's 32-bit range and, when there are at most `limits.value_set` (8) possible values, one of a set of values.
+
+* An unknown count, a box dimension, a node size and a widened number start from the whole 32-bit range, which
+  `\advance` can reach.
+* An unseen dimen register starts from ±`\maxdimen`: every scan of a dimension clamps there
+  ([tex.web § 448][tw-448], [§ 460][tw-460]), and `\the` of one past it prints unknown digits, never a known value.
+  Glue amounts of unknown value keep ±`\maxdimen` though `\advance` may pass it. This is an open imprecision.
+
+**Arithmetic.** `\advance`, `\multiply`, `\divide` and every step of `\numexpr` and `\dimexpr` are TeX's exact
+operation (§ 11) on every combination of members when there are at most 64 combinations. Otherwise it is the
+operation on unbounded integers at the corners of the intervals, with each interval cut at zero (each operation
+is monotone in each argument where the sign is constant, truncation and rounding included).
+
+* A corner past the bound is an error. The result is then the in-range results, joined with the unchanged
+  register (`\multiply`, `\divide`) or with 0 (an expression, whose error makes the whole result 0). A zero
+  divisor in the interval is such an error too. An expression every member of which errs is 0.
+* A wrapping `\advance` (or −2³¹ ÷ −1) whose corner may leave 32 bits gives any 32-bit number.
+* A `\glueexpr` with an unknown operand is unknown.
+
+**Tests.** `\ifnum`, `\ifdim` and `\ifodd` are decided whenever the intervals (or every pair of members) decide
+them. `\ifcase` is decided when the selector's interval lies in one case (all negative is the `\else` text).
+Otherwise it splits only into the arms from the lowest to the highest value, and the `\else` text when the value
+may be negative or past the last arm. An undecided `\ifnum` or `\ifdim` of a register against a known number
+narrows the register on each arm: on the true arm of `\ifdim\wd0>5pt`, the width `\wd0` of box 0 is more
+than 5pt.
+
+**Printed numbers.** `\the` or `\number` of an unknown number gives unknown digits. A bounded one (an interval,
+or `\pdfuniformdeviate n`, between 0 and `n` with `n` excluded) prints as one token of unknown digits that
+carries its bound, its `-` included when it may be negative.
+
+* Scanning the token back keeps the bound, also after a macro passed it on as an argument. So `\number\numexpr`
+  and expl3's `\int_eval:n` keep bounds through text.
+* `\ifx` of `-`, or of a digit the bound rules out, against it is decided.
+* A recursion that divides the number until it is small (`\int_to_Hex:n` over `\int_rand:n`) ends where the
+  bound says.
+* Two such tokens join to the digits of the smallest interval holding both.
+
+pdfTeX's `\pdflastobj`, `\pdflastannot`, `\pdflastlink`, `\pdflastxform` and
+`\pdflastximage` are object numbers in [0, `\maxdimen`], so `\ifabsnum`
+of one against `\maxdimen` (expl3's intarray overflow test) is decided.
+A brace met by `\csname` after an unknown part of its name ends the
+name, which is unknown, and leaves what follows the brace where it is.
+
+### Paths join by program point
+
+pgfmath's parser hands its continuation from macro to macro and tests at each step. Run apart, its paths
+would double at each test. So paths wait on a worklist and join where they stand at the same place: the same
+input, conditionals, groups and source progress.
+
+* Paths at one place that differ in what a join would lose (mode,
   category codes, `\endlinechar`, a waiting `\afterassignment` token,
   `\openin` streams, waiting `\aftergroup` tokens) are kept apart, at most
-  two per place and only inside an expansion: between two lines of a file
-  the statement is over and they join. Both arms of a conditional that
+  two per place and only inside an expansion. Between two lines of a file
+  the statement is over and they join.
+* Both arms of a conditional that
   closed the same `\fi` (the same `\if…` at the same depth of the
   conditional stack, [tex.web § 498][tw-498]) join there too, whatever else
   tells them apart, as long as they wait to run the same code. Different waiting `\aftergroup`
   tokens join into one token that holds each list as one of its meanings.
-  The save stacks join too: a group end puts back what either path saved
-  in it ([tex.web §§ 268][tw-268]–[283][tw-283]). The path furthest back in the source and in
+* The save stacks join too: a group end puts back what either path saved
+  in it ([tex.web §§ 268][tw-268]–[283][tw-283]).
+* The path furthest back in the source and in
   its input runs first, so the others wait where it will reach them. No
   path is dropped: paths that do not meet run on apart until they end. A
-  path that reaches `\end` stops. Past `limits.paths` waiting paths, two
-  that stand alike but for the text left in their token lists are joined:
-  each list keeps the text both have left at its end, and what comes before
+  path that reaches `\end` stops.
+* Past `limits.paths` (16) waiting paths, two paths that differ only in the text left in their token lists are
+  joined. Each list keeps the ending both have in common, and what comes before
   it becomes one token that stands for either text (`paths-widened`).
-* **Typesetting is not modeled.** Box dimensions, the last item of a list
-  and page breaks are unknown, so a conditional on them is undecided and goes
-  through the rule above. `\lastnodetype` after a box is any of 1–10, after
-  a display unknown, where TeX knows 1, 2 or −1. The list after a display is
-  not followed. The mode is tracked (§ 9).
-* **Unknown text.** What the engine yields and `satex` cannot know, a
-  random number, an unknown register or parameter under `\the`, `\number`
-  or `\string` with an unknown `\escapechar`, a line read from the terminal
-  in `\scrollmode` or `\errorstopmode`
-  (a stream that is not open), the text of an undecided conditional inside
-  an `\edef`, is a token of unknown meaning. A number scanned from it is
-  unknown, text built from it (`\detokenize`, `\pdfmdfivesum`) is unknown,
-  a replacement text holding it is not certain, and `\ifx` of such a macro
-  with another macro is undecided. `\csname` with it inside builds one
-  control sequence of unknown meaning known by the characters before and
-  after the unknown part. Defining it may define any name with that prefix
-  and suffix, so from then on such a name is not known to be undefined
-  (`\MT@inh@…` never makes `\@nil` so). While no defined name has that
-  prefix and suffix and no such definition was made, the name it builds
-  is undefined whatever the unknown part is, so it is `\relax` as TeX
-  makes it (tex.web § 372): expl3's `\cs_new:cpn` on such a name finds it
-  free instead of parting into its error path. Defining unknown text as a name
-  leaves no name known to be undefined. Unknown text may hold a delimiter: a delimited argument that
-  meets it at brace level 0 ends in it, and required text before an
-  argument is taken to begin it. The rest of that text is read next as
-  unknown text of the same class, shorter by the delimiter. Only the text
-  before the first delimiter is free of it (tex.web § 392), so the rest
-  may hold it, or the next one (`macro:#2->#3` of a `\meaning`). The
-  delimiter begins in the text only where its class may be the
-  delimiter's first token. Where the argument read so far ends in the
-  delimiter's first tokens and the text may begin with the rest, a path
-  ends the argument before those tokens. On the path where the text
-  holds no delimiter the argument is exactly what was read. A runaway on
-  that path (§§ 395–396) refutes it, since the document compiles. So does
-  a runaway on any path that took an arm over unknown text in the same
-  command, an undelimited one included: the path is dropped while another
-  arm goes on, and kept with its error when it is the last. So does an
-  error whose cause is exact whatever was approximated, a name certainly
-  undefined expanded or run (§ 370): named assumption "the document
-  compiles". A loop
-  taking bounded text apart ends as the text shrinks. One over unbounded
-  text ends at its loop head. Unknown digits taken as one token (an
-  undelimited argument, the token `\futurelet` looks at) are one digit or
-  `-` (a digit 0 to 9 when the bound excludes negatives), followed by unknown digits that may be none. Where `\futurelet`
-  looks at those, the run splits into a path on which it sees one more
-  digit and one on which it sees what follows. `\csname` of a name with
-  one unknown digit in it is one of the ten names, holding one of their
-  meanings (an undefined one `\relax`), and `\ifx` of names that hold one
-  of several meanings is decided when every pair of meanings decides it
-  alike. `\let` copies such a set with the meaning. `\expandafter` of a
-  name of unknown meaning, and `\edef` expanding it, give unknown text.
-  `\expandafter` of a name a join left one of several macros without
-  parameters gives a token
-  that stands for one of their texts. Signs that come from such a name
-  whose every text is signs make the number unknown and are read past.
-  A box's size is its list's natural size ([tex.web §§ 649][tw-649], [668][tw-668]) while
-  every item on the list is known: characters by their TFM metrics with
-  kerns and `=:` ligatures ([tex.web §§ 1034][tw-1034]–[1040][tw-1040]), interword glue by the space
-  factor ([§§ 1041][tw-1041]–[1044][tw-1044]), kerns, glue, rules, boxes, and whatsits, marks and
-  penalties, which add nothing. `\lastskip`, `\lastkern`, `\lastpenalty`,
-  `\unskip` and relatives read and change the last items ([tex.web §§ 424][tw-424], [1105][tw-1105]).
-  Anything else, such as math, alignments, paragraphs, other ligatures and
-  native fonts, leaves the size unknown.
-  `\ht`/`\dp` of an `\hbox` and `\wd` of a `\vbox` of unknown size
-  are at least zero ([tex.web §§ 649][tw-649], [668][tw-668]), and a known factor times a
-  dimension in an interval gives the interval between the scaled bounds.
-  A character of unknown text after `` ` `` has an unknown code, no improper
-  constant. An operand a widened conditional may have written is unknown,
-  not missing, and code in its arms leaves unknown text after the value.
-  The digits of an unknown number (`\the`,
-  `\number`, `\romannumeral` of an unknown quantity) are unknown text to a
-  scan and to `\csname`, but a character of category 12 to `\ifx`, `\if`,
-  `\ifcat`, `\let` and `\futurelet`: `\ifx` against a macro or a
-  primitive is false, against a character of another category false, and
-  against one of category 12 undecided. `\if` is undecided unless the other
-  token is a control sequence.
-* **A skip that leaves its file.** When skipping for a conditional whose
-  `\if…` came from one file (a package's macro, say) reaches another file's
-  text, the run splits (`conditional-crosses-file`): one path skips on as
-  TeX does, the other ends the conditional there, as TeX would at that
-  file's end (§ 9), and the paths join like the arms of an undecided
-  conditional. A test or `\fi` that `satex` got wrong in package code thus
-  never swallows the document. Inside an `\edef` or a scan only the second
-  path is taken.
-* **Joins.** A register or code assigned on one path only is unknown after
-  the join. **[abstraction]** A name the paths gave different meanings has
-  *one of* those meanings after the join (up to `meaning_set`, 8, more
-  widen it to an unknown meaning), and everything that does not look at
-  that set sees an unknown meaning. `\ifdefined` and `\if` are decided when
-  every member decides them alike. A register the paths left with
-  different numbers holds their join (above). The main loop executing such
-  a name, or `\ifx` comparing it, splits the run into a path per meaning,
-  so `\ifx … \let\next\a \else \let\next\b \fi \next` runs `\a` and `\b`
-  each on its own path and `\ifx\next\relax` is false on both. A token
-  that stands for one of several texts (a join left it in a body or an
-  input) is, as an operand of `\ifx`, that text on a path per text, so
-  the first token of each is what is compared. The paths
-  join like the arms of an undecided conditional, and a dispatch that comes
-  round again is a loop head as above. `meaning_splits` (4) counts such
-  choices the command has already made on its path, not how deep paths
-  nest. Past it, or past `limits.choices` choices in all, or inside an
-  `\edef` or a scan, the name is one of unknown meaning. A name that is a switch on every path
-  (`\iftrue`, `\iffalse`, or a switch already joined) is an undecided switch after the join, still a
-  conditional, so its `\else` and `\fi` match it. `\endinput` on a path
-  ends the file for that path.
-* **File end inside a scan** ([tex.web §§ 336][tw-336]–[339][tw-339]): a file or `\scantokens`
-  pseudo file that ends while a definition or text is scanned ends it (the
-  inserted `}`), while conditional text is skipped ends the skip (`\fi`),
-  and while macro arguments are matched abandons the call. Each is a
-  `file-ended` warning. Only a scan ends there. A read outside one goes on
-  in the file that opened this one, which is what lets the `\futurelet` of
-  `\@ifnextchar` see past the end of an `\input` file, so a `\usepackage`
-  or `\documentclass` on that file's last line still loads.
-  `\everyeof` is read first, when an `\input` file
-  or pseudo file ends, so a scan can find its delimiter there (expl3's
-  `\file_get:nnN`). ([etex.ch `every_eof_loc`][ech-every_eof_loc], eTeX's patch to [tex.web § 362][tw-362].) The token `\noexpand` reads is read with the scanner
-  normal, so `\everyeof{\noexpand}` still lets a scan run past the end. A
-  file `\endinput` ended does not read `\everyeof`: the insertion is on the
-  branch that ran out of lines.
-* **`\endinput`** ([tex.web § 362][tw-362]): the primitive only sets a
-  flag, and the next file to ask for a line takes it and closes. So the rest
-  of the line runs and the next line does not, whatever file or token list
-  the `\endinput` stood in, and a file opened before the flag fires takes it
-  over: `\endinput\input a` ends `a` after one line and reads the outer file
-  on. The flag is one global in [tex.web][tex.web], and eTeX reads a `\scantokens`
-  pseudo file with the same code, so `\scantokens{\endinput}` ends the pseudo
-  file alone. Closing a file closes no group: one that an `\input` file
-  leaves open holds on in the file that read it, and is an `unbalanced-file`
-  report at the end of the run. Under an undecided conditional each path ends
-  its own file.
 
-Three limits are incompleteness instead of over-approximation, because a sound
-analysis of them would not terminate. None is ever silent: each reports an
-imprecision diagnostic naming the construct and the limit it hit, and any
-finding that depends on such a point says so.
+### Typesetting
+
+Most of typesetting is not modeled: page breaks and many box sizes and list items are unknown, so a test on
+them is an undecided choice as above. [Box sizes](#box-sizes) says which are known. `\lastnodetype` after a box
+is any of 1–10. After a display it is unknown, where TeX knows 1, 2 or −1, and the list after a display is not
+followed. The mode is tracked (§ 9).
+
+### Unknown text
+
+In `\scrollmode`, `\read-1 to\name` waits for the user to type. `satex` cannot know what was typed, so `\name` holds a token of unknown meaning.
+The same token stands for a random number's digits, an unknown register or parameter under `\the` or
+`\number`, `\string` with an unknown `\escapechar`, a line read from a stream that is not open in `\scrollmode`
+or `\errorstopmode`, and the text of an undecided conditional inside an `\edef`. A number scanned from it is
+unknown, text built from it (`\detokenize`, `\pdfmdfivesum`) is unknown, and `\ifx` of a macro holding it with
+another macro is undecided.
+
+**In a name.** `\csname MT@\name\endcsname` is one control sequence of unknown meaning, known by the text
+before and after the unknown part.
+
+* Defining it may define any name with that prefix and suffix, so from then on such a name is not known to be
+  undefined. A name outside the prefix stays unaffected: `\MT@inh@…` never defines `\@nil`.
+* While no defined name has that prefix and suffix and no such definition was made, the name is undefined
+  whatever the unknown part is, so it is `\relax` as TeX makes it (tex.web § 372). expl3's `\cs_new:cpn` on
+  such a name therefore finds it free instead of taking its error path.
+* Defining unknown text alone as a name leaves no name known to be undefined.
+
+**At a delimiter.** A delimited argument that meets unknown text at brace level 0 may end inside it, and
+required text before an argument is taken to begin there. What follows the delimiter is read next as unknown
+text of the same kind.
+
+* Only the text before the first delimiter is free of it (tex.web § 392), so the rest may hold it again, or the
+  next one (`macro:#2->#3` of a `\meaning`).
+* The delimiter can begin in the text only where the text's class allows the delimiter's first token. Where
+  the argument read so far ends in the delimiter's first tokens and the text may begin with the rest, one path
+  ends the argument before those tokens.
+* On the path where the text holds no delimiter, the argument is exactly what was read. A runaway on that path
+  (§§ 395–396) refutes it, because of the named assumption "the document compiles". So does a runaway on any
+  path that took an arm over unknown text in the same command: the path is dropped while another arm goes on,
+  and kept with its error when it is the last. An error whose cause is exact whatever was approximated, a name
+  certainly undefined being run (§ 370), refutes a path too.
+* A loop taking bounded text apart ends as the text shrinks. One over unbounded text ends at its loop head.
+
+**Unknown digits** taken as one token (an undelimited argument, the token `\futurelet` looks at) are one
+digit or `-` (a digit 0 to 9 when the bound excludes negatives), followed by unknown digits that may be none.
+
+* Where `\futurelet` looks at them, the run splits into a path on which it sees one more digit and one on which
+  it sees what follows.
+* `\csname` of a name with one unknown digit in it is one of the ten names, holding one of their meanings (an
+  undefined one `\relax`). `\ifx` of names that hold one of several meanings is decided when every pair of
+  meanings decides it alike, and `\let` copies the set.
+* `\expandafter` of a name of unknown meaning, and `\edef` expanding it, give unknown text. `\expandafter` of a
+  name a join left one of several macros without parameters gives a token that stands for one of their texts.
+  Signs that come from such a name whose every text is signs make the number unknown and are read past.
+
+### Box sizes
+
+`\setbox0\hbox{Hi}` has a known width: the two characters' widths from the font's TFM file, plus their kern
+if the font has one. A box's size is its list's natural size ([tex.web §§ 649][tw-649], [668][tw-668]) while
+every item on the list is known: characters by their TFM metrics with
+kerns and `=:` ligatures ([tex.web §§ 1034][tw-1034]–[1040][tw-1040]), interword glue by the space
+factor ([§§ 1041][tw-1041]–[1044][tw-1044]), kerns, glue, rules, boxes, and whatsits, marks and
+penalties, which add nothing. `\lastskip`, `\lastkern`, `\lastpenalty`,
+`\unskip` and relatives read and change the last items ([tex.web §§ 424][tw-424], [1105][tw-1105]).
+Math, alignments, paragraphs, other ligatures and
+native fonts leave the size unknown. `\ht` and `\dp` of an `\hbox` and `\wd` of a `\vbox` of unknown size
+are at least zero ([tex.web §§ 649][tw-649], [668][tw-668]), and a known factor times a
+dimension in an interval gives the interval between the scaled bounds.
+
+### Unknown characters and operands
+
+A character of unknown text after `` ` `` has an unknown code, no improper
+constant. An operand a widened conditional may have written is unknown,
+not missing, and code in its arms leaves unknown text after the value.
+The digits of an unknown number (`\the`,
+`\number`, `\romannumeral` of an unknown quantity) are unknown text to a
+scan and to `\csname`, but a character of category 12 to `\ifx`, `\if`,
+`\ifcat`, `\let` and `\futurelet`: `\ifx` against a macro or a
+primitive is false, against a character of another category false, and
+against one of category 12 undecided. `\if` is undecided unless the other
+token is a control sequence.
+
+### A skip that leaves its file
+
+A package macro holds `\iffalse` without its `\fi`, or `satex` got a test wrong in package code. TeX would
+skip on into the document. When a skip for a conditional whose `\if…` came from one file reaches another
+file's text, the run splits (`conditional-crosses-file`): one path skips on as TeX does, the other ends the
+conditional there, as TeX would at that file's end (§ 9). The paths join like the arms of an undecided
+conditional, so the document is never silently swallowed. Inside an `\edef` or a scan only the second path
+is taken.
+
+### Joins
+
+After `\ifnum\x>0 \let\next\a\else\let\next\b\fi` with unknown `\x`, `\next` means *one of* `\a` and `\b`.
+
+* **[abstraction]** A name keeps up to `limits.meaning_set` (8) meanings. More widen it to an unknown meaning,
+  and everything that does not look at the set sees an unknown meaning anyway.
+* `\ifdefined` and `\if` are decided when every member decides them alike.
+* A register or code assigned on one path only is unknown after the join. A register the paths left with
+  different numbers holds their join (above).
+* Executing `\next`, or comparing it with `\ifx`, splits the run into a path per meaning, so `\a` and `\b` each
+  run on their own path, and `\ifx\next\relax` is false on both.
+* A token that stands for one of several texts (a join left it in a body or an input) is, as an operand of
+  `\ifx`, that text on a path per text, so the first token of each is compared.
+* The paths join like the arms of an undecided conditional, and a dispatch that comes round again is a loop
+  head as above.
+* After `limits.meaning_splits` (4) such splits on one command's path, or past `limits.choices`, or inside an
+  `\edef` or a scan, the name is one of unknown meaning.
+* A name that is a switch on every path (`\iftrue`, `\iffalse`, or a switch already joined) is an undecided
+  switch after the join. It is still a conditional, so its `\else` and `\fi` match it.
+* `\endinput` on a path ends the file for that path.
+
+### File end inside a scan
+
+A file that ends in `\def\x{abc` still defines `\x` as `abc`, because TeX inserts the
+`}` ([tex.web §§ 336][tw-336]–[339][tw-339]). The same holds for a `\scantokens` pseudo file:
+
+* A definition or text being scanned is ended by the inserted `}`.
+* Skipped conditional text is ended by `\fi`.
+* A macro whose arguments are being matched abandons the call.
+
+Each is a `file-ended` warning. Only a scan ends there. Reading outside a scan goes on
+in the file that opened this one, so the `\futurelet` of
+`\@ifnextchar` sees past the end of an `\input` file, and a `\usepackage`
+or `\documentclass` on that file's last line still loads.
+
+`\everyeof` is read first when an `\input` file
+or pseudo file ends, so a scan can find its delimiter there (expl3's
+`\file_get:nnN`). ([etex.ch `every_eof_loc`][ech-every_eof_loc], eTeX's patch to [tex.web § 362][tw-362].) The token `\noexpand` reads is read with the scanner
+normal, so `\everyeof{\noexpand}` still lets a scan run past the end. A
+file that `\endinput` ended does not read `\everyeof`.
+
+### `\endinput`
+
+In the line `\endinput\message{still}`, the message is printed: `\endinput` only sets a
+flag, and the next file to ask for a line takes it and closes ([tex.web § 362][tw-362]). So the rest
+of the line runs and the next line does not, whatever file or token list
+the `\endinput` stood in. A file opened before the flag fires takes it
+over: `\endinput\input a` ends `a` after one line and reads the outer file
+on. The flag is one global in [tex.web][tex.web], and eTeX reads a `\scantokens`
+pseudo file with the same code, so `\scantokens{\endinput}` ends the pseudo
+file alone. Closing a file closes no group: one that an `\input` file
+leaves open stays open in the file that read it, and is an `unbalanced-file`
+report at the end of the run. Under an undecided conditional each path ends
+its own file.
+
+### Limits
+
+A macro that calls itself without end cannot be analyzed to the end. Three limits therefore give up
+completeness instead of over-approximating. Each reports an imprecision diagnostic naming the construct and
+the limit, and every finding that depends on that point says so.
 
 * **Recursion** is what the run observes: a macro is recursive when its
   expansion reaches it again. That is a call written in the replacement text
@@ -982,56 +1010,55 @@ finding that depends on such a point says so.
   an observed recursion only when the run could not see it end.
 * **Recursion depth** is widened: a macro that re-enters itself deeper than
   `limits.expansion_depth` (512), or is expanded more than
-  `limits.site_expansions` (16384) times at one call site, the shape of every TeX loop, stops being unfolded, and
+  `limits.site_expansions` (16384) times at one call site (the shape of every TeX loop), stops being unfolded, and
   its result becomes unknown.
-* **Budgets** of two kinds. Sizes a region can grow and give back (the
+* **Budgets** come in two kinds. Sizes a region can grow and give back (the
   expansion stack, held tokens, the save stack) cut that region as the line
   guard below cuts a line, and the run reads on. A full graph stops growing,
   and the analysis goes on. Totals (`limits.steps`, `limits.facts`,
   `limits.memory`, `limits.seconds`) stop the run with a
-  `budget-exhausted` diagnostic. Running out of capacity stops the run, as
-  in TeX, and so does more than 15 open (pseudo) files.
+  `budget-exhausted` diagnostic. As in TeX, running out of capacity stops the run, and so do more than 15 open
+  (pseudo) files.
 
-**Termination** does not rest on any of these. One guard sees every step:
+**Termination** does not rest on any of these. `\def\x{\x}\x` must end too, so one guard counts every step:
 each token read, each pass of the path driver, each replay. It charges the
 steps to the source line being read, paired with the data line `\read`
-took last, over all paths. A line past
-`limits.line_steps` (in the body `limits.text_line_steps`) has the
-expansion above it cut and widened, and the line reads on after an unknown
-token. A later overrun skips the rest of the line (`stalled-line-skipped`).
-The run stops only when no input is left to skip to, or after
-`limits.line_overruns` overruns of one line. While the kernel is built, the
-first line past `limits.format_line_steps` ends it, and the kernel is not
-kept. So a run takes a bounded number
-of steps per line read, whatever the input:
-unknown text of unknown length, fully unknown values, or a loop TeX itself
-would never leave.
+took last, over all paths.
 
-Paths are bounded the same way, long before the steps are. The undecided
+* A line past `limits.line_steps` (in the body `limits.text_line_steps`) has the
+  expansion above it cut and widened, and the line reads on after an unknown
+  token. A later overrun skips the rest of the line (`stalled-line-skipped`).
+* The run stops only when no input is left to skip to, or after
+  `limits.line_overruns` overruns of one line.
+* While the kernel is built, the first line past `limits.format_line_steps` ends the build, and the kernel is
+  not kept.
+
+So a run takes a bounded number of steps per line read, whatever the input.
+
+Paths are bounded long before the steps are. The undecided
 choices each place makes (a conditional, a name of several meanings) are
 counted while one source line is read, over all paths and replays. Past
-`limits.site_forks` of them the expansion above the line is cut as the
+`limits.site_forks` (64) of them the expansion above the line is cut as the
 guard cuts it (`site-forks-widened`): what it assigned is unknown, and the line
 reads on after an unknown token. A choice inside a value scan is not
 counted: its arms join where the scan ends, and they may hold what ends the number.
+
 Every limit except `limits.seconds` counts steps or choices, so its result
 does not depend on the machine. `limits.seconds` is the one wall-clock limit:
 a run it stops can differ between machines.
-A drive whose paths were all dropped before the input ended (none of them
-a run of the document as followed, so an approximation on the way went
-wrong) does not end the run either: it reads on from the last path, as
-after a cut, with what that path assigned since the paths parted widened
-(`analysis-ended-early`, an imprecision). Lowering the precision limits
-when a share of `limits.steps` is spent (`limits.degrade_at_percent`) is
-an optional fallback, off by default.
+If every path is dropped before the input ends, an approximation on the way was wrong, since a real run does
+reach the end. The analysis then reads on from the last path, as after a cut, with everything that path
+assigned since the paths parted widened (`analysis-ended-early`, an imprecision).
+`limits.degrade_at_percent` lowers the precision limits once that share of `limits.steps` is spent. Its default,
+100, never does.
 
 `satex query diagnostics` lists every such point in a run, and
 `satex lint --filter 'code=analysis-imprecision'` groups them by reason.
 
 ## 15. Caches
 
-A cache must not change an answer: a run that starts from one reports
-what the run that wrote it did. The model proves this only for a replay whose
+A second run of a document does not read `xcolor.sty` again: it replays what the first run recorded. That
+must give the same answer as reading the file. The Lean model proves it for a replay whose
 recorded reads and writes are complete. That the Rust records all
 of them is tested, not proven.
 
@@ -1061,56 +1088,62 @@ of them is tested, not proven.
   needs no TeX installation.
 * A file counts as changed when its content does. Its hash is kept per
   size and modification time, so an unchanged file is read once.
-* A **package cache** holds what one `\usepackage` or `\documentclass` of
-  the document did, and the *read set* it did it from: every meaning and
-  register value the package consulted before assigning it. Hooks, options
-  and the packages it asks about are ordinary kernel state (`lthooks`,
-  `\opt@⟨file⟩`, `\ver@⟨file⟩`) and enter the read set like any other name.
-  The class options are one of them: the kernel's `\ProcessOptions` looks
+
+### Package caches
+
+With the cache of `\usepackage{xcolor}` comes its *read set*: every meaning and
+register value the package consulted before assigning it. The cache is replayed only where all of them agree.
+Hooks, options
+and the packages it asks about are ordinary kernel state (`lthooks`,
+`\opt@⟨file⟩`, `\ver@⟨file⟩`) and enter the read set like any other name.
+
+* **Class options.** The kernel's `\ProcessOptions` looks
   for each declared option in `\@classoptionslist` (`\in@` over an `\edef`
-  copy), so a package that declares options, or maps the list itself, as
-  xcolor does, is read again when they change. Only a package that declares
-  no options stays served when they change.
-  A read records only the part it looked at: whether a name is defined, what
+  copy). So a package that declares options, or maps the list itself, as
+  xcolor does, is read again when the class options change. A package that declares
+  no options stays served.
+* **How much of a value.** A read records only the part it looked at: whether a name is defined, what
   skipping a conditional sees of it, and for `\ifx` of a macro with a
   non-macro only that it is a macro (the comparison is false whatever the
-  text). A text *copied through* is not read either: `\xdef\l{\l,x}`, where
-  `\l` holds characters only and no parameters, appends its old text
-  unexamined (the kernel's `\@filelist`). The segment records the new text
-  with the old one's place in it, and a replay puts whatever text `\l`
-  holds there, so a different list before the load still hits and ends as
-  reading the file would. Any other use of the old text, a conditional,
-  `\meaning`, a match against a delimited parameter, a copy under another
-  name, a second copy, a local definition, the text growing past a limit
-  it met, is an ordinary read of it.
-  The file is cut into *segments* at line starts where the interpreter is at
+  text).
+* **Text copied through.** `\xdef\l{\l,x}`, where `\l` holds characters only and no parameters, appends to
+  the old text without looking at it (the kernel's `\@filelist`). The cache records the new text
+  with a place for the old one, and a replay puts whatever `\l` holds then into that place. So a different list
+  still replays and ends as reading the file would. Any other use of the old text is an ordinary read: a
+  conditional, `\meaning`, a match against a delimited parameter, a copy under another name, a second copy, a
+  local definition, or the text growing past a limit it met.
+* **Segments.** The file is cut at line starts where the interpreter is at
   rest (no open group, argument or expansion beyond the load's own). Each
   segment stores its read set and its effect, and the segments form a tree.
-  A run replays the longest prefix of segments whose read sets it agrees on
-  and reads the rest of the file, storing that tail as a new branch. A
-  segment is rejected when a file read by then changed or a name looked up
-  then now resolves elsewhere. The effect is relative to the load: its call
+  A run replays the longest prefix of segments whose read sets it agrees on,
+  reads the rest of the file and stores that tail as a new branch. A
+  segment is rejected when a file it read has changed or a name it looked up
+  now resolves elsewhere.
+* **Relocation.** The effect is relative to the load. Its call
   site and the call it is read on behalf of (`\begin{document}` for a load
-  from a hook) stand for whichever are current where it is replayed, and a
+  from a hook) stand for whichever are current where it is replayed. A
   redefinition's reset of what the name calls is replayed with the calls
-  that follow it. Register allocation is replayed as allocation: what the
-  package took from `\count10`–`\count19` it takes again from the replaying
-  run's counters, and its registers are renumbered to match. **[abstraction]**
+  that follow it.
+* **Registers.** What a package took from `\count10`–`\count19` it takes again from the replaying run's counters,
+  and its registers are renumbered to match. **[abstraction]**
   A register number the package keeps as plain text, other than as a printed
   register such as `\count24`, is not renumbered.
 
 ## 16. Stubs
 
-SaTeX needs no stubs. It runs the real macros of the kernel and the
-packages. A stub is still available for a macro you want to model on
-purpose. `stubs:` in `satex.yaml` replaces the expansion of a named macro by
-an effect summary. Its arguments are read and recorded. Then a result is left
-(a box of unknown size, unknown digits, unknown text or nothing) and the names
-in `sets` become unknown. The result is typed: an element of the
-[lattice of unknown text](doc/wiki/domains.md#unknown-text),
-the narrowest one that is sound for the macro.
+To skip what `\includegraphics` does and keep only "it leaves a box", write this in `satex.yaml`:
 
-A stub is sound exactly when its summary is. `sets` must list every name the
+```yaml
+stubs:
+  \includegraphics: { args: "som", result: box }
+```
+
+The macro is then not run. Its arguments (`som`: a star, an optional and a mandatory one) are read and
+recorded, a result is left (a box of unknown size, unknown digits, unknown text or nothing) and the names
+in `sets` become unknown. The result is typed: an element of the
+[lattice of unknown text](doc/wiki/domains.md#unknown-text), the narrowest one that is sound for the macro.
+
+SaTeX needs no stubs, it runs the real macros. A stub is sound exactly when its summary is. `sets` must list every name the
 macro assigns, and `result` must cover what it leaves. There are no stubs by
 default. Each use is reported as an `assumption` (`stubbed`), once per name
 and run. A stub applies only to the package's own definition. A document that

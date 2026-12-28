@@ -1,28 +1,6 @@
-//! Package caches: what reading a `\usepackage` or `\documentclass` did, kept as
-//! a chain of segments that a later run replays where its state agrees with what
-//! each segment looked at.
-//!
-//! A package's file is cut into segments at *checkpoints*: the start of a line of
-//! its own file, nothing pending on the input stack, the interpreter at rest. A
-//! segment records its *reads* (every part of a binding it looked at while unchanged
-//! since load, hooks, packages asked about, options given) and its *effect* (the
-//! bindings, hooks, facts, vertices and edges it made, in order, and the state it left).
-//!
-//! A later load walks the segments in order and checks each one's reads. A segment
-//! that agrees is installed from the cache. At the first that does not, the file is
-//! read on from the checkpoint before it and stored as another branch of the
-//! package's tree. What a package does before it looks at its options (typically
-//! everything up to `\ProcessOptions`) is thus shared by every document.
-//!
-//! A cacheable load inside a recorded one gets a tree of its own. The outer chain is
-//! stored up to its last checkpoint and resumes at the next line of its file at rest,
-//! as a child that names that line. Every run reads the lines between, nested load included.
-//!
-//! Register allocation is an effect, not a read: a replay allocates again from this
-//! run's counters, and every register the package allocated is renumbered to match.
-//! Names and files are written against each segment's own tables ([`crate::engine::tex::codec`]),
-//! so a segment installs into a run that numbers them differently. Every file a segment
-//! opened is stamped, and every file name it looked up must still resolve the same.
+//! Package caches: what a load did, stored in segments so that a later run replays each segment whose reads
+//! agree with its state and reads the file on from the first that does not. Names, files and registers are
+//! renumbered on replay. Start at [`Recorder`].
 
 use crate::analysis::facts::Code;
 use crate::fixed::{HashMap, HashSet};
@@ -47,17 +25,12 @@ use crate::engine::tex::{
 };
 use crate::engine::value::Value;
 
-/// The file number that stands for "the site of this load" in a cached span.
 const LOAD_SITE: FileId = FileId::MAX;
 
-/// A stored place for where the main file stood ([`Machine::main_place`]): each document has its own.
+/// Stands for where the main file stood, which differs per document.
 const STANDS: Span = Span { file: LOAD_SITE, line: 1, col: 0 };
-/// A file number no run hands out: a file a segment names that this run has
-/// not read.
 const UNREAD: FileId = FileId::MAX - 1;
-/// How many segments one package's trees keep, over every context read.
 const MAX_NODES: usize = 200_000;
-/// Trees a package keeps: one per engine, configuration and category-code regime.
 const MAX_TREES: usize = 8;
 const MAIN: &str = "<main>";
 const SITE: &str = "<site>";
@@ -95,16 +68,12 @@ fn index_of<T: PartialEq>(all: &[T], item: &T) -> u8 {
     all.iter().position(|x| x == item).unwrap_or(0) as u8
 }
 
-/// [`index_of`] compares by value, so it misses `CaseMismatch { on_disk }` against
-/// the placeholder `Sym(0)` in [`STATUSES`] unless the real symbol is zero too, and
-/// silently codes the load `Read`. Match by variant; the payload is in
-/// `CachedLoad::case_mismatch_on_disk`.
+/// `index_of` compares by value, so `CaseMismatch` would miss the placeholder in `STATUSES` and be coded `Read`.
 fn status_index(item: &LoadStatus) -> u8 {
     STATUSES.iter().position(|x| std::mem::discriminant(x) == std::mem::discriminant(item)).unwrap_or(0) as u8
 }
 
-/// A node's digest of what it holds. Kept for the node a replay stopped at, so a later
-/// store can tell it is still the same node.
+/// Tells a later store that a node is still the one the replay stopped at.
 fn node_id(node: &Node) -> u64 {
     let mut hash = Digest::new();
     hash.put(&(node.end, node.last, node.steps));
@@ -113,52 +82,36 @@ fn node_id(node: &Node) -> u64 {
     hash.0
 }
 
-/// What a store says when the file changed under it.
 const DEGRADED: &str = "the run lowered its precision to finish";
 const REWRITTEN: &str = "not stored: another instance rewrote it first";
 
-/// A root part no segment of a tree depended on: the tree serves any value of it.
-/// Hashes are never 0 in practice (FNV of the part's bytes).
+/// A root part no segment of a tree depends on. Real hashes are never 0.
 const ANY: u64 = 0;
-/// A text an `\openin` stream may read, and where in it the stream may stand ([`super::At`]).
 type StreamText = (Vec<String>, usize, usize);
 
-/// `lines` with the path of a file not read yet ([`super::deferred_line`]) written as `path` gives it.
 fn relocated(lines: &[String], path: impl Fn(&str) -> String) -> Vec<String> {
     let moved = |line: &String| line.strip_prefix('\n').map_or_else(|| line.clone(), |p| format!("\n{}", path(p)));
     lines.iter().map(moved).collect()
 }
 
-/// The root part of the `\read` streams. Most packages touch none, yet one stream
-/// left open by the document keys every later package.
+/// Its own part: one stream left open by the document would otherwise key every later package.
 pub(super) const STREAMS: &str = "open read streams";
-/// The root part of the calls below the innermost enclosing one.
 const OUTER_CALLS: &str = "outer enclosing expansions";
-/// The root part of the call sites whose repeats still count.
 const RECENT_SITES: &str = "recent call sites";
-/// The root part of the `\write18` access: most packages never ask, and a build file that grants
-/// it rebuilt every one of them.
 const SHELL_ESCAPE: &str = "shell escape";
-/// The root part for the files written and the streams open on them: a file asked for by its name
-/// keys the segment alone ([`Node::written`]).
+/// A file asked for by name keys its segment alone (`Node::written`).
 pub(super) const WRITTEN: &str = "files written";
-/// The root part for the writes that wait for the shipout: a load adds to them.
 pub(super) const HELD_WRITES: &str = "deferred writes";
-/// The root part for the conditionals the load stands in.
 const OPEN_CONDS: &str = "the conditionals open";
-/// Whether the run kept its calls' arguments: stored open ([`ANY`]) by a run that did.
 const ARGUMENTS: &str = "arguments";
-/// Root parts a recording that never looked at them leaves open, in [`Machine::open_counts`] order.
+/// In the order of `Machine::open_counts`.
 const OPENABLE: [&str; 7] = [STREAMS, OUTER_CALLS, RECENT_SITES, SHELL_ESCAPE, WRITTEN, HELD_WRITES, OPEN_CONDS];
 
-/// Whether a tree keyed `stored` serves a load whose state is `root`: every
-/// part equal, or left open.
+/// A tree serves a load whose state is `root` if every part is equal or left open.
 fn fits(stored: &[(String, u64)], root: &[(String, u64)]) -> bool {
     stored.len() == root.len() && stored.iter().zip(root).all(|(s, r)| s.0 == r.0 && (s.1 == r.1 || s.1 == ANY))
 }
 
-/// The tree a load in state `root` reads or appends to: among those that fit, the one keyed
-/// by most parts, which holds what was read in this state beside what any state is served.
 /// A chain to continue takes the tree still holding its node.
 fn tree_for(file: &CacheFile, root: &[(String, u64)], parent: Option<u32>, parent_id: Option<u64>) -> Option<usize> {
     let holds = |t: &Tree| parent.is_none_or(|k| t.nodes.get(k as usize).map(node_id) == parent_id);
@@ -167,12 +120,7 @@ fn tree_for(file: &CacheFile, root: &[(String, u64)], parent: Option<u32>, paren
     fitting.min_by_key(|(_, t)| open(t)).map(|(i, _)| i)
 }
 
-/// Where a recording may be appended, and the node its chain hangs from. `open`
-/// names the root parts the chain never depended on: stored under [`ANY`] there.
-/// Another process may have inserted trees at the front, or `MAX_TREES` dropped the
-/// oldest, since this run read the file, so the kept index is untrusted. `None`
-/// means the recording belongs nowhere now: on a stale index it would hang under
-/// someone else's root and replay for a state it was never recorded in.
+/// Another process may have moved or dropped trees since this run read the file, so the kept index is not trusted.
 fn append_target(
     file: &mut CacheFile,
     root: &[(String, u64)],
@@ -183,15 +131,12 @@ fn append_target(
     let keyed: Vec<(String, u64)> =
         root.iter().map(|(n, v)| (n.clone(), if open.contains(&n.as_str()) { ANY } else { *v })).collect();
     let found = tree_for(file, root, parent, parent_id);
-    // Whether the chain read a part the tree leaves open.
     let reads_open = |t: usize| file.trees[t].root.iter().zip(&keyed).any(|(s, k)| s.1 == ANY && k.1 != ANY);
     let (nodes, root) = match found {
         None if parent.is_some() => return None,
-        // The tree a load in this state reads leaves open only what the chain did not read: the
-        // chain goes there, from the root too. In a tree of its own it would hide that one's chains.
+        // If the open tree this state reads leaves open only what the chain did not read, the chain goes there: a tree of its own would hide that tree's chains.
         Some(t) if !reads_open(t) => return Some((t, parent)),
-        // A keyed tree with the open one's nodes copied (they serve any value), so the
-        // branches beside the chain stay served where the keyed tree is found first.
+        // A copy of the open tree's nodes, so its other branches stay served when the keyed tree is found first.
         Some(t) if reads_open(t) => {
             let tree = &file.trees[t];
             let root = tree.root.iter().zip(&keyed).map(|(s, k)| (k.0.clone(), if s.1 == ANY { k.1 } else { s.1 }));
@@ -204,9 +149,7 @@ fn append_target(
     Some((0, parent))
 }
 
-/// What of `elapsed` counts toward `limits.seconds`, `built` of it spent on a package's or a class's shared cache:
-/// that one-time work is left out, for as long as the limit itself and no longer. A load that never ends (a package
-/// on values the run does not know) is stopped at twice the limit. 0 is no limit.
+/// Time spent building a shared cache is not counted towards `limits.seconds`, but at most the limit again, so an endless load still stops.
 fn counted(elapsed: std::time::Duration, built: std::time::Duration, seconds: u64) -> std::time::Duration {
     let free = match seconds {
         0 => built,
@@ -215,26 +158,19 @@ fn counted(elapsed: std::time::Duration, built: std::time::Duration, seconds: u6
     elapsed.saturating_sub(free)
 }
 
-/// What a test hands [`BEFORE_STORE`]: the cache file is its to rewrite.
 #[cfg(test)]
 pub(super) type Rewrite = Box<dyn Fn(&Path) + Send>;
 
-/// One store's decision: package, node its chain hung from, tree, and chain length.
 #[cfg(test)]
 pub(super) type Decided = (String, Option<u32>, Option<usize>, usize);
 
 thread_local! {
-    /// Whether loads are read live and stored anew: what the caches held crashed a run
-    /// ([`Machine::without_what_crashed`]).
     pub(super) static LIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether a run took a load from its cache since this was last cleared.
     pub(super) static SERVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
 thread_local! {
-    /// A test's chance to rewrite the cache file between the read that chose a segment
-    /// and the store that appends to it. Test builds only.
     pub(super) static BEFORE_STORE: std::cell::RefCell<Option<Rewrite>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -252,7 +188,6 @@ fn rewrite_before_store(_path: &Path) {}
 
 #[cfg(test)]
 thread_local! {
-    /// Last store's decision, to test that the window was exercised. Test builds only, per thread.
     pub(super) static LAST_APPEND: std::cell::RefCell<Vec<Decided>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -266,7 +201,6 @@ fn note_append(_name: &str, _parent: Option<u32>, _target: Option<usize>, _chain
 
 #[cfg(test)]
 thread_local! {
-    /// Per cacheable load's end, its [`Carried`] state and the counters names are made of, in a fixed order.
     pub(super) static LOAD_ENDS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -276,7 +210,6 @@ pub(super) fn note_load_end(carried: &Carried, guarded_lines: usize, names: impl
     LOAD_ENDS.with_borrow_mut(|v| v.push(state));
 }
 
-/// A vertex the segment refers to: one in its table or before the load (found by name).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum VRef {
     Table(u32),
@@ -301,7 +234,6 @@ impl Packed for VRef {
     }
 }
 
-/// Every edge added, with the charged call.
 type CachedEdge = (VRef, VRef, u16, Option<VRef>);
 
 impl Packed for CachedVertex {
@@ -386,9 +318,7 @@ struct CachedVertex {
     tag: u8,
     name: Sym,
     key: bool,
-    /// Made by this segment, not reached by it.
     new: bool,
-    /// The call the load is read on behalf of (where the segment is replayed).
     reader: bool,
     span: Span,
     cds: Vec<(VRef, u32)>,
@@ -402,22 +332,15 @@ struct CachedBinding {
     defs: Vec<VRef>,
     certain: bool,
     global: bool,
-    /// Written locally: in a group, the read left it at the load's level.
     local: bool,
-    /// Where the old text goes in the new meaning (stored without the old).
     splice: Option<u32>,
-    /// The text kept from the one it held at segment start: that many tokens from each
-    /// end, and its digest. The meaning holds only what is between.
     edit: Option<(u32, u32, u64)>,
-    /// The meanings a join left it, one of which it holds.
     may: Option<Vec<Meaning>>,
-    /// Its value, or parts of its text, as a function of what the serving state holds.
     amb: Option<Amb>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct CachedDefinition {
-    /// `redefines` is decided by the initial state.
     relative: bool,
     name: Sym,
     by: Sym,
@@ -425,44 +348,33 @@ struct CachedDefinition {
     subject: Option<Sym>,
     mode: DefMode,
     span: Span,
-    /// [`Definition::key`], relative as `span`.
     key: Span,
-    /// [`Definition::call`], relative as `span`, and [`Definition::wrote`].
     call: Option<Span>,
     wrote: Wrote,
     package: Option<Sym>,
     node: VRef,
     mac: Option<Rc<MacroDef>>,
-    /// As [`CachedBinding::splice`], for `mac`.
     splice: Option<u32>,
-    /// As [`CachedBinding::edit`], for `mac`.
     edit: Option<(u32, u32, u64)>,
-    /// As [`CachedBinding::amb`], for `mac`'s text.
     holes: Vec<Hole>,
     depth: u16,
     global: bool,
     redefines: bool,
     certain: bool,
     cds: Vec<(VRef, u32)>,
-    /// [`Definition::context`], [`Definition::via`], [`Definition::spelled`] and
-    /// [`Definition::stated`]: what a document's own file leaves there.
     context: Vec<Sym>,
     via: Option<Sym>,
     own: (bool, bool),
 }
 
-/// A call site the segment reached: the fact it makes and the calls there.
 struct CachedExpansion {
     name: Sym,
     span: Span,
     fact: Option<CachedFact>,
     count: u32,
-    /// Modes of the segment's calls there.
     mode: crate::engine::mode::Modes,
-    /// What governs all of them, or where the fact is of an undefined name, its first.
     cds: Vec<(VRef, u32)>,
     repeats: u32,
-    /// Whether the last call read nothing new (what the next call compares).
     current: bool,
 }
 
@@ -503,7 +415,6 @@ struct CachedOccurrence {
     node: VRef,
     section: Option<String>,
     certain: bool,
-    /// [`Occurrence::expanded`], [`Occurrence::call`] and [`Occurrence::site`].
     expanded: Option<Span>,
     call: Option<(Sym, Span)>,
     site: Option<(Sym, Span)>,
@@ -513,32 +424,23 @@ struct CachedOccurrence {
     arg: Option<(Span, Span)>,
     #[serde(default)]
     draws: bool,
+    #[serde(default)]
+    number: Option<String>,
 }
 
-/// What one segment read from the initial state.
 #[derive(Serialize, Deserialize, Default)]
 struct Reads {
-    /// Names read: their binding parts and digest.
     bindings: Vec<(Sym, u8, u64)>,
-    /// Spans in project files the `bindings` digests passed over, in order: a replay
-    /// moves them to where the same text is now.
     places: Vec<Span>,
-    /// Gaps found already reported.
     gaps: Vec<(Code, Sym)>,
-    /// Text copies (by `[ReadKind::Copy]`): name, original length, growth room.
     copies: Vec<(Sym, u32, i64)>,
-    /// Tests decided on values the segment did not key on: each must come out the same.
     guards: Vec<Guard>,
-    /// Values the segment only passes on, as expressions over what it found: each must
-    /// have a value here ([`Expr::eval`]).
     flows: Vec<Rc<Expr>>,
 }
 
-/// Checkpoint state that changes on almost every line.
 #[derive(Serialize, Deserialize, Default)]
 struct Scalars {
-    /// Steps, undecided choices, progress and assignments since the load began, so a
-    /// served load leaves the counts a read leaves.
+    /// Counted since the load began, so a served load leaves the counts a read leaves.
     steps: u64,
     forks: u64,
     progress: u64,
@@ -549,50 +451,31 @@ struct Scalars {
     file_call: Option<(Sym, Span)>,
     identifying: Option<i64>,
     call_shape: Option<(Sym, Span, String, usize)>,
-    /// Segment completed the pending call at its start.
     finished_call: bool,
-    /// A call is charged with what is read at the segment's end: the load's,
-    /// unless a command read from a file cleared it.
     reader: bool,
-    /// The call charged at the end when it is not the load's: a segment over an `\input`
-    /// file inside the load ends charging a call made there.
     reader_vertex: Option<VRef>,
-    /// The limits reached since the load began, each counted since then.
     limits: Vec<LimitHit>,
     last_named_cs: Option<Sym>,
-    /// File spans yielded back (lookahead from files); before are the run's own.
     recent_file_spans: Vec<Span>,
-    /// The modes and lists at the load's start and segment's end: a replay holds only
-    /// where the lists it looked at start alike, and leaves the others as they are.
+    /// A replay requires only the lists the load looked at to start alike.
     builder: (super::ListsState, super::ListsState),
-    /// The items recorded of the page there, which `builder` names by the run's arena ([`Machine::page_apart`]). `None`,
-    /// not an unknown value, where there are none: no unknown value equals another.
+    /// `None`, not an unknown value, where there are none: no unknown value equals another.
     pages: (Option<Value>, Option<Value>),
-    /// The counters names are made of ([`Machine::digits_in`]) where the load changed them.
     names: NameCounters,
-    /// tex.web § 82 `error_count` at the segment's end: the hundredth error ends the job,
-    /// so a replay leaves the count a read leaves (the root keys it at the load's start).
+    /// The count at the segment's end: the hundredth error ends the job.
     errors: u32,
-    /// Pages shipped and lines of the document's files read since the load began, and the
-    /// assignments made up to the last of its own text read, where the load read any.
     page: (u64, u64, Option<u64>),
 }
 
-/// What a load did to the counters names are made of: lines of the user's files begun
-/// (with TeX's steps then), and steps and index of the last typed digits. Steps count
-/// from the load's start, so a replay leaves them where the read would.
+/// Steps count from the load's start.
 type NameCounters = (Option<(u64, Span, u64)>, Option<(u64, u32)>);
 
-/// State a checkpoint leaves that changes now and then, stored only when it differs
-/// from the previous checkpoint. The keyed lists and `loaded` hold only what changed
-/// since the load began (`None`: removed), so a replay keeps what the run had before.
+/// The keyed lists and `loaded` hold only what changed since the load began (`None`: removed).
 #[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 struct Lists {
     catcodes: Vec<(char, crate::engine::tex::Cats)>,
     end_line: i32,
-    /// The packages read: every one in a snapshot, those added since the load began in a change.
     loaded: Vec<String>,
-    /// [`Machine::readers`], kept as `loaded` is: a package's own `\input` command is defined and used there.
     readers: Vec<(crate::engine::tex::Meaning, LoadKind)>,
     class_options: Vec<String>,
     verbatim: Keyed<String, ()>,
@@ -601,14 +484,11 @@ struct Lists {
     streams: Keyed<i64, Vec<StreamText>>,
     outputs: Keyed<String, Option<String>>,
     pending: Vec<Vec<super::Whatsit>>,
-    /// What the load added to each list that waits, `pending` left out: `None` in a snapshot and
-    /// where the load changed them otherwise.
     held: Option<Vec<super::Whatsit>>,
     aliases: Keyed<Sym, Sym>,
     wild: crate::analysis::machine::Wild,
 }
 
-/// Entries by key, in key order; `None` removes the key.
 type Keyed<K, V> = Vec<(K, Option<V>)>;
 
 fn keyed<K: Ord, V>(entries: impl IntoIterator<Item = (K, V)>) -> Keyed<K, V> {
@@ -617,7 +497,6 @@ fn keyed<K: Ord, V>(entries: impl IntoIterator<Item = (K, V)>) -> Keyed<K, V> {
     all
 }
 
-/// The entries of `now` that differ from `from`.
 fn changed<K: Ord + Clone, V: PartialEq + Clone>(from: &Keyed<K, V>, now: &Keyed<K, V>) -> Keyed<K, V> {
     let from: std::collections::BTreeMap<_, _> = from.iter().cloned().collect();
     let mut out: Keyed<K, V> = now.iter().filter(|(k, v)| from.get(k) != Some(v)).cloned().collect();
@@ -627,7 +506,6 @@ fn changed<K: Ord + Clone, V: PartialEq + Clone>(from: &Keyed<K, V>, now: &Keyed
     out
 }
 
-/// `from` with `changes` applied, the entries left.
 fn patched<K: Ord + Clone, V: Clone>(from: &Keyed<K, V>, changes: &Keyed<K, V>) -> Vec<(K, V)> {
     let mut all: std::collections::BTreeMap<_, _> = from.iter().cloned().collect();
     all.extend(changes.iter().cloned());
@@ -636,7 +514,6 @@ fn patched<K: Ord + Clone, V: Clone>(from: &Keyed<K, V>, changes: &Keyed<K, V>) 
 
 impl Lists {
     fn changed_since(mut self, from: &Lists) -> Lists {
-        // A load only adds to them (one path records).
         self.loaded = self.loaded.split_off(from.loaded.len().min(self.loaded.len()));
         self.readers = self.readers.split_off(from.readers.len().min(self.readers.len()));
         self.verbatim = changed(&from.verbatim, &self.verbatim);
@@ -651,7 +528,6 @@ impl Lists {
     }
 }
 
-/// The one text at the end of each list of `now` past the same list of `from`. No list is an empty one.
 fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>> {
     let none = [Vec::new()];
     let from = if from.is_empty() { &none[..] } else { from };
@@ -661,14 +537,10 @@ fn added<T: PartialEq + Clone>(from: &[Vec<T>], now: &[Vec<T>]) -> Option<Vec<T>
     (now.len() == from.len() && rests.all(|rest| rest == Some(first))).then(|| first.to_vec())
 }
 
-/// One cached diagnostic: severity, code, message, span, gap if any, count,
-/// whether it is reported, and how many of the segment's occurrences it was raised
-/// after ([`crate::analysis::facts::Diagnostic::after`]). A row only refuted paths
-/// raised still counts, but is not reported ([`Machine::retract`]).
-/// Last: how many of the segment's occurrences and of its [`Effect::expansions`] come before it.
+/// The last two count the segment's occurrences and expansions before it. A row only refuted paths raised counts but
+/// is not reported.
 type CachedDiagnostic = (u8, Code, String, Span, Option<(Code, Sym)>, u32, bool, (u32, u32));
 
-/// A color definition: name, value, model, where defined and via which command.
 #[derive(Serialize, Deserialize)]
 struct CachedColorDef {
     name: String,
@@ -682,7 +554,6 @@ struct CachedColorDef {
     certain: bool,
 }
 
-/// A `\color@⟨name⟩` the segment formed and whether the color was defined.
 #[derive(Serialize, Deserialize)]
 struct CachedColorUse {
     name: String,
@@ -695,18 +566,15 @@ struct CachedColorUse {
     certain: bool,
 }
 
-/// A `\pdfcolorstack` the segment executed: stack, operation index, span.
 type CachedColorStack = (Option<i64>, u8, Span, bool);
 
-/// What a load changed in one field of [`Carried`]: stored by a cache, applied by a
-/// replay. Sorted, so the bytes do not depend on hashing.
+/// Sorted, so the stored bytes do not depend on hashing.
 pub(crate) trait Delta {
     type Change;
     fn delta(&self, before: &Self) -> Self::Change;
     fn apply(&mut self, change: &Self::Change);
 }
 
-/// Members added (`true`) and removed (`false`).
 impl<T: std::hash::Hash + Ord + Clone, S: std::hash::BuildHasher> Delta for std::collections::HashSet<T, S> {
     type Change = Vec<(T, bool)>;
     fn delta(&self, before: &Self) -> Self::Change {
@@ -725,7 +593,6 @@ impl<T: std::hash::Hash + Ord + Clone, S: std::hash::BuildHasher> Delta for std:
     }
 }
 
-/// Entries set to a new value, or removed (`None`).
 impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone, S: std::hash::BuildHasher> Delta
     for std::collections::HashMap<K, V, S>
 {
@@ -748,7 +615,6 @@ impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone, S: std::hash::Build
     }
 }
 
-/// As a plain map's: entries set to a new value, or removed (`None`).
 impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone> Delta for crate::fixed::HotMap<K, V> {
     type Change = Vec<(K, Option<V>)>;
     fn delta(&self, before: &Self) -> Self::Change {
@@ -767,7 +633,6 @@ impl<K: std::hash::Hash + Ord + Clone, V: PartialEq + Clone> Delta for crate::fi
     }
 }
 
-/// A scalar: its new value, when it changed.
 macro_rules! scalar_delta {
     ($($ty:ty),*) => {$(
         impl Delta for $ty {
@@ -785,8 +650,6 @@ macro_rules! scalar_delta {
 }
 scalar_delta!(u32, Option<Span>, Option<(i64, usize, usize, u64)>);
 
-/// Head of an [`Effect`]: what the first pass needs to relocate the segment's names.
-/// Decoded with `take_from_bytes`, so the rest is read once.
 #[derive(Deserialize)]
 struct EffectHead {
     names: Vec<Sym>,
@@ -795,21 +658,15 @@ struct EffectHead {
     origins: Vec<((RegKind, u16), u8)>,
 }
 
-/// What one segment did. Its bulk lists (skipped here) travel in [`Sections`].
 #[derive(Serialize, Deserialize, Default)]
 struct Effect {
-    /// Names in order asked for.
     names: Vec<Sym>,
     files: Vec<(String, LoadKind, Option<Span>)>,
-    /// Allocation counters: which, from, to, and assignments that set them.
     moved: Vec<(u8, i64, i64, Vec<VRef>)>,
-    /// Which counter handed out each register the segment named.
     origins: Vec<((RegKind, u16), u8)>,
     #[serde(skip)]
     vertices: Vec<CachedVertex>,
-    /// Table entries reached, in order, with the file read call.
     reached: Vec<(u32, Option<VRef>)>,
-    /// Every edge added, in order, with the charged call.
     #[serde(skip)]
     edges: Vec<CachedEdge>,
     extents: Vec<(Span, u32)>,
@@ -817,17 +674,14 @@ struct Effect {
     calls: Vec<CallEvent>,
     #[serde(with = "codec::packed")]
     observed: Vec<CallEvent>,
-    /// Names assigned: current binding and bits the load wrote.
     bindings: Vec<(Sym, Option<CachedBinding>, u8)>,
     #[serde(skip)]
     definitions: Vec<CachedDefinition>,
     #[serde(skip)]
     expansions: Vec<CachedExpansion>,
     loads: Vec<CachedLoad>,
-    /// `\Provides…` banners, relative to this load's own (-1).
     identifications: Vec<(i64, Option<String>)>,
     occurrences: Vec<CachedOccurrence>,
-    /// Color facts the segment recorded (replay reports without re-running).
     colors: Vec<CachedColorDef>,
     color_uses: Vec<CachedColorUse>,
     color_stack: Vec<CachedColorStack>,
@@ -835,27 +689,18 @@ struct Effect {
     diagnostics: Vec<CachedDiagnostic>,
     metadata: Vec<(String, String, String)>,
     csnames: Vec<(Span, u8, bool, bool)>,
-    /// Names the document's call read through the load ([`crate::analysis::observe::read_name`]).
     name_reads: Vec<Sym>,
-    /// A document's own file: what it leaves for `observe::relate` in place of `name_reads`,
-    /// and the vertices its contexts name by number.
     left: Option<(crate::analysis::observe::Left, Vec<VRef>)>,
     shapes: Vec<(Sym, String)>,
     gaps: Vec<(Code, Sym)>,
     scalars: Scalars,
     lists: Option<Lists>,
     carried: CarriedDelta,
-    /// Nested loads served whole inside the segment: name and cache, said
-    /// `cached` again where the segment is replayed.
     children: Vec<(String, String)>,
-    /// What the load read and wrote in the segment, and each load that ended in it, by a place
-    /// in its file ([`crate::analysis::facts::Facts::touched`]).
     touched: (Touched, Vec<(Span, Touched)>),
-    /// Where Lua ran, and the runs a replay runs again ([`crate::plugins::lua::run::replay`]).
     lua: Option<(LuaHome, Vec<Rc<crate::plugins::lua::run::LuaRun>>)>,
 }
 
-/// An [`Effect`] with its bulk lists cut into chunks, so a replay decodes them in parallel.
 #[derive(Serialize, Deserialize)]
 struct Sections<'a> {
     #[serde(borrow, with = "serde_bytes")]
@@ -870,16 +715,12 @@ struct Sections<'a> {
     expansions: Vec<&'a serde_bytes::Bytes>,
 }
 
-/// Effect bytes below this decode on one thread.
 const PARALLEL_BYTES: usize = 1 << 20;
 const MAX_THREADS: usize = 8;
 
-/// A value moved whole to another thread.
 struct Moved<T>(T);
-// SAFETY: a chunk's `Rc`s are made by the thread that decodes it (the codec
-// mode holds only `Copy` ids) and reach no other value; that thread is joined,
-// its thread-locals dropped, before the chunk is touched. No count is shared.
-// Parallel decoding saves about 6 % of a warm run.
+// SAFETY: a chunk's `Rc`s are made by the thread that decodes it and reach no other value. That thread is
+// joined before the chunk is touched, so no count is shared.
 unsafe impl<T> Send for Moved<T> {}
 
 fn chunked<T: Serialize>(items: &[T], per: usize) -> Result<Vec<Vec<u8>>, postcard::Error> {
@@ -892,7 +733,6 @@ fn packed<T: Packed>(items: &[T], per: usize) -> Vec<Vec<u8>> {
 
 fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
     let rest = postcard::to_allocvec(e)?;
-    // Items per chunk: a chunk is one decoding job.
     let (vertices, edges) = (packed(&e.vertices, 8192), packed(&e.edges, 131_072));
     let (definitions, expansions) = (chunked(&e.definitions, 1024)?, packed(&e.expansions, 4096));
     fn of(v: &[Vec<u8>]) -> Vec<&serde_bytes::Bytes> {
@@ -907,19 +747,13 @@ fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
     })
 }
 
-/// Where text in project files a segment read stands now ([`Reads::places`]).
 type Relocated = std::sync::Arc<HashMap<Span, Span>>;
 
-/// What `read` gives under the numbers of the run the segment is served in.
 fn decoded<T>(syms: &[Sym], files: &[FileId], moved: &Relocated, read: impl FnOnce() -> Option<T>) -> Option<T> {
     codec::with(Mode::Decode { syms: syms.to_vec(), files: files.to_vec(), moved: moved.clone() }, read).0
 }
 
-/// Drops edges a replay would add again to no effect: a later copy of a raw edge,
-/// and of a read with no definition maker between (a maker moves
-/// [`crate::analysis::graph::DependencyGraph::maker`] and the count a read's charge
-/// depends on). A ref resolves the same throughout a replay's edge loop. Makers all
-/// stay. scrbook logs 2.6M edges, 1.0M of them kept.
+/// A definition maker between two edges changes what `DependencyGraph` makes of them, so only copies without one between are dropped.
 fn dedup_edges(edges: &mut Vec<CachedEdge>) {
     let mut makers = 0u64;
     let mut seen: HashMap<CachedEdge, u64> = HashMap::default();
@@ -934,7 +768,6 @@ fn dedup_edges(edges: &mut Vec<CachedEdge>) {
     });
 }
 
-/// One decoded chunk of a bulk list.
 enum Chunk {
     Vertices(Vec<CachedVertex>),
     Edges(Vec<CachedEdge>),
@@ -978,29 +811,18 @@ fn decode_effect(bytes: &[u8], syms: &[Sym], files: &[FileId], moved: &Relocated
     Some(e)
 }
 
-/// One segment of a package's tree. Read from a file, its byte fields borrow the file's
-/// bytes, so the file is held once.
 #[derive(Clone, Serialize, Deserialize)]
 struct Node<'a> {
     parent: Option<u32>,
-    /// The line it begins on, after a nested load its parent's end was read to.
     resume: Option<u32>,
-    /// Checkpoint marking where the segment ends.
     end: LineMark,
-    /// Whether this is the file's end.
     last: bool,
-    /// Tokens the segment read.
     steps: u64,
-    /// Every file the segment opened, as [`crate::caches::format::Roots`] writes
-    /// it, with its [`crate::caches::format::content_hash`].
     stamps: Vec<(String, u64)>,
     lookups: Vec<(String, LoadKind, Option<PathBuf>)>,
     names: Texts,
     paths: Vec<String>,
-    /// The files it asked for by name among those the run writes, and a digest of what the run had
-    /// written there ([`Machine::written_digest`]).
     written: Vec<(String, u64)>,
-    /// The `\scantokens` levels open around the load: they count to TeX's input limit.
     pseudo: u16,
     /// Via `serde_bytes` for bulk copy (postcard's derived visit is per-byte).
     #[serde(borrow, with = "serde_bytes")]
@@ -1009,8 +831,6 @@ struct Node<'a> {
     effect: Cow<'a, [u8]>,
 }
 
-/// The segments of one package read under one engine, configuration and
-/// category-code regime.
 #[derive(Serialize, Deserialize)]
 struct Tree<'a> {
     root: Vec<(String, u64)>,
@@ -1024,71 +844,51 @@ struct CacheFile<'a> {
     trees: Vec<Tree<'a>>,
 }
 
-/// Interpreter logs beyond checkpoint state, while a package is recorded.
 #[derive(Clone, Default)]
 pub(super) struct Log {
-    /// Definition facts in order, including pre-existing sites; whether redefinition was in initial state.
     pub(super) definitions: Vec<(Definition, bool)>,
-    /// Where each name's definitions at one site stand in `definitions`.
     pub(super) defined_at: HashMap<(Sym, Span), Vec<usize>>,
-    /// Nested loads served whole while this one is recorded ([`Effect::children`]).
     children: Vec<(String, String)>,
-    /// Call sites this run already had: the fact and count.
     pub(super) touched: HashMap<(Span, Sym), (Expansion, u32)>,
-    /// Call sites reached since last checkpoint, in order, with prior count.
     sites: Vec<((Span, Sym), u32)>,
-    /// The conditionals met since the last checkpoint, and where each stands in the list.
     pub(super) conditionals: (Vec<crate::analysis::facts::Conditional>, crate::fixed::LookupMap<Span, usize>),
-    /// Modes of the calls at each site in `sites`, and what governs all of them.
     site_modes: HashMap<(Span, Sym), (crate::engine::mode::Modes, Vec<ControlDep>)>,
-    /// Sites first reached (for identifying a site's first segment).
     first_seen: HashSet<(Span, Sym)>,
     pub(super) shapes: Vec<(Sym, String)>,
     pub(super) gaps_seen: Vec<(Code, Sym)>,
     pub(super) gaps_new: Vec<(Code, Sym, usize)>,
-    /// Rows from before the segment it counted into, each once, with the count then.
     rows: Vec<(usize, u32)>,
     rows_seen: HashSet<usize>,
     csnames: Vec<(Span, CsnameRole)>,
     csname_spans: HashSet<Span>,
-    /// Errors of the segment that stood before the load, so are no row of it: another run may
-    /// lack the earlier one, so the replay raises them again.
+    /// Another run may lack the error from before the load, so a replay raises these again.
     repeated: Vec<RaisedError>,
     origins: Vec<((RegKind, u16), u8)>,
     identifications: Vec<(usize, Option<String>)>,
     opened: Vec<String>,
-    /// Files the segment asked for among those the run writes ([`Machine::note_written`]).
     written: std::cell::RefCell<std::collections::BTreeSet<String>>,
-    /// Set if the package changed pre-segment state (cannot be expressed): stops recording.
     spoiled: Option<&'static str>,
-    /// Definitions with text from before the segment: position and length.
     def_splices: HashMap<usize, (usize, usize)>,
-    /// Definitions whose text holds values the load only passes on ([`Machine::keep_holes`]).
     def_holes: HashMap<usize, Vec<crate::engine::env::Hole>>,
 }
 
 impl Log {
-    /// Logs a definition fact.
     pub(super) fn define(&mut self, fact: Definition, relative: bool) {
         self.defined_at.entry((fact.name, fact.span)).or_default().push(self.definitions.len());
         self.definitions.push((fact, relative));
     }
 
-    /// The log as it was, past work of satex's own ([`Machine::aside`]): what that work read still counts.
     pub(super) fn back_to(&mut self, was: Self) {
         let now = std::mem::replace(self, was);
         (self.opened, self.written, self.spoiled) = (now.opened, now.written, now.spoiled);
     }
 }
 
-/// Initial state of a load; reads are compared against it.
 #[derive(Clone)]
 struct Before {
-    /// Shares the run's chunks: a write after it copies one chunk, not every binding.
     slots: crate::fixed::Chunked<Option<Binding>>,
     aliases: HashMap<Sym, Sym>,
     lists: Lists,
-    /// Name of each pre-load definition vertex, made when a segment is encoded.
     def_owner: std::cell::OnceCell<Rc<HashMap<NodeId, Sym>>>,
     vertices: usize,
     raised: usize,
@@ -1098,21 +898,16 @@ struct Before {
     forks: u64,
     progress: u64,
     assignments: u64,
-    /// Pages shipped and lines of the document's files read.
     page: (u64, u64),
-    /// [`Machine::line_seq`] and [`Machine::digits_made`].
     names: (super::LineSeq, super::DigitsMade),
     recent_file_spans: Vec<Span>,
-    /// Call the load is read on behalf of.
     reader: Option<NodeId>,
-    /// The limits reached before: a limit is named once, so a load names only those it reaches first.
     limits: Vec<LimitHit>,
     builder: super::ListsState,
     carried: Carried,
     facts: FactMaps,
 }
 
-/// The facts at the load's start that a segment records as changes.
 #[derive(Clone)]
 struct FactMaps {
     absent: std::collections::BTreeSet<String>,
@@ -1129,13 +924,10 @@ struct FactMaps {
     overfull: HashMap<(Span, crate::analysis::facts::Wide), crate::analysis::facts::Overfull>,
 }
 
-/// How many ends of each kind the text has ([`FactsAdded::ends`]).
 fn ends(text: &crate::analysis::facts::Text) -> [usize; 4] {
     [text.closed.len(), text.pars.len(), text.open.len(), text.kept.len()]
 }
 
-/// Facts a segment recorded, most of the user's own files (an own package):
-/// maps and sets as changed since the load's start, lists as added by the segment.
 #[derive(Serialize, Deserialize, Default)]
 struct FactsAdded {
     absent: Vec<String>,
@@ -1147,32 +939,22 @@ struct FactsAdded {
     types: Vec<(Span, Option<crate::analysis::roles::Ty>)>,
     slots: Vec<(Span, Option<String>)>,
     length_fonts: Vec<(Span, Option<Vec<crate::analysis::facts::FontState>>)>,
-    /// Keyed by a span of the line's start: a bare file number would name another file where
-    /// served ([`crate::engine::tex::codec`] renumbers spans only).
+    /// Keyed by a span, since a replay renumbers files in spans only.
     lines: Vec<(Span, Option<crate::engine::tex::LineRead>)>,
     vars: Vec<crate::analysis::facts::VarUse>,
     letters: Vec<(Span, char, bool)>,
     groups: Vec<(Span, Span)>,
-    /// What the text of a document's own file leaves: the spaces it set and kept, the commands
-    /// that ended its paragraphs and its overfull boxes.
     spaces: Vec<(Span, Option<crate::engine::mode::Modes>)>,
     kept_spaces: Vec<(Span, Option<()>)>,
     paragraph_enders: Vec<(Sym, bool)>,
     overfull: Vec<((Span, crate::analysis::facts::Wide), Option<crate::analysis::facts::Overfull>)>,
-    /// The conditionals it met, with what it met of them: merged into what the run knows.
     conditionals: Vec<crate::analysis::facts::Conditional>,
-    /// The overhang, the paragraph, one only some path made and one no break follows that ended
-    /// where the load stands ([`crate::analysis::facts::Text`]).
     ends: [bool; 4],
-    /// What was drawn. A package sets no text, so each literal stands after the text set before
-    /// the load ([`crate::analysis::facts::Literal::chars`]).
     literals: Vec<(Span, String)>,
-    /// A literal or special is the last thing drawn ([`crate::analysis::observe::Fill`]).
     drawn: bool,
     raised: Vec<crate::analysis::facts::RaisedError>,
     items: Vec<crate::analysis::facts::ListItem>,
     label_counters: Vec<(String, String, bool)>,
-    /// Where code was not followed, counted from the segment's first occurrence.
     skips: Vec<usize>,
 }
 
@@ -1190,7 +972,6 @@ impl Before {
     }
 }
 
-/// Where each log stood at the last checkpoint.
 #[derive(Default, Clone)]
 struct Marks {
     names: usize,
@@ -1206,7 +987,6 @@ struct Marks {
     gaps_new: usize,
     csnames: usize,
     name_reads: usize,
-    /// [`crate::analysis::observe::Left::mark`].
     left: [usize; 3],
     origins: usize,
     identifications: usize,
@@ -1229,16 +1009,13 @@ struct Marks {
     quantities: usize,
     text: usize,
     ends: [usize; 4],
-    /// The fields before the load: a load replaces a field (`record_metadata`), so it can shrink the list.
     metadata: Vec<Metadata>,
     files: usize,
     children: usize,
     steps: u64,
-    /// [`crate::plugins::lua::run::mark`].
     lua: (usize, u64),
 }
 
-/// Interpreter state that must match for a checkpoint (at package file push).
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 struct Rest {
     input: usize,
@@ -1269,28 +1046,20 @@ struct Rest {
     command_level: bool,
     held_tokens: usize,
     reader: bool,
-    /// `\aftergroup` tokens of the group the load stands in: a file that adds
-    /// one acts past its own end (tex.web § 282).
+    /// tex.web § 282.
     after: usize,
-    /// In a group, the category codes and `\endlinechar`. A replay sets them without the
-    /// save stack, so a checkpoint needs them as at the load's start (local or global:
-    /// the group's end must not see a change).
+    /// A replay sets these without the save stack, so the group's end must not see a change.
     local: Option<(Vec<(char, crate::engine::tex::Cats)>, i32)>,
-    /// A document's own file: what it leaves for `observe::relate` is part of its effect
-    /// ([`Effect::left`]), so a line it wrote or a name it read ends no stretch at rest.
+    /// A line it wrote or a name it read is in `Effect::left`, so it ends no stretch at rest.
     own: bool,
-    /// How XeTeX was told to read the file ([`crate::engine::tex::Mouth::read_as`]): a segment speaks for the text its
-    /// load began to read, and a replay tells no open file to be read otherwise.
     read_as: Vec<crate::engine::source::Reading>,
 }
 
-/// Ends the path of a file a recording asked only the size class of ([`Machine::note_sized`]):
-/// its stamp is that class, any other's the hash of its content.
+/// The stamp of such a path is the size class, not a content hash.
 const ONLY_SIZE: char = '\0';
-/// Likewise for one asked only its time ([`Machine::note_dated`]): its stamp is that time.
+/// The stamp of such a path is the file's time.
 const ONLY_DATE: char = '\u{1}';
 
-/// The stamp of a path a recording noted: of what it asked of the file.
 fn stamp_asked(path: &str) -> Option<u64> {
     use crate::project::overlay::{dated, sized, stamp_of};
     match path.strip_suffix(ONLY_SIZE) {
@@ -1299,72 +1068,49 @@ fn stamp_asked(path: &str) -> Option<u64> {
     }
 }
 
-/// A package being recorded.
 #[derive(Clone)]
 pub(super) struct Recorder {
     pub(super) file: FileId,
     pub(super) expansions_start: usize,
     pub(super) log: Log,
-    /// Input levels left to read below the file ([`Machine::file_on_top`]).
     frame: usize,
     name: String,
     cache: PathBuf,
     site: Span,
     root: Vec<(String, u64)>,
     parent: Option<u32>,
-    /// The parent node ID (index alone insufficient; another process may write the file).
     parent_id: Option<u64>,
     before: Before,
     rest: Rest,
     marks: Marks,
     last_line: u32,
-    /// `class article` or `package tikz`, for the progress bar.
     label: String,
     started: std::time::Instant,
     chain: Vec<Node<'static>>,
-    /// The steps of the run where the cache ended and the read began.
     read_from: u64,
     lists: Option<Lists>,
-    /// The names asked for before the segment ([`crate::engine::loader::Resolver::asked`]).
     lookups: usize,
-    /// Initial segment state; reads of load changes compare against it.
     seg_gaps: HashSet<(Code, Sym)>,
     seg_vertices: NodeId,
-    /// The files written and the looks at the lists ([`Machine::list_looks`]) at segment start.
     seg_outputs: super::Outputs,
     seg_looks: [u64; 2],
-    /// The conditionals the load stands in.
     conds: Rc<Vec<super::CondFrame>>,
-    /// Shape being read at segment start; completion finishes this run's shape.
     pub(super) seg_call: Option<(Sym, Span)>,
     seg_call_finished: bool,
-    /// Names with copied text at segment start (compare reads against).
     seg_start: HashMap<Sym, Option<Binding>>,
-    /// Names the load has assigned before this segment, as they stood when it
-    /// began: a read of a part not yet assigned sees them as a replay does.
     seg_prior: HashMap<Sym, Option<Binding>>,
-    /// Names assigned by segments encoded since the last start.
     seg_assigned: Vec<Sym>,
-    /// Texts the segment copied: original length and growth room.
     seg_copies: HashMap<Sym, (usize, i64)>,
-    /// Tokens served from cache before recording.
     served: u64,
     kind: LoadKind,
-    /// The line the first segment resumes on after a nested load.
     resume: Option<u32>,
-    /// The line stored segments go on from. Only request lines before it are stored
-    /// again; there the recording makes way.
+    /// Only request lines before this one are stored again.
     until: Option<u32>,
-    /// [`Machine::open_counts`] when the recording began.
     open_from: [u64; OPENABLE.len()],
-    /// [`Machine::site_progress`] when the recording began: a site at it counts repeats from before.
     progress: u64,
-    /// [`Machine::stream_writes`] when the recording began.
     pub(super) stream_writes_from: u64,
 }
 
-/// A copy of the run from where a recorded load asked for a nested one that cut its
-/// recording off ([`Machine::rehearse`]). The copy holds none.
 #[derive(Default)]
 pub(super) struct Rehearsals<'a>(Vec<Rehearsal<'a>>);
 
@@ -1375,19 +1121,14 @@ impl Clone for Rehearsals<'_> {
 }
 
 pub(super) struct Rehearsal<'a> {
-    /// The load whose recording the request cut off.
     parent: FileId,
     run: Box<Machine<'a>>,
-    /// The request: name, kind, site, options, required date.
     asked: (String, LoadKind, Span, Vec<String>, Option<String>),
 }
 
-/// A load whose recording a nested cacheable load interrupted: it resumes
-/// at the next line of its file at rest, hung from `parent`.
 #[derive(Clone)]
 pub(super) struct Suspended {
     pub(super) file: FileId,
-    /// As [`Recorder`]'s.
     frame: usize,
     name: String,
     kind: LoadKind,
@@ -1397,12 +1138,10 @@ pub(super) struct Suspended {
     rest: Rest,
     pub(super) parent: Option<u32>,
     pub(super) parent_id: Option<u64>,
-    /// Load start, kept across nested loads for the `cached …` time.
     started: std::time::Instant,
 }
 
 impl Suspended {
-    /// `rec`'s load, no node stored for it yet.
     fn of(rec: &Recorder) -> Self {
         Suspended {
             file: rec.file,
@@ -1420,11 +1159,8 @@ impl Suspended {
     }
 }
 
-/// Starts the listed state of a load whose cache did not fit.
 const STALE: &str = "stale: ";
 
-/// What a cache holds: a class by its file name (`article.cls`), so a listing
-/// tells it from a package.
 fn held(name: &str, kind: LoadKind) -> String {
     if kind == LoadKind::Class { format!("{name}.cls") } else { name.to_string() }
 }
@@ -1435,18 +1171,15 @@ fn family(name: &str) -> String {
     format!("package-{safe}")
 }
 
-/// One variant of a package cache, for `satex cache show`.
 pub struct TreeSize {
     pub root: Vec<(String, u64)>,
     pub segments: usize,
     pub steps: u64,
     pub reads: usize,
     pub effect: usize,
-    /// Of the effect: the rest, then the vertices, edges, definitions and expansions.
     pub sections: [usize; 5],
 }
 
-/// The variants the cache file at `path` holds; `None` if it is damaged.
 pub fn tree_sizes(path: &Path) -> Option<Vec<TreeSize>> {
     let bytes = std::fs::read(path).ok()?;
     let file: CacheFile = postcard::from_bytes(crate::caches::unsealed(path, &bytes).ok()?).ok()?;
@@ -1475,20 +1208,14 @@ pub fn tree_sizes(path: &Path) -> Option<Vec<TreeSize>> {
     )
 }
 
-/// How a cache's replay ended: whole; up to a line at rest with the rest read; or as far
-/// as any run stored it, the rest stored now. Nothing in it was stale.
 pub fn served(state: &str) -> bool {
     state == "cached" || state.ends_with(PARTLY) || (state.ends_with(EXTENDED) && !state.contains(" ("))
 }
 
-/// The state of a cache replayed as far as it went, the rest stored.
 const EXTENDED: &str = "% cached, rest stored";
 
-/// The state of a cache replayed up to a line its end cannot be resumed from.
 const PARTLY: &str = "% cached, rest read";
 
-/// Delete the caches no build can use and bound the rest: see
-/// [`crate::caches::format::prune_caches`].
 pub fn prune(dir: &Path, keep: crate::caches::format::Keep) -> crate::caches::format::Pruned {
     crate::caches::format::prune_caches(dir, keep)
 }
@@ -1505,12 +1232,10 @@ fn span_out(span: Span, site: Span) -> Span {
     if span == site { Span::new(LOAD_SITE, 0, 0) } else { span }
 }
 
-/// The symbols standing for `node`'s name numbers themselves.
 fn own_syms(node: &Node) -> Vec<Sym> {
     (0..node.names.len() as u32).map(Sym).collect()
 }
 
-/// A register's index where this run allocates: moved as far as its allocation counter is.
 fn renumbered(known: &[((RegKind, u16), u8)], shift: &HashMap<u8, i64>, kind: RegKind, index: i64) -> i64 {
     match origin_of(known, kind, index) {
         Some(counter) => index + shift.get(&counter).copied().unwrap_or(0),
@@ -1542,11 +1267,8 @@ fn role_in(kind: u8, global: bool, expand: bool) -> CsnameRole {
     }
 }
 
-/// A binding's digest for the read set: meaning, value and alias, names and files
-/// written out. An undefined name digests alike with or without a slot.
 fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> u64 {
     let mut hash = Digest::new();
-    // A replay relinks the definitions a name has, so a meaning read does not look at them.
     if kinds & MEANING != 0 {
         match binding {
             Some(b) if b.meaning != Meaning::Undefined => hash.put(&b.meaning),
@@ -1579,8 +1301,7 @@ fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> 
     if kinds & COPY != 0 {
         hash.put(&binding.is_some_and(|b| crate::engine::env::copied_text(&b.meaning).is_some()));
     }
-    // What assigning a value keeps: an empty slot becomes a new register slot. The definition
-    // sites are stored as the ones found.
+    // Assigning a value turns an empty slot into a new register slot.
     if kinds & KEPT != 0 {
         let (meaning, certain) = binding.map_or((&Meaning::Unknown, true), |b| (&b.meaning, b.certain));
         hash.put(&(meaning, certain));
@@ -1588,12 +1309,9 @@ fn binding_digest(binding: Option<&Binding>, alias: Option<&str>, kinds: u8) -> 
     hash.0
 }
 
-/// The places a package's Lua may have learned: its cache holds only where they are the same.
 #[derive(Serialize, Deserialize)]
 struct LuaHome {
-    /// [`Machine::trees`].
     trees: u64,
-    /// The project's folder, if a run was told it.
     folder: Option<PathBuf>,
 }
 
@@ -1606,13 +1324,9 @@ const DEFS: u8 = 32;
 const COPY: u8 = 64;
 const SHAPE: u8 = 128;
 
-/// What each kind bit reads, lowest bit first, for saying which read a stale
-/// segment made.
 const KINDS: [&str; 8] =
     ["meaning", "value", "kept part", "definedness", "conditional role", "definition sites", "copied text", "shape"];
 
-/// The codec mode that writes names and paths out in full.
-/// `placeless`: spans in project files are written as marks, so text that moved digests the same.
 fn hash_mode(m: &Machine, placeless: bool) -> Mode {
     let (names, own) = &*hash_names(m);
     let n = m.out.files.len();
@@ -1620,7 +1334,6 @@ fn hash_mode(m: &Machine, placeless: bool) -> Mode {
     Mode::Hash { names: m.out.interner.names(), files: names[..n].to_vec(), own, seen: Vec::new() }
 }
 
-/// Each file of the run as a digest names it, and whether it is the project's: made once a file.
 pub(super) fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>, Vec<bool>)> {
     let mut known = m.hash_files.borrow_mut();
     let (names, own) = &mut *known;
@@ -1638,15 +1351,12 @@ pub(super) fn hash_names<'m>(m: &'m Machine) -> std::cell::Ref<'m, (Vec<Rc<str>>
     m.hash_files.borrow()
 }
 
-/// What the kept answers of trial calls ([`crate::analysis::answers`]) are told apart by, and where they are kept.
 impl super::Analysis {
     fn answer_roots(&self) -> crate::caches::format::Roots {
         let (d, dir) = (&self.distribution, self.main_dir());
         crate::caches::format::Roots::new(&d.roots, d.bundle.as_deref(), Some(&dir))
     }
 
-    /// What each of `syms` is bound to in `env`, as [`crate::engine::env::same_slot`] compares it: names and files
-    /// written out, a place in the project's text as a mark.
     pub(crate) fn binding_prints(&self, env: &crate::engine::env::Env, syms: &[(Sym, bool)]) -> Vec<u64> {
         let named = || {
             let roots = self.answer_roots();
@@ -1666,7 +1376,6 @@ impl super::Analysis {
         codec::with(mode, || syms.iter().map(print).collect()).0
     }
 
-    /// With `kind`, of what a read of its kind alone sees, if that is one thing.
     fn slot_print(binding: Option<&Binding>, alias: Option<&str>, kind: bool) -> u64 {
         let mut hash = Digest::new();
         if let Some(kind) = crate::engine::env::kind_of(binding).filter(|_| kind) {
@@ -1679,13 +1388,11 @@ impl super::Analysis {
         hash.0
     }
 
-    /// What a name nothing bound says.
     pub(crate) fn unbound_print(&self, kind: bool) -> u64 {
         Self::slot_print(None, None, kind)
     }
 
-    /// Whose answers this run may take: a run's of the same engine and settings, of any installation: an answer that
-    /// hangs on one says so ([`Machine::asked_installation`]). `None` where nothing is cached.
+    /// Answers are shared across installations, so one that depends on an installation records it.
     pub(crate) fn answers_key(&self) -> Option<u64> {
         crate::caches::format::enabled_cache_dir(&self.settings).filter(|_| self.settings.cache.answers)?;
         let (roots, cfg) = (self.answer_roots(), crate::analysis::probe::sandbox_config(&self.settings));
@@ -1694,7 +1401,6 @@ impl super::Analysis {
         let mut hash = Digest::new();
         hash.put(&(self.plugins.format_engine(), limits.probe_steps, limits.probe_contexts));
         let mut settings = cfg.interpretation(&local, self.plugins.shell_escape());
-        // an answer that hangs on the release holds it ([`Self::answers_installation`])
         settings.texlive.year = None;
         hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
         Some(hash.0)
@@ -1717,7 +1423,6 @@ impl super::Analysis {
         self.answers_at(key).into_iter().for_each(|file| _ = crate::caches::keep(&file, answers));
     }
 
-    /// `read` with its path under its root's tag (`out`), or back at its place here.
     pub(crate) fn answers_file(
         &self,
         mut read: crate::project::overlay::Read,
@@ -1731,7 +1436,6 @@ impl super::Analysis {
         read
     }
 
-    /// The installation an answer may hang on: its trees and its release.
     pub(crate) fn answers_installation(&self) -> u64 {
         let mut hash = Digest::new();
         hash.put(&(crate::caches::distribution::index_id(&self.distribution.roots), self.distribution.year));
@@ -1739,9 +1443,6 @@ impl super::Analysis {
     }
 }
 
-/// How a digest names the kernel's `n` files, which come after the document: the digests a
-/// format keeps hold under ([`crate::caches::format::Format::with_digests`]). `None` where
-/// the project holds one, as its texts may move.
 pub(super) fn kernel_paths(m: &Machine, n: usize) -> Option<u64> {
     let (names, own) = &*hash_names(m);
     let mut hash = Digest::new();
@@ -1749,15 +1450,8 @@ pub(super) fn kernel_paths(m: &Machine, n: usize) -> Option<u64> {
     (!own[1..=n].contains(&true)).then_some(hash.0)
 }
 
-/// `\count10` to `\count19`: the last register of each kind allocated,
-/// which `\newcount` and its relatives advance (The TeXbook, appendix B;
-/// `latex.ltx`, `\e@alloc`).
 const ALLOCATION_COUNTERS: std::ops::RangeInclusive<i64> = 10..=19;
 
-/// The kinds of register each allocation counter hands out: `\count14` boxes,
-/// `\count16` and `\count17` streams, `\count18` languages and `\count19` inserts,
-/// which are a box, a count, a dimen and a skip at once; a `\chardef` of the number
-/// for the ones that are not registers.
 fn allocates(counter: u8) -> &'static [RegKind] {
     match counter {
         10 => &[RegKind::Count],
@@ -1773,15 +1467,12 @@ fn allocates(counter: u8) -> &'static [RegKind] {
     }
 }
 
-/// `text` with every register reference printed in it, as `\\count24`,
-/// renumbered by `relocate`.
 fn relocate_text(text: &str, relocate: &dyn Fn(RegKind, i64) -> i64) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('\\') {
         out.push_str(&rest[..=at]);
         rest = &rest[at + 1..];
-        // `Count` to `Box`: streams print as `\char`, and no [`ALLOCATION_COUNTERS`] counter numbers attributes.
         let Some(kind) =
             REGISTERS[..6].iter().copied().filter(|k| rest.starts_with(k.as_str())).max_by_key(|k| k.as_str().len())
         else {
@@ -1801,7 +1492,6 @@ fn relocate_text(text: &str, relocate: &dyn Fn(RegKind, i64) -> i64) -> String {
     out
 }
 
-/// The register a storage name stands for, `\count45` for its slot.
 pub(super) fn storage_register(name: &str) -> Option<(RegKind, i64)> {
     let rest = name.strip_prefix(super::REGISTER)?;
     REGISTERS.iter().find_map(|kind| {
@@ -1814,14 +1504,11 @@ pub(super) fn storage_register(name: &str) -> Option<(RegKind, i64)> {
 }
 
 impl Machine<'_> {
-    /// A text's digest by names and places, the same in every run.
     fn text_digest(&self, text: &[Token]) -> u64 {
         let names = self.out.interner.names();
         codec::text_digest(text, &names, &hash_names(self).0, &[], &mut Vec::new())
     }
 
-    /// The roots cached paths are written against: this run's TeX trees
-    /// and the document's directory.
     pub(crate) fn cache_roots(&self) -> crate::caches::format::Roots {
         crate::caches::format::Roots::new(
             &self.out.distribution.roots,
@@ -1830,23 +1517,17 @@ impl Machine<'_> {
         )
     }
 
-    /// Where the TeX trees stand.
     fn trees(&self) -> u64 {
         let mut hash = Digest::new();
         hash.put(&(&self.out.distribution.roots, &self.out.distribution.bundle));
         hash.0
     }
 
-    /// Whether a trace keeps events of the file loaded now. A trace of lines keeps only
-    /// what its calls do: a load elsewhere replays its cache, as untraced runs do.
     fn traced_load(&self) -> bool {
-        // no file's span: the range is judged by the calls that load the file
         let inside = crate::engine::tex::Span { file: crate::engine::tex::FileId::MAX, line: 0, col: 0 };
         self.cfg.trace_lines.is_none() || self.cfg.trace_steps.is_some() || self.in_trace_range(inside)
     }
 
-    /// Whether an `\\input` file is kept as a package is (`cache.files`): one of the document's
-    /// own files read in the body, with the text its file holds (no file a run writes).
     fn cacheable_text(&self, file: FileId) -> bool {
         self.cfg.cache.files
             && self.out.document_depth.is_some()
@@ -1854,9 +1535,8 @@ impl Machine<'_> {
             && !self.out.file_path(file).is_some_and(|p| self.out.build_file(p))
     }
 
-    /// Whether the file can be served from or recorded into cache: a package or class read
-    /// at rest, at any input depth. Below that, a replay reads only the file, and a suspended
-    /// outer load resumes once its file is on top again at rest.
+    /// Below the top level a replay reads only the file, and a suspended outer load resumes once its file is on top
+    /// again at rest.
     fn cacheable_at_push(&self, kind: LoadKind, name: &str, file: FileId) -> bool {
         let reason = if !(matches!(kind, LoadKind::Package | LoadKind::Class)
             || kind == LoadKind::Input && self.cacheable_text(file))
@@ -1865,7 +1545,7 @@ impl Machine<'_> {
         {
             return false;
         } else if self.cfg.trace
-            // a file whose steps are numbered is run, whatever `--lines` keeps
+            // A file whose steps are numbered is run, whatever `--lines` keeps.
             && (kind == LoadKind::Input || self.traced_load())
         {
             "the run traces"
@@ -1886,7 +1566,6 @@ impl Machine<'_> {
         } else {
             return true;
         };
-        // memory pressure turning caches off is said always: the runs after it are slower for it
         if self.cfg.verbose >= 1 || reason == DEGRADED {
             crate::util::progress::note!(
                 "satex: {name} is not cached: {reason} ({} conditionals open, {} undecided, branch depth {})",
@@ -1898,7 +1577,6 @@ impl Machine<'_> {
         false
     }
 
-    /// How often the state each of [`OPENABLE`] keys on was looked at.
     fn open_counters(&self) -> [&std::cell::Cell<u64>; OPENABLE.len()] {
         let used = &self.state_used;
         [
@@ -1912,17 +1590,14 @@ impl Machine<'_> {
         ]
     }
 
-    /// Whether a load is being recorded.
     pub(crate) fn recording_load(&self) -> bool {
         self.package_capture.is_some()
     }
 
-    /// All files written were looked at, or a stream open on one ([`WRITTEN`]).
     pub(crate) fn note_outputs(&self) {
         self.state_used.outputs.set(self.state_used.outputs.get() + 1);
     }
 
-    /// The file written as `name` was asked for: the segment holds where the run wrote the same there.
     pub(crate) fn note_written(&self, name: &str) {
         if let Some(rec) = &self.package_capture {
             let mut written = rec.log.written.borrow_mut();
@@ -1932,20 +1607,16 @@ impl Machine<'_> {
         }
     }
 
-    /// The writes held for the shipout were looked at ([`HELD_WRITES`]). Adding one is no look.
     pub(super) fn note_held_writes(&self) {
         self.state_used.pending.set(self.state_used.pending.get() + 1);
     }
 
-    /// The conditionals open were looked at ([`OPEN_CONDS`]), `last`: the innermost alone, which may
-    /// be the load's own.
     pub(crate) fn note_conds(&self, last: bool) {
         if self.package_capture.as_ref().is_some_and(|rec| !last || self.conds.len() <= rec.conds.len()) {
             self.state_used.conds.set(self.state_used.conds.get() + 1);
         }
     }
 
-    /// Two paths meet: what they wrote apart joins with what stood there.
     pub(super) fn note_parted(
         &self,
         a: &super::Outputs,
@@ -1964,15 +1635,12 @@ impl Machine<'_> {
         }
     }
 
-    /// What `outputs` hold for the file `name` ([`Machine::written_text`]).
     fn written_digest(&self, outputs: &super::Outputs, name: &str) -> u64 {
         let mut hash = Digest::new();
         hash.put(&(self.entry_in(outputs, name), Self::may_have_made(outputs, name)));
         hash.0
     }
 
-    /// The looks at the list being built and at the main vertical list's tail: a segment that made
-    /// none holds on any ([`Scalars::builder`]).
     pub(crate) fn list_looks(&self) -> [u64; 2] {
         [
             self.natural.looks() + self.natural.ends() + self.material.looks(),
@@ -1980,7 +1648,6 @@ impl Machine<'_> {
         ]
     }
 
-    /// The list put aside at `looks` looks is back as it was ([`Machine::box_set_aside`]).
     pub(super) fn list_set_aside(&mut self, looks: u64) {
         let now = self.list_looks()[0];
         if let Some(rec) = self.package_capture.as_mut().filter(|rec| rec.seg_looks[0] == looks) {
@@ -1988,7 +1655,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The `\write18` access in effect, counted as looked at ([`SHELL_ESCAPE`]).
     pub(crate) fn shell_escape(&self) -> crate::project::config::ShellEscape {
         self.shell_escape_used.set(self.shell_escape_used.get() + 1);
         self.out.plugins.shell_escape()
@@ -1998,12 +1664,10 @@ impl Machine<'_> {
         self.open_counters().map(|c| c.get())
     }
 
-    /// The `\scantokens` levels open now.
     fn pseudo_levels(&self) -> u16 {
         self.expanding.get(self.pseudo_file.0 as usize).copied().unwrap_or(0)
     }
 
-    /// State every package sees, no read set tracks: config, engine, prefixes, first expansion repeats.
     pub(super) fn fixed_state(&self, site: Span) -> Vec<(String, u64)> {
         let (digest, _) = codec::with(hash_mode(self, false), || {
             let mut parts: Vec<(String, u64)> = Vec::new();
@@ -2012,28 +1676,23 @@ impl Machine<'_> {
             parts.push(("engine".into(), std::mem::replace(&mut hash, Digest::new()).0));
             let roots = self.cache_roots();
             let local = |p: &PathBuf| PathBuf::from(roots.canonical(&p.display().to_string()));
-            // the `\write18` access is a part of its own, open where no one asked
             let settings = self.cfg.interpretation(&local, Default::default());
             hash.write(serde_json::to_string(&settings).unwrap_or_default().as_bytes());
             parts.push(("configuration".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(SHELL_ESCAPE, self.out.plugins.shell_escape().level()));
             parts.push((SHELL_ESCAPE.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // a segment holds its calls' arguments only where its run kept them (`record_arguments`, off in
-            // `interpretation`): one without serves no run that keeps them, one with serves all ([`ARGUMENTS`])
             hash.put(&self.cfg.record_arguments);
             parts.push((ARGUMENTS.into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&(self.prefixes.global, self.prefixes.long, self.prefixes.outer, self.prefixes.protected));
             hash.put(&self.after_assignment);
             hash.put(&(self.long_argument, self.runaway, self.out.document_depth));
-            // The errors counted so far: the hundredth ends the job (tex.web § 82).
+            // tex.web § 82.
             hash.put(&self.tex_errors);
             parts.push(("prefixes and flags".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&self.section.as_deref());
             parts.push(("section".into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&self.stream_texts());
             parts.push((STREAMS.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // by name past the job's own (`\jobname.aux`): a package loaded once the aux is open
-            // replays in any document
             let job = format!("{}.", self.job_name());
             let named = |n: &str| n.strip_prefix(&job).map_or(n.to_string(), |rest| format!("\\jobname.{rest}"));
             let mut outputs: Vec<_> = self.outputs.iter().map(|(n, t)| (named(n), t)).collect();
@@ -2044,17 +1703,12 @@ impl Machine<'_> {
             parts.push((WRITTEN.into(), std::mem::replace(&mut hash, Digest::new()).0));
             hash.put(&super::plain_pending(&self.pending));
             parts.push((HELD_WRITES.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // By name: symbol numbers follow the interning order, which a
-            // replay changes (pdfescape missed every warm run on it).
+            // Keyed by name, since a replay changes the order symbols are interned in.
             let name = |sym: &Sym| self.out.interner.name(*sym);
             let mut pinned: Vec<Sym> = self.pinned.iter().copied().collect();
             pinned.sort_by_key(name);
             hash.put(&pinned);
             parts.push(("pinned names".into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // Open expansions are no root part: a file's lines count only their own
-            // ([`Machine::open_depth`]), and segments key on the `\scantokens` levels. The
-            // enclosing expansion the vertices hang from, and those below, stay open
-            // ([`Machine::outer_calls`]).
             let (outer, last) = self.within.split_at(self.within.len().saturating_sub(1));
             hash.put(&last.iter().map(|(sym, _)| *sym).collect::<Vec<Sym>>());
             parts.push(("enclosing expansion".into(), std::mem::replace(&mut hash, Digest::new()).0));
@@ -2070,13 +1724,10 @@ impl Machine<'_> {
             recent.sort_by_cached_key(|(span, sym, _)| (file(span.file), span.line, span.col, name(sym).to_string()));
             hash.put(&recent);
             parts.push((RECENT_SITES.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // Decided conditionals the load stands in (latex.ltx reads from `\IfFileExists` arm).
             let conds: Vec<(u8, Option<i8>, Span)> =
                 self.conds.iter().map(|c| (c.limit as u8, c.kind, span_out(c.at, site))).collect();
             hash.put(&conds);
             parts.push((OPEN_CONDS.into(), std::mem::replace(&mut hash, Digest::new()).0));
-            // A replay restores them whole. An undefined name a pattern matches may be
-            // defined, so the recording must have seen the same. Class options need no key.
             hash.put(&self.wild);
             parts.push(("the wild names".into(), std::mem::replace(&mut hash, Digest::new()).0));
             parts
@@ -2084,7 +1735,6 @@ impl Machine<'_> {
         digest
     }
 
-    /// Tree selector: state every segment assumes (beyond read checks).
     fn root_state(
         &self,
         site: Span,
@@ -2096,8 +1746,7 @@ impl Machine<'_> {
         let mut hash = Digest::new();
         hash.put(&(self.catcodes.changes(&CatcodeTable::latex()), self.end_line.0, self.name(self.par)));
         parts.push(("category codes".into(), hash.0));
-        // A replay writes each name once, at this level. Locals, save stack and fact
-        // depths hold only for loads at the level read at (tex.web § 283).
+        // tex.web § 283: locals and the save stack hold only at the group level they were read at.
         let mut hash = Digest::new();
         hash.put(&self.env.depth());
         parts.push(("the group level".into(), hash.0));
@@ -2105,8 +1754,6 @@ impl Machine<'_> {
         let mut hash = Digest::new();
         hash.put(&(roots.canonical(path), crate::caches::format::content_hash(Path::new(path))));
         parts.push(("the package file".into(), hash.0));
-        // A document's own file is kept with places in the files it is read from (a call's,
-        // a context's): it is served only under the text they held.
         let mut hash = Digest::new();
         for frame in self.input.iter().filter(|_| own) {
             if let Frame::File { mouth, .. } = frame {
@@ -2124,14 +1771,12 @@ impl Machine<'_> {
         parts
     }
 
-    /// The `\openin` streams as a checkpoint stores them, the file of an unread one against the roots.
     fn stream_texts(&self) -> Keyed<i64, Vec<StreamText>> {
         let roots = self.cache_roots();
         let text = |a: &super::At| (relocated(&a.lines, |path| roots.encode(path)), a.lo, a.hi);
         keyed(self.streams.iter().map(|(n, texts)| (*n, texts.iter().map(text).collect())))
     }
 
-    /// The run's lists as a checkpoint stores them, every entry set.
     fn lists(&self) -> Lists {
         let roots = self.cache_roots();
         Lists {
@@ -2152,9 +1797,7 @@ impl Machine<'_> {
         }
     }
 
-    /// The state a load begins in, which its reads are compared with.
     fn before_state(&self) -> Before {
-        // A snapshot to compare the load's reads with is no use of the names ([`crate::engine::env::LastUse`]).
         let noting = self.env.touched.noting(false);
         let slots = self.env.bindings(self.out.interner.len());
         self.env.touched.noting(noting);
@@ -2201,12 +1844,9 @@ impl Machine<'_> {
         }
     }
 
-    /// What the segment added to [`crate::analysis::facts::Facts`], `None` where a replay could not
-    /// add it. Each field is listed, so a new one is decided here.
     fn facts_added(&self, before: &FactMaps, m: &Marks, site: Span) -> Option<FactsAdded> {
         let f = &self.out.facts;
         let crate::analysis::facts::Facts {
-            // Stored by [`Machine::encode_segment`] itself, or logged with the recording.
             defs: _,
             touched: _,
             job_ended: _,
@@ -2220,7 +1860,6 @@ impl Machine<'_> {
             color_uses: _,
             color_stack: _,
             conditionals: _,
-            // Below.
             written_files: _,
             absent: _,
             found: _,
@@ -2237,14 +1876,12 @@ impl Machine<'_> {
             paragraph_enders: _,
             overfull: _,
             lines: _,
-            // Made when the run ends, of the names read ([`crate::analysis::observe::relate`]).
             reads: _,
             literals,
             raised,
             items,
             label_counters,
             skips,
-            // A package that adds to them is read in every run.
             quantities,
             text,
         } = f;
@@ -2252,7 +1889,6 @@ impl Machine<'_> {
         let set = text.len() + text.marks() - ended.iter().sum::<usize>() != m.text - m.ends.iter().sum::<usize>();
         let fill = &self.text_fill;
         let ruled = matches!(fill, Some(crate::analysis::observe::Fill::Rule(..)));
-        // A document's own file (`cache.files`) sets text a replay does not set yet.
         let own = self.package_capture.as_ref().is_some_and(|rec| rec.kind == LoadKind::Input);
         if !own && (set || ruled || text.page_drawn || quantities.len() != m.quantities) {
             return None;
@@ -2309,7 +1945,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Where the main file is read now: the place [`Machine::note_letter`] gives what package code does.
     fn main_place(&self) -> Option<Span> {
         self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth.here()).filter(|at| at.file == self.out.main_file),
@@ -2317,7 +1952,6 @@ impl Machine<'_> {
         })
     }
 
-    /// `from`: the first occurrence of the replay.
     fn replay_facts_added(&mut self, added: &FactsAdded, from: usize, site: Span) {
         let at = |span: Span| span_in(span, site);
         let stands = self.main_place().unwrap_or(site);
@@ -2377,12 +2011,9 @@ impl Machine<'_> {
         }
     }
 
-    /// Interpreter state that must match for checkpoints. Every machine field is listed with its cache role.
     fn rest_state(&self, input: usize, own: bool, read_as: &[crate::engine::source::Reading]) -> Rest {
         let Machine {
-            // Their own roles: [`Carried`] in the effect, [`Scratch`] forgotten at the end.
             carried: _,
-            // A count of uses: the store reads it, a replay keeps the run's.
             streams_used: _,
             streams_read: _,
             outer_calls_used: _,
@@ -2393,7 +2024,6 @@ impl Machine<'_> {
             streams_written: _,
             output_uses: _,
             scratch: _,
-            // Same throughout a load.
             cfg: _,
             settings_scopes: _,
             base_cfg: _,
@@ -2434,9 +2064,7 @@ impl Machine<'_> {
             learn_forks: _,
             guard_seen: _,
             job_ended: _,
-            // Set only where the main file ends, which no cached load reads.
             ran_off: _,
-            // The main file's text: no cached load reads it.
             alone: _,
             path_id: _,
             path_ids: _,
@@ -2452,9 +2080,7 @@ impl Machine<'_> {
             clock_read_at: _,
             stubs: _,
             stub_said: _,
-            // Recorded (facts, graph, names, files, bindings).
             out: _,
-            // An index of `out`'s expansions.
             color_specs: _,
             env,
             definition_sites: _,
@@ -2465,7 +2091,6 @@ impl Machine<'_> {
             spare_tokens: _,
             spare_start: _,
             cond_sites: _,
-            // In segment's lists and scalars.
             catcodes: _,
             lua: _,
             end_line: _,
@@ -2532,9 +2157,7 @@ impl Machine<'_> {
             read_outside: _,
             cut_taint: _,
             gap_depth: _,
-            // Follows input stack (expansion counted while tokens on it).
             expanding: _,
-            // Compared at each checkpoint.
             input: _,
             prefixes,
             long_argument,
@@ -2560,7 +2183,6 @@ impl Machine<'_> {
             main_depth: _,
             pinned,
             within,
-            // Empty at every cacheable load: an environment opens a group.
             env_stack: _,
             packages,
             file_depth,
@@ -2614,11 +2236,8 @@ impl Machine<'_> {
             progress_next: _,
             lines_seen: _,
             stream_lines: _,
-            // Only a cell compares them, and no package loaded in a group
-            // (as a cell is) is cached.
             align_state: _,
             cell_base: _,
-            // set only between a give-back and the read that follows it
             uncounted: _,
             noted: _,
             reread: _,
@@ -2641,12 +2260,10 @@ impl Machine<'_> {
             key_names,
             held,
             command_level: _,
-            // Cache and run bookkeeping.
             package_capture: _,
             suspended: _,
             rehearsals: _,
             rehearsal: _,
-            // Only during `\edef` body scan.
             copy_target: _,
             copies: _,
             holes: _,
@@ -2669,7 +2286,6 @@ impl Machine<'_> {
             probe: _,
             probe_cap: _,
             command_text: _,
-            // Used at next step, never across load.
             cacheable_load: _,
             watched: _,
             served_inside: _,
@@ -2678,7 +2294,6 @@ impl Machine<'_> {
             open_spaces: _,
             taken_space: _,
             par_inserted: _,
-            // Output bookkeeping, not runtime state.
             diag_seen: _,
             diag_raised: _,
             diag_raised_base: _,
@@ -2702,7 +2317,6 @@ impl Machine<'_> {
             text_breaks: _,
             text_fill: _,
             text_pose: _,
-            // Scratch of one widened conditional.
             skip_log: _,
             missing_prompt: _,
             kernel_lacks: _,
@@ -2732,7 +2346,6 @@ impl Machine<'_> {
             file_depth: *file_depth,
             aux: (
                 line_defined.is_some(),
-                // name reads are replayed (`Effect::name_reads`)
                 stream_files.len() + if own { 0 } else { written_lines.len() + key_names.len() },
             ),
             pinned: pinned.len(),
@@ -2749,20 +2362,14 @@ impl Machine<'_> {
         }
     }
 
-    /// Mouth for a package file: resumes where the cache left off, after installing fitting
-    /// segments. The input levels below `n` still to read: a load's file is known by them, as a
-    /// join drops read levels.
     fn live_below(&self, n: usize) -> usize {
         self.input.iter().take(n).filter(|f| super::explore::place(f).is_some()).count()
     }
 
-    /// A file is on top of the input, over `below` levels left to read.
     fn file_on_top(&self, below: usize) -> bool {
         matches!(self.input.last(), Some(Frame::File { .. })) && self.live_below(self.input.len() - 1) == below
     }
 
-    /// The package being cached and its file's input frame, so the run loop can draw a
-    /// progress spinner without seeing into [`Recorder`].
     pub(super) fn recording_package(&self) -> Option<(&str, usize)> {
         let rec = self.package_capture.as_deref()?;
         let file = rec.file;
@@ -2770,12 +2377,10 @@ impl Machine<'_> {
         Some((&rec.label, at.unwrap_or(self.input.len())))
     }
 
-    /// Whether the run keeps what it interprets of a package.
     fn stores_packages(&self) -> bool {
         self.cfg.cache.index.auto || self.cfg.cache.index.building
     }
 
-    /// `mouth`, about to read a file of `lines` lines from its start, past what its cache serves.
     pub(super) fn open_package(
         &mut self,
         mut mouth: Mouth,
@@ -2788,16 +2393,10 @@ impl Machine<'_> {
         if !self.cacheable_at_push(kind, name, id) {
             return mouth;
         }
-        // Only an outermost load waits for another process building its cache, so no two
-        // processes wait on each other. A cache already there is read without waiting.
+        // Only an outermost load waits for another process building its cache, so that no two processes wait on each other.
         let outermost = self.package_capture.is_none() && self.suspended.is_empty() && self.building.is_none();
         self.drop_call_recs();
-        // A recorded load goes on through a nested load its cache serves whole
-        // ([`Machine::replay_from`] suspends it where not), leaving its state as a read
-        // suspends it. After a nested load on its line it is no load of its own yet: a
-        // read resumes it only where the next line starts.
         let parent = self.package_capture.as_ref().map(|rec| rec.file);
-        // A replay that reads a line no segment is over ([`Machine::replay_chain`]) leaves its load here too.
         let around = parent.or_else(|| self.suspended.last().map(|load| load.file));
         if around.is_some() && self.cacheable_load == around {
             self.unnoted(Self::end_cacheable_load);
@@ -2822,8 +2421,7 @@ impl Machine<'_> {
             kind,
             cache: {
                 let cache = cache_file(&dir, &held(name, kind), key.0);
-                // The background builder takes none: no run waits on it. Nor does a run that stores nothing (a
-                // probe): others would wait for a cache that never comes.
+                // A run that stores nothing takes no lock, or others would wait for a cache that never comes.
                 if outermost
                     && self.stores_packages()
                     && !self.cfg.cache.index.background
@@ -2844,8 +2442,6 @@ impl Machine<'_> {
             parent_id: None,
         };
         let end = self.replay_from(load, None, lines);
-        // Served whole inside a recording: the nested file is read as part of its parent's,
-        // which its end hands back to ([`Machine::end_nested_load`]).
         if let Some(parent) = parent
             && self.package_capture.as_ref().is_some_and(|rec| rec.file == parent)
         {
@@ -2857,9 +2453,6 @@ impl Machine<'_> {
         mouth
     }
 
-    /// A cacheable load's file ended: a nested load served inside a recording ends as a read
-    /// does, and the recording goes on suspended until the next line resumes
-    /// ([`Machine::checkpoint`]).
     pub(super) fn end_nested_load(&mut self, file: FileId) {
         match self.served_inside.take() {
             Some((nested, parent))
@@ -2874,7 +2467,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `f` with reads not tracked at all ([`Env::track_reads`]).
     pub(crate) fn untracked<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let noting = self.env.stop_noting();
         let r = f(self);
@@ -2882,8 +2474,7 @@ impl Machine<'_> {
         r
     }
 
-    /// `f` with the environment's reads unnoted, its writes still noted ([`Env::pause_reads`]):
-    /// bookkeeping inside a recording is no read of the recorded load.
+    /// Bookkeeping inside a recording must not count as a read of the recorded load.
     fn unnoted<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let paused = self.env.pause_reads(true);
         let r = f(self);
@@ -2891,15 +2482,11 @@ impl Machine<'_> {
         r
     }
 
-    /// A cacheable load inside one being recorded: stores the outer chain so far and
-    /// resumes it at the next line of its file at rest ([`Machine::maybe_resume`]).
-    /// Every run reads the lines between.
     fn suspend_recording(&mut self) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         let load = Suspended::of(rec);
         let file = load.file;
         let stored = self.finish_recording(true);
-        // A load still live ends here; after a nested load on its line it already has.
         if self.cacheable_load == Some(file) {
             self.end_cacheable_load();
         }
@@ -2908,8 +2495,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether a request read now may cut the recording of the load asking: the main
-    /// loop reads a file of its own, which a copy of the run can read on from.
     pub(super) fn rehearsable(&self) -> bool {
         self.package_capture.is_some()
             && self.rehearsal.is_none()
@@ -2917,7 +2502,6 @@ impl Machine<'_> {
             && !self.input.iter().any(|f| matches!(f, Frame::Boundary))
     }
 
-    /// The request read in `copy` cut the recording off: kept until the load resumes.
     pub(super) fn keep_rehearsal(
         &mut self,
         copy: Box<Self>,
@@ -2932,32 +2516,22 @@ impl Machine<'_> {
         }
     }
 
-    /// A load resumes or ends after a request cut its recording: the nested loads it asked
-    /// for are stored now. A copy of the run from the request serves them whole and records
-    /// the segment over the request line, which the next run replays. So one run completes
-    /// the caches of a whole nest. The copy is dropped when the recording there ends.
     pub(super) fn rehearse(&mut self, parent: FileId, node: Option<u32>, node_id: Option<u64>) {
         let Some(at) = self.rehearsals.0.iter().rposition(|r| r.parent == parent) else { return };
         let Rehearsal { mut run, asked: (name, kind, span, options, required), .. } = self.rehearsals.0.remove(at);
         let Some(rec) = run.package_capture.as_mut() else { return };
-        // What the copy recorded before the request is stored: its segment hangs below.
         if !rec.chain.is_empty() {
             rec.chain.clear();
             (rec.parent, rec.parent_id, rec.resume) = (node, node_id, None);
         }
         run.rehearsal = Some((parent, false));
         run.load_file(&name, kind, span, options, required);
-        // The command that asked is over: what the copy reads on is the main loop's, and no
-        // command around it runs again.
         (run.step_depth, run.replayable) = (0, false);
-        // Done once the segment over the request is written: stored if it serves them whole.
         let written = |m: &Machine| m.package_capture.as_ref().is_some_and(|r| r.file == parent && !r.chain.is_empty());
         run.drive(super::Unit::Command, |m| m.rehearsal.is_some_and(|(_, done)| done) || written(m) || m.halted);
     }
 
-    /// The recorded file with nothing left but lists read to their end and the tokens a
-    /// lookahead gave back to its line (`\mode<presentation>` peeks at the next line).
-    /// The line then starts at rest. Neutral: every run reads the same, recording or not.
+    /// Every run does this, recording or not.
     pub(super) fn unpeek_line(&mut self) {
         let Some(file) = self.package_capture.as_ref().map(|rec| rec.file).or(self.suspended.last().map(|l| l.file))
         else {
@@ -2986,7 +2560,6 @@ impl Machine<'_> {
             return;
         };
         let toks: Vec<Token> = back.iter().rev().copied().collect();
-        // Only tokens a read counts as the file's: read again they are, too.
         if !toks.iter().all(|t| self.recent_file_spans.contains(&t.span)) {
             return;
         }
@@ -2999,22 +2572,17 @@ impl Machine<'_> {
         }
     }
 
-    /// The state below `frame` is the load's `rest`, or that but for a call charged then,
-    /// which a file read since cleared. [`Scalars::reader`] clears it on replay too.
     fn at_rest(&self, frame: usize, rest: &Rest) -> bool {
         let Some(Frame::File { mouth, .. }) = self.input.last() else { return false };
         let now = self.rest_state(frame, rest.own, &mouth.readings);
         now == *rest || (rest.reader && Rest { reader: true, ..now } == *rest)
     }
 
-    /// Whether the segment under way holds a recorded list only this run can read ([`Machine::page_apart`]). One the segment never looked at is no part of it ([`Machine::list_looks`]).
     fn holds_list(&self, rec: &Recorder) -> bool {
         self.list_looks()[0] != rec.seg_looks[0]
             && [rec.before.builder, self.lists_state()].iter().any(|state| self.page_apart(*state).is_none())
     }
 
-    /// `state` with the page's recorded items as a list of their own, which another run can read. `None` where a
-    /// paragraph is open, whose items stand for places in this run's text, or an adjust keeps a list of the arena.
     fn page_apart(&self, (modes, mut list, tail): super::ListsState) -> Option<(super::ListsState, Option<Value>)> {
         use crate::engine::linebreak::{Kp, list_value};
         let items = (list.as_mut()).and_then(|(_, n)| n.as_mut()?.para.items.as_mut()).filter(|items| **items > 0);
@@ -3027,15 +2595,12 @@ impl Machine<'_> {
         Some(((modes, list, tail), Some(list_value(Some(self.vlist(held))))))
     }
 
-    /// A suspended load's file at the start of a line, at rest: replay
-    /// what follows from its cache, else record it.
     pub(super) fn maybe_resume(&mut self) {
         let Some(load) = self.suspended.last() else { return };
         let Some(Frame::File { mouth, .. }) = self.input.last() else { return };
         let Some(mark) = mouth.quiet_line_mark(&self.catcodes).filter(|m| !m.ended && mouth.file == load.file) else {
             return;
         };
-        // At rest as a checkpoint is: a replay goes on from either alike.
         if !self.file_on_top(load.frame) || !self.at_rest(load.frame + 1, &load.rest) {
             return;
         }
@@ -3045,7 +2610,6 @@ impl Machine<'_> {
             self.suspended.push(load);
             return;
         }
-        // The line read between two segments opened no load: this one never ended.
         if self.cacheable_load != Some(load.file) {
             self.cacheable_load = Some(load.file);
             self.guard.held = (std::mem::take(&mut self.guard.lines), std::mem::take(&mut self.guard.forks));
@@ -3057,12 +2621,8 @@ impl Machine<'_> {
         }
     }
 
-    /// Install the segments of `load`'s cache that fit, from its parent on
-    /// (first those that resume on `resume`), then record the rest. Where
-    /// the file stands now, if anything was installed.
     fn replay_from(&mut self, load: Suspended, resume: Option<u32>, lines: u64) -> Option<(LineMark, bool)> {
-        // Serving runs none of the load's code: its footprint gets what the segments hand back, and
-        // nothing of what the cache reads to choose them or writes to install them.
+        // Nothing the cache reads to choose segments may count as a read of the load.
         self.watch_flush();
         let quiet = self.env.watch_quiet(true);
         let end = self.replay_chain(load, resume, lines);
@@ -3070,7 +2630,6 @@ impl Machine<'_> {
         end
     }
 
-    /// Whether this run already said that `name`'s `cache` was stale.
     fn stale_noted(&self, name: &str, cache: &str) -> bool {
         self.out.package_caches.iter().any(|(n, c, s)| n == name && c == cache && s.starts_with(STALE))
     }
@@ -3091,7 +2650,6 @@ impl Machine<'_> {
         } = load;
         let name = name.as_str();
         let started = std::time::Instant::now();
-        // The state the load begins in is no read of a recording around it.
         let mut before = self.unnoted(|m| m.before_state());
         let base = self.base.clone();
         let mut at: Option<u32> = parent;
@@ -3099,7 +2657,6 @@ impl Machine<'_> {
         let mut end: Option<(LineMark, bool)> = None;
         let mut served = 0;
         let mut reason: Option<String> = None;
-        // The line a chain cut by a nested load read live resumes on.
         let mut gap: Option<u32> = None;
         let mut written: Vec<(Sym, u8)> = Vec::new();
         let mut origins: Vec<((RegKind, u16), u8)> = Vec::new();
@@ -3140,11 +2697,8 @@ impl Machine<'_> {
                         }
                     }
                     let mut want = resume;
-                    // Nodes standing for the same read as `at` fit that state too and end on its line.
-                    // Two runs storing at once left such copies, each with one document's rest below.
+                    // Two runs storing at once leave such copies.
                     let mut alike: Vec<Option<u32>> = vec![at];
-                    // A tree keyed on the streams reads them: a recording around this load, and a rerun
-                    // skipping it, take that on ([`Machine::rejoin`]).
                     let adopting = self.package_capture.is_some();
                     for (part, used) in OPENABLE.iter().zip(self.open_counters()) {
                         if tree.root.iter().any(|(p, v)| p == part && *v != ANY) {
@@ -3152,15 +2706,11 @@ impl Machine<'_> {
                         }
                     }
                     'chain: loop {
-                        // The first child that fits and applies. One failing before it changed anything
-                        // yields to its siblings. A node that resumed a recording on line `at` (or the one
-                        // asked for) keys all it read where it resumed, so a segment over a line with a
-                        // nested load goes on where a read of that line went on.
+                        // A child that fails before it changed anything gives way to its siblings.
                         let below = alike.iter().filter_map(|k| children.get(k)).flatten();
                         let own = below.filter(|&&k| tree.nodes[k as usize].resume == want);
                         let line = want.or(at.map(|k| tree.nodes[k as usize].end.line));
                         let resumes = line.and_then(|l| resuming.get(&l)).into_iter().flatten().rev();
-                        // Each reads on past the line: the chain never comes back to it.
                         let resumes = resumes.filter(|&&k| {
                             let node = &tree.nodes[k as usize];
                             !(want.is_some() && node.parent == at)
@@ -3189,8 +2739,7 @@ impl Machine<'_> {
                                     continue;
                                 }
                             };
-                            // What the served path wrote, allocated and carried stands for a chain hanging
-                            // below it, never for one resumed elsewhere. A resumed node starts from nothing.
+                            // What the served path wrote and allocated holds only for a chain hanging below it.
                             let (mut fresh_origins, mut fresh_carried, mut fresh_ambs) = Default::default();
                             let (o, c, a) = if restart {
                                 (&mut fresh_origins, &mut fresh_carried, &mut fresh_ambs)
@@ -3204,7 +2753,6 @@ impl Machine<'_> {
                                 reason = Some("the run could not afford it within its budgets".into());
                                 break 'chain;
                             }
-                            // Asked before the segment changes the state they begin in.
                             let same = |j: &u32| {
                                 let other = &tree.nodes[*j as usize];
                                 children.contains_key(&Some(*j))
@@ -3248,8 +2796,6 @@ impl Machine<'_> {
                             break;
                         }
                     }
-                    // A chain a nested load read live cut where it stops goes on past it.
-                    // From the file's start (line 0) where no segment fit before the cut.
                     let line = want.or(at.map(|k| tree.nodes[k as usize].end.line)).or(Some(0));
                     gap = line.and_then(|l| {
                         let later = alike.iter().filter_map(|k| children.get(k)).flatten();
@@ -3263,7 +2809,6 @@ impl Machine<'_> {
             self.out.served_steps += served;
             self.out.timings.credit_tokens(id, served);
             self.out.cached_files.insert(id);
-            // The lines the cache stands for count as read (progress).
             self.cached_lines += match end {
                 Some((mark, false)) => u64::from(mark.line),
                 Some((mark, true)) => lines.max(u64::from(mark.line)),
@@ -3279,8 +2824,6 @@ impl Machine<'_> {
             if let Some(rec) = self.package_capture.as_mut() {
                 rec.log.children.push((name.to_string(), cache_text.clone()));
             }
-            // A tail served after this run found the load stale is no reuse of it: the
-            // report keeps why it was read again.
             let stale = resume.is_some() && self.stale_noted(name, &cache_text);
             if !stale {
                 self.out.package_caches.push((name.to_string(), cache_text, "cached".into()));
@@ -3288,12 +2831,8 @@ impl Machine<'_> {
             crate::util::progress::package(&cache, name, None);
             return end;
         }
-        // Not served whole: a load still recorded around it stops here, as before a read.
         self.suspend_recording();
-        // No segment over the request line was recorded: the line is read as the recording
-        // run read it, and the chain resumes after it ([`Machine::maybe_resume`]). A misfitting
-        // one was recorded in another state: the line is recorded again, and the chain resumes
-        // where it does ([`Recorder::until`]). Neither means the load is stale.
+        // Neither case means the load is stale.
         if gap.is_some() && reason.is_none() {
             if self.cfg.verbose >= 2 {
                 let line = end.map_or(from as u32, |(mark, _)| mark.line).max(1);
@@ -3322,7 +2861,6 @@ impl Machine<'_> {
                     "satex: {name}: {served} tokens from its cache; {why}, so it is read on from line {line}"
                 );
             }
-            // Once a run: the load is stale from its first misfit on, what it stores after says the rest.
             if !self.stale_noted(name, &cache_text) {
                 self.out.package_caches.push((name.to_string(), cache_text.clone(), format!("{STALE}{why}")));
             }
@@ -3362,8 +2900,6 @@ impl Machine<'_> {
             seg_call_finished: false,
             seg_start: HashMap::default(),
             seg_prior: HashMap::default(),
-            // What the served segments assigned stands as they left it where the first read
-            // segment begins ([`Machine::start_segment`]), as after segments read.
             seg_assigned: written.iter().map(|(sym, _)| *sym).collect(),
             seg_copies: HashMap::default(),
             served,
@@ -3371,7 +2907,6 @@ impl Machine<'_> {
             resume: resume.filter(|_| at == parent),
             until: gap,
             open_from: self.open_counts(),
-            // A chain resumed after a nested load starts past the state its root keys.
             progress: if resume.is_some() { u64::MAX } else { self.site_progress() },
             stream_writes_from: self.stream_writes,
         };
@@ -3396,13 +2931,10 @@ impl Machine<'_> {
         end
     }
 
-    /// [`Machine::segment_fits`], noted only where it does.
     fn try_segment(&mut self, node: &Node, base: &Path) -> Result<Relocated, String> {
         self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base)))
     }
 
-    /// Whether segment's files are unchanged and this run agrees with what it read.
-    /// Whether the segment can be replayed here; else why not.
     fn segment_fits(&self, node: &Node, base: &Path) -> Result<Relocated, String> {
         let roots = self.cache_roots();
         for (path, hash) in &node.stamps {
@@ -3414,8 +2946,6 @@ impl Machine<'_> {
             if !same {
                 return Err(format!("content changed: {path}"));
             }
-            // Served, the segment stands for the read of each text it stamped: a run resuming past here
-            // holds only while they do. What was only asked of a file is noted as it is asked.
             if !path.ends_with([ONLY_SIZE, ONLY_DATE]) {
                 crate::project::overlay::noted(Path::new(&path));
             }
@@ -3459,8 +2989,7 @@ impl Machine<'_> {
         }
         let Mode::Hash { seen, .. } = hashed else { unreachable!("the hash mode comes back") };
         let moved: HashMap<Span, Span> = reads.places.iter().copied().zip(seen).filter(|(was, is)| was != is).collect();
-        // Tests on values it did not key on come out as they did, and what it passes on
-        // has a value here.
+        // Tests on values the segment did not key on must come out the same here.
         let leaf = |sym: Sym| here(sym).and_then(|sym| self.env.slot(sym)).and_then(|b| b.value.as_int());
         for (a, relation, b, out) in &reads.guards {
             let holds = a.eval(&leaf).zip(b.eval(&leaf)).map(|(a, b)| match relation {
@@ -3475,7 +3004,6 @@ impl Machine<'_> {
         if reads.flows.iter().any(|e| e.eval(&leaf).is_none()) {
             return Err("a value it passes on is not known here".into());
         }
-        // Copied text may grow up to the limits its copies allow.
         for (sym, len, room) in &reads.copies {
             let Some(sym) = here(*sym) else { return Err("a text it copied is gone".into()) };
             let Some(text) = self.env.slot(sym).and_then(|b| crate::engine::env::copied_text(&b.meaning)) else {
@@ -3488,10 +3016,6 @@ impl Machine<'_> {
         Ok(Relocated::new(moved))
     }
 
-    /// A segment served inside a recording: the recording reads what the segment read, as a
-    /// read of the nested file would. Its checked files and lookups, names with their parts,
-    /// relied-on gaps, and the leaves its value tests, passed-on values and copied texts depend
-    /// on are keyed exactly.
     fn adopt_keys(
         &mut self,
         node: &Node,
@@ -3511,9 +3035,7 @@ impl Machine<'_> {
         let Ok(reads) = self.decode_reads(node) else {
             return self.spoil_recording("a nested segment cannot be decoded");
         };
-        // A name the served segment reads first is made here, as its replay makes it: a read of
-        // a name no run had yet keys on it being undefined. A segment whose names cannot be made
-        // is not served.
+        // A read of an unknown name keys on it being undefined, so a name the segment reads first is made here.
         let Ok((.., syms)) = self.segment_syms(node, moved, from, origins) else { return };
         let here = |_: &Self, sym: Sym| syms.get(sym.0 as usize).copied();
         const PARTS: [ReadKind; 8] = [
@@ -3539,8 +3061,6 @@ impl Machine<'_> {
                 rec.log.gaps_seen.push((*code, sym));
             }
         }
-        // A test or passed-on value over leaves the recording has not written stands as
-        // it was served; one over a leaf it wrote is read exactly.
         let mut exact = Vec::new();
         let mut open = |m: &Self, exprs: &[&Rc<Expr>]| -> Option<Vec<Rc<Expr>>> {
             let mut leaves = Vec::new();
@@ -3576,15 +3096,13 @@ impl Machine<'_> {
         }
     }
 
-    /// A segment's reads, under its own name numbers: the names may not exist here, so they are
-    /// looked up where used, not interned.
+    /// The names may not exist in this run, so they are looked up, not interned.
     fn decode_reads(&self, node: &Node) -> Result<Reads, postcard::Error> {
         let mode =
             Mode::Decode { syms: own_syms(node), files: self.lookup_files(&node.paths), moved: Relocated::default() };
         codec::with(mode, || postcard::from_bytes::<Reads>(&node.reads)).0
     }
 
-    /// This run's file numbers for a segment's paths (unregistered).
     fn lookup_files(&self, paths: &[String]) -> Vec<FileId> {
         let roots = self.cache_roots();
         paths
@@ -3600,19 +3118,14 @@ impl Machine<'_> {
             .collect()
     }
 
-    /// The storage symbol of `\\count⟨n⟩`, without interning it.
     fn register_sym_peek(&self, n: i64) -> Option<Sym> {
         self.out.interner.lookup(&format!("{}{}{n}", super::REGISTER, RegKind::Count.as_str()))
     }
 }
 
 impl Machine<'_> {
-    /// Install one segment: names, files, vertices, edges, bindings, facts, state.
-    /// Returns names written and their parts, or why not and whether it changed state first.
     #[allow(clippy::too_many_arguments)]
-    /// A segment's names as its replay makes them, in its order: registers renumbered to
-    /// where this run allocates, first the ones its head reads. Keying a served segment
-    /// makes them in this same order, so a warm run numbers its names as a cold one.
+    /// Keying a served segment uses the same order, so warm and cold runs key alike.
     #[allow(clippy::type_complexity)]
     fn segment_syms(
         &mut self,
@@ -3621,7 +3134,6 @@ impl Machine<'_> {
         before: &Before,
         origins: &[((RegKind, u16), u8)],
     ) -> Result<(EffectHead, HashMap<u8, i64>, Vec<((RegKind, u16), u8)>, Vec<Sym>), (&'static str, bool)> {
-        // Read with segment's numbers (for allocations and name order).
         let mode = Mode::Decode { syms: own_syms(node), files: self.lookup_files(&node.paths), moved: moved.clone() };
         let (provisional, _) = codec::with(mode, || {
             postcard::from_bytes::<Sections>(&node.effect)
@@ -3682,20 +3194,15 @@ impl Machine<'_> {
         for (path, kind, _) in &provisional.files {
             self.register_file(roots.decode(path), *kind);
         }
-        // Segment's files registered above (in order read); unread files stay unread.
         let files = self.lookup_files(&node.paths);
         let mut st = decode_effect(&node.effect, &syms, &files, moved, self.cfg.limits.workers(MAX_THREADS))
             .ok_or(("a segment cannot be decoded", false))?;
-        // What the segment's read noted is the load's; what installs it is not ([`Machine::replay_from`]).
         self.env.watch_add(&st.touched.0);
         self.watch_flush();
         self.out.facts.touched.extend(std::mem::take(&mut st.touched.1).into_iter().map(|(at, t)| (at.file, t)));
-        // A segment over nested loads served whole ends them as their reads did.
         if !st.children.is_empty() {
             self.leave_load();
         }
-        // Inside a recording a text served spliced into or edited from the one here is
-        // read exactly; holes stay holes ([`Env::set_amb`] below).
         if self.package_capture.is_some() {
             let spliced = st
                 .bindings
@@ -3715,7 +3222,6 @@ impl Machine<'_> {
         {
             return Err(("the lists differ", false));
         }
-        // Texts the segment copied, as this run has them at segment start.
         let mut origs: HashMap<Sym, Body> = HashMap::default();
         let spliced =
             st.bindings.iter().filter(|(_, b, _)| b.as_ref().is_some_and(|b| b.splice.is_some())).map(|(sym, ..)| *sym);
@@ -3728,7 +3234,6 @@ impl Machine<'_> {
                 .ok_or(("a copied text differs", false))?;
             origs.insert(sym, text);
         }
-        // Edited texts: the text they were edited from must be the one here.
         let mut bases: HashMap<Sym, Rc<[Token]>> = HashMap::default();
         let edits = st.bindings.iter().filter_map(|(sym, b, _)| Some((*sym, b.as_ref()?.edit?)));
         for (sym, (head, tail, digest)) in edits.chain(st.definitions.iter().filter_map(|d| Some((d.name, d.edit?)))) {
@@ -3748,7 +3253,6 @@ impl Machine<'_> {
             }
             bases.insert(*sym, base);
         }
-        // What the segment passes on, from the state here (before anything changes).
         let leaf = |sym: Sym| self.env.slot(sym).and_then(|b| b.value.as_int());
         let source =
             |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
@@ -3772,7 +3276,7 @@ impl Machine<'_> {
                 _ => None,
             });
         }
-        // Lua may hold and print a register's number or a file's place, which no replay moves.
+        // Lua may hold and print a register's number or a file's place, which a replay cannot move.
         if let Some((home, runs)) = &st.lua {
             let same = home.trees == self.trees() && home.folder.as_ref().is_none_or(|f| *f == self.base);
             if !same || shift.values().any(|by| *by != 0) {
@@ -3795,18 +3299,15 @@ impl Machine<'_> {
             }
         }
 
-        // Call the segment completed (as read).
         let pending = self.call_shape.as_deref().map(|(sym, span, ..)| (*sym, *span));
         if st.scalars.finished_call {
             self.finish_shape();
         }
-        // What the recording around the load wrote before it: there a definition does not hang on that recording's start.
         let around = self.package_capture.is_some().then(|| st.definitions.iter().filter(|d| d.relative));
         let settled: HashSet<Sym> =
             around.into_iter().flatten().map(|d| d.name).filter(|&name| self.env.meaning_written(name)).collect();
-        // Vertices, in the order the segment first reached them.
         let mut ids: Vec<Option<NodeId>> = vec![None; st.vertices.len()];
-        // The nodes of arguments are a run's that records them: another makes none ([`ARGUMENTS`]).
+        // Argument vertices exist only in runs that record arguments.
         let value = |i: u32| TAGS[st.vertices[i as usize].tag as usize] == VertexTag::Value;
         let made_here = |(i, _): &&(u32, _)| self.cfg.record_arguments || !value(*i);
         let order: Vec<_> = st.reached.iter().filter(made_here).collect();
@@ -3817,15 +3318,13 @@ impl Machine<'_> {
             self.out.graph.set_reader(reader);
             self.resolve_vertex(&st, &mut ids, &reached, before, site, VRef::Table(*i), 0);
             self.out.graph.set_reader(charged);
-            // Reached in the order of the read and within the call it was, for a recording around the load: a vertex
-            // that hangs on this one names it before its turn.
+            // A vertex that hangs on this one names it before its turn, so vertices are reached in the order of the read.
             let recorded = self.package_capture.is_some().then(|| &st.vertices[*i as usize]).filter(|v| !v.reader);
             if let (Some(v), Some(id)) = (recorded, ids[*i as usize]) {
                 let within = v.within.and_then(|w| self.resolve_one(&st, &mut ids, &reached, before, site, w));
                 self.out.graph.reach(id, within);
             }
         }
-        // Table entries already made resolve without a lookup.
         fn made(ids: &[Option<NodeId>], r: &VRef) -> Option<NodeId> {
             match r {
                 VRef::Table(i) => ids.get(*i as usize).copied().flatten(),
@@ -3857,7 +3356,6 @@ impl Machine<'_> {
                 }
             };
             let kind = EdgeKind(*kind);
-            // Definition maker (in edge order).
             if kind == EdgeKind::default() {
                 for d in froms {
                     if let Some(c) = tos.first() {
@@ -3896,7 +3394,6 @@ impl Machine<'_> {
             self.out.calls.replay(*event);
         }
 
-        // Bindings with renumbered registers.
         let lasts: Vec<(i64, i64)> =
             st.moved.iter().map(|(c, _, after, _)| (*after, shift.get(c).copied().unwrap_or(0))).collect();
         let mut written = Vec::with_capacity(st.bindings.len());
@@ -3966,7 +3463,6 @@ impl Machine<'_> {
             let sym = self.register_sym(RegKind::Count, i64::from(*counter));
             let mut binding = self.env.get(sym).cloned().unwrap_or_else(|| Binding::builtin(Meaning::Unknown));
             binding.value = Value::Int(after + shift.get(counter).copied().unwrap_or(0));
-            // Counted on by the load, also at a place that counted before it: by the call its log of edges named last.
             let mut resolved = crate::engine::env::Defs::new();
             for d in defs {
                 let at = self.resolve_vertex(&st, &mut ids, &reached, before, site, *d, 0);
@@ -3977,7 +3473,6 @@ impl Machine<'_> {
             self.env.set(sym, binding, true);
         }
 
-        // Facts in order made.
         for (d, text) in st.definitions.iter().zip(def_texts) {
             let mac = match (d.splice, &d.mac, origs.get(&d.name)) {
                 _ if text.is_some() => d.mac.as_ref().and_then(|mac| with_body(mac, |_| text.clone())),
@@ -3999,7 +3494,6 @@ impl Machine<'_> {
             let def_site = (key, d.name, d.package, super::nest_id(&d.context));
             let cds = self.resolve_cds(&st, &mut ids, &reached, before, site, &d.cds);
             let held = || before.slots.get(d.name.0 as usize).and_then(|b| b.as_ref()).is_some_and(surely_defined);
-            // As the read makes it, for a recording around the load, whatever the site held before.
             let fact = Definition {
                 key,
                 call: d.call.map(|at| span_in(at, site)),
@@ -4041,7 +3535,6 @@ impl Machine<'_> {
             }
         }
         let mut sites = Vec::with_capacity(st.expansions.len());
-        // where each of them comes to stand, for the diagnostics raised before it
         let mut used = Vec::with_capacity(st.expansions.len());
         for e in &st.expansions {
             used.push(self.out.facts.expansions.len());
@@ -4130,7 +3623,6 @@ impl Machine<'_> {
             }
         }
         let replayed_from = self.out.facts.occurrences.len();
-        // where each occurrence comes to stand, for the diagnostics raised after it: one may be left out
         let mut placed = Vec::with_capacity(st.occurrences.len());
         for o in &st.occurrences {
             placed.push(self.out.facts.occurrences.len());
@@ -4150,6 +3642,7 @@ impl Machine<'_> {
                 typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_in(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_in(a, site), span_in(b, site))),
                 draws: o.draws,
+                number: o.number.clone(),
                 package: o.package,
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
@@ -4193,7 +3686,6 @@ impl Machine<'_> {
             });
         }
         for (severity, code, message, span, gap, count, live, raised) in &st.diagnostics {
-            // A gap is reported once per run: not again if this run already has.
             if let Some((gap_code, sym)) = gap
                 && self.gaps.iter().any(|(c, s)| c == gap_code && s == sym)
             {
@@ -4203,7 +3695,7 @@ impl Machine<'_> {
                 continue;
             }
             let span = span_in(*span, site);
-            // Loading stops the origin search: only an own file is one.
+            // Only the user's own file can be an origin.
             let origin = self.own_file(span.file).then_some(span);
             let (severity, code, message) = (SEVERITIES[*severity as usize], *code, relocate_text(message, &relocate));
             let key = super::diag_key(code, span, &message, origin);
@@ -4271,7 +3763,6 @@ impl Machine<'_> {
         }
 
         self.sync_par();
-        // Restore checkpoint state.
         if let Some(lists) = &st.lists {
             let mut catcodes = CatcodeTable::latex();
             catcodes.apply_changes(&lists.catcodes);
@@ -4280,7 +3771,6 @@ impl Machine<'_> {
             let from = &before.lists;
             self.loaded = Rc::new([&from.loaded[..], &lists.loaded[..]].concat());
             self.read_by(&lists.readers);
-            // only the class sets them, while none are set (as `load` does): a package's replay keeps the run's
             if self.class_options.is_empty() {
                 self.class_options = lists.class_options.clone();
             }
@@ -4294,13 +3784,11 @@ impl Machine<'_> {
                 lines: Rc::new(relocated(lines, |path| roots.decode(path))),
                 lo: *lo,
                 hi: *hi,
-                // The replay logs the load's files as read whole.
                 file: None,
             };
             let streams = patched(&from.streams, &lists.streams);
             self.streams =
                 Rc::new(streams.iter().map(|(n, texts)| (*n, Rc::new(texts.iter().map(at).collect()))).collect());
-            // How it changed a file is not kept: its text counts as read.
             lists.outputs.iter().for_each(|(name, _)| self.output_read(name));
             self.outputs = Rc::new(patched(&from.outputs, &lists.outputs).into_iter().collect());
             self.pending = match &lists.held {
@@ -4315,7 +3803,6 @@ impl Machine<'_> {
             };
             self.env.aliases = patched(&from.aliases, &lists.aliases).into_iter().collect();
         }
-        // Changes count from the load's start, like the scalars.
         self.carried = before.carried.clone();
         self.carried.apply(&st.carried);
         let s = &st.scalars;
@@ -4335,7 +3822,6 @@ impl Machine<'_> {
             }
         }
         self.identifying = s.identifying.and_then(|i| usize::try_from(base_loads + i).ok());
-        // Unfinished pending call remains this run's own.
         if s.call_shape.is_some() || st.scalars.finished_call || pending.is_none() {
             self.call_shape = s.call_shape.clone().map(|(sym, span, shape, depth)| {
                 Rc::new((sym, span_in(span, site), shape, depth.wrapping_add(self.within.len())))
@@ -4375,9 +3861,7 @@ impl Machine<'_> {
         Ok(written)
     }
 
-    /// What the load did to the counters names are made of, steps from its start. No kept call
-    /// effect replays in a cacheable load (`memo_records`), so TeX's steps there are
-    /// the run's plus a constant.
+    /// No kept call effect replays in a cacheable load, so TeX's steps there are the run's plus a constant.
     fn names_out(&self, before: &Before, site: Span) -> NameCounters {
         let start = before.steps + self.out.call_memo[2];
         let ((was, _), ((file, line), lines, begun)) = (before.names, self.line_seq);
@@ -4387,7 +3871,6 @@ impl Machine<'_> {
         (lines, (self.digits_made != before.names.1).then(|| (at.wrapping_sub(start), n)))
     }
 
-    /// The counters names are made of, as reading the load would leave them.
     fn names_in(&mut self, before: &Before, names: &NameCounters, site: Span) {
         let start = before.steps + self.out.call_memo[2];
         (self.line_seq, self.digits_made) = before.names;
@@ -4400,7 +3883,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The first vertex `r` stands for here ([`Machine::resolve_vertex`]).
     #[allow(clippy::too_many_arguments)]
     fn resolve_one(
         &mut self,
@@ -4414,7 +3896,6 @@ impl Machine<'_> {
         self.resolve_vertex(st, ids, reached, before, site, r, 0).first().copied()
     }
 
-    /// The definitions a reference stands for, each with the call that made it last: a load makes all of its own for one.
     fn resolve_defs(
         &mut self,
         st: &Effect,
@@ -4432,7 +3913,6 @@ impl Machine<'_> {
         at.into_iter().map(|id| Made::new(id, self.out.graph.maker(id))).collect()
     }
 
-    /// Vertices a reference stands for: table entry (found/made) or pre-load definitions.
     #[allow(clippy::too_many_arguments)]
     fn resolve_vertex(
         &mut self,
@@ -4469,7 +3949,6 @@ impl Machine<'_> {
             ids[i] = Some(id);
             return vec![id];
         }
-        // Unreached or too-deep vertices won't be made by reading the package.
         if !reached.contains(&(i as u32)) || depth > st.vertices.len() {
             return Vec::new();
         }
@@ -4483,7 +3962,6 @@ impl Machine<'_> {
         }
         let made = self.out.graph.made();
         let id = self.out.graph.push_vertex(Vertex { tag, name: v.name, key: v.key, span, cds: cds.clone(), within });
-        // Pre-existing vertices lack edges; new ones get them as if read.
         if self.out.graph.made() > made && !v.new {
             for cd in &cds {
                 self.out.graph.add_raw_edge(id, cd.on, EdgeKind::CONTROL);
@@ -4517,7 +3995,6 @@ impl Machine<'_> {
     }
 }
 
-/// Whether a definition of what `held` holds redefines it for sure ([`Machine::redefines`]).
 fn surely_defined(held: &Binding) -> bool {
     match (&held.meaning, &held.may) {
         (_, Some(may)) => may.iter().all(Meaning::latex_defined),
@@ -4526,13 +4003,11 @@ fn surely_defined(held: &Binding) -> bool {
     }
 }
 
-/// Minimum tokens per segment (unless file ends).
-/// Bounds divergence costs; fewer checkpoints keep cache small.
+/// Minimum tokens per segment, unless the file ends. Fewer checkpoints keep the cache small.
 /// Measured on TikZ (8·10⁶ tokens) and amsmath (8·10⁴).
 const SEGMENT_TOKENS: u64 = 20_000;
 
 impl Machine<'_> {
-    /// Begin a segment: log counts from here, reads compare with this state.
     fn start_segment(&mut self) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         let log = self.out.graph.log();
@@ -4579,7 +4054,7 @@ impl Machine<'_> {
             lua: crate::plugins::lua::run::mark(self),
         };
         let seg_gaps = self.gaps.clone();
-        // Counted as vertices made: a rerun makes the last run's out of their numbers' order.
+        // A rerun makes the last run's vertices out of number order, so count the ones made.
         let seg_vertices = NodeId::at(self.out.graph.made());
         let seg_call = self.call_shape.as_deref().map(|(sym, span, ..)| (*sym, *span));
         self.watch_flush();
@@ -4612,7 +4087,6 @@ impl Machine<'_> {
         rec.log.repeated.clear();
     }
 
-    /// Checkpoint when the package's file is at line start and interpreter matches initial state.
     pub(super) fn maybe_checkpoint(&mut self) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if !self.file_on_top(rec.frame) || rec.log.spoiled.is_some() {
@@ -4625,7 +4099,6 @@ impl Machine<'_> {
         let Some(mark) = mouth.quiet_line_mark(&self.catcodes) else { return };
         let long_enough = self.out.steps - rec.marks.steps >= SEGMENT_TOKENS;
         let tail = mouth.left() <= self.cfg.cache.tail;
-        // A segment over a nested load ends where a read resumes its load: the next line.
         let bridged = rec.log.children.len() > rec.marks.children || rec.until.is_some_and(|line| mark.line >= line);
         if mark.line <= rec.last_line
             || !(long_enough || mark.ended || tail || bridged)
@@ -4637,10 +4110,9 @@ impl Machine<'_> {
         self.checkpoint(mark);
     }
 
-    /// Whether defining `name` redefines it, decided by initial state (no read; replay re-decides).
+    /// Decided by the initial state, so it is no read: a replay decides again.
     pub(crate) fn redefines(&self, name: Sym) -> (bool, bool) {
-        // Redefines only if certainly defined: a join leaving it undefined or `\relax` on some
-        // path, or an unknown meaning, redefines nothing for sure.
+        // Redefines only if certainly defined.
         let defined = self.env.slot_kind(name).is_some_and(surely_defined);
         if self.package_capture.is_some() && !self.env.meaning_written(name) {
             return (defined, true);
@@ -4648,7 +4120,6 @@ impl Machine<'_> {
         (self.env.defined_unread(name) && defined, false)
     }
 
-    /// Texts copied into `meaning`, where old text goes (so replay can re-make the definition).
     pub(crate) fn resolve_copies(
         &mut self,
         name: Sym,
@@ -4686,9 +4157,7 @@ impl Machine<'_> {
         Some((copy.at + start, len))
     }
 
-    /// Ambient characters a written slot holds outside its [`Amb`] holes (written by other
-    /// means than a definition, or a token list), and input still waiting, are stored as they
-    /// are: the segment depends on each.
+    /// Such characters are stored as they are, so the segment depends on each.
     fn pin_stray_ambient(&mut self, dirty: &[(Sym, u8)]) {
         let mut stray = Vec::new();
         for (sym, _) in dirty {
@@ -4719,15 +4188,10 @@ impl Machine<'_> {
         }
     }
 
-    /// A served binding inside a recording holds `amb`: the recording keeps it as a
-    /// function of its sources, as [`Machine::keep_holes`] does, where it wrote none of them.
     fn adopt_amb(&mut self, name: Sym, amb: Amb) {
         self.env.set_amb(name, amb, true);
     }
 
-    /// `name` was just defined by an `\edef` whose body met `holes`: its text keeps them
-    /// where it holds what each stands for (`plain`: no copy of its own old text shifts
-    /// them), as does the definition fact. Else what the holes name is read exactly.
     pub(crate) fn keep_holes(&mut self, name: Sym, holes: &[crate::engine::env::Hole], plain: bool) {
         use crate::engine::env::Amb;
         if holes.is_empty() {
@@ -4762,7 +4226,6 @@ impl Machine<'_> {
         rec.log.def_holes.insert(last, holes.to_vec());
     }
 
-    /// Definition used text from start of segment at offset `at`, length `len`.
     pub(crate) fn note_copied(&mut self, name: Sym, at: usize, len: usize) {
         self.env.set_splice(name, at, len);
         let Some(rec) = self.package_capture.as_mut() else { return };
@@ -4772,7 +4235,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Call shape completed; if pending at segment start, replay completes it too.
     pub(crate) fn note_call_finished(&mut self, sym: Sym, span: Span) {
         if let Some(rec) = self.package_capture.as_mut()
             && rec.seg_call == Some((sym, span))
@@ -4781,17 +4243,14 @@ impl Machine<'_> {
         }
     }
 
-    /// `from` reads what defines `name`: recorded as read if pre-load definitions unchanged; replay links.
     pub(crate) fn link_reads(&mut self, from: NodeId, name: Sym, defs: &[Made]) {
         self.link_edges(from, name, defs, EdgeKind::READS);
     }
 
-    /// Macro body `from` mentions `name`: depends on its definition; no call charged.
     pub(crate) fn link_mentions(&mut self, from: NodeId, name: Sym, defs: &[Made]) {
         self.link_edges(from, name, defs, EdgeKind(EdgeKind::READS.0 | EdgeKind::MENTION.0));
     }
 
-    /// `from` depends on the definitions `defs` of `name`, as `kind` says.
     pub(crate) fn link_edges(&mut self, from: NodeId, name: Sym, defs: &[Made], kind: EdgeKind) {
         let linked = self.package_capture.is_some() && !self.env.meaning_written(name);
         if linked {
@@ -4803,8 +4262,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Last checkpoint at package file end when interpreter is at rest.
-    /// The read already counted the token a replay will count again.
+    /// The read has already counted the token a replay counts again.
     pub(super) fn checkpoint_at_end(&mut self) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if !self.file_on_top(rec.frame) || rec.log.spoiled.is_some() {
@@ -4831,8 +4289,6 @@ impl Machine<'_> {
         self.out.steps += 1;
     }
 
-    /// A diagnostic counts into row `i`: a row from before the segment is
-    /// noted with its count, so the segment carries what it added.
     pub(super) fn note_row(&mut self, i: usize) {
         let count = self.out.facts.diagnostics[i].count;
         let Some(rec) = self.package_capture.as_mut() else { return };
@@ -4841,8 +4297,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A recording reads on the repeats of a site from before it, at the progress the load
-    /// began with: its cache keys on [`RECENT_SITES`] ([`Machine::recent_sites_used`]).
     pub(super) fn note_recent_site(&self, key: (Span, Sym), progress: u64) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         let begun = progress == rec.progress && self.expansion_sites.get(&key).is_some_and(|s| s.progress == progress);
@@ -4851,8 +4305,6 @@ impl Machine<'_> {
         }
     }
 
-    /// A site a served segment expanded, inside a recording: as [`Machine::note_site`], with
-    /// the fact of a site from before the recording as the template it extends.
     fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes, cds: &[ControlDep]) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if let Some(site) = self.expansion_sites.get(&key)
@@ -4868,9 +4320,6 @@ impl Machine<'_> {
         self.note_site(key.0, key.1, mode, Some(cds));
     }
 
-    /// Call site about to expand in `mode`, governed by `cds` (as the run is now): note it and call count on first
-    /// segment reach.
-    /// Gives whether a recording reached it for the first time in the segment.
     pub(super) fn note_site(
         &mut self,
         span: Span,
@@ -4895,32 +4344,26 @@ impl Machine<'_> {
         true
     }
 
-    /// The recording asked whether the file is there and how many digits its size has
-    /// ([`crate::project::overlay::sized`]), and nothing else of it.
     pub(crate) fn note_sized(&mut self, path: &str) {
         self.note_opened(&format!("{path}{ONLY_SIZE}"));
     }
 
-    /// The recording asked when the file was last written, and nothing else of it.
     pub(crate) fn note_dated(&mut self, path: &str) {
         self.note_opened(&format!("{path}{ONLY_DATE}"));
     }
 
-    /// File opened during recording: part of segment dependency.
     pub(crate) fn note_opened(&mut self, path: &str) {
         if let Some(rec) = self.package_capture.as_mut() {
             rec.log.opened.push(path.to_string());
         }
     }
 
-    /// `\Provides…` set the banner of a load.
     pub(crate) fn note_identification(&mut self, load: usize, provided: Option<String>) {
         if let Some(rec) = self.package_capture.as_mut() {
             rec.log.identifications.push((load, provided));
         }
     }
 
-    /// Register given a name: remember which allocation counter handed it out.
     pub(crate) fn note_register_origin(&mut self, kind: RegKind, index: u16) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if index == crate::engine::tex::UNNUMBERED {
@@ -4938,7 +4381,6 @@ impl Machine<'_> {
             }
         }
         self.env.resume_noting(noting);
-        // Multiple holders: the first to hand out this kind is the primary.
         if holders.len() > 1
             && let Some(primary) = holders.iter().copied().find(|c| allocates(*c).first() == Some(&kind))
         {
@@ -4948,13 +4390,11 @@ impl Machine<'_> {
             if let Some(rec) = self.package_capture.as_mut() {
                 rec.log.origins.push(((kind, index), counter));
             }
-            // Allocated register holds nothing from before (regardless of renumbering).
             let storage = self.register_sym(kind, i64::from(index));
             self.env.mark_written(storage, u8::MAX);
         }
     }
 
-    /// `\csname` at `span`: first recorded role stands.
     pub(crate) fn note_csname(&mut self, span: Span, role: CsnameRole) {
         if let Some(rec) = &mut self.package_capture
             && rec.log.csname_spans.insert(span)
@@ -4964,7 +4404,6 @@ impl Machine<'_> {
         self.out.facts.csnames.entry(span).or_insert(role);
     }
 
-    /// Keep `row` unless an equal one stands. A recording keeps one that stands from before it.
     pub(crate) fn raise_once(&mut self, row: RaisedError) {
         let Some(at) = self.out.facts.raised.iter().position(|known| known.same(&row)) else {
             return self.out.facts.raised.push(row);
@@ -4977,22 +4416,18 @@ impl Machine<'_> {
         }
     }
 
-    /// The load being recorded did what no segment replays: it is stored up to its last
-    /// checkpoint, and every run reads the rest.
+    /// No segment replays this, so the load is stored up to its last checkpoint.
     pub(crate) fn spoil_recording(&mut self, why: &'static str) {
         if let Some(rec) = self.package_capture.as_mut() {
             rec.log.spoiled.get_or_insert(why);
         }
     }
 
-    /// End the segment at `mark` and begin the next.
     fn checkpoint(&mut self, mark: LineMark) {
-        // A degraded run's state is one no full-precision run reaches: its
-        // segments would be keyed by a root they were not recorded against.
         if self.pressure > 0 {
             return self.spoil_recording(DEGRADED);
         }
-        // A `\fi` for an outer `\if` and another conditional in its place: no replay does that.
+        // No replay can pop an outer `\if` and push another in its place.
         let outer = self.package_capture.as_ref().map(|rec| rec.conds.clone()).unwrap_or_default();
         if !Rc::ptr_eq(&outer, &self.conds) && !self.conds.iter().take(outer.len()).eq(outer.iter()) {
             return self.spoil_recording("it closed a conditional open around it");
@@ -5006,7 +4441,7 @@ impl Machine<'_> {
         let bridged = self.package_capture.as_ref().is_some_and(|rec| {
             rec.log.children.len() > rec.marks.children || rec.until.is_some_and(|line| mark.line >= line)
         });
-        // Reading what the segment wrote to store it is no use of it ([`crate::engine::env::LastUse`]).
+        // Reading what the segment wrote to store it is no use of it.
         let noting = self.env.touched.noting(false);
         let node = self.encode_segment(mark);
         self.env.touched.noting(noting);
@@ -5017,8 +4452,6 @@ impl Machine<'_> {
         rec.last_line = mark.line;
         node.resume = rec.resume.filter(|_| rec.chain.is_empty());
         rec.chain.push(node);
-        // A segment over a nested load served whole: what was stored after a read of it
-        // may go on from here ([`Machine::maybe_resume`]).
         if bridged && !mark.ended {
             self.suspend_recording();
             return self.maybe_resume();
@@ -5026,8 +4459,7 @@ impl Machine<'_> {
         self.start_segment();
     }
 
-    /// The time `limits.seconds` counts ([`counted`]). None of the kernel's cache being built: its steps are bounded
-    /// (`limits.format_steps`), and a cut would repeat it in every run.
+    /// Building the kernel cache does not count: a cut there would repeat in every run.
     pub(crate) fn clocked(&self) -> std::time::Duration {
         let loads = self.suspended.iter().map(|s| (s.kind, s.started));
         let mut loads = loads.chain(self.package_capture.as_ref().map(|r| (r.kind, r.started)));
@@ -5039,19 +4471,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Package file ended or recording stopped: store and finish. The node
-    /// the stored chain ends at, for a `suspend`ed recording to resume from.
     pub(super) fn finish_recording(&mut self, suspend: bool) -> Option<(Option<u32>, Option<u64>)> {
         let rec = self.package_capture.take()?;
         if let Some((file, done)) = &mut self.rehearsal {
             *done |= *file == rec.file;
         }
-        // one-time work, outside `limits.seconds`: counted once, when the outermost load's recording
-        // ends (its span holds the loads it waited for, which resume it with its first start)
+        // Outside `limits.seconds`, and counted once, when the outermost load's recording ends.
         if !suspend && self.suspended.is_empty() {
             self.out.caching += rec.started.elapsed();
         }
-        // The bar stays until the outer work draws its own: clearing it here blanked the line.
         self.env.end_tracking();
         self.out.interner.record_touches(false);
         self.out.graph.record_touches(false);
@@ -5063,12 +4491,9 @@ impl Machine<'_> {
         {
             crate::util::progress::note!("satex: {} is recorded only up to line {}: {why}", rec.name, rec.last_line);
         }
-        // Request lines stored again: the load's state is said where its chain ends.
         let again = suspend && rec.until.is_some();
-        // the steps run: the ones a cache served are not among them
         let total = self.out.steps - rec.read_from;
         if rec.chain.is_empty() {
-            // As a tail served after this run found the load stale: no reuse of it.
             let cache = rec.cache.display().to_string();
             let stale = self.stale_noted(&rec.name, &cache);
             if rec.served > 0 && !stale && !again {
@@ -5099,7 +4524,6 @@ impl Machine<'_> {
         rewrite_before_store(&rec.cache);
         let bytes = std::fs::read(&rec.cache).unwrap_or_default();
         let mut file = decode(&rec.cache, &bytes).unwrap_or(CacheFile { trees: Vec::new() });
-        // Streams the chain never read or wrote: any stream state replays it.
         let counts = self.open_counts();
         let mut open: Vec<&str> =
             (0..OPENABLE.len()).filter(|&i| counts[i] == rec.open_from[i]).map(|i| OPENABLE[i]).collect();
@@ -5122,11 +4546,9 @@ impl Machine<'_> {
         if file.trees.iter().map(|t| t.nodes.len()).sum::<usize>() > MAX_NODES {
             file.trees.truncate(1);
         }
-        // Streamed: the file is held as read, plus the chain, not a third copy.
         let mut full = false;
         let stored = crate::caches::store(&rec.cache, |out| {
             postcard::to_io(&file, out)?;
-            // The background builder stores nothing past `limits.cache_size`.
             full = self.cfg.cache.index.background && crate::caches::format::full(&self.cfg, dir);
             if full { Err("full".into()) } else { Ok(()) }
         });
@@ -5141,9 +4563,7 @@ impl Machine<'_> {
             return None;
         }
         stored.ok()?;
-        // This run's later build runs read it: in use from here on.
         crate::caches::format::touch(&rec.cache);
-        // Request lines alone are no read of the package.
         if !again {
             crate::util::progress::package(&rec.cache, &rec.name, Some(rec.started.elapsed()));
         }
@@ -5155,7 +4575,6 @@ impl Machine<'_> {
         let state = match rec.served {
             0 => "stored".to_string(),
             served => {
-                // Replay entry says why it stopped.
                 let why = match self.out.package_caches.last() {
                     Some((name, cache, why)) if *name == rec.name && *cache == cache_text && why.starts_with(STALE) => {
                         let why = format!(" ({})", why.trim_start_matches(STALE));
@@ -5173,7 +4592,6 @@ impl Machine<'_> {
         Some(ended)
     }
 
-    /// Segment from last checkpoint to `mark`, encoded against its own tables.
     fn encode_segment(&mut self, mark: LineMark) -> Option<Node<'static>> {
         let touched = self.watch_flush();
         let roots = self.cache_roots();
@@ -5184,7 +4602,6 @@ impl Machine<'_> {
             rec.seg_assigned.extend(dirty.iter().map(|d| d.0));
         }
         let rec = self.package_capture.as_ref()?;
-        // Names with copied text at segment start, and names stored whole despite holding one.
         let seg_binding = |sym: Sym| -> Option<&Binding> {
             match rec.seg_start.get(&sym) {
                 Some(b) => b.as_ref(),
@@ -5197,8 +4614,7 @@ impl Machine<'_> {
         let seg_text = |sym: Sym| seg_binding(sym).and_then(|b| crate::engine::env::copied_text(&b.meaning)).cloned();
         let whole: std::cell::RefCell<Vec<Sym>> = Default::default();
         let m = rec.marks.clone();
-        // The files being read below this one are no matter of the segment where it only pushed on
-        // their stack and popped again: it holds under any document.
+        // Files below that this segment only pushed onto and popped again do not matter, so it holds under any document.
         let text_of = |b: &Binding| b.meaning.as_macro().map(|m| m.replacement_text.rc());
         let stack =
             self.out.interner.lookup(FILE_STACK).and_then(|sym| Some((sym, seg_binding(sym).and_then(text_of)?)));
@@ -5216,7 +4632,6 @@ impl Machine<'_> {
         let graph = &self.out.graph;
         let glog = graph.log()?;
 
-        // Vertex table: reached vertices stand for their site; pre-load vertices stand for their definitions.
         let first_new = rec.seg_vertices;
         let table: std::cell::RefCell<(HashMap<NodeId, u32>, Vec<NodeId>)> = Default::default();
         let reached_all: HashSet<NodeId> = graph.touches().iter().copied().collect();
@@ -5244,11 +4659,9 @@ impl Machine<'_> {
                 VRef::Before(_) => None,
             })
             .collect();
-        // Reads of pre-load definitions are replayed as reads (charged to the call that made them there).
         let logged = &glog.edges[m.edges..];
         let mut edges: Vec<CachedEdge> = Vec::with_capacity(logged.len());
         let mut links = glog.links[m.links..].iter().peekable();
-        // An edge mostly starts where the one before it did, read by the same call.
         let (from_last, reader_last) = (std::cell::Cell::new(None), std::cell::Cell::new(None));
         let again = |last: &std::cell::Cell<Option<(NodeId, VRef)>>, id: NodeId| match last.get() {
             Some((known, at)) if known == id => at,
@@ -5263,7 +4676,6 @@ impl Machine<'_> {
                 edges.push((vref(*lfrom), VRef::Before(*name), lkind.0, lreader.map(vref)));
             }
             let to_ref = vref(*to);
-            // Read's charge to maker is made again when replayed.
             if *kind == EdgeKind::SIDE_EFFECT_ON_CALL
                 && logged.get(i + 1).is_some_and(|(next_from, _, k, next_reader)| {
                     k.intersects(EdgeKind::READS) && next_reader.unwrap_or(*next_from) == *from
@@ -5282,7 +4694,6 @@ impl Machine<'_> {
         let calls = self.out.calls.recorded()[m.calls..].to_vec();
         let observed = self.out.observed.recorded()[m.observed..].to_vec();
 
-        // Bindings: every part the load wrote.
         let counters: Vec<(u8, Sym, Option<i64>)> = before
             .counters
             .iter()
@@ -5301,12 +4712,9 @@ impl Machine<'_> {
         }
         let moved_syms: HashSet<Sym> =
             counters.iter().filter(|(c, ..)| moved.iter().any(|(m, ..)| m == c)).map(|(_, s, _)| *s).collect();
-        // In a group a replay writes a name globally if the read left it at level 0, else locally at the load's level
-        // (`Binding::global` says only that some write was global). A global write before the local one is what the
-        // group's end restores (tex.web § 283): both replay, in that order.
+        // A global write before a local one is what the group's end restores, so both replay alike.
         let depth = rec.rest.depth;
         let local = |sym: Sym, b: &Binding| if depth > 0 { self.env.level_of(sym.0) != 0 } else { !b.global };
-        // A text grown or edited where it stood: only the change is stored.
         let edited_text = |mac: &MacroDef, name: Sym, below: Option<&[Token]>| {
             if let Some(base) = below {
                 return Some((with_body(mac, |t| Some(pushed(t, base)?.into()))?, PUSHED));
@@ -5316,7 +4724,6 @@ impl Machine<'_> {
             let middle = with_body(mac, |t| Some(t[head..t.len() - tail].iter().copied().collect()))?;
             Some((middle, (head as u32, tail as u32, self.text_digest(&base))))
         };
-        // Pre-load definitions stand for what defines it where replayed.
         let sites = |sym: Sym, b: &Binding, bits: u8| {
             let own = before.slots.get(sym.0 as usize).and_then(|b| b.as_ref()).map(|b| &b.defs);
             let known = |d: &NodeId| (graph.stamp(*d) as usize) < before.vertices && !reached_all.contains(d);
@@ -5327,7 +4734,6 @@ impl Machine<'_> {
                 })
                 .collect();
             defs.dedup();
-            // A value set in a slot no definition had made: the sites it has where it is replayed.
             let bare = own.is_none_or(|own| own.is_empty())
                 && bits & MEANING == 0
                 && !self.env.written_part(sym, ReadKind::Meaning);
@@ -5340,7 +4746,6 @@ impl Machine<'_> {
             .iter()
             .filter(|(sym, bits)| *bits != 0 && !moved_syms.contains(sym))
             .flat_map(|(sym, bits)| {
-                // Held as a function of what the load found: stored whole, filled in when served.
                 let amb = self.env.amb(*sym);
                 let below = base_of(*sym);
                 let spliced = self.env.slot(*sym).filter(|_| amb.is_none() && below.is_none()).and_then(|b| {
@@ -5394,7 +4799,6 @@ impl Machine<'_> {
             })
             .collect();
 
-        // Facts: convert control deps.
         let cds = |cds: &[ControlDep]| -> Vec<(VRef, u32)> { cds.iter().map(|cd| (vref(cd.on), cd.arm)).collect() };
         let definitions: Vec<CachedDefinition> = rec.log.definitions[m.definitions..]
             .iter()
@@ -5452,7 +4856,6 @@ impl Machine<'_> {
         let definitions = merge_sites(definitions);
         let now = self.site_progress();
         let mut expansions = Vec::new();
-        // The rows the segment made, in run order: where each stands, and its place among the kept ones.
         let mut made: Vec<(usize, usize)> = Vec::new();
         for (key, base) in &rec.log.sites {
             let Some(site_state) = self.expansion_sites.get(key) else { continue };
@@ -5470,7 +4873,6 @@ impl Machine<'_> {
                 node: template.node.map(vref),
                 meaning: match template.meaning {
                     MeaningKind::Primitive => (0, None),
-                    // No definition known, and none by the load: another run may know one.
                     MeaningKind::Macro(id) if template.node == Some(id) && !self.env.meaning_written(key.1) => {
                         (8, None)
                     }
@@ -5520,6 +4922,7 @@ impl Machine<'_> {
                 typed: o.typed.iter().map(|&(a, b, s)| (a, b, span_out(s, site))).collect(),
                 arg: o.arg.map(|(a, b)| (span_out(a, site), span_out(b, site))),
                 draws: o.draws,
+                number: o.number.clone(),
             })
             .collect();
         let colors: Vec<CachedColorDef> = self
@@ -5619,14 +5022,12 @@ impl Machine<'_> {
         let now = self.lists();
         let streams = now.streams.clone();
         let mut lists = now.changed_since(&before.lists);
-        // A stream the load set is stored as it ends, unchanged too: a replay over another
-        // stream state (one a cache with an open stream key serves) sets it the same.
+        // Stored even if unchanged, so that a replay over another stream state sets it the same.
         let set: Vec<i64> = (self.streams_written_since(rec.stream_writes_from))
             .filter(|n| lists.streams.binary_search_by_key(n, |e| e.0).is_err())
             .collect();
         lists.streams.extend(set.into_iter().map(|n| (n, streams.iter().find(|e| e.0 == n).and_then(|e| e.1.clone()))));
         lists.streams.sort_by_key(|e| e.0);
-        // Changed otherwise than by adding: the writes held are the state it began in.
         if lists.held.is_none() {
             self.note_held_writes();
         }
@@ -5779,7 +5180,6 @@ impl Machine<'_> {
             }),
         };
 
-        // Reads against initial state (allocation counters are no dependencies; replay uses its own).
         for sym in whole.into_inner() {
             match reads.iter_mut().find(|(s, _)| *s == sym) {
                 Some((_, bits)) => *bits |= MEANING,
@@ -5799,10 +5199,7 @@ impl Machine<'_> {
                 .map(|(sym, bits)| {
                     let before_binding = seg_binding(*sym);
                     let alias = before.aliases.get(sym).map(|a| self.out.interner.name(*a).to_string());
-                    // A name the analysis makes is written where it is made: one read here and absent at the
-                    // start would key on this run alone. An empty register slot is a register never assigned.
-                    // Not an `invariant!`: `register number:` and the creation date are read absent as their
-                    // default too, which keys deterministically (open: one mark for such slots).
+                    // A name absent at the start would key on this run alone, so names the analysis makes are written where made.
                     debug_assert!(
                         before_binding.is_some()
                             || !self.out.interner.name(*sym).starts_with('\u{2}')
@@ -5819,7 +5216,6 @@ impl Machine<'_> {
             .filter(|g| rec.seg_gaps.contains(g))
             .map(|(code, sym)| (*code, *sym))
             .collect();
-        // What the segment passes on must have a value where it is served.
         let dec = |h: &Hole| h.src.expr().cloned();
         let mut flows: Vec<Rc<Expr>> = effect.definitions.iter().flat_map(|d| &d.holes).filter_map(dec).collect();
         for amb in effect.bindings.iter().filter_map(|(_, b, _)| b.as_ref()?.amb.as_ref()) {
@@ -5828,10 +5224,8 @@ impl Machine<'_> {
                 Amb::Text(holes) => flows.extend(holes.iter().filter_map(dec)),
             }
         }
-        // So must every value read as an expression, wherever it went.
         let (guards, kept) = self.env.take_guards();
         flows.extend(kept);
-        // A plain leaf read many times is checked once.
         let mut leaves: Vec<Sym> =
             flows.iter().filter_map(|e| if let Expr::Leaf(sym) = **e { Some(sym) } else { None }).collect();
         leaves.sort();
@@ -5841,7 +5235,6 @@ impl Machine<'_> {
         let Mode::Hash { seen: places, .. } = hashed else { unreachable!("the hash mode comes back") };
         let reads = Reads { copies, bindings: read_bindings, places, gaps, guards, flows };
 
-        // Files opened and new ones, and first-time name lookups.
         let mut stamps = Vec::new();
         let mut seen = HashSet::default();
         let opened = rec.log.opened[m.opened..].iter().cloned();
@@ -5854,7 +5247,7 @@ impl Machine<'_> {
                 stamps.push((roots.encode(&path), asked));
                 continue;
             }
-            // changed while the run read it: the reads are of the old text, the hash of the new one
+            // The file changed while the run read it: the reads are of the old text, the hash of the new one.
             if self.read_marks.get(&path).is_some_and(|then| !then.stands(Path::new(&path))) {
                 return None;
             }
@@ -5922,7 +5315,6 @@ impl Machine<'_> {
     }
 }
 
-/// Counter that handed out a register: recorded one, or the one its name came from.
 fn origin_of(origins: &[((RegKind, u16), u8)], kind: RegKind, index: i64) -> Option<u8> {
     origins
         .iter()
@@ -5931,8 +5323,6 @@ fn origin_of(origins: &[((RegKind, u16), u8)], kind: RegKind, index: i64) -> Opt
         .map(|(_, c)| *c)
 }
 
-/// The cached trees in `bytes`, read from `file`, or why unusable; `None`
-/// when the file was empty.
 fn decode<'a>(file: &Path, bytes: &'a [u8]) -> Result<CacheFile<'a>, Option<String>> {
     if bytes.is_empty() {
         return Err(None);
@@ -5947,7 +5337,6 @@ fn same_tokens(a: &[Token], b: &[Token]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.tok == y.tok && x.span == y.span)
 }
 
-/// `text` with `len` tokens at `at` removed (if they match `orig`).
 fn cut(text: &[Token], at: usize, len: usize, orig: &[Token]) -> Option<Rc<[Token]>> {
     let slice = text.get(at..at + len)?;
     if !same_tokens(slice, orig) {
@@ -5956,9 +5345,7 @@ fn cut(text: &[Token], at: usize, len: usize, orig: &[Token]) -> Option<Rc<[Toke
     Some(text[..at].iter().chain(&text[at + len..]).copied().collect())
 }
 
-/// One definition per site, as a replay leaves them: a site met again keeps its first
-/// fact, certain only if every one was, with the last text. Each nest of environments
-/// is a site of its own ([`Machine::definition_sites`]).
+/// A site met again keeps its first fact, certain only if every one was, with the last text.
 fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
     let mut at: HashMap<super::DefSite, usize> = HashMap::default();
     let mut out: Vec<CachedDefinition> = Vec::with_capacity(definitions.len());
@@ -5979,31 +5366,23 @@ fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
     out
 }
 
-/// expl3's stack of the files being read, the document's name at its bottom (private to
-/// expl3's file module). A load pushes its file and pops it again (`\\__file_input_push:n`,
-/// `\\__file_input_pop:`).
+/// expl3's stack of files being read (`\__file_input_push:n`): every load pushes its file and pops it again.
 const FILE_STACK: &str = "g__file_stack_seq";
 
-/// The edit of a [`FILE_STACK`]: what was pushed stands behind `\\s__seq`, and then all that the
-/// stack held, whatever that is where the edit is made again.
 const PUSHED: (u32, u32, u64) = (1, u32::MAX, 0);
 
-/// What `text` pushed on the stack `base`: nothing of `base` is gone.
 fn pushed<'a>(text: &'a [Token], base: &[Token]) -> Option<&'a [Token]> {
     let held = base.get(1..)?;
     let at = text.len().checked_sub(held.len()).filter(|&at| at >= 1 && text[0].tok == base[0].tok)?;
     text[at..].iter().zip(held).all(|(x, y)| x.tok == y.tok && x.span == y.span).then(|| &text[1..at])
 }
 
-/// `text` as the middle of `base` that `edit` replaced.
 fn edit_in((head, tail, _): (u32, u32, u64), text: &[Token], base: &[Token]) -> Option<Rc<[Token]>> {
     let head = head as usize;
     let from = if tail == PUSHED.1 { head } else { base.len().checked_sub(tail as usize)? };
     Some(base.get(..head)?.iter().chain(text).chain(base.get(from..)?).copied().collect())
 }
 
-/// How many tokens a new text keeps from the start and the end of the one
-/// it replaced, when that is worth storing as an edit.
 fn edit_of(text: &[Token], base: &[Token]) -> Option<(usize, usize)> {
     const WORTH: usize = 64;
     let same = |x: &Token, y: &Token| x.tok == y.tok && x.span == y.span;
@@ -6013,14 +5392,11 @@ fn edit_of(text: &[Token], base: &[Token]) -> Option<(usize, usize)> {
     (head + tail >= WORTH).then_some((head, tail))
 }
 
-/// `text` with `orig` put in at `at`.
 fn splice_in(text: &[Token], at: usize, orig: &[Token]) -> Option<Rc<[Token]>> {
     let head = text.get(..at)?;
     Some(head.iter().chain(orig).chain(&text[at..]).copied().collect())
 }
 
-/// `text` with each of its `holes` (in order) filled from the state it is served into, and
-/// where the holes stand in the result.
 fn fill(
     text: &[Token],
     holes: &[Hole],
@@ -6032,7 +5408,6 @@ fn fill(
     for hole in holes {
         let (at, end) = (hole.at as usize, (hole.at + hole.len) as usize);
         out.extend_from_slice(text.get(from..at)?);
-        // Printed where the stored ones were: theirs is the place it is read at.
         let span = text.get(at..end)?.first()?.span;
         let start = out.len();
         out.extend(print(&hole.src, leaf, source, span)?);
@@ -6043,9 +5418,7 @@ fn fill(
     Some((out.into(), filled))
 }
 
-/// The tokens a hole's source stands for at `span`: a decimal print, one character (a space
-/// of category 10, else 12, as an engine input prints it), or an engine input's whole text,
-/// tagged as where it was read ([`Span::TAG`]).
+/// A space is category 10 and any other character 12, as an engine input prints it.
 fn print(
     src: &Src,
     leaf: &dyn Fn(Sym) -> Option<i64>,
@@ -6069,19 +5442,16 @@ fn print(
     })
 }
 
-/// `meaning` with its replacement text changed by `f`.
 fn with_text(meaning: &Meaning, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>) -> Option<Meaning> {
     with_body(meaning.as_macro()?, f).map(Meaning::Macro)
 }
 
-/// `mac` with its replacement text changed by `f`.
 fn with_body(mac: &MacroDef, f: impl FnOnce(&[Token]) -> Option<Rc<[Token]>>) -> Option<Rc<MacroDef>> {
     let mut mac = mac.clone();
     mac.replacement_text = f(&mac.replacement_text)?.into();
     Some(Rc::new(mac))
 }
 
-/// The fields a load set or cleared, as `(field, text, source)`; an empty text clears the field.
 fn metadata_changes(before: &[Metadata], after: &[Metadata]) -> Vec<(String, String, String)> {
     let of = |list: &[Metadata], field: &str| {
         list.iter().rfind(|x| x.field == field).map(|x| (x.text.clone(), x.source.clone()))
@@ -6109,9 +5479,6 @@ mod tests {
     use crate::analysis::machine::{Analysis, Machine};
     use crate::project::config::Config;
 
-    /// A file taken back gives its number to the next one, and digests name that one by its
-    /// path. Bug class pinned: a name kept per file number outlives its file, so two texts
-    /// digest alike.
     #[test]
     fn a_file_taken_back_leaves_no_name_for_digests() {
         let cfg = Config::default();
@@ -6159,11 +5526,8 @@ mod tests {
     fn a_recording_is_appended_to_the_tree_its_root_names() {
         let mut file = CacheFile { trees: vec![tree("other", vec![]), tree("mine", vec![node(1)])] };
         let id = Some(node_id(&node(1)));
-        // The index the run kept is 1 and still is: the append goes there.
         assert_eq!(append_target(&mut file, &root_of("mine"), &[], Some(0), id).map(|t| t.0), Some(1));
-        // A run that replayed nothing may always start a chain of its own.
         assert_eq!(append_target(&mut file, &root_of("mine"), &[], None, None).map(|t| t.0), Some(1));
-        // A root nothing holds gets a tree of its own, at the front.
         assert_eq!(append_target(&mut file, &root_of("new"), &[], None, None).map(|t| t.0), Some(0));
         assert_eq!(file.trees[0].root, root_of("new"));
     }
@@ -6171,8 +5535,6 @@ mod tests {
     #[test]
     fn a_tree_inserted_under_a_run_moves_its_index_and_the_recording_is_dropped() {
         let id = Some(node_id(&node(1)));
-        // The run read a file whose tree 0 was `mine`; another process then
-        // put its own tree in front, so index 0 is now someone else's.
         let mut file = CacheFile { trees: vec![tree("theirs", vec![node(9)]), tree("mine", vec![node(1)])] };
         assert_eq!(
             append_target(&mut file, &root_of("mine"), &[], Some(0), id).map(|t| t.0),
@@ -6180,15 +5542,10 @@ mod tests {
             "found by root, not by index"
         );
         assert_eq!(file.trees[0].nodes.len(), 1, "the other tree was not written into");
-        // And when the node at that index is no longer the node that was
-        // replayed, there is nowhere sound to put the chain.
         let mut file = CacheFile { trees: vec![tree("mine", vec![node(7)])] };
         assert_eq!(append_target(&mut file, &root_of("mine"), &[], Some(0), id).map(|t| t.0), None);
     }
 
-    /// Cache files carry no version field: a file this build cannot decode (damaged, cut
-    /// short, or another layout under a pinned `SATEX_CACHE_GUARD`) is a miss with a reason,
-    /// rebuilt by the run, never a panic.
     #[test]
     fn a_cache_file_that_does_not_decode_is_a_miss() {
         let path = Path::new("package-x-d0-0.postcard");
@@ -6202,7 +5559,6 @@ mod tests {
     #[test]
     fn a_tree_truncated_away_under_a_run_drops_the_recording() {
         let id = Some(node_id(&node(1)));
-        // MAX_TREES pushed `mine` off the end while this run was reading.
         let trees = (0..MAX_TREES).map(|i| tree(&format!("other{i}"), vec![node(9)])).collect();
         let mut file = CacheFile { trees };
         assert_eq!(append_target(&mut file, &root_of("mine"), &[], Some(0), id).map(|t| t.0), None);
@@ -6214,9 +5570,6 @@ mod tests {
         vec![("engine".to_string(), 1), (STREAMS.to_string(), streams)]
     }
 
-    /// A chain that never touched a `\read` stream is stored with that part
-    /// open, so a run with other streams open finds it (datatool-base kept
-    /// three identical 20 MB trees, one per stream state of the documents).
     #[test]
     fn a_chain_that_read_no_stream_serves_every_stream_state() {
         let mut file = CacheFile { trees: Vec::new() };
@@ -6225,14 +5578,10 @@ mod tests {
         assert_eq!(file.trees[0].root, streams_root(ANY));
         assert_eq!(tree_for(&file, &streams_root(7), None, None), Some(0), "other streams fit");
         assert_eq!(tree_for(&file, &[("engine".to_string(), 2), (STREAMS.to_string(), 7)], None, None), None);
-        // A second run with other streams that again read none appends to the same tree.
         assert_eq!(append_target(&mut file, &streams_root(7), &[STREAMS], None, None), Some((0, None)));
         assert_eq!(file.trees.len(), 1);
     }
 
-    /// Soundness: a chain that read a stream never lands in a tree leaving the streams open.
-    /// Continuing one, it gets a tree keyed by its streams, with the open tree's nodes copied
-    /// (they read none).
     #[test]
     fn a_chain_that_read_a_stream_is_keyed_by_the_streams() {
         let mut first = node(1);
@@ -6245,10 +5594,8 @@ mod tests {
         assert_eq!(file.trees.len(), 2, "the open tree stays for other stream states");
         assert_eq!(file.trees[0].root, streams_root(5));
         assert_eq!(file.trees[0].nodes.iter().map(|n| n.parent).collect::<Vec<_>>(), vec![None, Some(0)]);
-        // The new tree is found first for its streams, the open one for others.
         assert_eq!(tree_for(&file, &streams_root(5), None, None), Some(0));
         assert_eq!(tree_for(&file, &streams_root(6), None, None), Some(1));
-        // From the root, a chain that read a stream starts its own exact tree.
         let mut file = CacheFile { trees: vec![tree("x", vec![])] };
         file.trees[0].root = streams_root(ANY);
         assert_eq!(append_target(&mut file, &streams_root(5), &[], None, None), Some((0, None)));
@@ -6256,9 +5603,6 @@ mod tests {
         assert_eq!(file.trees[1].root, streams_root(ANY));
     }
 
-    /// One load stores several chains from its root: the one over a nested load, by a copy of the
-    /// run, and those read after it. Pins: one that read no stream got a tree of its own in front
-    /// of the tree keyed by the streams, so no later load found the chain over the nested load.
     #[test]
     fn a_chain_that_read_no_stream_joins_the_tree_its_load_reads() {
         let mut file = CacheFile { trees: Vec::new() };
@@ -6266,17 +5610,12 @@ mod tests {
         file.trees[0].nodes.push(node(1));
         assert_eq!(append_target(&mut file, &streams_root(5), &[STREAMS], None, None), Some((0, None)));
         assert_eq!(file.trees.len(), 1, "one tree holds both chains");
-        // In another stream state nothing fits: that chain is stored for every state.
         assert_eq!(append_target(&mut file, &streams_root(7), &[STREAMS], None, None), Some((0, None)));
         assert_eq!(file.trees.iter().map(|t| t.root.clone()).collect::<Vec<_>>(), [streams_root(ANY), streams_root(5)]);
-        // Read first for the streams it is keyed by, though the open one stands in front.
         assert_eq!(tree_for(&file, &streams_root(5), None, None), Some(1));
         assert_eq!(tree_for(&file, &streams_root(7), None, None), Some(0));
     }
 
-    /// scrbook logs every edge each time it is drawn: 2.6M, 10 times more than distinct.
-    /// Copies a replay adds to no effect are dropped, except reads after a definition maker
-    /// (their charge may differ). Makers all stay: each counts a definition.
     #[test]
     fn an_edge_drawn_again_to_no_effect_is_stored_once() {
         let (a, b) = (VRef::Table(0), VRef::Table(1));
@@ -6298,10 +5637,8 @@ mod tests {
         assert_eq!(kinds, vec![raw, read, maker, maker, read]);
     }
 
-    /// The hook and the kernel cache are process-wide: these run one at a time.
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Clears the hook however the test ends.
     struct Hooked;
 
     impl Drop for Hooked {
@@ -6315,12 +5652,9 @@ mod tests {
         Hooked
     }
 
-    /// Bug: a load that never ended (libertinus under LuaTeX, on an unknown font loader) ran 11 minutes at a limit of
-    /// 10 and was never asked.
     #[test]
     fn a_cache_build_is_outside_the_clock_for_the_length_of_the_limit() {
         let s = std::time::Duration::from_secs;
-        // (elapsed, built, limit) and what counts
         let rows = [
             ((90, 80, 600), 10),
             ((700, 650, 600), 100),
@@ -6335,8 +5669,7 @@ mod tests {
         }
     }
 
-    /// No wall clock: a debug build on a busy machine reads the kernel
-    /// past `limits.seconds`, and a truncated kernel is never cached.
+    /// A truncated kernel is never cached, and a debug build on a busy machine can exceed a time limit.
     fn unclocked() -> crate::project::config::Limits {
         crate::project::config::Limits { seconds: 0, ..Default::default() }
     }
@@ -6353,11 +5686,9 @@ mod tests {
         }
     }
 
-    /// One kernel cache for every test here, as `tests/it/package_cache.rs` does.
     fn kernel() -> &'static Path {
         static KERNEL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
         KERNEL.get_or_init(|| {
-            // The integration tests' kernel cache: kept across runs, keyed by the interpreter's digest.
             let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("target/scratch/test-kernel");
             std::fs::create_dir_all(&dir).expect("the shared kernel directory");
             Machine::analyze("\\relax\n", Some(&dir.join("kernel.tex")), &test_config(&dir));
@@ -6365,9 +5696,6 @@ mod tests {
         })
     }
 
-    /// A package whose last lines read a name the preamble may define, so a
-    /// second run replays the front of it and records the rest: that is the
-    /// run that holds an index into a tree someone else can move.
     const GUARD: &str = "\\ProvidesPackage{guard}[2020/01/01 v1]\n\\def\\guardone{1}\n\\relax\n\
 \\def\\guardtwo{2}\n\\relax\n\\ifdefined\\userflag\\def\\guardflagged{}\\fi\n\\def\\guardthree{3}\n";
 
@@ -6377,7 +5705,6 @@ mod tests {
         dir
     }
 
-    /// Puts the package and the kernel cache into `dir`.
     fn fill(dir: &Path) {
         let cache = dir.join("cache");
         std::fs::create_dir_all(&cache).expect("temporary directory");
@@ -6405,8 +5732,6 @@ mod tests {
     const FLAGGED: &str =
         "\\documentclass{article}\n\\def\\userflag{}\n\\usepackage{guard}\n\\begin{document}\\relax\\end{document}\n";
 
-    /// The cache file the run used for `package`: never its lock or a
-    /// temporary, which share its name's start.
     fn cache_of(analysis: &Analysis, package: &str) -> Option<PathBuf> {
         analysis.package_caches.iter().find(|(name, ..)| name == package).map(|(_, path, _)| PathBuf::from(path))
     }
@@ -6415,7 +5740,6 @@ mod tests {
         analysis.package_caches.iter().rev().find(|(name, ..)| name == package).map(|(.., state)| state.clone())
     }
 
-    /// Rewrite cache as a second process would: insert `bogus` trees, optionally keep existing.
     fn sabotage(path: &Path, bogus: usize, keep: bool) {
         let Ok(bytes) = std::fs::read(path) else { return };
         let Ok(mut file) = decode(path, &bytes) else { return };
@@ -6429,7 +5753,6 @@ mod tests {
         crate::caches::keep(path, &file);
     }
 
-    /// Facts a run learned (for comparing sabotaged cache vs. direct read).
     fn facts(a: &Analysis) -> Vec<String> {
         let mut out: Vec<String> = a
             .facts
@@ -6443,12 +5766,9 @@ mod tests {
         out
     }
 
-    /// Insert `bogus` trees while storing (optionally keep existing tree).
-    /// Tests the window between segment selection and store.
     fn grafting(name: &str, bogus: usize, keep: bool) -> (Option<u32>, Option<usize>) {
         let _serial = crate::util::lock(&SERIAL);
         let dir = project(name);
-        // First run records package; second replays what fits, records rest (holds tree index).
         let first = analyze(&dir, PLAIN);
         assert_eq!(state_of(&first, "guard").as_deref(), Some("stored"), "{:?}", first.package_caches);
         let target_file = cache_of(&first, "guard").expect("a cache for guard");
@@ -6464,13 +5784,10 @@ mod tests {
         let second = analyze(&dir, FLAGGED);
         drop(_hooked);
         let seen = LAST_APPEND.with_borrow(Clone::clone);
-        // The sabotage ran before the first store; a package may store more
-        // chains after it (one per stretch between nested loads).
         let (_, parent, target, chain) =
             seen.iter().find(|(n, ..)| n == "guard").cloned().expect("guard reached the store");
         assert!(chain > 0, "the run recorded something to store");
 
-        // Bogus trees keep their original node; nothing unread was written.
         let bytes = std::fs::read(&target_file).expect("the cache is readable");
         let file = decode(&target_file, &bytes).expect("the cache decodes");
         for (i, t) in file.trees.iter().enumerate() {
@@ -6478,14 +5795,12 @@ mod tests {
                 assert_eq!(t.nodes.len(), 1, "tree {i} was grafted into: {:?}", t.root);
             }
         }
-        // Chain went under this package's root or nowhere.
         match target {
             Some(t) => {
                 assert!(
                     !file.trees[t].root.first().is_some_and(|(root, _)| root.starts_with("bogus")),
                     "the chain went under a root this run never read"
                 );
-                // Stored after the lines that still held were replayed.
                 let state = state_of(&second, "guard").unwrap_or_default();
                 assert!(state.ends_with("stored") && !state.starts_with("not"), "{:?}", second.package_caches);
             }
@@ -6494,7 +5809,6 @@ mod tests {
                 assert_eq!(state_of(&second, "guard").as_deref(), Some(REWRITTEN), "{:?}", second.package_caches);
             }
         }
-        // Later run against rewritten cache reports same facts as direct read (same directory).
         let after = analyze(&dir, FLAGGED);
         for entry in std::fs::read_dir(dir.join("cache")).expect("cache").flatten() {
             if entry.file_name().to_string_lossy().starts_with("package-") {
@@ -6511,8 +5825,6 @@ mod tests {
         if !installed() {
             return;
         }
-        // Index 0 is someone else's tree now, so a store that trusted the
-        // index it kept would push this package's segments under it.
         let (_, target) = grafting("insert", 1, true);
         assert_ne!(target, Some(0), "the chain went to the tree that was pushed in front");
     }
@@ -6525,9 +5837,6 @@ mod tests {
         grafting("truncate", MAX_TREES, false);
     }
 
-    /// A segment that fits but cannot be applied (bytes that do not decode) yields to a
-    /// sibling. Before, every run stopped at it and recorded the package again, appending a
-    /// sibling no run ever reached.
     #[test]
     fn a_segment_that_cannot_be_applied_yields_to_its_sibling() {
         if !installed() {
@@ -6539,7 +5848,6 @@ mod tests {
         let path = cache_of(&first, "guard").expect("a cache for guard");
         let bytes = std::fs::read(&path).expect("the cache");
         let mut file = decode(&path, &bytes).expect("the cache decodes");
-        // Each first segment moves to the end; a copy that cannot be decoded takes its place.
         for tree in &mut file.trees {
             let firsts: Vec<usize> = (0..tree.nodes.len()).filter(|&i| tree.nodes[i].parent.is_none()).collect();
             for at in firsts {
@@ -6562,10 +5870,6 @@ mod tests {
         }
     }
 
-    /// Two runs reading a package at once each store its lines, so the tree holds them twice,
-    /// each copy with one document's rest below. Both fit either document, so a later run goes
-    /// on below both. Bug pinned: it went on below the newest alone, and the other document
-    /// read the package again.
     #[test]
     fn documents_that_store_a_package_at_once_are_both_served() {
         if !installed() {
@@ -6574,12 +5878,10 @@ mod tests {
         let _serial = crate::util::lock(&SERIAL);
         let dir = project("at-once");
         let direct = [PLAIN, FLAGGED].map(|doc| facts(&analyze(&dir, doc)));
-        // the same paths, as the facts name them, with no package cached
         std::fs::remove_dir_all(&dir).expect("removed");
         fill(&dir);
         let first = analyze(&dir, PLAIN);
         let path = cache_of(&first, "guard").expect("a cache for guard");
-        // The second run finds no cache, and the first one's is there when it stores.
         let theirs = std::fs::read(&path).expect("the cache");
         std::fs::remove_file(&path).expect("removed");
         let once = std::cell::Cell::new(false);
@@ -6603,8 +5905,6 @@ mod tests {
         }
     }
 
-    /// A package that leaves an `\openin` stream half read, a counter
-    /// stepped, a switch of its own and a name built in part.
     const STREAMY: &str = "\\ProvidesPackage{streamy}[2020/01/01 v1]\n\\newread\\streamyin\n\
 \\openin\\streamyin=streamy-data.tex\n\\read\\streamyin to\\streamyline\n\\stepcounter{section}\n\
 \\newif\\ifstreamy\n\\expandafter\\def\\csname streamy@\\streamyline\\endcsname{}\n\\relax\n";
@@ -6638,10 +5938,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Typed digits are named by counters the run steps as it reads: the user's lines begun
-    /// (with TeX's steps then) and the digits made at a step. A package that reads lines or
-    /// makes digits, served from its cache, left both counters where they stood, so later
-    /// numbers got other names and the runs explored in another order.
     #[test]
     fn a_replay_leaves_the_counters_names_are_made_of_where_a_read_does() {
         if !installed() {
@@ -6667,9 +5963,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A package that loads another is stored in parts, the other served again while its
-    /// request is recorded. Each counts as one package read and one served later: the progress
-    /// line added such a package to both numbers.
     #[test]
     fn a_nested_package_counts_once() {
         if !installed() {
@@ -6682,14 +5975,12 @@ mod tests {
         let doc = "\\documentclass{article}\n\\usepackage{outer}\n\\begin{document}\\relax\\end{document}\n";
         let first = analyze(&dir, doc);
         let caches = cache_of(&first, "guard").and_then(|c| Some(c.parent()?.to_path_buf())).expect("guard stored");
-        // every load has one cache file
         let files = std::fs::read_dir(&caches).expect("caches").flatten();
         let stored = files.filter(|f| {
             let name = f.file_name().to_string_lossy().into_owned();
             name.ends_with(".postcard") && name.starts_with("package-")
         });
         assert_eq!(crate::util::progress::packages(&caches), (0, stored.count()));
-        // A copy of the folder stands for a later process, which only finds them stored.
         let later = dir.join("later");
         std::fs::create_dir_all(&later).expect("later");
         for file in std::fs::read_dir(&caches).expect("caches").flatten() {

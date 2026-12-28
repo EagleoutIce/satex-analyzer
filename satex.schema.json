@@ -8303,6 +8303,43 @@
           },
           "type": "array"
         },
+        "tools": {
+          "properties": {
+            "bibunits": {
+              "default": "bibtex",
+              "type": "string"
+            },
+            "cite": {
+              "default": "bibtex",
+              "type": "string"
+            },
+            "glossaries": {
+              "default": "makeglossaries",
+              "type": "string"
+            },
+            "glossaries-extra": {
+              "default": "makeglossaries",
+              "type": "string"
+            },
+            "imakeidx": {
+              "default": "makeindex",
+              "type": "string"
+            },
+            "index": {
+              "default": "makeindex",
+              "type": "string"
+            },
+            "makeidx": {
+              "default": "makeindex",
+              "type": "string"
+            },
+            "natbib": {
+              "default": "bibtex",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "unpack": {
           "default": [],
           "description": "docstrip batch files (.ins) whose products the run may read. A package given as an archive or folder sets them to the ones it ships",

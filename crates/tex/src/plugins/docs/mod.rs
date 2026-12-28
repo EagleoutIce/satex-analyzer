@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::plugins::provider::packages::PackageList;
 use crate::project::config::DocsConfig;
 
 /// Whether an entry documents a command for users or its implementation.
@@ -189,8 +190,8 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
 }
 
 /// What the package `file` is, in a line, best source first: the
-/// installation's catalogue (`tlpkg/texlive.tlpdb`'s `shortdesc`), the
-/// first sentence of its README, the text of its `\ProvidesPackage`.
+/// installation's package list, the first sentence of its README, the text
+/// of its `\ProvidesPackage`.
 pub fn about(config: &DocsConfig, file: &Path) -> Option<String> {
     catalogue_of(file)
         .and_then(|c| c.line(file).map(str::to_string))
@@ -198,8 +199,8 @@ pub fn about(config: &DocsConfig, file: &Path) -> Option<String> {
         .or_else(|| provided(&crate::util::read_to_string(file).ok()?))
 }
 
-/// A TeX Live database's `shortdesc` of each run file's package, by the
-/// file's path below the directory that holds `tlpkg`.
+/// What the package list of the installation `base` says of each file's
+/// package, by the file's path below `base`.
 pub struct Catalogue {
     base: PathBuf,
     lines: HashMap<String, String>,
@@ -220,28 +221,27 @@ pub fn catalogue_of(path: &Path) -> Option<Arc<Catalogue>> {
     path.ancestors().find_map(catalogue)
 }
 
-/// The catalogue in `base`'s `tlpkg/texlive.tlpdb`, read once per state of that file.
+/// The catalogue of the installation `base`, read once per state of its package list.
 fn catalogue(base: &Path) -> Option<Arc<Catalogue>> {
     /// The file's fingerprint, and what it held.
-    type Known = (u64, Option<Arc<Catalogue>>);
+    type Known = (u64, Arc<Catalogue>);
     static READ: Mutex<Option<HashMap<PathBuf, Known>>> = Mutex::new(None);
-    let print = crate::project::overlay::fingerprint(&crate::tlver::tlpdb::file(base));
+    let list = PackageList::of(base)?;
+    let print = crate::project::overlay::fingerprint(&list.file);
     let mut read = crate::util::lock(&READ);
     let read = read.get_or_insert_with(HashMap::new);
     if let Some((_, known)) = read.get(base).filter(|(then, _)| *then == print) {
-        return known.clone();
+        return Some(known.clone());
     }
-    let made = (|| {
-        let mut lines = HashMap::new();
-        for p in crate::tlver::tlpdb::read(base)?.into_iter().filter(|p| !p.shortdesc.is_empty()) {
-            for (_, file) in p.files {
-                lines.entry(file).or_insert_with(|| p.shortdesc.clone());
-            }
+    let mut lines = HashMap::new();
+    for p in list.read().into_iter().filter(|p| !p.shortdesc.is_empty()) {
+        for file in p.files {
+            lines.entry(file.path.as_str().to_string()).or_insert_with(|| p.shortdesc.clone());
         }
-        Some(Arc::new(Catalogue { base: base.to_path_buf(), lines }))
-    })();
+    }
+    let made = Arc::new(Catalogue { base: base.to_path_buf(), lines });
     read.insert(base.to_path_buf(), (print, made.clone()));
-    made
+    Some(made)
 }
 
 /// The first sentence of a README's first paragraph of prose.

@@ -146,10 +146,8 @@ fn an_image_is_looked_for_where_graphicspath_says_and_in_what_the_driver_reads()
         .filter(|o| o.kind == satex::engine::builtins::OccKind::Graphics)
         .map(|o| (o.key.clone(), o.detail.is_some()))
         .collect();
-    // pdflatex's log: `<figs/tree.png, id=1, ...>` and
-    // `! LaTeX Error: File `nowhere' not found.`
-    // TeX Live 2022's graphics joins `figs/` and the name with one more `/`, and its
-    // pdflatex logs `<figs//tree.png, …>` too.
+    // TeX Live 2022's graphics joins `figs/` and the name with one more `/`, and its pdflatex logs `<figs//tree.png,
+    // …>` too.
     assert!(found.iter().any(|(k, d)| k.replace("//", "/") == "figs/tree.png" && *d), "{found:?}");
     let missing: Vec<String> = satex::linter::lint(&analysis)
         .iter()
@@ -186,7 +184,6 @@ fn glossaries_uses_come_from_the_lines_it_writes_and_its_errors() {
     let mut declared = occurrences(&analysis, OccKind::Key);
     declared.sort();
     assert_eq!(declared, ["api", "tex"]);
-    // `\gls{missing}` reads a name of an entry's shape no call declared.
     let mut used = occurrences(&analysis, OccKind::KeyUse);
     used.sort();
     used.dedup();
@@ -214,9 +211,8 @@ fn the_acronym_package_declares_its_entries() {
 \ac{ci}
 \end{document}",
     );
-    // `\acro` exists only inside the `acronym` environment; pdflatex writes
-    // `\newacro{ci}…` and `\acronymused{ci}` to the `.aux`.
-    // Read back, `\newacro{ci}` defines `\fn@ci`, which `\ac{ci}` reads.
+    // `\acro` exists only inside the `acronym` environment. pdflatex writes `\newacro{ci}…` and `\acronymused{ci}` to
+    // the `.aux`. Read back, `\newacro{ci}` defines `\fn@ci`, which `\ac{ci}` reads.
     use satex::engine::builtins::OccKind;
     assert_eq!(occurrences(&analysis, OccKind::Label), ["ci"]);
     let mut used = occurrences(&analysis, OccKind::Ref);
@@ -262,8 +258,6 @@ fn etoolbox_document_hooks_are_the_kernel_hooks() {
 \fromendpreamble\frombegin\fromafterpreamble\fromafterendpreamble
 \end{document}",
     );
-    // etoolbox defines these in terms of `begindocument…` and `enddocument…`
-    // from LaTeX 2020-10-01 on, so they run where those hooks run.
     assert_eq!(
         marks(&analysis),
         [
@@ -298,7 +292,6 @@ fn etoolbox_environment_hooks_are_the_generic_env_hooks() {
 \begin{document}\begin{quote}x\end{quote}\beforequote\afterquote\end{document}",
     );
     assert_eq!(marks(&analysis), ["mark before", "mark begin", "mark end", "mark after"]);
-    // Both hooks run outside the environment's group, so their definitions stay for the body.
     for (name, text) in [("beforequote", "b"), ("afterquote", "a")] {
         assert_eq!(body(&analysis, name), text, "\\{name}");
     }
@@ -335,8 +328,6 @@ fn cleveref_and_hyperref_references_are_observed_from_the_names_they_test() {
 \autoref{sec:intro} \nameref{sec:missing}
 \end{document}",
     );
-    // pdflatex, first run: `Reference `⟨key⟩' on page 1 undefined` for
-    // exactly these keys.
     let mut refs = occurrences(&analysis, satex::engine::builtins::OccKind::Ref);
     refs.sort();
     refs.dedup();
@@ -361,8 +352,6 @@ fn cleveref_reads_every_label_of_a_list() {
     assert_eq!(refs, ["a", "b", "c"], "{refs:?}");
 }
 
-/// Biblatex's control file names the databases in `bcf:datasource` alone. Bug pinned: its data model
-/// lists the field `library`, and beside a `library.bib` that element was read as a database the document names.
 #[test]
 fn biblatex_citations_and_resources_are_observed_from_what_it_writes() {
     if !installed() {
@@ -404,8 +393,6 @@ fn acro_acronyms_are_observed_from_what_acro_writes_and_its_errors() {
 \end{document}",
     );
     use satex::engine::builtins::OccKind;
-    // pdflatex writes `\ACRO{recordpage}{ci}…` for each use of `ci` and
-    // stops with `Package acro Error: You've requested acronym `xx'`.
     let mut declared = occurrences(&analysis, OccKind::Key);
     declared.sort();
     assert_eq!(declared, ["cd", "ci"]);
@@ -421,7 +408,6 @@ fn acro_acronyms_are_observed_from_what_acro_writes_and_its_errors() {
     assert_eq!(missing, ["xx"]);
 }
 
-/// A document on disk, so that `\input` reads real files.
 fn analyze_in(dir: &std::path::Path, source: &str) -> Analysis {
     let main = dir.join("doc.tex");
     std::fs::write(&main, source).unwrap();
@@ -438,10 +424,8 @@ fn a_load_at_the_very_end_of_an_input_file_still_happens() {
     if !installed() {
         return;
     }
-    // `\usepackage` and `\documentclass` end in `\@ifnextchar[`, whose `\futurelet` looks past the file's end.
-    // tex.web §§ 336-339 end only a scan in progress, so the look-ahead reads on in the file that opened
-    // this one. pdflatex loads the package in every shape below: `\meaning\numberwithin` is amsmath's
-    // `\protected macro:->\__cmd_start:nNNnnn …`.
+    // `\@ifnextchar[` looks past the file's end, and tex.web §§ 336-339 end only a scan in progress, so it reads on in
+    // the file that opened this one.
     let dir = crate::support::tmp_root().join(format!("satex-endload-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -456,14 +440,11 @@ fn a_load_at_the_very_end_of_an_input_file_still_happens() {
         assert!(loaded(&analysis, "amsmath"), "{shape}: {:?}", names(&analysis));
         assert!(defined(&analysis, "numberwithin"), "{shape}: amsmath did not run");
     }
-    // A nested `\input` that is itself the last line.
     std::fs::write(dir.join("cfg.tex"), "\\input{deeper.tex}").unwrap();
     std::fs::write(dir.join("deeper.tex"), "\\usepackage{amsmath}").unwrap();
     let analysis = analyze_in(&dir, document);
     assert!(loaded(&analysis, "amsmath"), "nested: {:?}", names(&analysis));
     assert!(defined(&analysis, "numberwithin"), "nested: amsmath did not run");
-    // The same for a class, which is what makes the rest of the document
-    // readable at all.
     std::fs::write(dir.join("cls.tex"), "\\documentclass{article}").unwrap();
     let analysis = analyze_in(&dir, "\\input{cls.tex}\n\\begin{document}\\end{document}\n");
     assert!(loaded(&analysis, "article"), "class: {:?}", names(&analysis));
@@ -471,13 +452,10 @@ fn a_load_at_the_very_end_of_an_input_file_still_happens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The names of everything the run loaded, for a failure message.
 fn names(analysis: &Analysis) -> Vec<String> {
     analysis.facts.loads.iter().map(|load| load.name.clone()).collect()
 }
 
-/// A beamer theme read on its own uses beamer's names: the packages on disk
-/// say beamer defines them, so the file is read after it, and says so.
 #[test]
 fn a_theme_is_read_after_the_class_it_expects() {
     if !installed() {
@@ -501,7 +479,6 @@ fn a_theme_is_read_after_the_class_it_expects() {
     assert!(undefined(&Machine::analyze(source, Some(&path), &off)) > 0);
 }
 
-/// The run of the installed package `name` alone, and what it was read after.
 #[cfg(test)]
 fn alone(name: &str) -> Option<(Analysis, Vec<String>)> {
     let request = crate::support::config().distribution_request();
@@ -517,15 +494,12 @@ fn alone(name: &str) -> Option<(Analysis, Vec<String>)> {
     Some((analysis, said))
 }
 
-/// The classes `analysis` loaded.
 #[cfg(test)]
 fn classes(analysis: &Analysis) -> Vec<&str> {
     let class = |l: &&satex::analysis::facts::Load| l.kind == satex::engine::builtins::LoadKind::Class;
     analysis.facts.loads.iter().filter(class).map(|l| l.name.as_str()).collect()
 }
 
-/// That a class loads a package is no need of the package: hu-berlin-letter loads fontspec and with it luaotfload,
-/// unigrazpub loads doclicense, and fancyslides loads tikz, whose commands tikz-3dplot uses.
 #[test]
 fn a_package_is_not_read_under_a_class_that_only_loads_it() {
     if !installed() {
@@ -537,7 +511,6 @@ fn a_package_is_not_read_under_a_class_that_only_loads_it() {
         match name {
             "tikz-3dplot" => assert!(said.iter().any(|m| m.starts_with("read after tikz,")), "{name}: {said:?}"),
             "doclicense" => assert!(said.is_empty(), "{name}: {said:?}"),
-            // `\directlua` is no name a file defines
             _ => assert!(
                 said.iter().all(|m| m.starts_with("read with lualatex,")) && !said.is_empty(),
                 "{name}: {said:?}"
@@ -546,7 +519,6 @@ fn a_package_is_not_read_under_a_class_that_only_loads_it() {
     }
 }
 
-/// envlab raises an error unless `\makelabels` is defined, and the error names a letter class.
 #[test]
 fn a_package_that_stops_without_a_class_is_read_under_it() {
     if !installed() {
@@ -557,7 +529,6 @@ fn a_package_that_stops_without_a_class_is_read_under_it() {
     assert!(said.iter().any(|m| m.contains("raises an error")), "{said:?}");
 }
 
-/// A test with an error behind it needs what it tests, and one without does not.
 #[test]
 fn a_test_needs_a_class_only_where_an_error_follows() {
     if !installed() {
@@ -617,13 +588,10 @@ fn a_package_alone_is_read_as_a_document_loads_it() {
     assert_eq!(text.as_deref(), Some("alonedemo.sty"));
     let own = loaded.facts.defs.iter().find(|d| loaded.interner.name(d.name) == "__alonedemo_orphan:").unwrap();
     assert_eq!((own.package, own.span.file), (None, loaded.main_file));
-    // By itself, as before: no document, no package.
     let bare = Config { load: Load { alone: String::new(), ..cfg.load.clone() }, ..cfg };
     assert!(!errors(&Machine::analyze(source, Some(&path), &bare)).is_empty());
 }
 
-/// A package using a command it never loads is read again with the package on disk that defines it,
-/// found by the names definers define, which the kernel's own definitions are written with (satex finds them itself).
 #[test]
 fn an_unloaded_package_is_found_by_what_it_defines() {
     if !installed() {
@@ -640,7 +608,6 @@ fn an_unloaded_package_is_found_by_what_it_defines() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// soul spaces text word by word, reading `\textbackslash` as one token (soul.sty `\SOUL@splittoken`). pdflatex: no error.
 #[test]
 fn soul_spaces_a_text_with_a_command_in_it() {
     if !crate::support::installed() {
@@ -651,12 +618,7 @@ fn soul_spaces_a_text_with_a_command_in_it() {
     );
 }
 
-/// Soul sets each word at `\hsize1sp` and takes its lines apart with `\lastbox`, so it needs
-/// the word's lines. A named operator is a `\mathop{…}` group, a box like any other (tex.web § 749).
-/// pdflatex: no error.
-/// Bug: an unknown-size `\mathop{…}` left the word's lines unknown, so soul's `\lastbox` and `\ifdim`
-/// parted paths (1.5k forks for one word, "Reconstruction failed" on some), and a thesis line in `\min`
-/// hit its step limit.
+/// tex.web § 749: a named operator is a `\mathop{…}` group, a box like any other.
 #[test]
 fn soul_underlines_a_named_operator_on_one_path() {
     if !crate::support::installed() {
@@ -670,11 +632,6 @@ fn soul_underlines_a_named_operator_on_one_path() {
     assert!(raised.is_empty(), "{raised:?}");
 }
 
-/// Soul counts a word's lines with `\lastbox`. Math in the word is one `\hbox`, which no line
-/// break splits, so the word is one line whatever the formula's size (tex.web § 863). satex need not size
-/// a radical or a list: the one line is known. pdflatex: no error.
-/// Bug: a formula of unknown size left the word's lines unknown, so every `\lastbox`/`\ifvoid` round parted
-/// paths (about 1.5k forks per word).
 #[test]
 fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
     if !crate::support::installed() {
@@ -691,10 +648,8 @@ fn soul_underlines_a_formula_it_cannot_size_in_a_few_paths() {
 }
 
 /// Soul sets each token of a word alone and adds widths until they equal the syllable's
-/// (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so the test decides only
-/// where that width is a number: a radical is sized as TeX sizes it (tex.web § 737). pdflatex: no error.
-/// Bug: `\sqrt` left its formula of unknown size, so the test parted paths at every letter beside it
-/// (612 and 1k forks, runs cut short), and "Reconstruction failed" stayed possible.
+/// (`\ifdim\SOUL@syllwidth=\SOUL@syllgoal`). Both sides hold the formula's width, so the test decides only where that
+/// width is a number: a radical is sized as TeX sizes it (tex.web § 737). pdflatex: no error.
 #[test]
 fn soul_underlines_letters_around_a_radical_on_one_path() {
     if !crate::support::installed() {
@@ -710,12 +665,10 @@ fn soul_underlines_letters_around_a_radical_on_one_path() {
     }
 }
 
-/// soul's width test stays undecided once per token and once at the word's end: far below the bug's 1.5k forks.
+/// soul's width test stays undecided once per token and once at the word's end.
 #[cfg(test)]
 const SOUL_FEW_FORKS: u64 = 32;
 
-/// Only a heading is a section: an index or glossary line written onward has no level and is none
-/// (`\mark` is a primitive, so an empty level would always find its running head).
 #[test]
 fn index_and_glossary_lines_are_no_sections() {
     let analysis = crate::support::analyze_latex(
@@ -732,8 +685,6 @@ fn index_and_glossary_lines_are_no_sections() {
     assert!(!sections.contains(&"page"), "{sections:?}");
 }
 
-/// The document's findings for `source`, which reads `package` from a tree outside the project, as an installed
-/// package is.
 fn with_library_package(tag: &str, package: (&str, &str), source: &str) -> Vec<satex::queries::query::Record> {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
     let (project, library) = (dir.join("project"), dir.join("library/tex/latex").join(package.0));
@@ -748,7 +699,6 @@ fn with_library_package(tag: &str, package: (&str, &str), source: &str) -> Vec<s
     satex::linter::lint(&analysis).into_iter().filter(|r| r["origin"] == "document").collect()
 }
 
-/// The one error among `found`: its rule, line and message.
 fn only_error(found: &[satex::queries::query::Record]) -> (String, u64, String) {
     let errors: Vec<_> = found.iter().filter(|r| r["severity"] == "error").collect();
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -756,16 +706,10 @@ fn only_error(found: &[satex::queries::query::Record]) -> (String, u64, String) 
     (text("code"), errors[0]["line"].as_u64().unwrap_or_default(), text("message"))
 }
 
-/// The line of `source` that starts with `text`, counted from one.
 fn line_of(source: &str, text: &str) -> u64 {
     source.lines().position(|line| line.starts_with(text)).expect("the line") as u64 + 1
 }
 
-/// An error is the author's wherever the document's own code caused it. A package loaded by
-/// `\AtBeginDocument` code is read while the kernel's `\begin{document}` runs: no line of the document asks for
-/// it there, so its load stands in latex.ltx. Bug pinned (hyperref loaded from the hook, nameref's "Sorting rule
-/// applied too late"): the error counted as library code's and the list was clean where LaTeX stops. Such a load
-/// is none after the preamble either: LaTeX still takes it there.
 #[test]
 fn an_error_of_a_package_a_hook_loads_stands_at_the_document_s_call() {
     if !installed() || !crate::support::kernel_has("DeclareHookRule") {
@@ -778,9 +722,6 @@ fn an_error_of_a_package_a_hook_loads_stands_at_the_document_s_call() {
     assert!(message.contains("applied too late"), "{message}");
 }
 
-/// LaTeX stops at a missing file whoever asks for it, so a file an installed package needs and the
-/// installation lacks is the document's error, at the line that loads the package. Bug pinned (a class whose
-/// helper package was not installed): the finding stood in the library file and the list showed no error.
 #[test]
 fn a_file_a_package_misses_is_missing_at_the_document_s_load() {
     if !installed() {
@@ -793,9 +734,6 @@ fn a_file_a_package_misses_is_missing_at_the_document_s_load() {
     assert!(message.starts_with("reading zzneeds: ") && message.contains("zzabsentfromanytree"), "{message}");
 }
 
-/// What `load.expect` reads first is no request the file's text makes, so an error raised in it has no
-/// line of the author's to stand at. Bug pinned (a `.dtx` whose detected class needs another engine): the error
-/// stood at a line of the document satex makes for a package alone, a file that does not exist.
 #[test]
 fn an_error_of_what_the_file_expects_is_not_the_file_s() {
     if !installed() {
@@ -820,9 +758,6 @@ fn an_error_of_what_the_file_expects_is_not_the_file_s() {
     assert!(made_up.is_empty(), "{made_up:?}");
 }
 
-/// `expl-syntax-left-on` judges the kernel's own `\ExplSyntaxOn` flag at the run's end. A lone
-/// `\catcode`\_=11` leaves `_` a letter without expl3 syntax on, which `catcode-left-changed` already reports. Bug
-/// pinned: the rule read the catcode of `_` and blamed `\ExplSyntaxOn` for it.
 #[test]
 fn a_lone_underscore_catcode_is_no_expl_syntax() {
     let run = |body: &str| {
@@ -835,11 +770,6 @@ fn a_lone_underscore_catcode_is_no_expl_syntax() {
     assert!(!run("\\ExplSyntaxOn\\ExplSyntaxOff").contains(&"expl-syntax-left-on".to_string()));
 }
 
-/// A `\span` puts nothing on its cell's list, so a rule row (`\multispan…\unskip\leaders\hrule`) is as
-/// wide as its glue, and longtable reads its column widths off the chunk's last row.
-///
-/// Bug: an item of unknown kind stood for the `\span`, the `\unskip` made the cell's width unknown, and longtable's
-/// saved row ran as unknown text: "floats and marginpars not allowed in a longtable" on a correct table.
 #[test]
 fn a_rule_row_leaves_the_widths_of_a_longtable_known() {
     if !installed() {
@@ -851,4 +781,77 @@ fn a_rule_row_leaves_the_widths_of_a_longtable_known() {
     let analysis = analyze(source);
     let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
     assert!(raised.is_empty(), "{raised:?}");
+}
+
+fn loads_of(name: &str, files: &[(&str, &str)], source: &str) -> Vec<String> {
+    let dir = crate::support::tmp_root().join(format!("satex-loads-{name}-{}", std::process::id()));
+    let dir = crate::support::scratch_dir(dir);
+    for (file, text) in files {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+    let row = |l: &satex::analysis::facts::Load| {
+        let by = l.by.map_or("-", |by| analysis.interner.name(by));
+        let sure = if l.certain { "certain" } else { "maybe" };
+        format!(
+            "{} {} {by} {} {sure} {}:{}",
+            l.name,
+            l.status.as_str(),
+            l.depth,
+            analysis.short_name(l.span.file),
+            l.span.line
+        )
+    };
+    let ending =
+        |l: &satex::analysis::facts::Load| l.name.rsplit_once('.').map_or("", |(_, ending)| ending).to_string();
+    analysis
+        .facts
+        .loads
+        .iter()
+        .filter(|l| ["", "tex"].contains(&&*ending(l)) && l.name != ".tex" && l.name != "article")
+        .map(row)
+        .collect()
+}
+
+/// pdflatex: "File `absent.sty' not found", then "File `chapter.tex' not found".
+#[test]
+fn a_load_the_kernel_finds_no_file_for_is_a_load() {
+    if !installed() {
+        return;
+    }
+    let asks =
+        "\\ProvidesPackage{asks}\n\\RequirePackage{absent}\n\\ifnum\\pdfuniformdeviate2=0 \\RequirePackage{rare}\\fi\n";
+    let source = "\\documentclass{article}\n\\usepackage{asks}\n\\begin{document}\n\\input{chapter}\n\\end{document}";
+    let loads = loads_of("missing", &[("asks.sty", asks)], source);
+    let expected = [
+        "asks read - 0 certain main.tex:2",
+        "absent not-found asks 1 certain asks.sty:2",
+        "rare not-found asks 1 maybe asks.sty:3",
+        "chapter.tex not-found - 0 certain main.tex:4",
+    ];
+    assert_eq!(loads, expected);
+}
+
+#[test]
+fn a_load_from_a_hook_names_the_package_that_filled_the_hook() {
+    if !installed() {
+        return;
+    }
+    let files = [
+        ("one.sty", "\\ProvidesPackage{one}\n\\AtBeginDocument{\\RequirePackage{late}}\n"),
+        ("two.sty", "\\ProvidesPackage{two}\n\\AtBeginDocument{\\RequirePackage{later}}\n\\input{two.def}\n"),
+        ("two.def", "\\AtBeginDocument{\\RequirePackage{last}\\relax}\n"),
+        ("late.sty", "\\ProvidesPackage{late}\n"),
+        ("later.sty", "\\ProvidesPackage{later}\n"),
+        ("last.sty", "\\ProvidesPackage{last}\n"),
+    ];
+    let source = "\\documentclass{article}\n\\usepackage{one,two}\n\\begin{document}\nx\n\\end{document}";
+    let loads = loads_of("hook", &files, source);
+    let asked: Vec<Vec<&str>> = loads.iter().map(|l| l.split(' ').collect()).collect();
+    let asked: Vec<(&str, &str, &str)> = asked.iter().map(|l| (l[0], l[2], l[3])).collect();
+    assert_eq!(
+        asked,
+        [("one", "-", "0"), ("two", "-", "0"), ("late", "one", "1"), ("later", "two", "1"), ("last", "two", "1")]
+    );
 }
