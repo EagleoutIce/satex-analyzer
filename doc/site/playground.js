@@ -2329,6 +2329,9 @@
         if (!ev.hasFocus) ev.focus();
       });
     });
+    // a browser puts the caret at the start of what gets the focus (a closed menu or dialog gives it back), and
+    // CodeMirror takes that for the user's own move unless it reads it within 200 ms: the editor's place is set at once
+    ev.contentDOM.addEventListener('focus', () => ev.focus());
     parent.addEventListener('contextmenu', (e) => {
       const pos = ev.posAtCoords({ x: e.clientX, y: e.clientY });
       if (pos == null) return;
