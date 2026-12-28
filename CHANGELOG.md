@@ -9,6 +9,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 
 ### Changed behavior
 - `fix` **Wrong library.** A TikZ layer missing from the list no longer names a library that has a key of that name.
+- `feat` **Rule numbers.** `--filter code=C013` selects a rule by its number.
 - `fix` **Build scripts.** A `build.lua` that starts with a `#!` line is run, not only read.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.
 - `fix` **Unset registers.** A counter or length that only one arm of an undecided test sets counts as zero in the other arm, as in TeX. It was unknown before.

@@ -92,7 +92,12 @@ impl Filter {
             Filter::Test { field, op, operand, regex } => {
                 let Some(value) = record.get(field) else { return false };
                 let text = render_field(value);
-                let bare = if field == "name" { text.strip_prefix('\\') } else { None };
+                // A name without its backslash, a rule by its number (`code=C013`).
+                let bare = match field.as_str() {
+                    "name" => text.strip_prefix('\\'),
+                    "code" => record.get("number").and_then(Json::as_str),
+                    _ => None,
+                };
                 match op {
                     Op::Eq => text == *operand || bare == Some(operand.as_str()),
                     Op::Ne => text != *operand && bare != Some(operand.as_str()),
@@ -8459,6 +8464,14 @@ mod tests {
         let had: Vec<_> = old.rest.iter().map(|r| std::sync::Arc::as_ptr(&r.record)).collect();
         let built = new.rest.iter().filter(|r| !had.contains(&std::sync::Arc::as_ptr(&r.record))).count();
         assert!(built == 0 && new.rest.len() == old.rest.len() && !had.is_empty(), "{built} of {}", new.rest.len());
+    }
+
+    #[test]
+    fn a_code_filter_takes_the_rule_s_number() {
+        let record = json!({ "code": "raised-error", "number": "C013" }).as_object().unwrap().clone();
+        let holds = |text: &str| Filter::parse(text).unwrap().accepts(&record);
+        assert!(["code=C013", "code=raised-error", "code~^C", "code!=C014 or code=C014"].into_iter().all(holds));
+        assert!(!["code!=C013", "code=C014", "code!~^C"].into_iter().any(holds));
     }
 
     #[test]
