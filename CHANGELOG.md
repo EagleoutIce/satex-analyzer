@@ -290,6 +290,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 
 ### Playground
 - `feat` **Same buttons.** A finding offers Fix, Ignore here, Ignore in project and Explain rule wherever it is shown. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
+- `fix` **Locate in PDF.** The mark on the located word no longer vanishes at once on a slow computer.
 - `fix` **Keys in the PDF.** Enter in a table adds a row, and typing `\[` adds its `\]`. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Plain TeX.** The browser builds a plain TeX document with plain TeX's own format. [`1e1e20b`](https://github.com/EagleoutIce/satex-analyzer/commit/1e1e20b)
 - `fix` **Local file names.** The browser's TeX no longer asks a server for files named like the project's own. [`1e1e20b`](https://github.com/EagleoutIce/satex-analyzer/commit/1e1e20b)

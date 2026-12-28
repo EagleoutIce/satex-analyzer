@@ -8938,10 +8938,12 @@
   };
   try { if (localStorage.getItem('satex-pdf-fold') === 'on') $('pdf-fold').click(); } catch {}
   /** The cursor's line marked on the pages, scrolled into view when it moved. */
+  // `var`: a file switch may clear these before this line runs. `pdfLocated`: the place "Locate in PDF" marked
+  var pdfMarkTimer = 0, pdfLocated = null;
   /** The "you are here" tint: gone at once, and its fade timer with it. */
-  var pdfMarkTimer = 0; // var: a file switch may clear it before this line runs
   function pdfMarksOff() {
     clearTimeout(pdfMarkTimer);
+    pdfLocated = null;
     document.querySelectorAll('#pdf-body .pdf-mark').forEach((m) => m.remove());
   }
   /** Whether a build was started to locate the cursor's place in. */
@@ -8961,7 +8963,9 @@
   /** Marks the cursor's place in the pages, and scrolls to it once the cursor moved to another line. `again`: marks only,
    * Follow on or off. `go`: scrolls whatever the line was. Returns whether there is such a place. */
   function pdfFollow(again = false, go = false) {
-    const pos = editor?.position();
+    const pos = editor?.position(), here = pos && `${state.file}:${pos.line}:${pos.character}`;
+    // the cursor's own move, told after its place was located: the mark stays
+    if (!again && here && here === pdfLocated) return;
     // every call clears the last place first: a return below never leaves it drawn (a Type caret, another file, no build)
     pdfMarksOff();
     // a drag and the builds after it keep the pages at the table (pdfHeld)
@@ -8971,7 +8975,8 @@
     // the build's lines, not the editor's: an Enter typed since moves every line below (line 5 was `\end{document}`, its
     // page number); a line the build has not seen yet scrolls nothing
     const now = editor.text(), built = (pdf.of ?? pdf.texts)?.[state.file], map = built != null && built !== now ? self.satexLayers.lineMap(now, built) : null;
-    const line = map ? map(pos.line + 1) : pos.line + 1, fresh = !!map?.changed(pos.line + 1), key = `${state.file}:${line}`, here = `${state.file}:${pos.line}:${pos.character}`;
+    const line = map ? map(pos.line + 1) : pos.line + 1, fresh = !!map?.changed(pos.line + 1), key = `${state.file}:${line}`;
+    if (go) pdfLocated = here;
     pdfStood = pdfStood === '' || pdfStood === here ? here : null;
     const moved = !pdfStood && key !== pdfLine && !fresh;
     pdfLine = key;
