@@ -2099,11 +2099,14 @@ fn opens_document(mouth: &Mouth) -> bool {
     opens
 }
 
+/// What hears a run: its analysis, and what `BetweenRuns::whole` said of it.
+type Hear = dyn Fn(&Analysis, bool);
+
 /// Hears of each build run another follows. `whole`: asked before, whether `hear` reads more of it than the rules
 /// that need only names, whose answers hold no vertex.
 pub struct BetweenRuns {
     pub whole: Box<dyn Fn() -> bool>,
-    pub hear: Box<dyn Fn(&Analysis, bool)>,
+    pub hear: Box<Hear>,
 }
 
 impl BetweenRuns {
