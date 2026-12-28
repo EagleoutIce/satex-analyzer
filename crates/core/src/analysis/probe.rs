@@ -1136,9 +1136,21 @@ fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) 
     error
 }
 
-/// Errors certain whatever the arguments are, for calls on unknown arguments in the document body. A name whose call
-/// ran out of budget or cannot be spelled gives none.
-pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, String)> {
+/// Where a command can stand besides a paragraph's start: in a line, in a formula, as a value (tex.web §§ 440, 461), and
+/// where a table's row begins (§ 785).
+const PLACES: [&str; 6] =
+    ["x", "$", "\\count255=", "\\skip255=", "\\muskip255=", "\\setbox255\\vbox{\\let\\\\\\cr\\halign{#&&#\\cr x\\cr"];
+
+#[derive(Clone, Debug)]
+pub struct CallFault {
+    pub error: String,
+    /// Raised whatever the arguments are.
+    pub certain: bool,
+}
+
+/// The first error of each command, wherever it stands, for calls on unknown arguments in the document body. A name
+/// whose call ran out of budget or cannot be spelled gives none.
+pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, CallFault)> {
     let kept = |sym| crate::util::lock(&analysis.faults).get(&sym).cloned();
     let base = Base::of(analysis, State::End);
     let share = shares(base.cfg, syms.len());
@@ -1155,7 +1167,15 @@ pub fn call_faults(analysis: &Analysis, syms: &[(Sym, Span)]) -> Vec<(Sym, Strin
         let Some((machine, read, looked)) = &*body else { return out };
         let (mut reads, mut files) = (read.clone(), looked.clone());
         let left = Cell::new(share);
-        let (found, looked) = logged(|| call_fault(&base, machine, sym, &left, &mut reads, &mut files));
+        let (found, looked) = logged(|| {
+            let mut fault = |before: &str| call_fault(&base, machine, before, sym, &left, &mut reads, &mut files);
+            let Some(error) = fault("")? else { return Ok(None) };
+            let within = candidate_environments(analysis, sym).into_iter();
+            let within = within.map(|env| format!("\\begin{{{}}}\\relax", analysis.interner.name(env)));
+            let mut places = PLACES.into_iter().map(String::from).chain(within);
+            let works = places.any(|place| left.get() > 0 && matches!(fault(&place), Ok(None)));
+            Ok((!works).then_some(error))
+        });
         match found {
             Ok(found) => {
                 files.extend(looked);
@@ -1207,7 +1227,8 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
         let (machine, read, looked) = base.inside(math)?;
         reads.join(read);
         files.extend(looked.iter().cloned());
-        let (found, looked) = logged(|| call_fault(&base, machine, sym, &Cell::new(u64::MAX), &mut reads, &mut files));
+        let (found, looked) =
+            logged(|| call_fault(&base, machine, "", sym, &Cell::new(u64::MAX), &mut reads, &mut files));
         files.extend(looked);
         Some(found.ok()?.is_some())
     };
@@ -1223,29 +1244,32 @@ pub fn needs_math(analysis: &Analysis, sym: Sym) -> Option<bool> {
 fn call_fault(
     base: &Base,
     body: &Machine,
+    before: &str,
     sym: Sym,
     left: &Cell<u64>,
     reads: &mut Reads,
     files: &mut Vec<Read>,
-) -> Result<Option<String>, (&'static str, bool)> {
+) -> Result<Option<CallFault>, (&'static str, bool)> {
     let mut shaped = Reads::default();
     let mut call = |sym: Sym, items: &[ArgType], then: Option<Sym>| {
         let mut machine = body.beside();
         let mut args = spelled(&mut machine, items)?;
         args.extend(then.map(|sym| Token::new(crate::engine::tex::Tok::Cs(sym), Default::default())));
         machine.probe_cap = left.get();
-        let watch = machine.run_call(sym, &args, ".");
+        let watch = machine.run_call(before, sym, &args, ".");
         crate::util::work::add("probe token", watch.steps);
         left.set(left.get().saturating_sub(watch.steps));
         reads.add(base.analysis, &machine);
         Some(watch)
     };
-    if plain_items(body, sym).and_then(|items| call(sym, &items, None)).is_some_and(|w| runs_clean(&w)) {
+    let plain = plain_items(body, sym).and_then(|items| call(sym, &items, None).map(|watch| (items, watch)));
+    if plain.as_ref().is_some_and(|(_, watch)| runs_clean(watch)) {
         return if left.get() > 0 { Ok(None) } else { Err((SHARED, true)) };
     }
     let mut takes = |sym| {
+        let charged = known(base.analysis, sym, base.at).is_some();
         let kept = probe_within(base.analysis, sym, base, left.get()).ok_or((SHARED, true))?;
-        left.set(left.get().saturating_sub(kept.steps));
+        left.set(left.get().saturating_sub(if charged { 0 } else { kept.steps }));
         let shape = kept.found.filter(|p| p.complete);
         if let Some(kept) = crate::util::lock(&base.analysis.probes).get(&(sym, base.at))
             && let Some(read) = &kept.reads
@@ -1257,7 +1281,11 @@ fn call_fault(
     };
     const SPELLING: (&str, bool) = ("an argument it takes has no unknown spelling", false);
     const STOPPED: (&str, bool) = ("limits.probe_steps stopped the call", true);
-    let watch = call(sym, &takes(sym)?, None).ok_or(SPELLING)?;
+    let items = takes(sym)?;
+    let watch = match plain {
+        Some((same, watch)) if same == items => watch,
+        _ => call(sym, &items, None).ok_or(SPELLING)?,
+    };
     // `\end⟨x⟩` closes what `\⟨x⟩` opened (latex.ltx `\end`), so only errors raised after its other half count.
     let after = match watch.raised.is_empty() && watch.error.is_none() {
         true => None,
@@ -1277,7 +1305,20 @@ fn call_fault(
         after.as_ref().is_none_or(raised)
     };
     let certain = watch.raised.iter().find(|(t, c)| *c && own(t)).map(|(t, _)| t.clone());
-    Ok(certain.or(watch.error.filter(|e| !e.contains('\u{2}') && own(e))))
+    if let Some(error) = certain {
+        return Ok(Some(CallFault { error, certain: true }));
+    }
+    let open = |e: &&String| !e.contains('\u{2}') && own(e);
+    let mut raised = watch.raised.iter().map(|(t, _)| t).chain(&watch.error).filter(open);
+    let first = raised.clone().next();
+    // What a command says of an argument it refuses comes after TeX's own errors.
+    let error = raised.find(|e| !refused(e)).or(first).cloned();
+    Ok(error.map(|error| CallFault { error, certain: false }))
+}
+
+/// A message a package words itself.
+pub fn refused(error: &str) -> bool {
+    error.split_once(" Error:").is_some_and(|(by, _)| by.starts_with("Package ") || by.starts_with("Class "))
 }
 
 fn other_half(body: &Machine, sym: Sym) -> Option<Sym> {

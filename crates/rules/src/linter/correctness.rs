@@ -27,6 +27,13 @@ argument holds unknown text and optional ones are left out.  A TeX error
 that call raises (an undefined command, a missing number, a runaway
 argument) is one some document using the package will meet.
 
+A command that works in one place is right: it is also tried in a line, in a
+formula, as a number or length, at the start of a table row and in the
+environments that share its code.  Only the package calls its internal macros
+(`conventions.internal`), after setting what they read.  Those are reported
+for one error alone, an undefined command that no other code names.  A public
+command that needs what another one sets is none either.
+
 The rule reports it at the definition, with TeX's message.  Unknown text
 over-approximates every argument, so the error may need a particular
 argument: check what the command does with it.",
@@ -2573,30 +2580,110 @@ fn expl3_signature_mismatch(report: &mut Report) {
     }
 }
 
-fn package_call_error(report: &mut Report) {
+/// Half of an environment, which a document calls by `\begin` or `\end`.
+fn environment_half(analysis: &crate::analysis::machine::Analysis, name: &str) -> bool {
+    let ends = |name: &str| {
+        let end = analysis.interner.lookup(&format!("end{name}"));
+        end.is_some_and(|end| analysis.env.meaning(end).as_macro().is_some())
+    };
+    ends(name) || name.strip_prefix("end").is_some_and(ends)
+}
+
+/// A document writes the name, itself or as an environment's.
+fn callable(analysis: &crate::analysis::machine::Analysis, sym: Sym) -> bool {
+    let name = analysis.interner.name(sym);
+    let typed = name.chars().all(char::is_alphabetic) || name.chars().count() == 1;
+    !analysis.settings.conventions.is_internal(name) && (typed || environment_half(analysis, name))
+}
+
+/// The project's files without their comments.
+pub(super) struct Written(Vec<String>);
+
+impl Written {
+    pub(super) fn of(report: &Report) -> Written {
+        let analysis = report.analysis();
+        let ours = (0..analysis.files.len()).map(|f| f as u16).filter(|&f| analysis.project_file(f));
+        let texts = ours.filter_map(|f| report.edits().text(f));
+        Written(texts.map(|(_, text)| crate::linter::shared::uncommented(text.body())).collect())
+    }
+
+    /// How often the whole name stands there, with or without a backslash.
+    pub(super) fn times(&self, name: &str) -> usize {
+        let letter = |c: char| c.is_alphabetic() || matches!(c, '@' | '_' | ':');
+        let whole =
+            |text: &str, at: usize| !text[..at].ends_with(letter) && !text[at + name.len()..].starts_with(letter);
+        self.0.iter().map(|text| text.match_indices(name).filter(|&(at, _)| whole(text, at)).count()).sum()
+    }
+}
+
+/// Undefined commands that stand once in the code read, so nothing there sets them before a call, each with the macro
+/// that names it.
+fn named_once(report: &Report) -> std::collections::BTreeMap<Sym, Sym> {
+    let analysis = report.analysis();
+    let mut named = std::collections::BTreeMap::new();
+    for (caller, callee) in analysis.calls.edges().filter(|&(_, callee)| !analysis.env.is_defined(callee)) {
+        named.entry(callee).and_modify(|by| *by = None).or_insert(Some(caller));
+    }
+    let written = Written::of(report);
+    let once = |sym: Sym| written.times(analysis.interner.name(sym)) == 1;
+    named.into_iter().filter_map(|(callee, by)| by.map(|by| (callee, by))).filter(|&(callee, _)| once(callee)).collect()
+}
+
+/// The macros the package under analysis defines and still holds at its end, each at its first definition.
+fn package_macros(analysis: &crate::analysis::machine::Analysis) -> Vec<(Sym, Span)> {
     use crate::project::config::Profile;
-    let analysis = report.analysis;
     if !matches!(analysis.settings.profile, Some(Profile::Package | Profile::Class)) {
-        return;
+        return Vec::new();
     }
     let mut seen = std::collections::BTreeSet::new();
-    let defs: Vec<(Sym, Span)> = analysis
-        .facts
-        .defs
-        .iter()
-        .filter(|d| d.span.file == analysis.main_file && d.mac.is_some() && seen.insert(d.name))
-        .map(|d| (d.name, d.span))
-        .collect();
-    let ended = |&(sym, _): &(Sym, Span)| {
+    let own = analysis.facts.defs.iter().filter(|d| d.span.file == analysis.main_file && d.mac.is_some());
+    let own = own.filter(|d| seen.insert(d.name)).map(|d| (d.name, d.span));
+    own.filter(|&(sym, _)| {
         let last = analysis.facts.defs.iter().rev().find(|d| d.name == sym).and_then(|d| d.mac.as_ref());
         analysis.env.meaning(sym).as_macro().zip(last).is_some_and(|(m, d)| m.same_as(d))
+    })
+    .collect()
+}
+
+fn package_call_error(report: &mut Report) {
+    let analysis = report.analysis;
+    let mut defs = package_macros(analysis);
+    if defs.is_empty() {
+        return;
+    }
+    let once = named_once(report);
+    let missing: std::collections::BTreeSet<Sym> = once.values().copied().collect();
+    defs.retain(|&(sym, _)| callable(analysis, sym) || missing.contains(&sym));
+    let written = Written::of(report);
+    let faults = crate::analysis::probe::call_faults(analysis, &defs);
+    let undefined = |fault: &crate::analysis::probe::CallFault| {
+        let name = fault.error.lines().next()?.strip_prefix("Undefined control sequence \\")?;
+        Some(analysis.interner.lookup(name))
     };
-    let defs: Vec<(Sym, Span)> = defs.into_iter().filter(ended).collect();
-    for (sym, error) in crate::analysis::probe::call_faults(analysis, &defs) {
-        let Some(&(_, span)) = defs.iter().find(|d| d.0 == sym) else { continue };
-        let name = analysis.interner.cs(sym);
-        let error = error.lines().next().unwrap_or_default().to_string();
-        report.add(span, &name, format!("`{name}` called on unknown arguments raises: {error}"), None);
+    let mentions = |sym: Sym, name: Sym| {
+        let named = |m: &crate::engine::tex::MacroDef| {
+            m.replacement_text.iter().filter(|t| t.tok == crate::engine::tex::Tok::Cs(name)).count()
+        };
+        analysis.env.meaning(sym).as_macro().map_or(0, |m| named(m))
+    };
+    // Code besides the failing commands names it, so it is set by then.
+    let set_elsewhere = |name: Sym| {
+        let failing = faults.iter().filter(|(_, fault)| undefined(fault) == Some(Some(name)));
+        written.times(analysis.interner.name(name)) > failing.map(|&(sym, _)| mentions(sym, name)).sum()
+    };
+    for (sym, fault) in &faults {
+        let Some(&(_, span)) = defs.iter().find(|d| d.0 == *sym) else { continue };
+        let name = analysis.interner.cs(*sym);
+        let error = fault.error.lines().next().unwrap_or_default();
+        let missing = match undefined(fault) {
+            None => callable(analysis, *sym) && (fault.certain || !crate::analysis::probe::refused(error)),
+            Some(None) => callable(analysis, *sym) && fault.certain,
+            Some(Some(name)) if once.contains_key(&name) => true,
+            Some(Some(name)) => callable(analysis, *sym) && fault.certain && !set_elsewhere(name),
+        };
+        if missing {
+            report.add(span, &name, format!("`{name}` called on unknown arguments raises: {error}"), None);
+        }
     }
 }
 

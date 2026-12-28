@@ -11,9 +11,11 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Index entries.** A color or font named inside an index entry is no longer taken for a citation.
 - `fix` **Fill colors.** Two TikZ shapes with different fills are no conflicting color definition.
 - `fix` **Own registers.** `unused-label` no longer takes what a package notes in the `.aux` file under its own command for a label.
+- `perf` **Package checks.** Linting a package tries only its own public commands and what no code defines, which takes a fraction of the calls.
 - `fix` **Wrong library.** A TikZ layer missing from the list no longer names a library that has a key of that name.
 - `feat` **Rule numbers.** `--filter code=C013` selects a rule by its number.
 - `fix` **Build scripts.** A `build.lua` that starts with a `#!` line is run, not only read.
+- `fix` **Calls in place.** `package-call-error` leaves out a command that works in some place, such as a formula, a table row or a number, and reports an internal macro only for a command no other code names.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.
 - `fix` **Unset registers.** A counter or length that only one arm of an undecided test sets counts as zero in the other arm, as in TeX. It was unknown before.
 - `fix` **Shared ends.** An undecided choice between three texts keeps an end that two of them share with those two only.

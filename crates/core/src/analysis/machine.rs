@@ -588,7 +588,10 @@ pub struct Analysis {
         { seen::OPEN },
     >,
     #[serde(skip)]
-    pub faults: Seen<crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<String>>>>, { seen::OPEN }>,
+    pub faults: Seen<
+        crate::fixed::Mutex<HashMap<Sym, crate::analysis::probe::Kept<Option<crate::analysis::probe::CallFault>>>>,
+        { seen::OPEN },
+    >,
     #[serde(skip)]
     pub sandboxes: crate::analysis::probe::Sandboxes,
     #[serde(skip)]

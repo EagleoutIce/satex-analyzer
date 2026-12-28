@@ -42,7 +42,7 @@ impl<'a> Machine<'a> {
 
     /// Ends when the main loop takes one of those characters itself.
     pub fn run_probe(&mut self, sym: Sym, text: &str) -> crate::analysis::probe::Watch {
-        self.run_call(sym, &[], text)
+        self.run_call("", sym, &[], text)
     }
 
     pub(crate) fn note_reads(&mut self) {
@@ -65,7 +65,8 @@ impl<'a> Machine<'a> {
         machine
     }
 
-    pub fn run_call(&mut self, sym: Sym, args: &[Token], text: &str) -> crate::analysis::probe::Watch {
+    /// The call stands where `before` ends.
+    pub fn run_call(&mut self, before: &str, sym: Sym, args: &[Token], text: &str) -> crate::analysis::probe::Watch {
         let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
         self.rebase_steps(0);
         self.note_reads();
@@ -75,6 +76,10 @@ impl<'a> Machine<'a> {
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };
         self.file_call = Some((sym, Span::new(file, 1, 1)));
         self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());
+        if !before.is_empty() {
+            let file = self.register_file("\u{2}place".into(), LoadKind::Input);
+            self.input.push(Frame::file(Mouth::new(before, file)));
+        }
         self.run();
         let read = self.probe_read().unwrap_or(text.len());
         let mut watch = *self.probe.take().expect("set above");
@@ -835,9 +840,9 @@ impl<'a> Machine<'a> {
     }
 
     pub(crate) fn certain_error(&mut self, text: &str, exact: bool, span: Span) {
+        let surely = self.surely_run() && !self.read_outside && !self.behind_cut();
         if let Some(watch) = &mut self.probe {
-            let certain =
-                exact || (self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated);
+            let certain = exact || surely;
             watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
         }
         if !self.halted
@@ -936,8 +941,8 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn tex_error_at(&mut self, text: &str, at: Span, cause: Span) {
+        let certain = self.surely_run() && !self.read_outside && !self.behind_cut();
         if let Some(watch) = &mut self.probe {
-            let certain = self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated;
             watch.raised.push((text.to_string(), certain && !text.contains('\u{2}')));
         }
         if self.probe.is_some() || self.halted {

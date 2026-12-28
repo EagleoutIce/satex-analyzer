@@ -20,7 +20,7 @@ fn sym(analysis: &Analysis, name: &str) -> Sym {
 fn faults(analysis: &Analysis, names: &[&str]) -> Vec<String> {
     let asked: Vec<_> = names.iter().map(|n| (sym(analysis, n), Default::default())).collect();
     let said = probe::call_faults(analysis, &asked);
-    said.into_iter().map(|(s, error)| format!("{}: {error}", analysis.interner.name(s))).collect()
+    said.into_iter().map(|(s, fault)| format!("{}: {}", analysis.interner.name(s), fault.error)).collect()
 }
 
 fn kept(analysis: &Analysis) -> Vec<String> {
@@ -53,8 +53,8 @@ fn a_kept_verdict_knows_all_it_read() {
     std::fs::create_dir_all(&dir).unwrap();
     let (main, aside) = (dir.join("kept.sty"), dir.join("aside.tex"));
     let text = format!(
-        "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{kept}}\n\\let\\tries\\pretolerance\n\\def\\low#1{{#1}}\n\
-         \\def\\high#1{{\\low{{#1}}}}\n\\def\\counts{{\\ifnum\\tries=200 \\nosuchthing\\fi}}\n\
+        "\\NeedsTeXFormat{{LaTeX2e}}\n\\ProvidesPackage{{kept}}\n\\let\\tries\\hbadness\n\\def\\low#1{{#1}}\n\
+         \\def\\high#1{{\\low{{#1}}}}\n\\def\\counts{{\\ifnum\\tries=1000 \\nosuchthing\\fi}}\n\
          \\def\\looks{{\\openin1={} \\ifeof1 \\else\\nosuchthing\\fi\\closein1 }}\n\\def\\apart#1{{#1}}\n\\endinput\n",
         aside.display().to_string().replace('\\', "/")
     );
@@ -65,7 +65,7 @@ fn a_kept_verdict_knows_all_it_read() {
         ("\\endinput", "\\endinput", false, &cfg, &[]),
         ("\\low#1{#1}", "\\low#1{\\nosuchthing}", false, &cfg, &["low", "high"]),
         ("\\apart#1{#1}", "\\apart#1{\\nosuchthing}", false, &cfg, &["apart"]),
-        ("\\let\\tries\\pretolerance", "\\let\\tries\\tolerance", false, &cfg, &["counts"]),
+        ("\\let\\tries\\hbadness", "\\let\\tries\\vbadness", false, &cfg, &["counts"]),
         ("\\endinput", "\\endinput", true, &cfg, &["looks"]),
         ("\\low#1{#1}", "\\low#1#2{#1#2}", true, &cfg, &["low", "high", "looks"]),
         ("\\endinput", "\\endinput", false, &slower, &NAMES),
@@ -115,7 +115,7 @@ fn a_kept_verdict_knows_all_it_read() {
         }
     }
     std::fs::write(&aside, "here\n").unwrap();
-    let edited = text.replacen("\\let\\tries\\pretolerance", "\\let\\tries\\tolerance", 1);
+    let edited = text.replacen("\\let\\tries\\hbadness", "\\let\\tries\\vbadness", 1);
     let all = faults(&Checkpoints::new(&cfg).analyze(&edited, &main), &NAMES);
     let _ = std::fs::remove_dir_all(&dir);
     let raise: Vec<&str> = all.iter().filter_map(|f| f.split(':').next()).collect();

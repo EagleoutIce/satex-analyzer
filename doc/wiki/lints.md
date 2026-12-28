@@ -2157,6 +2157,8 @@ See [source2e § ltclass.dtx](https://ctan.org/pkg/source2e).
 
 When you analyze a package or class itself, satex calls each command it defines once, the way a static analyzer checks a function: every mandatory argument holds unknown text and optional ones are left out. A TeX error that call raises (an undefined command, a missing number, a runaway argument) is one some document using the package will meet.
 
+A command that works in one place is right: it is also tried in a line, in a formula, as a number or length, at the start of a table row and in the environments that share its code. Only the package calls its internal macros (`conventions.internal`), after setting what they read. Those are reported for one error alone, an undefined command that no other code names. A public command that needs what another one sets is none either.
+
 The rule reports it at the definition, with TeX's message. Unknown text over-approximates every argument, so the error may need a particular argument: check what the command does with it.
 
 ### package-load-order

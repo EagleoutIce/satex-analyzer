@@ -102,7 +102,7 @@ fn typeset(facts: &Facts, name: &str) -> Option<Json> {
     m.command_text = Some(Box::default());
     let tok = |tok| Token::new(tok, Span::default());
     let args = [tok(Tok::Chr('{', Catcode::Begin)), tok(Tok::Cs(sym)), tok(Tok::Chr('}', Catcode::End))];
-    let watch = m.run_call(hbox, &args, ".");
+    let watch = m.run_call("", hbox, &args, ".");
     let r = m.command_text.take()?;
     if watch.errors > 0 || !watch.raised.is_empty() || watch.exhausted || r.chars.is_empty() {
         return None;

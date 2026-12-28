@@ -45,6 +45,23 @@ fn a_filtered_lint_runs_the_rules_that_matter_and_finds_the_same() {
 }
 
 #[test]
+fn a_package_check_costs_nothing_per_internal_macro() {
+    let mut cfg = crate::support::config();
+    cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
+    let tokens = |internals: usize| {
+        let macros: String = (0..internals)
+            .map(|i| format!("\\expandafter\\def\\csname my@{i}\\endcsname#1{{\\my@size#1\\my@size}}\n"))
+            .collect();
+        let source = format!("{macros}\\newcommand\\Show[1]{{\\def\\my@size{{1}}\\csname my@0\\endcsname{{#1}}}}\n");
+        let analysis = Machine::analyze(&source, Some(std::path::Path::new("many.sty")), &cfg);
+        satex::util::work::during("probe token", || lint_products(&analysis, &source, &Filter::Always)).1
+    };
+    let few = tokens(4);
+    assert!(few > 0);
+    assert_eq!(tokens(40), few);
+}
+
+#[test]
 fn a_package_command_that_runs_clean_is_called_once() {
     use satex::analysis::probe;
     let source = "\\def\\good#1{#1}\n\\def\\plain{x}\n\\def\\two#1#2{#1#2}\n\\def\\bad#1{\\undefinedthing #1}\n\

@@ -208,6 +208,63 @@ fn a_package_command_failing_on_every_call_is_reported() {
     assert!(found[0].contains("\\\\bad") && found[0].contains("Undefined control sequence"), "{found:?}");
 }
 
+fn call_errors(source: &str) -> Vec<String> {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = crate::support::tmp_root().join(format!("satex-calls-{}-{call}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("calls.sty");
+    std::fs::write(&file, source).unwrap();
+    let findings = satex::linter::lint(&analyze_as(Profile::Package, source, file.to_str().unwrap()));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let named = |r: &satex::queries::query::Record| {
+        let message = r["message"].as_str().unwrap_or_default();
+        message.split('`').nth(1).unwrap_or_default().to_string()
+    };
+    findings.iter().filter(|r| r["code"] == "package-call-error").map(named).collect()
+}
+
+#[test]
+fn a_command_that_works_in_one_place_is_not_reported() {
+    let source = "\\newcommand\\inmath{\\alpha^2}\n\\newcommand\\cells{a & b \\\\ \\hline}\n\\newcommand\\skiprow{\\noalign{\\vskip 1pt}}\n\
+                  \\newcommand\\width{\\dimexpr 1pt+\\parindent\\relax}\n\\newcommand\\three{\\numexpr 1+2\\relax}\n\
+                  \\newcommand\\lifted{\\raise 1pt\\hbox{x}}\n\\newcommand\\wide{\\omit x}\n\
+                  \\newcommand\\never{\\hskip 1pt\\moveleft 2pt\\hbox{x}}\n\\newcommand\\broken{\\undefinedthing & $}\n\
+                  \\newcommand\\unset[1]{\\gdef{\\foo}{#1}}\n";
+    assert_eq!(call_errors(source), ["\\never", "\\broken", "\\unset"]);
+}
+
+/// `\DefineLook` refuses an empty name itself.
+#[test]
+fn an_error_the_command_means_is_not_reported() {
+    let source = "\\newcommand\\DefineLook[1]{\\ifx\\relax#1\\relax\\PackageError{looks}{A look must have a name}{}\\else\\@namedef{look@#1}{}\\fi}\n\
+                  \\newcommand\\Old{\\PackageError{looks}{Gone}{}}\n\\newcommand\\Often[1]{\\ifnum#1>3 \\undefinedoften\\fi}\n";
+    assert_eq!(call_errors(source), ["\\Often"]);
+}
+
+/// `\Tail` and `\Foot` are for the inside of `\Bird`. A name that only the failing commands use is missing.
+#[test]
+fn a_command_that_needs_what_another_sets_is_not_reported() {
+    let source = "\\newcommand\\Tail{[\\bird@name-tail]}\n\\newcommand\\Foot{[\\bird@name-foot]}\n\
+                  \\newcommand\\Bird[2]{\\begingroup\\def\\bird@name{#1}#2\\endgroup}\n\
+                  \\newcommand\\Left{\\bird@sied l}\n\\newcommand\\Right{\\bird@sied r}\n";
+    assert_eq!(call_errors(source), ["\\Left", "\\Right"]);
+}
+
+#[test]
+fn an_item_works_in_its_list() {
+    let source = "\\newcommand\\entry{\\item[x]}\n\\newcommand\\broken{\\item[\\undefinedthing]}\n";
+    assert_eq!(call_errors(source), ["\\broken"]);
+}
+
+/// Only its own package calls an internal macro, with the state it needs. What no other code names is missing anyhow.
+#[test]
+fn an_internal_macro_is_reported_only_for_a_name_nothing_sets() {
+    let source = "\\def\\my@cell{\\my@x\\my@y}\n\\newcommand\\MyCell[2]{\\def\\my@x{(#1}\\def\\my@y{,#2)}\\my@cell}\n\
+                  \\def\\my@digit#1{\\ifcase#1a\\else\\my@fail\\fi}\n\\def\\my@typo{\\my@forrmat{x}}\n\\def\\my@format#1{#1}\n";
+    assert_eq!(call_errors(source), ["\\my@digit", "\\my@typo"]);
+}
+
 #[test]
 fn the_end_of_an_environment_is_called_after_its_beginning() {
     let source = "\\newenvironment{boxy}{\\begingroup\\itshape}{\\par\\endgroup}\n\
