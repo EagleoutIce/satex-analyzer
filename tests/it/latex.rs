@@ -230,6 +230,25 @@ fn an_unknown_arrow_tip_names_its_library() {
     assert_eq!(found, ["add `\\usetikzlibrary{arrows.meta}`, which declares it"]);
 }
 
+/// A library's key `grid` is no layer.
+#[test]
+fn a_layer_missing_from_the_list_names_no_library() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"\documentclass{article}
+\usepackage{tikz}
+\pgfdeclarelayer{grid}
+\begin{document}
+\begin{tikzpicture}\begin{pgfonlayer}{grid}\fill (0,0) circle (1);\end{pgfonlayer}\end{tikzpicture}
+\end{document}",
+    );
+    let findings = satex::linter::lint(&analysis);
+    let error = findings.iter().find(|f| f["message"].as_str().is_some_and(|m| m.contains("'grid'")));
+    assert!(error.is_some_and(|f| f["fix"].is_null()), "{error:?}");
+}
+
 #[test]
 fn an_unknown_key_of_several_words_names_its_library() {
     if !installed() {

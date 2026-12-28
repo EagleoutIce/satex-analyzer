@@ -1614,13 +1614,16 @@ pub fn package_loads(analysis: &Analysis, a: &str, b: &str) -> bool {
     exports(analysis).is_some_and(|e| e.reaches(&package_file(a), &package_file(b)))
 }
 
+/// `name` as pgf's error quotes it: a key with its path, an arrow tip or a shape without one.
 pub fn providing_library(analysis: &Analysis, name: &str) -> Option<String> {
     let tikz = loaded(analysis, "tikz");
     let usable = |load: &String| {
         load_parts(load).and_then(|(cmd, _)| analysis.interner.lookup(cmd)).is_some_and(|s| analysis.env.is_defined(s))
     };
     let exports = exports(analysis)?;
-    let kinded = crate::caches::exports::DECLARED.map(|kind| format!("{kind}:{name}"));
+    let (path, name) = name.rsplit_once('/').map_or((false, name), |(_, key)| (true, key));
+    let kinds = crate::caches::exports::DECLARED.iter().filter(|&&kind| (kind == "key") == path);
+    let kinded: Vec<String> = kinds.map(|kind| format!("{kind}:{name}")).collect();
     let mut providers = kinded.iter().flat_map(|n| exports.providers(std::slice::from_ref(n)));
     providers.find_map(|(file, _)| library_load(&file, tikz).filter(usable))
 }

@@ -1412,8 +1412,8 @@ fn raised_errors(report: &mut Report) {
             None => text,
         };
         let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
-        let named = quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
-        let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
+        let named = quoted(&message).filter(|_| pgf);
+        let library = named.and_then(|n| crate::linter::shared::providing_library(analysis, n));
         let causes = causes(report, o, headline, span);
         report.about(causes);
         // On only some paths the error is possible, not certain. After a certain error an undecided path is no
