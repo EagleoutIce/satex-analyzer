@@ -503,6 +503,7 @@ impl<'a> Machine<'a> {
     /// latex.ltx raises this only when `\IfFileExists` found nothing, so an optional file the
     /// document checks itself leaves no gap.
     pub(crate) fn note_missing_file_error(&mut self, text: &str, at: Span) {
+        let text = &*crate::engine::source::as_written(text);
         if let Some(file) = text.trim().strip_prefix("No file ").and_then(|t| t.strip_suffix('.'))
             && file.ends_with(".tex")
             && self.written_text(file).is_none()

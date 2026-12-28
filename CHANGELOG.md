@@ -96,6 +96,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Fewer commands.** `summary`, `scope`, `explain`, `controls`, `tokens`, `updates` and `clones` are `satex query` names, and the old commands stay hidden for one release. [`3159a2c`](https://github.com/EagleoutIce/satex-analyzer/commit/3159a2c)
 
 ### Lints and fixes
+- `fix` **Umlauts in file names.** The finding for a missing file shows its name as you typed it.
 - `fix` **Comments in databases.** A `%` before a field of a `.bib` entry is a comment to biber and an error to BibTeX. SaTeX reads the file as the document's own tool does.
 - `fix` **Loaded again.** Loading `fontenc` twice with new options is no option clash, as LaTeX reads it again.
 - `fix` **Severity names.** The text output says `info`, as every other format does. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
