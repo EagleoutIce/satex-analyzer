@@ -1490,7 +1490,8 @@ impl Engine {
                 .collect();
             self.send_diagnostics(again);
         }
-        if !fresh {
+        // after an edit the page has the names of the run before: those that changed wait for the idle work
+        if self.before.is_none() {
             self.list_names(&analysis);
         }
         crate::util::progress::idle();
@@ -2405,13 +2406,14 @@ impl Engine {
 
     fn settle(&mut self) {
         let Some(analysis) = self.settle.take() else { return };
+        let before = self.before.take();
         if !self.docs.values().any(|d| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis))) {
             return;
         }
-        if let Some(before) = self.before.take() {
+        if let Some(before) = before {
             self.serving(|_| crate::queries::query::carry_scope(&before, &analysis));
+            self.list_names(&analysis);
         }
-        self.list_names(&analysis);
         let waits = self.interrupts();
         let done = crate::analysis::probe::abandonable(waits, || {
             self.serving(|engine| {

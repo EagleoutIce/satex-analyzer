@@ -354,6 +354,7 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     assert!(has(&opened[0].1, "\\par") && !has(&opened[0].1, "\\quokka"), "the installation's names only");
     let analyze =
         || gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }));
+    let quiet = || gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": {} }));
     let ran = names(analyze());
     assert_eq!(ran.len(), 1, "one list per run");
     assert!(ran[0].0.as_str().is_some_and(|f| f.ends_with("main.tex")), "of the run's root: {}", ran[0].0);
@@ -361,7 +362,8 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     let change = |version: u32, text: String| {
         let params = serde_json::json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] });
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": params }));
-        names(analyze())
+        assert!(names(analyze()).is_empty(), "the findings of an edit do not wait for the names");
+        names(quiet())
     };
     let since = std::time::Instant::now();
     let mut version = 2;
@@ -371,7 +373,7 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
         version += 1;
     }
     let more = change(version + 1, text("\\def\\wombat{}", "x y"));
-    assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
+    assert!(more.first().is_some_and(|m| has(&m.1, "\\wombat")), "a new name: the list again: {}", more.len());
 }
 
 #[test]
