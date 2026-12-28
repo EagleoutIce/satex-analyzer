@@ -1654,6 +1654,12 @@ class Reading(unittest.TestCase):
         self.assertEqual(packed["columns"]["plain"], {"initial": [True, None]})
         self.assertEqual(packed["files"], {"a.sty": {"models": {0: [0, 1], 1: [1]}, "in": {"2026": 1}}})
 
+    def test_a_model_is_packed_whatever_its_fields_hold(self):
+        of = lambda to: {"feature": "a/x", "changes": [{"name": "\\x", "from": "", "to": to}]}
+        packed = columns.packed({"a.sty": {"models": {0: [of("1")], 1: [of("2")], 2: [of("1")]}}})
+        self.assertEqual(packed["columns"]["plain"], {"changes": [of("1")["changes"], of("2")["changes"]]})
+        self.assertEqual(packed["files"]["a.sty"]["models"], {0: [0], 1: [1], 2: [0]})
+
     def test_a_class_file_counts_the_packages_that_load_it(self):
         pages = {"a": {"uses": {"x.cls": "", "b.sty": ""}}, "b": {"uses": {"x.cls": "a/option", "y.cls": ""}}}
         self.assertEqual(export.classes_of(pages), [("x.cls", 2), ("y.cls", 1)])
