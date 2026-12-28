@@ -1,26 +1,15 @@
 # SaTeX for VS Code
 
-Static analysis for LaTeX and TeX documents, powered by [SaTeX](https://github.com/EagleoutIce/satex-analyzer) and its built-in language server (`satex lsp`): diagnostics, lints and navigation for `.tex`, `.sty`, `.cls`, `.dtx`, `.ins` and `.bib` files.
+Open a `.tex` file and [SaTeX](https://github.com/EagleoutIce/satex-analyzer) underlines mistakes while you write, explains commands on hover and jumps to definitions. `.sty`, `.cls`, `.dtx`, `.ins` and `.bib` files work too.
 
-## Features
+## What you can do
 
-- Starts `satex lsp` over stdio for LaTeX, TeX, DocTeX (`.dtx`, `.ins`) and BibTeX files, at a lower priority and with a memory limit (`satex.server.maxMemory`).
-- A SaTeX view in the activity bar with the actions: widgets, Library, project settings, findings, caches, compile, trace and restart.
-- A status bar entry: what SaTeX caches or analyzes (`caching pdftex kernel`), then its errors and warnings. A click shows the cache report while SaTeX works, else the Problems view. The kernel cache is built once on first use.
-- Hovers are kept and answered at once, also while an edit is analyzed. The names a document uses most are prepared while SaTeX is idle.
-- With LaTeX Workshop installed, SaTeX offers once to turn its ChkTeX linting off, so a finding is not reported twice.
-- `satex: Trace Expansion Here` (`satex.traceAtCursor`): traces what the selection, or the control sequence at the cursor, expands to at that position and shows the steps beside the editor.
-- The playground's widgets open beside the editor: a code lens above a table, figure, image, drawing or tree, the light bulb at the cursor, or `satex: Open Widget…` (`satex.openWidget`). It lists the widgets at the cursor (table, image, placement, color, length, drawing, tree), then the managers (glossary, bibliography, index, theorems, accessibility), the Library and the Settings. Edits go through the editor's undo. The widgets follow the color theme.
-- `satex: Library` (`satex.library`): the names in force at the end of the document and what the loaded packages' manuals document. Search them, and a click inserts one at the cursor.
-- `satex: Project Settings` (`satex.projectSettings`): every key of `satex.yaml`, with its description and default. An edit writes the key in place. With the YAML extension, `satex.yaml` also completes and checks against the schema.
-- With another copy of SaTeX installed, it warns once and offers to uninstall the other copy (`code --uninstall-extension <id>`). Two copies start two servers and two status items.
-- `satex: Compile` (`satex.compile`): builds the root document, streams the build output to the "satex build" channel and shows the findings as diagnostics. A document never saved gets findings, hover and completion. Compile and trace ask you to save it first.
-- `satex: Open Picker, Converter or Drawing Here` (`satex.openView`): opens the picker, converter or drawing for the text at the cursor beside the editor.
-- `satex: Manage Glossary, Bibliography, Index, Theorems or Accessibility` (`satex.manage`): opens the manager for the whole document.
-- `satex: Show Findings` (`satex.focus`): shows the Problems view.
-- `satex: Show Caches` (`satex.caches`): lists the caches the document reused or rebuilt.
-- `satex: Restart Server` (`satex.restart`): starts the language server again.
-- `satex: Show Server Output` (`satex.showOutput`): opens the "satex" output channel.
+- Read mistakes in the editor and apply fixes with the light bulb.
+- Click the line above a table, figure, drawing or tree, or run `satex: Open Widget…`, to edit it in a dialog.
+- `satex: Compile` builds the PDF. The output is in the "satex build" channel.
+- `satex: Trace Expansion Here` shows what the command at the cursor expands to.
+- `satex: Library` searches all commands of your document and packages.
+- `satex: Project Settings` edits `satex.yaml`.
 
 ## Requirements
 
@@ -44,12 +33,11 @@ The platform-specific packages bundle the matching `satex` binary. The universal
 
 ## When the server does not start
 
-Every start problem shows a message with buttons that fix it. The output "satex" logs each step and what the server says.
+A message with buttons that fix the problem appears, and the "satex" output channel logs what happened.
 
-- **No satex binary runs here.** The extension tries `satex.path`, the bundled binary, then `satex` on the PATH, and skips one that does not run. On a musl system (Alpine) or with an older C library than the release needs, build it there with `cargo install satex-analyzer` and set `satex.path`.
-- **No hard memory cap.** In a container or WSL without a systemd user bus the server is capped with `ulimit -d` instead of a scope. Where neither works, its own budget `satex.server.maxMemory` still ends an analysis that grows past it.
-- **The server keeps stopping.** The client starts it again at once up to four times in three minutes, then three more times after growing pauses, then it stays off with a message. `satex: Restart Server` starts it again.
-- **No TeX distribution.** SaTeX reads the packages of TeX Live, MiKTeX or MacTeX. Install one on the machine (or container) the extension runs on.
+- **No satex binary runs.** On Alpine or with an older C library than the release needs, run `cargo install satex-analyzer` and set `satex.path`.
+- **The server keeps stopping.** After several restarts it stays off. Run `satex: Restart Server`.
+- **No TeX distribution.** Install TeX Live, MiKTeX or MacTeX where the extension runs, also inside a container.
 
 ## Try it locally
 

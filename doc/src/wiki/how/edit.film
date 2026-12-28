@@ -19,15 +19,15 @@ mark 1-6 old
 set K state 2 | behind line 6
 
 frame 12:1-14 10,12
-why 10 The record holds what each line did: its text, its uses, its labels.
-why 12 The end is kept with all of it.
+why 10 For each line the record holds its text, its uses and its labels.
+why 12 The record of the whole run is saved at its end.
 in first run
 to done: 3 pages
 mark 1-12 old
 set K rest | lines 7–12, with their record
 
 frame 5:8-10 12
-why 12 World becomes TeX. State 2 was saved behind this line, so it cannot be trusted now. State 1 was saved before it.
+why 12 The edit changes World to TeX. State 2 was saved after this line and is dropped. State 1 was saved before it and still holds.
 line 5 \greet{TeX}
 in \greet{World}
 to \greet{TeX}
@@ -53,7 +53,7 @@ set M Hello, TeX!
 use call 5 \greet
 
 frame 6:1-8 8,12
-why 8 \newpage ships page 1. With it goes the last trace of the edit in the state.
+why 8 \newpage ships page 1. After that, nothing in the state holds the edited text.
 why 12 SaTeX compares this state with state 2 of the first run: store, groups, tests, page and what is read next.
 in this state = state 2 ?
 to alike
@@ -62,7 +62,7 @@ set M (empty page)
 set K state 2 | the same again
 
 frame 12:1-14 10,12
-why 10 The record of lines 7 to 12 is put behind the new one. Places move if the edit changed the number of lines.
+why 10 The record of lines 7 to 12 is taken from the first run. If the edit added or removed lines, their line numbers shift.
 why 12 From the same state, over the same text, the run could only do the same again.
 in lines 7–12
 to taken from the first run

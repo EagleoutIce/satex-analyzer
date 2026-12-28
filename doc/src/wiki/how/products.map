@@ -9,7 +9,7 @@ arrow 180 59 213 59
 arrow 465 59 498 59
 arrow 650 59 683 59
 zone 8 112 884 192 the batch run, what docstrip writes
-box b1 data 30 140 150 56 - my.ins, my.dtx | the batch programs
+box b1 data 30 140 150 56 - my.ins, my.dtx | batch programs
 box b2 work 215 140 200 56 - docstrip.tex | runs on the machine: | \read in, \write out
 box b3 data 450 140 190 56 - my.sty | a product: its text and | the .dtx line of each line
 box b4 work 675 140 195 56 - one run per product | a package, class or | document, linted apart

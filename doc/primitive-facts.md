@@ -1,7 +1,7 @@
 # Primitive facts: what the engines register, measured
 
-The tables in `doc/primitive-facts/` say which primitives each engine has, of what kind they are and where they start.
-They were measured on real engines, not read off a manual. `tests/it/primitives.rs` holds satex's own table (`crates/tex/src/engine/engines`, `crates/tex/src/engine/builtins`) to them.
+Which primitives does each engine have, of what kind are they, and with what value do they start? The tables in
+`doc/primitive-facts/` answer this from measurements on real engines, not from manuals. `tests/it/primitives.rs` holds satex's own table (`crates/tex/src/engine/engines`, `crates/tex/src/engine/builtins`) to them.
 
 ## Method
 
@@ -22,6 +22,8 @@ Engines probed (`doc/primitive-facts/<engine>.tsv`):
 | `xetex.tsv` | `xetex -ini -etex` | `xetex` |
 | `luatex.tsv` | `luatex -ini`, extra primitives enabled | `luatex` |
 
+`uptex.txt` and `euptex.txt` list only names, checked by `crates/tex/src/engine/engines/tests.rs`.
+
 TSV columns: `name`, `command` (LuaTeX cmdname, see above), `value_class` (`int`, `dimen`, `glue`, `muglue`, `toks`, `toks/other`, `expandable`, `nonvalue`, `crash`), `expandable`, `meaning_ini`, `initial_ini` (value in iniTeX; dimens in sp, glue as the engine prints it), `meaning_latex`, `initial_latex` (empty when not measured or not a value).
 
 ## Primitive counts
@@ -34,15 +36,16 @@ TSV columns: `name`, `command` (LuaTeX cmdname, see above), `value_class` (`int`
 | luatex | 721 |
 | pdftex (compat, no eTeX) | 476 |
 
-The three non-letter primitives (`\ `, `\/`, `\-`) exist in every engine.
+The three primitives without letters (`\ `, `\/`, `\-`) are not counted and exist in every engine.
 
 ## Under the LaTeX format
 
-Primitives whose meaning is not the primitive any more in the pdfLaTeX/XeLaTeX/LuaLaTeX body (`meaning_latex` column):
+In the body of a pdfLaTeX, XeLaTeX or LuaLaTeX document some primitive names no longer mean the primitive
+(`meaning_latex` column):
 
-- **etex**: `\end` → `macro:->\romannumeral \ifx \protect \@typeset@prot`, `\eqno` → `\protected macro:->\@kernel@eqno \aftergroup \igno`, `\everydisplay` → `\toks14`, `\everymath` → `\toks13`, `\everypar` → `\toks12`, `\input` → `macro:->\@ifnextchar \bgroup \@iinput \@@input`, `\leqno` → `\protected macro:->\@kernel@leqno \aftergroup \ign`, `\par` → `\protected\long macro:->\scan_stop: \mode_if_horiz`, `\shipout` → `\protected\long macro:->\tl_set:Nx \l__shipout_gro`, `\underline` → `macro:->\protect \underline`
-- **xetex**: `\end` → `macro:->\romannumeral \ifx \protect \@typeset@prot`, `\eqno` → `\protected macro:->\@kernel@eqno \aftergroup \igno`, `\everydisplay` → `\toks14`, `\everymath` → `\toks13`, `\everypar` → `\toks12`, `\input` → `macro:->\@ifnextchar \bgroup \@iinput \@@input`, `\leqno` → `\protected macro:->\@kernel@leqno \aftergroup \ign`, `\par` → `\protected\long macro:->\scan_stop: \mode_if_horiz`, `\shipout` → `\protected\long macro:->\tl_set:Nx \l__shipout_gro`, `\underline` → `macro:->\protect \underline`
-- **luatex**: `\end` → `macro:->\romannumeral \ifx \protect \@typeset@prot`, `\eqno` → `\protected macro:->\@kernel@eqno \aftergroup \igno`, `\everydisplay` → `\toks14`, `\everymath` → `\toks13`, `\everypar` → `\toks12`, `\input` → `macro:->\@ifnextchar \bgroup \@iinput \@@input`, `\leqno` → `\protected macro:->\@kernel@leqno \aftergroup \ign`, `\par` → `\protected\long macro:->\scan_stop: \mode_if_horiz`, `\shipout` → `\protected\long macro:->\tl_set:Nx \l__shipout_gro`, `\tracingfonts` → `macro:->\@font@warning {Command \noexpand \tracing`, `\underline` → `macro:->\protect \underline`
+In all three, `\everypar` is `\toks12`, `\everymath` is `\toks13` and `\everydisplay` is `\toks14`. `\end`,
+`\eqno`, `\leqno`, `\input`, `\par`, `\shipout` and `\underline` are macros of the kernel, and LuaLaTeX also makes
+`\tracingfonts` one.
 
 Initial values that LaTeX changes are in the `initial_ini` vs `initial_latex` columns (e.g. `\tolerance` 10000 → 200, `\hsize` 0 → 345pt, `\baselineskip` 0 → 12pt).
 
@@ -55,13 +58,15 @@ Initial values that LaTeX changes are in the `initial_ini` vs `initial_latex` co
 
 ## Reproducing
 
-Candidate names: `strings` of the four binaries, the satex names and `tex.primitives()`. Defined-name filter: `\ifx\name\undefined` in `-ini`. Probe per name: `\def\sh{\showthe\name 0 \relax}`, `\expandafter\ifx\noexpand\name\name` (expandability), `\meaning`, one process per name; LaTeX columns use `-fmt=` on `pdflatex.ini`/`xelatex.ini`/`lualatex.ini` formats built with `-ini -etex`, then `\documentclass{article}\begin{document}`.
+The method above, with these commands: `\def\sh{\showthe\name 0 \relax}` for the value,
+`\expandafter\ifx\noexpand\name\name` for expandability and `\meaning`. The LaTeX columns use `-fmt=` on formats
+built from `pdflatex.ini`, `xelatex.ini` and `lualatex.ini` with `-ini -etex`.
 
-## How satex's tables follow these facts
+## How SaTeX's tables follow these facts
 
-`tests/it/primitives.rs` reads the TSV files: every engine registers the measured names (`every_engine_registers_the_measured_primitives`), parameters have the measured value class (`parameter_kinds_match_the_measured_value_classes`) and start at the measured iniTeX value (`parameters_start_where_the_measured_engines_start_them`). What satex deliberately keeps apart from the TeX Live 2023 measurement:
+`tests/it/primitives.rs` reads the TSV files: every engine registers the measured names (`every_engine_registers_the_measured_primitives`), parameters have the measured value class (`parameter_kinds_match_the_measured_value_classes`) and start at the measured iniTeX value (`parameters_start_where_the_measured_engines_start_them`). SaTeX deliberately differs from the TeX Live 2023 measurement here:
 
 - **Newer than TeX Live 2023** (satex targets current engines, the whole list is `newer_than_the_facts` in that file): `\ignoreprimitiveerror` (pdfTeX, XeTeX, LuaTeX) and `\pdfptexuseunderscore` (pdfTeX), new in TeX Live 2025; LuaTeX's `\mathemptydisplaymode`, new in TeX Live 2025; LuaTeX's `\mathdefaultsmode`, writable and 0 in LuaTeX 1.17, a fixed 1 in the newer LuaTeX `builtins::limit` was measured on.
-- **Effects of the probe**: `\setlanguage` outside LuaTeX ("You can't use `\setlanguage' after \the". Its `assign_int` is LuaTeX's.), `\spacefactor` (owned by the current list), `\catcodetable` (a Lua op in satex that reads back as the table in force, initially 0).
+- **Effects of the probe**: `\setlanguage` outside LuaTeX ("You can't use `\setlanguage' after \the", and its `assign_int` is LuaTeX's), `\spacefactor` (owned by the current list), `\catcodetable` (a Lua op in satex that reads back as the table in force, initially 0).
 - **Set by the run, not by iniTeX**: `\pdfoutput` and `\outputmode` come from the output plugin.
 - **Alias**: `\pdfoptionpdfminorversion` is `\pdfminorversion` under a second name; satex leaves it unmodeled rather than keep a second value.

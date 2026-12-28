@@ -1,7 +1,6 @@
-Font: cmr10
-H: 7.50002pt
-e: 4.44444pt
-l: 2.77779pt
-o: 5.00002pt
-Hello: 22.50005pt
-1cm: 28.45274pt
+Text: last letter adds, width so far, height so far, depth so far
+H: 7.50002pt, 7.50002pt, 6.83331pt, 0.0pt
+He: 4.44444pt, 11.94446pt, 6.83331pt, 0.0pt
+Hel: 2.77779pt, 14.72224pt, 6.94444pt, 0.0pt
+Hell: 2.77779pt, 17.50003pt, 6.94444pt, 0.0pt
+Hello: 5.00002pt, 22.50005pt, 6.94444pt, 0.0pt

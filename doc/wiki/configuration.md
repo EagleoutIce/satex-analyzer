@@ -4,20 +4,7 @@
 
 # Configuration
 
-SaTeX works without any configuration. To change a setting, put it into a file named `satex.yaml` next to your document. This page says where settings can come from, which ones there are and what their defaults are. The commented [`satex.yaml`](../../satex.yaml) shows them with examples, ready to copy.
-
-Settings come from these places. Each one only states what it changes, and a later one wins over an earlier one:
-
-1. the built-in defaults ([below](#settings)),
-2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
-3. every `satex.yaml` from the filesystem root down to the input file's folder, so the closest file wins,
-4. the [profile](#profiles) for the kind of input (`.sty`, `.cls`, document, …),
-5. `--config FILE`,
-6. `--set PATH=VALUE` on the command line (repeatable, for example `--set limits.memory=8GiB`).
-
-A document can also change settings for part of its own text with `%\satex@configure` ([lint rules](lints.md)). The change lasts until the current TeX group ends, that is at the closing brace or `\end{…}` around the comment.
-
-Write only what you change. This file also searches the folder `styles` for packages, turns one lint rule off and gives SaTeX less memory:
+SaTeX works without any configuration. To change a setting, put it into a file named `satex.yaml` next to your document. Write only what you change:
 
 ```yaml
 search_paths: [styles]
@@ -26,22 +13,28 @@ limits:
   memory: 2GiB
 ```
 
-Mappings merge key by key. A list replaces the earlier list, unless you add `+` to its key to append (`load.skip+: [extra]`). An unknown key or a value of the wrong type is ignored with a warning, and the rest of the file applies. A file that is not valid YAML is ignored as a whole. A `--set` that cannot be applied ends the command with exit code 1. `satex --version` lists the files that were read. `--no-config` ignores all files but still applies `--set`.
+The commented [`satex.yaml`](../../satex.yaml) has an example for every setting.
 
-**A project's `satex.yaml` may come from someone else**, so it can do less than your own settings (places 2, 5 and 6):
+## Where settings come from
 
-- It cannot set a program to run, a file SaTeX writes, the cache folder or its size limit, a network address or port, the number of threads, or switch on anything that uses the network or runs in the background. The tables below mark these "only your own config sets it".
-- It can only lower what a run may take (`limits`, `archive`, `lua` and the limits of downloads). A higher value, or a 0 that removes a limit, is ignored with a warning. `satex compile --trust` marks the folder as trusted and lifts this rule.
+A later place wins over an earlier one:
 
-A project can set `project.ignore_other_configs: true`, like `root = true` in `.editorconfig`. SaTeX then reads no `satex.yaml` above that folder, and takes from your global config only the settings a project may not set.
+1. the built-in [defaults](#settings),
+2. your global config (`~/.config/satex/satex.yaml`, `%APPDATA%\satex\satex.yaml` on Windows),
+3. every `satex.yaml` from the filesystem root down to the document's folder, the closest last,
+4. the [profile](#profiles) for the kind of file,
+5. `--config FILE`,
+6. `--set PATH=VALUE`, as in `--set limits.memory=8GiB`.
 
-Settings for lint rules (`lints`, `lint_off`) are explained with the [lint rules](lints.md). The `lsp` keys configure the [language server](lsp.md), the part of SaTeX that serves your editor, and the `conventions.completion` keys set what its completion offers and in which order. `limits` is explained [below](#configurable-limits-for-the-analysis).
+A comment `%\satex@configure{…}` changes settings for part of a document ([assertions](lints.md#assertions)).
+
+Mappings merge key by key. A list replaces the earlier one, unless its key ends in `+` (`load.skip+: [extra]`). An unknown key or a wrong value is ignored with a warning and the rest applies. A file that is not valid YAML is ignored. `satex --version` lists the files read, and `--no-config` ignores them.
+
+**A project's `satex.yaml` may come from someone else.** So it cannot set a program to run, a file SaTeX writes, the cache folder or its size, a network address, the number of threads, or anything that uses the network or runs in the background. It can only lower limits. In a folder you trust (`satex compile --trust`) it may raise them.
 
 ## Settings
 
-This table is the reference for every key you can write into `satex.yaml`, with its default.
-
-A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
+Every key with its default. `load.packages` means `packages:` under `load:`. Lint settings are explained with the [lint rules](lints.md), `lsp` with the [language server](lsp.md).
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -83,6 +76,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
 | `analysis.assume_environment` | `true` | assume the build runs with this machine's environment variables |
 | `analysis.assume_forced_page_breaks` | `true` | assume pages break only where a penalty forces it |
 | `analysis.assume_messages_output_only` | `true` | assume wrapping a message for the terminal or log changes nothing but the text written |
+| `analysis.assume_package_random` | `true` | assume a random number a package draws while it loads is the middle of its range: such a number is an id |
 | `analysis.assume_packages_close_groups` | `true` | assume a package closes every group it opens |
 | `analysis.assume_page_one_arm` | `true` | assume a choice undecided while a page is made may take one arm: where floats and page parts land is not followed |
 | `analysis.assume_positions` | `true` | assume every position \pdfsavepos saves is the page's middle: marks compare as one point, where they land is not followed |
@@ -625,9 +619,7 @@ A dotted name is a nested key: `load.packages` is `packages:` under `load:`.
 
 ## Plugins
 
-You need this section when SaTeX picks the wrong engine, kernel or build tool for your project.
-
-SaTeX detects how your document is built, for example with which TeX distribution and engine. Each such detector is called a plugin. You can override what it detects in `satex.yaml`, and each plugin has a switch under `plugins:` that turns it off. `satex query plugins -f FILE` shows what was chosen and why ([queries](queries.md#plugins)). How to add a plugin is in the [developer guide](../developing.md#plugins).
+SaTeX detects how your document is built. If it picks the wrong engine, kernel or build tool, set the value in `satex.yaml`. Each detector is a plugin with a switch under `plugins:`, and `satex query plugins -f FILE` shows what each chose and why ([adding one](../developing.md#plugins)).
 
 | Plugin | Values | Detected from |
 | --- | --- | --- |
@@ -645,40 +637,41 @@ SaTeX detects how your document is built, for example with which TeX distributio
 
 ### How the kernel is chosen
 
-SaTeX has to know whether your document is for LaTeX, plain TeX or another format before it can read it.
+The kernel is the format your document is written for. SaTeX looks at the main file, then at the project files it inputs:
 
-The kernel is the format your document is written for, such as LaTeX or plain TeX. SaTeX looks at the main file first, then at the project files it inputs:
+- **ConTeXt:** `% !TeX program = context`, or `\starttext`, `\usemodule`, `\startproduct` and the like before any `\documentclass`.
+- **AMS-TeX:** `% !TeX program = amstex`, or `\input amstex`.
+- **LaTeX:** `\documentclass`, `\documentstyle` or `\begin{document}`.
+- **plain TeX:** the code ends with `\bye` or `\end` (not `\end{…}`), or inputs `plain`, `eplain` or `texinfo`.
+- **None of these:** plain TeX if the file uses a command only plain TeX has, such as `\magnification`, and nothing it lacks. Else LaTeX (`kernel-assumed`).
 
-- **ConTeXt:** `% !TeX program = context`, or a line starting with `\starttext`, `\usemodule`, `\startproduct`, `\startcomponent` and the like before any `\documentclass`.
-- **AMS-TeX** (`amstex`): `% !TeX program = amstex`, or the code inputs `amstex`.
-- **LaTeX** (`latex2e`): the code contains `\documentclass`, `\documentstyle` or `\begin{document}`.
-- **plain TeX:** the code ends with `\bye` or TeX's `\end` (not `\end{…}`), or inputs `plain`, `eplain` or `texinfo`.
-- **Nothing of the above:** plain TeX if the file uses a command only plain TeX has (such as `\magnification`) and every command it uses is defined there. Otherwise LaTeX, reported as `kernel-assumed`.
+A `.tex` file without `\documentclass` that no document reads, such as a lone chapter, is analyzed as the body of a document with class `load.alone`. SaTeX does not know your real preamble, so it reports no undefined commands there (`preamble-unknown`).
 
-A `.tex` file without `\documentclass` that no document of the project reads, such as a lone chapter, is analyzed as the body of a document with class `load.alone`. If it uses a preamble-only command such as `\usepackage`, it is read as a preamble instead. SaTeX does not know what your real preamble defines, so it reports no undefined commands there (`preamble-unknown`).
+### Which build tools a document needs
+
+SaTeX sees which files the run writes and asks for: a `.bcf` and `.bbl` mean biber, an `.idx` and `.ind` mean makeindex. This also decides whether `%` before a field in a `.bib` file is a comment (biber) or an error (BibTeX). Where the run does not show it, `% !BIB program = biber` decides, then `bib.backend`. For a package whose code SaTeX does not read, name the tool:
+
+```yaml
+bib:
+  backend: bibtex
+load:
+  tools:
+    mypackage: makeindex
+```
 
 ### How a class chooses the engine
 
-Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX asks the class, in this order:
-
-1. an option of `\documentclass` that names a program, such as `[uplatex]`
-2. the folder of the class: `tex/platex/` holds classes for `platex`, `tex/luatex/` those for `lualatex`
-3. the format the class asks for, such as `\NeedsTeXFormat{pLaTeX2e}`
-4. the first of the engine options the class declares, if `pdflatex` is none of them
-
-So `jsarticle` is read with `platex`, `ujarticle` and `jlreq` with `uplatex`. `satex query plugins` then says `document class`. `satex compile` builds with the same engine and turns a DVI file into a PDF with `dvipdfmx`.
+Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX takes, in this order: an option of `\documentclass` naming a program (`[uplatex]`), the folder of the class (`tex/platex/`), the format it asks for (`\NeedsTeXFormat{pLaTeX2e}`), or the first engine option it declares if `pdflatex` is none of them. So `jsarticle` is read with `platex`, and `jlreq` with `uplatex`.
 
 ### Engines and other special support
 
-This list says how well each TeX program and some special tools are supported, so you know what to expect for your document.
-
-- **Engines.** TeX, e-TeX and pdfTeX are fully supported. **LuaTeX and XeTeX are experimental**: SaTeX knows all their primitives but not what they all do. LuaHBTeX and the LuaJIT variants are handled like LuaTeX. pTeX and upTeX (`ptex`, `eptex`, `platex`, `uptex`, `euptex`, `uplatex`) are the engines for Japanese. SaTeX reads Japanese characters and their classes (`\kcatcode`), vertical and horizontal writing and the Japanese font metric files (JFM). Features SaTeX does not support there are treated as unknown, not as undefined. The development formats (`pdflatex-dev` and the like) read the next LaTeX from the folder `tex/latex-dev`, as in TeX Live.
-- **ConTeXt** is **experimental**: SaTeX does not read its format. SaTeX reports nothing about the commands of a ConTeXt document, and every analysis of one ends as incomplete (`context-kernel`). Braces group as usual, but `_`, `^` and `&` are read as ordinary characters, as ConTeXt itself does by default. Text in the braces of a layer or overlay is read as text. What a buffer (`\startbuffer`) stores is not followed, as that needs ConTeXt's Lua code. `satex compile` builds such a document with `context`.
-- **Lua.** SaTeX has a Lua interpreter built in, and `\directlua` code runs in it (turn this off with `lua.run: false`). Where the code needs something SaTeX does not have, what it prints, sets and writes is unknown, reported as `lua-output`. `\latelua`, which runs while a page is written out, is not run and is unknown in the same way. Lua files such as those of `ltluatex`, `luacode` and expl3 are run from your installation.
-- **l3build.** SaTeX reads your `build.lua` in its own Lua, which writes no files and starts no programs. It searches the source folders, unpacks `.ins` and `.dtx` files as docstrip does, and takes the engine from `typesetexe` or `stdengine`. Under `l3build:` you can name the build files (`files`), extra configuration files (`config`), the `module`, the test file patterns (`tests`) and the test engines (`engines`). `checks: true` also analyzes the regression tests. A `build.lua` that runs longer than `l3build.seconds` is stopped, and only its plain assignments are used.
-- **Package dependencies.** SaTeX works out which TeX Live package each file it reads belongs to, by the rule of the [`depp`](https://gitlab.com/islandoftex/texmf/depp) package. If your document loads `depp`, or its dependency file (`DEPENDS.txt` by default) lies beside it, the rules `missing-dependency` and `unused-dependency` compare the two. Settings: `depp.rules`, `depp.renames`, `depp.file`.
-- **Knowledge about single packages.** Some lint rules take into account how a package is configured. For now this covers siunitx: an `S` column that rounds numbers silences `inconsistent-precision`, and the suggested fix uses `\sisetup{round-mode = ...}`. `plugins.augment` lists which of these are on.
-- **Preview of typed text.** The playground shows what you type before the next analysis has set it. Five parts under `plugins.typeset` compute this with TeX's algorithms and the fonts of the last analysis. All are on by default, and each answers `null` where it does not know:
+- **Engines.** TeX, e-TeX and pdfTeX are fully supported. **LuaTeX and XeTeX are experimental**: SaTeX knows all their primitives but not all they do. LuaHBTeX and LuaJIT variants count as LuaTeX. pTeX and upTeX, for Japanese, are read with their character classes, writing directions and font metrics, and what SaTeX lacks there is unknown rather than undefined. `pdflatex-dev` and the like read `tex/latex-dev`.
+- **ConTeXt** is **experimental**: SaTeX does not read its format, reports nothing about its commands, and every run ends as incomplete (`context-kernel`). `satex compile` builds it with `context`.
+- **Lua.** `\directlua` code runs in SaTeX's own Lua (off with `lua.run: false`). What needs something SaTeX lacks, and `\latelua`, is unknown (`lua-output`).
+- **l3build.** SaTeX reads your `build.lua`, unpacks `.ins` and `.dtx` files and takes the engine from it. The `l3build:` settings override what it says.
+- **Package dependencies.** If your document loads [`depp`](https://gitlab.com/islandoftex/texmf/depp) or has its `DEPENDS.txt`, the rules `missing-dependency` and `unused-dependency` compare it with what is read (`depp.rules`, `depp.renames`, `depp.file`).
+- **Single packages.** Some lint rules follow a package's setup, so far siunitx: an `S` column that rounds silences `inconsistent-precision` (`plugins.augment`).
+- **Preview of typed text.** The playground shows what you type before the next analysis, with the fonts of the last one. Each part under `plugins.typeset` can be turned off:
 
 | Part | Shows |
 | --- | --- |
@@ -688,51 +681,22 @@ This list says how well each TeX program and some special tools are supported, s
 | `commands` | what a command without arguments prints, such as `\LaTeX` or your own logo (`satex/commandText`) |
 | `fonts` | the font of the text before a position, also inside a command's argument (`satex/fontAt`) |
 
-- **Precompiled preambles.** A `%&fmt` line, `-fmt=` or `preload:` names a preamble you dump into a format. SaTeX reads that preamble instead, up to `\endofdump`. `pretex:` is TeX code read before the first line, like latexmk's `-usepretex`.
+- **Precompiled preambles.** A `%&fmt` line, `-fmt=` or `preload:` names a preamble dumped into a format, and SaTeX reads that preamble up to `\endofdump`. `pretex:` is TeX code read before the first line, like latexmk's `-usepretex`.
 
 ### Format and package caches
 
-Caches are why a second run is much faster than the first, and this section says how to prepare, limit and remove them.
+A second run is much faster because SaTeX stores the LaTeX kernel, your packages and whole documents. `satex cache` shows them, `satex cache clear` deletes them.
 
-SaTeX stores what it has read, so later runs are faster: the LaTeX kernel, your packages and whole documents. `satex cache` shows the caches, `satex cache build` prepares them and `satex cache clear` deletes them (see the [command line page](cli.md)).
+**Prepare them** so that the first run does not wait:
 
-**Packages.** A stored package is used again only if everything it looked at is as before: the commands, registers, options, hooks and category codes it read. If you redefine a command the package tests, it is read again.
+```sh
+satex cache build tikz siunitx                             # these packages
+satex cache build ./mypackage.tar.gz --engine lualatex           # one no TeX installation has
+satex cache build                                          # what cache.index.packages lists
+satex cache fetch                                          # download ready-made kernels (CI page)
+```
 
-- A stored package is also dropped when one of its files changed or a file name now leads to another file. `-v` says why, and `satex query summary` shows `cached`, `stored` or `stale: …`.
-- Not stored: a package loaded inside a conditional, one that ran into a limit and one that left a group open. `-v` names each.
-- A package loaded inside a group is stored separately for that group level, and its local definitions stay local.
-- Your project's own files are cached like installed ones. Editing one makes SaTeX read it again.
-- `--stats-json` reports how many steps came from caches (`served_steps`).
-
-**Preparing caches.** You can have the caches made ahead of time, so that your first run does not have to wait for them.
-
-- **`satex cache build`** prepares the kernel and the packages in `cache.index.packages`, or the packages you name, for the engines in `cache.index.engines`. A package no TeX installation has can be named by its folder or archive, such as `./mypackage` or `mypackage.tar.gz`. It only rebuilds what is out of date (`--refresh` rebuilds all).
-- **In the background** (`cache.background: ask|yes|no`, default `ask`). The first run in a terminal, or the editor, asks once whether SaTeX may prepare caches in the background, and saves your answer in the global config. If you agree, a low-priority process prepares the kernels and then packages. If you list packages in `cache.index.packages`, it takes those. Otherwise it takes first those in `cache.index.common` (none by default), then those your runs have loaded, then the `cache.index.most_loaded` (200) most used installed packages. It stops when the cache reaches `limits.cache_size` and deletes nothing to make room. A run never waits for it. It starts again only after you update SaTeX. `satex cache` shows its state and `satex cache stop` stops it until you run `satex cache build --background`. With `SATEX_NO_SETUP` or `CI` set, SaTeX neither asks nor starts it.
-
-**Size and safety.** The caches cannot grow without bound, and a damaged or outdated one is not used.
-
-- After each run that stores something, SaTeX deletes old entries until the cache fits `limits.cache_size` (2 GiB), least recently used first. It keeps the current version's kernels, and the caches of the last `cache.keep_versions` (4) other SaTeX versions, so an editor and a terminal with different versions can share a folder. `satex cache prune` does this on request, and `--size 500MiB` trims further once.
-- `satex cache verify` removes damaged cache files. A damaged file is never used, SaTeX just builds it again.
-- Kernel and package caches are checked by file contents, not by file times or locations. They still work after you move the cache folder or the TeX tree, or copy them to another machine.
-- **Ready-made kernels.** `satex cache fetch` downloads the kernel caches of this SaTeX release for your TeX Live and checks their SHA-256 ([CI page](ci.md#ready-made-latex-kernels)). Nothing is downloaded unless you run it.
-- **On CI**, restore the cache folder (`SATEX_CACHE`) before the run and save it after. A new SaTeX version cannot use an older one's caches: set `cache.keep_versions: 0` in the runner's own config to delete them.
-
-**Later rounds of a build.** Like latexmk, SaTeX runs a document again until its `.aux` and other auxiliary files stop changing ([stage 9](how-satex-works.md#9-files-and-rounds)). Each such run is a *round*. During a round SaTeX saves copies of the run at some lines (*saved states*). The next round starts from the last one before it reads a file that changed. When it is again in the same state as the previous round at the same place, it takes over that round's result for what follows, as far as no changed value is read there (`cache.rejoin`, on by default). So often only the parts that use a changed label run again. `-vv` says why a round could not do this. A command line run does not look for such a point when fewer than `cache.rejoin_steps` steps are left to skip, since looking would cost more than it saves. The language server and `--watch` always look.
-
-The language server also keeps the `.aux`, `.toc` and `.bbl` files of the last build (`cache.document`). The next session starts from them, as latexmk does with the files beside your document. Outdated ones cost one more round but do not change the findings.
-
-**Whole documents.** SaTeX also stores the result of analyzing a document, one per document and settings (`cache.document`, on by default). `satex cache show document` lists them with size and age.
-
-- It is used when nothing that went into it changed. That is the document and where it lies, the analysis settings and the TeX installation. It is also the environment variables `HOME`, `PATH`, `TEX*` and `KPSE*`, every file the run read, and every file it searched for and did not find. The findings are then exactly those of the stored run, and nothing runs again (`satex query summary` shows `cached` for `document`).
-- It is also used when you only edited a comment, inside one line, behind a `%` that TeX reads as a comment. Lint rules see the new comment, so a suppression or a `TODO` takes effect (`-v` says `only comments changed`). This does not apply when you add or remove a line, touch a `%\satex@` or magic comment, use LuaTeX, or the document reads that file as data (with `\read`, or by its size with `\pdffilesize`), so that the comment is part of what it reads.
-- A run that stopped at a limit is stored too, with the note that it stopped. `--set cache.document=false` runs it again.
-- If `limits.seconds` leaves no time for the next round of the build, SaTeX keeps the auxiliary files, and the next `satex` command continues from there.
-- With `clock: now`, a stored result keeps the date it was made on (`clock-assumed`).
-- It is not used by `satex trace`, or when SaTeX analyzes texts other than the ones on disk (`lint --fix`, unsaved files in the editor). `-v` says why.
-
-To find [which arguments a command takes](domains.md#which-arguments-a-command-takes), SaTeX calls it on made-up arguments in a copy of the run, so your document is not affected. With `cache.answers: true` (off by default) it stores what such a trial found. The stored result is only used while everything the trial read is unchanged, so a redefined `\caption` or another class gets a new trial. It is also used with another TeX Live, unless the trial looked up a file or asked the engine for its version.
-
-To prepare caches for chosen packages and engines:
+The first run in a terminal or editor also asks whether to prepare caches in a low-priority background process (`cache.background: ask|yes|no`). `satex cache stop` stops it. It never makes a run wait, and `SATEX_NO_SETUP` or `CI` suppresses the question.
 
 ```yaml
 cache:
@@ -745,9 +709,17 @@ cache:
   background: ask               # ask | yes | no: prepare caches in the background
 ```
 
+**What is reused.** A stored package is used only if everything it read is as before, so redefining a command it tests makes SaTeX read it again. `-v` says why, and `satex query summary` shows `cached`, `stored` or `stale: …`. A package loaded inside a conditional, one that ran into a limit and one that left a group open are not stored.
+
+A whole document's result is reused (`cache.document`) if nothing that went into it changed: its text, the settings, the TeX installation, `HOME`, `PATH`, `TEX*`, `KPSE*` and every file read or searched for. An edit inside a comment also keeps it, unless it adds or removes a line, touches a `%\satex@` or magic comment, or the document reads its own file. `--set cache.document=false` runs again.
+
+**Build rounds.** Like latexmk, SaTeX runs a document until its `.aux` and similar files stop changing ([stage 9](how-satex-works.md#9-files-and-rounds)). A later round, and a run after an edit, starts from a saved state before the first change and takes over the last round's result where nothing differs (`cache.rejoin`). `-vv` says why it could not.
+
+**Size.** The caches are kept below `limits.cache_size`, least recently used deleted first, but those of the last `cache.keep_versions` other SaTeX versions stay. `satex cache prune` does this now (`--size 500MiB` trims further) and `satex cache verify` removes damaged files. Kernel and package caches are checked by content, so they can be copied to another machine. On CI, keep the cache folder (`SATEX_CACHE`) between runs.
+
 ## Profiles
 
-Profiles make SaTeX check a package or class by other rules than a document, without any setup from you. A package needs other settings than a document: in a `.sty`, `@` is a letter, and rules about a document's body make no sense. A profile is such a group of settings for one kind of input.
+A package needs other settings than a document: in a `.sty`, `@` is a letter, and rules about a document's body make no sense. SaTeX picks such a group of settings for each kind of file:
 
 | Profile | Chosen for |
 | --- | --- |
@@ -758,14 +730,12 @@ Profiles make SaTeX check a package or class by other rules than a document, wit
 | `document` | code with `\documentclass` or `\begin{document}` |
 | `plain` | none of the above |
 
-The file name decides first, then the code, where comments do not count. A `.dtx` is read as written, as `latex` typesets its documentation, so its `\documentclass` makes it a `document`. `satex lint` also checks each file docstrip makes of it (`load.product`) with that file's profile. A profile never stops SaTeX from loading what the file loads.
+The file name decides first, then the code outside comments. A `.dtx` is read as `latex` typesets its documentation, and `satex lint` also checks each file docstrip makes of it. The rules a profile turns off also report nothing in a file of that kind that your document loads, such as your own `.sty`.
 
-Style rules also follow the kind of each file that is read. If your document loads your own `.sty`, the rules the `package` profile turns off report nothing in that file, for example `comment-marker` or `primitive-tex-command`. Whether something is used (`unused-package`) is still decided for the whole document.
-
-`--profile NAME` or `profile:` in a `satex.yaml` forces a profile. `--profile` wins, and `profile:` in a `--config` file comes too late to count. The settings under `profiles.NAME` of the chosen profile come at place 4 of the list at the top of this page: they override your `satex.yaml` files, and `--config` and `--set` override them. To change the built-in profiles, copy them from the commented [`satex.yaml`](../../satex.yaml).
+`--profile NAME` or `profile:` forces one. `profiles.NAME` overrides the built-in settings:
 
 ```yaml
-profile: package            # forces one. --profile wins
+profile: package
 profiles:
   package:
     at_letter: true
@@ -773,150 +743,137 @@ profiles:
     lint_off: [unused-label, microtype-available, build-engine-mismatch]
 ```
 
-`project.frozen` (default `[]`): Globs of files satex still reads and analyzes, so their macros, counters and labels count, but reports only the errors that stop the build in and offers no fixes for, such as `["_config/**", "*.cls"]`. Each glob is relative to the `satex.yaml` that sets it, and `*` crosses directories.
+## Your project
 
-`project.freeze_other_repositories` (default `true`): Whether the files of every git repository other than the main file's, such as a submodule or a nested clone, are frozen too. A file belongs to the repository of its nearest directory with a `.git` in it. Such code is someone else's, and the document only uses it.
+`project.frozen` (default `[]`): Files you cannot or do not want to change, as globs such as `["_config/**", "*.cls"]`. Their macros and labels still count, but only errors that stop the build are reported there, without fixes. A glob is relative to the `satex.yaml` that sets it and `*` also matches `/`.
 
-`project.ignore_other_configs` (default `false`): Whether the `satex.yaml` files above this one and the global one are ignored, like `root = true` in `.editorconfig`. `--config` and `--set` still apply.
+`project.freeze_other_repositories` (default `true`): Treats files of other git repositories, such as submodules, like `frozen` ones. Turn it off if you want findings there.
 
-`project.root`: The root document, relative to the project directory: what a run starts from when none is named, over a `% !TeX root` line and every guess.
+`project.ignore_other_configs` (default `false`): Ignores the global `satex.yaml` and those in folders above this one, like `root = true` in `.editorconfig`. `--config` and `--set` still apply.
 
-`project.depth` (default `8`): How many folder levels below the project directory are searched for documents, inputs and bibliographies. `satex query project` lists the folders left out.
+`project.root`: The main document, relative to the project folder, used when you name none. Set it when SaTeX picks the wrong one. It wins over `% !TeX root`.
 
-The settings of one lint rule stand under `lints.⟨name⟩`. [Lint rules](lints.md) lists the rules, and `lint_off` turns one off.
+`project.depth` (default `8`): Folder levels searched for documents, inputs and bibliographies. Raise it for deeply nested projects. `satex query project` lists what was left out.
 
-`lints.unused-definition.report_public` (default `true`): Whether the rule also reports a name that is not `private`. The package and class profiles turn it off, since such a name is the package's public interface, and the caller, not this run, is the one to use it.
+## Lint rule settings
 
-`lints.unused-definition.private` (default `[@, __]`): Regexes on the name (no backslash) of what is private: an `@` ([source2e](https://ctan.org/pkg/source2e) `classes.dtx`), expl3's `__` ([interface3, "The naming scheme"](https://ctan.org/pkg/l3kernel): `\__module_function:n`, `\l__module_name_tl`). A public expl3 function (`\module_function:n`) is other packages' interface.
+The settings of one rule are under `lints.⟨name⟩`.
 
-`lints.unused-definition.ignore` (default `[]`): Regexes on the name as written (`\\my@hook`). A match is never reported.
+`lints.unused-definition.report_public` (default `true`): Also reports unused names that are not `private`. The package and class profiles turn it off, as such names are for the users of the package.
 
-`lints.unused-definition.pgf_keys` (default `false`): Whether the rule also reports a pgf key nothing uses. Off by default, since the user sets keys.
+`lints.unused-definition.private` (default `[@, __]`): Regexes, on the name without backslash, for names only your own code uses: those with `@`, or with expl3's `__`.
 
-`lints.wrong-dash.letters` (default `[1, 3]`): How many hyphens in a row belong between letters, as chktex's `HyphDash`. The first entry is what a fix writes.
+`lints.unused-definition.ignore` (default `[]`): Regexes on the name as written, such as `\\my@hook`, for definitions that are never reported.
 
-`lints.wrong-dash.names` (default `[1, 2, 3]`): How many belong between two words that each start with a capital: a compound (`Baden-Baden`), or an en-dash for a route or a pair of names (`Berlin--Hamburg`).
+`lints.unused-definition.pgf_keys` (default `false`): Also reports unused pgf keys. Off, since keys are usually there for the user of a package to set.
 
-`lints.wrong-dash.digits` (default `[2]`): How many belong between numbers, as chktex's `NumDash`. Hyphens inside an identifier such as an ISBN or a date (another hyphen, a letter or a `/` in the same word) are left alone.
+`lints.wrong-dash.letters` (default `[1, 3]`): Allowed hyphens in a row between letters. A fix writes the first one.
 
-`lints.wrong-dash.words` (default `[3, 2]`): How many belong between spaces, as chktex's `WordDash`. Two is Bringhurst's spaced en-dash.
+`lints.wrong-dash.names` (default `[1, 2, 3]`): Allowed between two capitalized words, as in `Baden-Baden` or `Berlin--Hamburg`.
 
-`lints.wrong-dash.except` (default `[Birch--Swinnerton-Dyer]`): Whole spellings to leave alone, as chktex's `DashExcpt`.
+`lints.wrong-dash.digits` (default `[2]`): Allowed between numbers. ISBNs, dates and other identifiers are left alone.
 
-`lints.user-pattern.patterns` (default `[]`): Literal strings reported wherever the document's own text has them, as chktex's `UserWarn`.
+`lints.wrong-dash.words` (default `[3, 2]`): Allowed between spaces.
 
-`lints.user-pattern.regexes` (default `[]`): Regular expressions reported the same way, as chktex's `UserWarnRegex`.
+`lints.wrong-dash.except` (default `[Birch--Swinnerton-Dyer]`): Spellings that are never reported. Add names that need an unusual dash.
 
-`lints.comment-marker.markers` (default `[TODO, FIXME, XXX, HACK]`): The markers in a comment worth a finding. This is satex's reading of chktex's warning 22, which prints every comment.
+`lints.user-pattern.patterns` (default `[]`): Texts to report wherever your document has them, such as words you want to avoid.
 
-`lints.early.enabled` (default `true`): Whether `satex lint` and the editor show these findings before the run ends.
+`lints.user-pattern.regexes` (default `[]`): Regular expressions to report in the same way.
 
-`lints.early.inputs` (default `[input, include, subfile]`): Commands, without the backslash, assumed to read the file their braced argument names.
+`lints.comment-marker.markers` (default `[TODO, FIXME, XXX, HACK]`): Words in a comment that are reported. Add your own, such as `CHECK`.
 
-`lints.early.verbatim` (default `[verbatim, verbatim*, Verbatim, lstlisting, minted, comment]`): Environments assumed to read their bodies verbatim.
+`lints.early.enabled` (default `true`): Shows the findings of rules that need no run before the run ends.
 
-`lints.early.inline_verbatim` (default `[verb, lstinline, mintinline]`): Commands assumed to read verbatim up to their delimiter, as `\verb` does.
+`lints.early.inputs` (default `[input, include, subfile]`): Commands, without backslash, that read the file named in their argument. Add your own `\input` wrappers to this and the lists below.
 
-`lints.early.labels` (default `[label]`): Commands assumed to define the label their argument names.
+`lints.early.verbatim` (default `[verbatim, verbatim*, Verbatim, lstlisting, minted, comment]`): Environments whose body is verbatim.
 
-`lints.early.references` (default `[ref, eqref, pageref, autoref, nameref, cref, Cref, vref]`): Commands assumed to refer to the labels their argument lists.
+`lints.early.inline_verbatim` (default `[verb, lstinline, mintinline]`): Commands that read verbatim text up to a delimiter, as `\verb` does.
 
-`lints.early.citations` (default `[cite, citep, citet, parencite, textcite, autocite, footcite, nocite]`): Commands assumed to cite the bibliography keys their argument lists.
+`lints.early.labels` (default `[label]`): Commands that define a label.
 
-`lints.early.bibliographies` (default `[bibliography, addbibresource]`): Commands assumed to name the bibliography databases their argument lists.
+`lints.early.references` (default `[ref, eqref, pageref, autoref, nameref, cref, Cref, vref]`): Commands that refer to labels.
 
-`lints.early.packages` (default `[usepackage, RequirePackage]`): Commands assumed to load the packages their argument lists, options in brackets before it.
+`lints.early.citations` (default `[cite, citep, citet, parencite, textcite, autocite, footcite, nocite]`): Commands that cite bibliography keys.
 
-`lints.early.graphics` (default `[includegraphics, adjincludegraphics]`): Commands assumed to include the graphic file their argument names, as graphicx's.
+`lints.early.bibliographies` (default `[bibliography, addbibresource]`): Commands that name a bibliography file.
 
-`lints.early.graphic_extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
+`lints.early.packages` (default `[usepackage, RequirePackage]`): Commands that load packages.
 
-`lints.clones.enabled` (default `true`): Whether the rule looks for clones at all.
+`lints.early.graphics` (default `[includegraphics, adjincludegraphics]`): Commands that include a graphics file.
 
-`lints.clones.min_tokens` (default `40`): Tokens a clone must share, its differing values not counted.
+`lints.early.graphic_extensions` (default `[pdf, png, jpg, jpeg, mps, eps]`): Extensions tried for a graphics file named without one.
 
-`lints.clones.min_lines` (default `1`): Source lines a clone must span.
+`lints.clones.enabled` (default `true`): Whether the rule looks for repeated blocks at all.
 
-`lints.clones.similarity` (default `0.85`): The share of matching tokens two near-identical blocks need. 1 finds only blocks that differ in their values.
+`lints.clones.min_tokens` (default `40`): Tokens two blocks must share, not counting the values that differ. Raise it to see only long repetitions.
 
-`lints.clones.max_parameters` (default `9`): The most holes a macro the fix writes may take. TeX allows 9.
+`lints.clones.min_lines` (default `1`): Source lines a repeated block must have.
 
-`lints.clones.max_value_share` (default `0.5`): The share of a clone its differing values may take, so paragraphs and lists of items are no clones.
+`lints.clones.similarity` (default `0.85`): Share of tokens that must match. 1 finds only blocks that differ in nothing but values.
 
-`lints.clones.ignore` (default `[]`): Regexes on environment names whose bodies are never read for clones.
+`lints.clones.max_parameters` (default `9`): Most arguments of a suggested macro. TeX allows 9.
 
-`lints.clones.scope` (default `both`): Where to look: `body`, `preamble` or `both`.
+`lints.clones.max_value_share` (default `0.5`): Largest share of a block that may differ, so that two paragraphs or lists with different text do not count.
 
-`lints.clones.min_occurrences` (default `2`): How many places a block must stand at.
+`lints.clones.ignore` (default `[]`): Regexes on names of environments that are not searched.
 
-`lints.clones.seed` (default `8`): Tokens of a window whose hash finds candidates: smaller finds shorter clones.
+`lints.clones.scope` (default `both`): Where to search: `body`, `preamble` or `both`.
 
-`lints.clones.partners` (default `32`): How many later places with the same window one place is compared with.
+`lints.clones.min_occurrences` (default `2`): How often a block must appear.
 
-`lints.clones.min_saved` (default `20`): Characters a macro must save to be worth it: the shared text each further place drops, less `parameter-cost` per argument at every call.
+`lints.clones.seed` (default `8`): Tokens that must match exactly to compare two places. Lower it to find shorter blocks.
 
-`lints.clones.parameter_cost` (default `12`): Characters one argument costs at a call: its braces, its value's reading, the reader's lookup of what it means.
+`lints.clones.partners` (default `32`): Later places each place is compared with.
 
-The rule `texlive-compat` checks your document against the TeX Live releases that `texlive` names, using a database of what each release contains, which `satex cache tlver` manages ([TeX Live version database](tlver.md)). `satex query compat` prints the whole table, one field per release. `min` and `max` give a range, `years` a list. `--texlive 2019..2026` on `lint` and `query` replaces all three.
+`lints.clones.min_saved` (default `20`): Characters a macro must save to be suggested. The repeated text counts as saved, each argument costs `parameter_cost` per call.
 
-`texlive.root`: The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
+`lints.clones.parameter_cost` (default `12`): Characters one argument costs at each call.
 
-`texlive.year`: The release to run against. Without `root` it picks among the installed ones, else the one whose `tex` is on the path is used.
+## TeX Live releases
 
-`texlive.min`: The oldest release to support, as `--texlive 2020..` on `lint` and `query`. Without it or `years` the rule is off.
+These settings control the rule `texlive-compat` and `satex query compat` ([version database](tlver.md)). `--texlive 2019..2026` replaces `min`, `max` and `years`.
 
-`texlive.max`: The newest. Without it, or with `latest`, the newest the version database has.
+`texlive.root`: The folder that holds one folder per release, such as `/usr/local/texlive`. Set it if SaTeX does not find your TeX Live.
 
-`texlive.years` (default `[]`): Exactly these releases instead of `min`..`max`.
+`texlive.year`: The release to run your document against, if several are installed.
 
-`texlive.private` (default `false`): Check internal names too (`\@…`, `\__…`).
+`texlive.min`: The oldest release your document has to work with, as `--texlive 2020..`. Without `min`, `max` and `years` the check is off.
 
-`texlive.clash_files` (default `3`): How many other definers a `texlive-name-clash` finding names, most loaded first.
+`texlive.max`: The newest such release. Unset or `latest` means the newest one in the version database.
+
+`texlive.years` (default `[]`): Exactly these releases, instead of `min` and `max`.
+
+`texlive.private` (default `false`): Also checks internal names (`\@...`, `\__...`), for package authors.
+
+`texlive.clash_files` (default `3`): Other files a `texlive-name-clash` finding names.
 
 ## Packages as shipped
 
-You can check a package before you install it, straight from its download.
-
-`satex lint PKG` (or `-f PKG` with any command) takes a package the way CTAN or GitHub ships it: a folder, a `.zip`, a `.tar` (plain, `.gz`, `.xz` or `.bz2`) or a single `.dtx`, `.ins`, `.sty` or `.cls`. SaTeX tells the kind from the file's contents, not its name. It unpacks an archive once into the cache folder and reuses it. An archive with an absolute path, a `..` or a drive letter is refused as a whole, and no links are created.
-
-`lint` checks each `.dtx` (with the files docstrip makes of it and its documentation), each `.sty` or `.cls` that no `.ins` writes, and each document in the package. Other commands, such as `satex query compat -f pkg.tar.gz` (a query takes its input only with `-f`), work on one file only. That is a `.dtx` named like a `.ins`, else another `.dtx`, else a `.sty` or `.cls`, else a document. SaTeX runs the `.ins` files itself (`load.unpack`), so a package without a `.sty` yet gets the one docstrip writes. The package's folders are searched before the installed TeX, so `\usepackage{pkg}` loads this version. Anything SaTeX cannot determine about a generated file stays unknown.
-
-`archive:` limits what is unpacked: `max_size` (all files together, which also stops an archive built to fill your disk), `max_files` (folders count too) and `max_file`.
+`satex lint PKG` checks a package before you install it, straight from its download: a folder, `.zip`, `.tar` (plain, `.gz`, `.xz`, `.bz2`), `.dtx`, `.ins`, `.sty` or `.cls`. `lint` checks every `.dtx` and the files made of it, each other `.sty` or `.cls` and each document. Other commands, as `satex query compat -f pkg.tar.gz`, take one of these files. SaTeX runs the `.ins` files itself and finds the package's files before the installed ones. An archive with absolute or `..` paths is refused, and `archive:` limits what is unpacked.
 
 ## Packages that are not installed
 
-When a document loads a package your installation lacks, `satex` asks once, in the terminal and in the editor, whether it may download it. The answer goes into your own config as `texmf.missing` (`yes`, `no` or `ask`), and a project's `satex.yaml` cannot set it.
-
-- The packages come from the TeX Live repository that `texmf.repository` names, with the packages they need. Each is checked against the SHA-512 in the repository's package list.
-- They go into SaTeX's cache folder (`packages/texmf-dist`), never into your TeX installation, so pdfLaTeX does not see them.
-- Your installation's files are read first. With `texmf.packages: downloaded` SaTeX reads the downloaded ones alone, as if nothing were installed.
-- Without a terminal, as on a build server, nothing is asked and nothing downloaded unless the config says `yes`.
+When your installation lacks a package, SaTeX asks once whether it may download it and saves the answer as `texmf.missing` in your own config. The download comes from `texmf.repository`, is checked by SHA-512 and goes into SaTeX's cache, so pdfLaTeX does not see it. Installed files are read first (`texmf.packages: downloaded` uses only downloads). Without a terminal nothing is downloaded unless the setting is `yes`.
 
 ## Search paths
 
-Read this if SaTeX does not find a file that your own build finds.
-
-SaTeX finds files as TeX does. The variables `TEXINPUTS` (LaTeX files), `BIBINPUTS` and `BSTINPUTS` (BibTeX files), `TFMFONTS` and `ENCFONTS` (fonts) list folders to search. For each of them SaTeX takes the first of these that sets the variable: your environment, your `latexmkrc`, the configuration file of the build tool latexmk (`ensure_path`, `$ENV{…}`), the Makefile (`export` or inline) and `paths.*` in `satex.yaml`. They are written as for TeX: `:` separates folders, `//` also searches subfolders, and an empty entry stands for the default. Relative entries start at the build's folder. `satex --version` shows each value and where it comes from.
-
-**Output folder.** If your build writes into another folder (`$aux_dir`/`$out_dir`, `-outdir=` or `paths.output_directory`), SaTeX looks there first for relative file names, as TeX does. So it reads `build/main.aux`, not an old copy beside the document.
+If SaTeX does not find a file that your build finds, set `TEXINPUTS` (LaTeX files), `BIBINPUTS`, `BSTINPUTS` (BibTeX), `TFMFONTS` or `ENCFONTS` (fonts), written as for TeX: `:` separates folders and `//` includes subfolders. SaTeX takes each from the first of your environment, `latexmkrc`, Makefile and `paths.*` that sets it. `satex --version` shows the values. An output folder (`-outdir`, `paths.output_directory`) is searched first.
 
 ## The clock
 
-Some documents print the date or behave differently on certain days, so SaTeX has to know which date to assume.
-
-`clock` sets `\year`, `\month`, `\day`, `\time` and `\pdfcreationdate` ([tex.web § 241](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L5240)).
+Some documents print the date or behave differently on certain days. `clock` sets the `\year`, `\month`, `\day`, `\time` and `\pdfcreationdate` SaTeX assumes.
 
 | Value | Meaning |
 | --- | --- |
-| `now` (default) | the time of the analysis, reported once as `clock-assumed` |
+| `now` (default) | the time of the analysis (`clock-assumed`) |
 | `2026-09-29`, `2026-09-29T14:30+02:00` | a fixed date |
-| `unknown` | the date is unknown: code that depends on it is analyzed for every outcome |
-
-Packages see the same date as your document. Stored packages are still used on other days and under other job names: Where a package only stores or calculates with `\time`, `\jobname` and the like, the cache records that the result came from them and fills in the current value. A part of the package that did anything else with the value, such as building a command name from it, is read again when the value differs. A part that tested it with `\ifnum` is read again only when the test now comes out differently ([package caches](domains.md#package-caches)).
+| `unknown` | every outcome of code that depends on the date is analyzed |
 
 ## Where paths join
 
-This section matters if you get too many or too vague findings from documents with many conditionals. At an `\if` that SaTeX cannot decide, it follows both arms as two **paths** and joins them again, usually at the `\fi` ([domains](domains.md)). Paths that stay apart can be joined at named places with `analysis.join_paths_at`. By default that is `\document`, so all paths are joined at `\begin{document}`. The `analysis` section of `satex.yaml` also holds the assumptions SaTeX makes where following every case would be too costly. Each one is listed below and can be turned off.
+At an `\if` SaTeX cannot decide, it follows both arms as two paths and joins them again, usually at the `\fi` ([domains](domains.md)). The `analysis` settings say where else paths join and what SaTeX assumes to avoid following every case:
 
 ```yaml
 analysis:
@@ -925,35 +882,35 @@ analysis:
     - hook: begindocument
 ```
 
-`analysis.join_paths_at` (default `[{command: \document}]`): Places where all paths still apart are merged into one. A `command` matches by meaning, so `\document` merges at `\begin{document}` however the run gets there. A `hook` is an lthooks name. Values the paths disagree on are merged, no path is dropped, and each merge is reported once as `paths-joined-at`.
+`analysis.join_paths_at` (default `[{command: \document}]`): Places where all paths are joined into one. A `command` is matched by its meaning, so `\document` is `\begin{document}`. A `hook` is the name of a LaTeX hook. Add one if paths stay apart and the run is slow. Each join is reported as `paths-joined-at`.
 
-`analysis.assume_compiles` (default `true`): Assumes the document compiles. A path where a package or the kernel raises a certain TeX error cannot be a real run, so it is dropped. Errors in your own text are always kept and reported. Each drop is reported once as an `assumption`, the last path is never dropped, and `false` keeps every path.
+`analysis.assume_compiles` (default `true`): Assumes your document compiles, so a path on which a package or the kernel raises an error is dropped, but never the last one. Errors caused by your own text are still reported. `false` keeps every path.
 
-`analysis.assume_packages_close_groups` (default `true`): Assumes a package closes every group it opens, so paths that differ only in open groups merge. `false` keeps them apart.
+`analysis.assume_packages_close_groups` (default `true`): Assumes a package closes the groups it opens. `false` keeps paths apart that differ only in open groups.
 
-`analysis.assume_environment` (default `true`): Assumes the build sees this machine's environment variables, as Lua's `os.getenv` reads them. `false` makes every variable unknown.
+`analysis.assume_environment` (default `true`): Assumes the build sees the same environment variables as this machine. `false` makes them unknown, for a document built elsewhere.
 
-`analysis.assume_forced_page_breaks` (default `true`): Assumes pages break only where something forces it (`\clearpage`, `\newpage`, `\end`). `false` also follows a page break wherever the page may have filled, one path each way. A page past `\vsize` stands for several of TeX's: a `\vsplit` in its output routine leaves nothing over. The glue on a page stretches and shrinks by no less than nothing and no more than `\vsize`.
+`analysis.assume_forced_page_breaks` (default `true`): Assumes pages break only where a command forces it, such as `\newpage`. `false` also follows a break wherever a page may be full, which is slower.
 
-`analysis.assume_page_one_arm` (default `true`): A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
+`analysis.assume_page_one_arm` (default `true`): While a page is put together, follows only one arm of a conditional SaTeX cannot decide. `false` follows both.
 
-`analysis.assume_positions` (default `true`): Assumes every position `\pdfsavepos` saves is the page's middle: marks compare as one point, so a test of two positions (same line?) takes one arm, and room computed against the page's size is on the page. Reported as `position-assumed`. `false` reads each position as any number.
+`analysis.assume_positions` (default `true`): Assumes that every position saved with `\pdfsavepos` is the middle of the page, so a test of positions takes one arm (`position-assumed`). `false` reads a position as any number.
 
-`analysis.assume_package_random` (default `true`): Assumes a random number a package draws while it loads (`\pdfuniformdeviate`, expl3's `\int_rand:n`) is the middle of its range: such a number is an id, as tagpdf's namespace. Reported as `random-assumed`. `false` reads it as any number of the range, as one the document draws always is.
+`analysis.assume_package_random` (default `true`): Assumes a random number a package draws while loading is the middle of its range, as such numbers are only used as ids (`random-assumed`). `false` reads it as any number.
 
-`analysis.assume_messages_output_only` (default `true`): Assumes formatting a message for the terminal or log (expl3's `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over unknown text then writes unknown text, on one path, reported as an `assumption`. `false` wraps it for real, a path per way it may wrap.
+`analysis.assume_messages_output_only` (default `true`): Assumes that wrapping a message for the log (expl3's `\iow_wrap:nnnN`) has no other effect. `false` follows the wrapping, one path per way to break the text.
 
-`analysis.assume_unknown_char_catcode` (default `true`): Assumes a `\catcode` through a character satex could not pin down (a summarized loop's counter) never names a structural character, one of category neither letter nor other (`\ { } % $ & # ^ _`, space, end of line, active). Reported as `unknown-char-catcode`. `false` lets it reach them: the reader splits a path per category.
+`analysis.assume_unknown_char_catcode` (default `true`): Assumes that `\catcode` of a character SaTeX does not know changes letters or other characters only, never `\ { } % $ & # ^ _` or the space (`unknown-char-catcode`). `false` considers every character.
 
-`analysis.assume_call_learned_effect` (default `true`): Assumes a call whose run keeps forking on unknown values leaves what runs of its definition on other values left, each value widened to its type, and raises nothing. Reported as `call-learned-effect`. `false` walks every such call.
+`analysis.assume_call_learned_effect` (default `true`): Assumes that a call which keeps splitting on unknown values does what earlier calls of the same macro did, and raises no error (`call-learned-effect`). `false` runs every call.
 
-`analysis.assume_variable_kind_shape` (default `true`): Assumes a widened expl3 variable (`\l_x_fp`) holds a value of its kind: the ends its kind's constants share stay around typed text. Reported as `variable-kind-shape`. `false` widens it to any text.
+`analysis.assume_variable_kind_shape` (default `true`): Assumes an expl3 variable of unknown value still holds its kind of value, such as a floating point number for `\l_x_fp` (`variable-kind-shape`). `false` allows any text.
 
-`analysis.file_size_digits` (default `true`): `\pdffilesize` of a file of the project knows how many digits the size has (`\file_if_exist:nTF` then takes one path). `false`: only that it is not empty. An edit that changes the number of digits is read again from where the file was looked for.
+`analysis.file_size_digits` (default `true`): Knows how many digits the size of a project file has, so that `\file_if_exist:nTF` takes one arm. `false` only knows that the file is not empty.
 
 ## Stubs
 
-Use a stub when SaTeX is slow or wrong on one particular command and you know what it does. A stub tells SaTeX what a command does, for a command it cannot follow. SaTeX then does not run the command's code. It reads the arguments and takes the result you describe. Each stubbed command is reported once as an `assumption`. A definition in your document takes precedence over a stub. There are no stubs by default.
+If SaTeX is slow or wrong on one command and you know what it does, describe it in a stub. SaTeX then reads the arguments but does not run the code (reported as an `assumption`). A definition in your document takes precedence.
 
 ```yaml
 stubs:
@@ -961,41 +918,41 @@ stubs:
   \xinttheexpr: { until: \relax, result: { text: number } }
 ```
 
-- `args`: one letter per argument, `s` for a star, `o` for an optional `[..]`, `m` for a mandatory one. Or `until`: read up to this delimiter.
-- `result`: what the command produces. One of these ([unknown text](domains.md#unknown-text)):
-  - `nothing`.
-  - `number`, an unknown whole number, or `{ number: [lo, hi] }`, one from `lo` to `hi`.
-  - `dimen`, an unknown length written as text.
-  - `text`, any unknown text, or `{ text: … }` with one of `digits`, `number`, `dimension`, `cs-free` (text without commands) or `any`.
-  - `box`, a box of unknown size, or `{ box: { width: [lo, hi], height: [lo, hi], depth: [lo, hi] } }` with lengths such as `2cm` or `\linewidth`.
-- `sets`: the names it assigns, such as `sets: { \pgfmathresult: number }`.
+- `args`: one letter per argument, `s` a star, `o` an optional `[..]`, `m` a mandatory one. Or `until`: read up to this delimiter.
+- `result`: `nothing`, `number` (or `{ number: [lo, hi] }`), `dimen`, `text` (or `{ text: digits | number | dimension | cs-free | any }`), `box` (or `{ box: { width: [lo, hi], height: […], depth: […] } }`) ([unknown text](domains.md#unknown-text)).
+- `sets`: names it assigns, as `{ \pgfmathresult: number }`.
 
 ## Configurable limits for the analysis
 
-Raise or lower these if a large document stops early, or if a run takes more time or memory than you can give it.
+Raise a limit if a large document stops early, lower it if a run takes more time or memory than you have. Where SaTeX reaches one, it says so.
 
-Limits make sure an analysis ends. Where SaTeX reaches one it says so: part of the text is left unknown, or the analysis stops early. Many limits count *steps*, units of TeX's work such as reading one token. Some are about *saved states*: copies of the run at a certain line, from which later rounds and [edits](domains.md#reanalyzing-after-an-edit) continue. This table lists the ones you are most likely to change, and [domains](domains.md) lists all.
+The ones that stop a run:
 
-| Key | Default | Effect |
+- `limits.seconds`: wall-clock time, by default 600 seconds.
+- `limits.memory`: by default 8GiB, also `--max-memory`.
+- `limits.steps`: units of TeX's work such as reading a token, by default 4000000000, also `--max-steps`. Steps count the same on every machine.
+- `limits.line_steps` and `limits.text_line_steps`: steps for one source line, so that an endless loop does not stop the run.
+
+The ones that trade precision for time:
+
+| setting | default | what it bounds |
 | --- | --- | --- |
-| `limits.seconds` | `600` | wall-clock seconds a run may take before it stops. The lint rules after it share this time. Building the kernel cache does not count. Time spent building package caches does not count either, up to as much again as this limit. `0` turns the limit off |
-| `limits.memory` | `8GiB` | stops the run with `budget-exhausted` |
-| `limits.steps` | `4000000000` | how many steps the run may take in the document |
-| `limits.line_steps` | `500000000` | steps for one source line (`limits.text_line_steps`, `128000000`, in the document body). Past it the running expansion is cut, what it wrote is unknown and reading goes on. `0` turns it off |
-| `limits.degrade_at_percent` | `100` (off) | past this share of `limits.steps`, halves the limits that only save time (paths, loop passes and the like), so results get less precise. Reported as `precision-degraded` |
-| `limits.threads` | `0` | threads for work such as reading files and caches. `0` picks a number for each task. The interpreter itself uses one |
-| `limits.build_runs` | `4` | rounds of the build until auxiliary files (`.aux`, `.toc`, …) stop changing. Past it SaTeX reports `build_runs` ([stage 9](how-satex-works.md#9-files-and-rounds)). `1` runs once |
-| `limits.build_widen_after` | `2` | after this many rounds, a line of an auxiliary file that keeps changing (a label whose page number moves back and forth) is read as either the old or the new text, so that the build ends |
-| `limits.widen_after` | `3` | passes of a loop followed exactly before values that still change become ranges ([stage 7](how-satex-works.md#7-loops-and-recursion)) |
-| `limits.search_entries` | `100000` | files and folders searched below a `//` entry of your project's search paths. Past it the rest is not searched (`limit-reached`) |
-| `limits.stack` | `256MiB` | the program stack of a run. Macros nested very deeply are cut by `limits.nesting` (300) before the stack runs out, so results do not depend on it |
-| `limits.checkpoint_memory` | `1GiB` | memory for saved states, from which later rounds and edits continue. Past it some are dropped: results stay the same, but more is run again |
-| `limits.checkpoint_disk` | `4GiB` | disk space for saved states, so a command line run can continue after an edit |
-| `limits.checkpoint_disk_steps` | `2097152` | states are saved to disk only for runs of at least this many steps. `0` saves all |
-| `limits.checkpoint_steps` | `2097152` | steps between two saved states at first. The distance doubles as `limits.checkpoints` fills up |
-| `limits.checkpoints` | `64` | saved states kept per run |
-| `limits.checkpoint_body_share` | `8` | in the document body, outside any group, a state is also saved between two lines once `limits.checkpoint_steps` divided by this number of steps have passed |
-| `limits.checkpoints_after_edit` | `2` | states kept just behind an edit, where the next one may continue |
-| `limits.checkpoint_meet_steps` | `4194304` | after your first edit at a place far from any saved state, SaTeX runs the old text there once more to save states nearby. This is how many steps past the edit that extra run may go. `0` never does it |
+| [`limits.choices`](configuration.md#configurable-limits-for-the-analysis) | 8 | Undecided `\if`s one command may split into separate paths. Past them its result is unknown text, reported as an `assumption`. Raise it if a command with many conditionals gives unknown text. Runs get slower. |
+| [`limits.site_forks`](configuration.md#configurable-limits-for-the-analysis) | 64 | Paths one place in a source line may start. Past them an `\if` there is not followed both ways, and SaTeX assumes the effects of either arm (`site-forks-widened`). Lower it if a `\foreach` with unknown bounds takes too long. 0 turns the limit off. |
+| [`limits.digit_lengths`](configuration.md#configurable-limits-for-the-analysis) | 3 | A number of unknown size read digit by digit, as by `\the`, is split by its number of digits, one path each, up to this many. With 3, a count from 0 to 214 gives a path each for one, two and three digits. Raise it if code that compares such a number is reported as imprecise. Wide ranges then cost more paths. |
+| [`limits.parshape_lines`](configuration.md#configurable-limits-for-the-analysis) | 64 | Lines of a `\parshape` whose indent and length are kept. Later lines are unknown. Raise it for a longer shape. |
+| [`limits.paths`](configuration.md#configurable-limits-for-the-analysis) | 16 | Paths kept apart at the same time. Past them two paths at one place are merged. Raise it for more precise results at the cost of time and memory. |
+| [`limits.meaning_splits`](configuration.md#configurable-limits-for-the-analysis) | 4 | How often one command may split the run by the meanings of a name, such as `\x` defined differently in two branches. Past it, or at 0, the name reads as unknown. |
+| [`limits.widen_after`](configuration.md#configurable-limits-for-the-analysis) | 3 | Passes of a loop followed exactly before values that still change become ranges. With 3, a counter in a `\loop` with an unknown end is a range after the third pass. Raise it if short loops come out imprecise. |
+| [`limits.recursion_depth`](configuration.md#configurable-limits-for-the-analysis) | 100 | Rounds of a recursion under an undecided `\if` that are followed before the deeper ones are approximated. Raise it if a deep recursion comes out imprecise. |
+| [`limits.loop_heads`](configuration.md#configurable-limits-for-the-analysis) | 512 | Loops whose merged state is remembered. Past them the oldest is forgotten. Raise it for documents with very many loops. |
+| [`limits.call_summary_after`](configuration.md#configurable-limits-for-the-analysis) | 2 | Runs of one call at one place after which a call with unknown arguments reuses their merged result, so a repeated `\pgfmathparse{\x}` costs one step. 0 always runs the call. |
+| [`limits.rest_splits`](configuration.md#configurable-limits-for-the-analysis) | 8 | How often a macro that takes unknown text apart may split the same remainder at a delimiter before it counts as holding no more. Raise it if long lists of unknown text come out short. |
+| [`limits.scan_forks`](configuration.md#configurable-limits-for-the-analysis) | 64 | Undecided choices one number scan may meet before the expansion around it is cut. 0 for no limit. |
+| [`limits.call_learn_after`](configuration.md#configurable-limits-for-the-analysis) | 2 | Runs of a definition on different arguments after which `analysis.assume_call_learned_effect` may reuse what they left behind. 0 never does. |
+| [`limits.call_learn_forks`](configuration.md#configurable-limits-for-the-analysis) | 2 | Undecided choices a call of such a definition may meet before it takes over the learned effect. Raise it to run more of each call. |
+| [`limits.name_spellings`](configuration.md#configurable-limits-for-the-analysis) | 100 | Names a `\csname` containing unknown digits is looked up as one by one. Two digits give 100. Past them it may be any name with the same surrounding text. |
+| [`limits.meaning_set`](configuration.md#configurable-limits-for-the-analysis) | 8 | Meanings a name keeps after branches join. Past them its meaning is unknown. |
+| [`limits.value_set`](configuration.md#configurable-limits-for-the-analysis) | 8 | Exact values a count or length keeps after branches join. With 8, a ninth value turns the set into the range from the smallest to the largest. Raise it if a finding needs the exact values. |
 
-`--max-steps`, `--max-memory` and `--threads` set `limits.steps`, `limits.memory` and `limits.threads` for one command. Steps are counted the same on every machine, so a limit in steps gives the same result everywhere. Limits in seconds and memory only stop a run.
+The commented [`satex.yaml`](../../satex.yaml) lists all others.

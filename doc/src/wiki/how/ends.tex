@@ -1,0 +1,7 @@
+\documentclass{article}
+\newsavebox\word
+\newcommand\row[1]{\par\noindent #1: \sbox\word{#1}\the\wd\word, \the\ht\word, \the\dp\word\par}
+\begin{document}
+\noindent Text: width, height, depth
+\row{Hel}\row{p}\row{lo}\row{Help}\row{Hello}\sbox\word{}
+\end{document}

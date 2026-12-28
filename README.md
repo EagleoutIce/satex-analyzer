@@ -2,7 +2,40 @@
 
 <p align="center"><a href="https://eagleoutice.github.io/satex-analyzer/"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/wiki/img/satex-wide.svg" alt="SaTeX: Static Analysis for (La)TeX and Friends" width="600"></a></p>
 
-SaTeX runs the macros of your (La)TeX document without typesetting it. From that run it lints, explains a macro, cuts out the part of a document behind a name and feeds your editor.
+SaTeX finds mistakes in (La)TeX documents by running their macros, without typesetting. Here the typo only exists once `\secref` is expanded to `\ref{sec:intor}`:
+
+```tex
+\documentclass{article}
+\newcommand\secref[1]{Section~\ref{sec:#1}}
+\begin{document}
+\section{Introduction}\label{sec:intro}
+See \secref{intor}.
+\end{document}
+```
+
+```text
+$ satex lint -f doc/src/readme/typo.tex
+correctness (1)
+
+  ▲ C037 undefined-reference (1)
+    typo.tex:5:5  the run defines no label `sec:intor`
+      5 │ See \secref{intor}.
+        │     ^^^^^^^
+        = hint: add `\label{sec:intor}` where it belongs
+
+style (1)
+
+  ● S050 unused-label (1)
+    typo.tex:4:23  label `sec:intro` is never referenced
+      4 │ \section{Introduction}\label{sec:intro}
+        │                       ^^^^^^
+        = unsafe fix: delete `\label{sec:intro}`
+
+1 warning, 1 info · 1 fixable (--unsafe-fixes)
+complete: the run reached the end
+```
+
+[ChkTeX](https://www.nongnu.org/chktex/) reads the source text and reports nothing for this file. The same run also explains a macro, cuts out the part of a document behind a name and feeds your editor.
 
 <p align="center"><b><a href="https://eagleoutice.github.io/satex-analyzer/">Website</a> · <a href="https://eagleoutice.github.io/satex-analyzer/play/">Try it in the browser</a> · <a href="https://eagleoutice.github.io/satex-analyzer/changelog.html">Changelog</a></b></p>
 
@@ -45,7 +78,7 @@ The first run is slow because it interprets and caches the LaTeX kernel and the 
 
 ## Editor integration
 
-SaTeX is on the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=eagleoutice.satex) and on [Open VSX](https://open-vsx.org/extension/eagleoutice/satex). `satex lsp` serves [any other editor](doc/wiki/lsp.md), such as [IntelliJ](doc/wiki/intellij.md) or Vim. The [GitHub Action](doc/wiki/ci.md) lints pull requests.
+Install SaTeX from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=eagleoutice.satex) or [Open VSX](https://open-vsx.org/extension/eagleoutice/satex). `satex lsp` serves [any other editor](doc/wiki/lsp.md), such as [IntelliJ](doc/wiki/intellij.md) or Vim. The [GitHub Action](doc/wiki/ci.md) lints pull requests.
 
 ## Documentation
 

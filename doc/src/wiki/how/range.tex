@@ -1,0 +1,12 @@
+\documentclass{article}
+\newsavebox\word
+\newcommand\tail{\ifnum\pdfuniformdeviate2=0 p\else lo\fi}
+\begin{document}
+\sbox\word{Hel\tail}
+
+\noindent \ifdim\wd\word>1cm wide\else narrow\fi
+
+\noindent \ifdim\wd\word>20pt long\else short\fi
+
+\noindent \ifdim\wd\word>21pt long\else short\fi
+\end{document}

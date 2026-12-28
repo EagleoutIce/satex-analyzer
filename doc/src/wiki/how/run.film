@@ -6,7 +6,7 @@ key 10
 {{run(999): satex query tokens -f doc/src/wiki/how/example.tex}}
 
 frame 1:1-23 1,2
-why 1 The codes stand in the store. They make { open a group and a letter part of a name.
+why 1 The store holds a category code for each character. It says that { opens a group and that a letter can be part of a command name.
 why 2 \documentclass becomes one token. The number under a token is its category code.
 in \documentclass{article}
 set S codes | { {{pick: ^char +\{ +cat (\d+) +@ 1:15$ :: satex query tokens -f doc/src/wiki/how/example.tex}}  } {{pick: ^char +\} +cat (\d+) +@ 1:23$ :: satex query tokens -f doc/src/wiki/how/example.tex}}  a {{pick: ^char +a +cat (\d+) +@ 1:16$ :: satex query tokens -f doc/src/wiki/how/example.tex}}
@@ -14,7 +14,7 @@ cells
 
 frame 1:1-23 3,4,9
 why 3 \documentclass is a macro. Its body reads the class file.
-why 4 The class defines \section and all else it offers.
+why 4 The class file defines \section, among other commands.
 why 9 article.cls is run like the document itself.
 step {{pick: ^(\d+) +expand +\\documentclass .*example\.tex:1:1$ :: satex trace -f doc/src/wiki/how/example.tex}}
 in \documentclass{article}

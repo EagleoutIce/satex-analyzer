@@ -1,8 +1,11 @@
 \documentclass{article}
-\newsavebox\word
-\newcommand\width[1]{\par\noindent #1: \sbox\word{#1}\the\wd\word\par}
+\newsavebox\word\newsavebox\letter
+% #1 the text so far, #2 its last letter
+\newcommand\upto[2]{\par\noindent #1: \sbox\word{#1}\sbox\letter{#2}%
+  \the\wd\letter, \the\wd\word, \the\ht\word, \the\dp\word\par}
 \begin{document}
-\noindent Font: \fontname\font
-\width{H}\width{e}\width{l}\width{o}\width{Hello}
-\noindent 1cm: \newdimen\size\size=1cm\relax\the\size
+\noindent Text: last letter adds, width so far, height so far, depth so far
+\upto{H}{H}\upto{He}{e}\upto{Hel}{l}\upto{Hell}{l}\upto{Hello}{o}
+% empty the boxes, or satex lists what they hold as text it cannot place
+\sbox\word{}\sbox\letter{}
 \end{document}

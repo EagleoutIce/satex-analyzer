@@ -1,21 +1,18 @@
 # Types
 
-SaTeX works out what each argument of a command is meant to be, such as a color or a length, so that your editor can offer the right help for it. This page shows how that works and lists all these kinds. TeX has no types, only text. But a command that adds its argument to a length takes a length, and one that passes it to `\cite` takes a citation key.
-SaTeX runs your command, watches how TeX reads each argument, and gives the argument that **type**. You do not have to declare anything.
+In your own `\newcommand\note[2]{\textcolor{#1}{#2}}`, the editor offers color names and a color picker for the first argument, without any declaration. TeX has no types, only text. But `\note` passes `#1` on to `\textcolor`, which reads a color. SaTeX runs the command, watches how each argument is read and gives it that **type**. The example defines two such commands:
 
 {{file: doc/src/wiki/types/own.tex}}
 
-`satex query explain` shows what SaTeX found out about the two commands. In the output, `signature` has one letter for each argument. `m` is a required argument, so `mm` means two of them and `m` one. (`o` would be an optional argument and `s` a star.) Whether an argument may be missing, and what the command then gets, is not part of the type: `left_out` says it, see [arguments](queries.md#which-arguments-a-command-takes).
+`satex query explain` shows what SaTeX found out about them. `signature` has one letter for each argument: `m` is required, `o` optional, `s` a star ([more](queries.md#which-arguments-a-command-takes)).
 
 {{run: satex query explain '\note' -f doc/src/wiki/types/own.tex}}
 
 {{run: satex query explain '\gap' -f doc/src/wiki/types/own.tex}}
 
-So in your editor the first argument of `\note` completes color names and opens the color picker, and the argument of `\gap` gets the unit converter. The same works for a package's command, for an option of a TikZ picture (TikZ calls it a key, as in `color=red`) and for your own macro.
+The `types` row names the type of `#1`: a color name for `\note` and glue (a length that may stretch) for `\gap`. So `\gap{…}` gets the unit converter.
 
 ## What your editor does with a type
-
-The type decides which help you get when the cursor is in the argument.
 
 | Type of the argument | What you get |
 |---|---|
@@ -25,22 +22,20 @@ The type decides which help you get when the cursor is in the argument.
 | file, package, class | completion of the files that exist, go to the file |
 | key list | the keys SaTeX found, with their values and documentation ([keys](type-plugins.md#keys)) |
 
-The [editor plugins](type-plugins.md) page lists all of them, and [you can write your own](writing-type-plugins.md) for a type.
+The same works for a package's command and for a TikZ option such as `color=red` ([all editor plugins](type-plugins.md)).
 
 ## All types
 
-This section is the list to look up what a type name in a hover or a query means. In the examples, the text in ⟨…⟩ is the argument that has the type. Some types are special cases of others: a label is a key, and a key is a name.
+In the pictures' examples, the text in ⟨…⟩ is the argument with the type. A label is a special key, and a key a special name.
 
 {{types}}
 
-A `dimen` is a plain length such as `2pt`, and `glue` is a length that may also stretch and shrink, such as `2pt plus 1pt`. If one argument is used in two ways, SaTeX gives it the closest type that covers both (written $`\sqcup`$ below) ([`crates/core/src/analysis/roles.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/analysis/roles.rs), `Ty`):
+A `dimen` is a length such as `2pt`, `glue` one that may stretch, such as `2pt plus 1pt`. An argument used in two ways gets the closest type that covers both, written $`\sqcup`$:
 
 $`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{dimen} \sqcup \texttt{label} = \texttt{any}`$
 
-So a length used both ways is `glue`, a key used both ways is just `key`, and two unrelated uses give `any`. `nothing` means that SaTeX has not seen any command read the argument. `any` means that it was read in ways that have nothing in common. The editor offers no help for either. The [domains page](domains.md#argument-types) says how SaTeX finds each type.
+`nothing` means that no command has read the argument yet. For `nothing` and `any` the editor offers no help ([how types are found](domains.md#argument-types)).
 
 ### The table
-
-The table shows all types with an example of each at a glance.
 
 {{type-table}}

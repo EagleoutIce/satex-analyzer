@@ -1,0 +1,6 @@
+Text: width, height, depth
+Hel: 14.72224pt, 6.94444pt, 0.0pt
+p: 5.55557pt, 4.30554pt, 1.94444pt
+lo: 7.7778pt, 6.94444pt, 0.0pt
+Help: 20.27782pt, 6.94444pt, 1.94444pt
+Hello: 22.50005pt, 6.94444pt, 0.0pt

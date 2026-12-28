@@ -2,80 +2,73 @@
 
 # Language Server
 
-This page is about using SaTeX inside your editor, so that mistakes and help appear while you write. `satex lsp` is SaTeX's language server, the part that an editor talks to. An editor that speaks the Language Server Protocol (LSP) gets SaTeX's findings while you type, hovers, completion, go to definition, rename and more. For ready-made setups see [VS Code](vscode.md) and [IntelliJ](intellij.md). To show all this, SaTeX runs your document as LaTeX would, without making a PDF, and answers from what happened in that run ([how SaTeX works](how-satex-works.md#11-lints-queries-and-editor-features)).
-
-```sh
-satex lsp                    # stdio, the default every editor client speaks
-satex lsp --port 9257        # TCP instead, bound to 127.0.0.1
-SATEX_LSP_TOKEN=secret satex lsp --port 9257 --host 0.0.0.0
-```
-
-A client connected over TCP can read and write files as you. Every TCP client therefore has to send a secret as `initializationOptions.token`. You set it in `SATEX_LSP_TOKEN`, and you must do so if other machines can reach the address. On `127.0.0.1` without the variable, SaTeX makes a new secret at each start and prints it on stderr.
+Install the [VS Code extension](vscode.md) or the [IntelliJ plugin](intellij.md), or point any other editor at `satex lsp` ([editor setup](#editor-setup)). Mistakes are then underlined while you type, and hover, completion, go to definition and rename work on your own macros too. SaTeX gets this by running your document without making a PDF ([how SaTeX works](how-satex-works.md#11-lints-queries-and-editor-features)).
 
 ## While you type
 
-An editor asks for answers all the time, also while your file is half written. This section says what you can expect while SaTeX is still working.
+The results update shortly after you stop typing. Until the new ones are ready, hover and completion show the old ones. To wait longer before each analysis, raise `lsp.debounce_ms` ([configuration](configuration.md)).
 
-- A document is analyzed again `lsp.debounce_ms` after your last edit. An edit late in a long document only runs again what comes after it, with the same result as analyzing everything. If you undo an edit, nothing runs.
-- Like `latexmk`, an analysis repeats the run until cross-references and the bibliography are settled.
-- While an analysis is going on, hovers, completion, signature help, color boxes and code lenses answer from the last finished one. A request someone waits for (completion, hover, signature help, definition, code action, start of a rename) is answered within `lsp.answer_ms`, even while SaTeX builds something slow such as the LaTeX kernel for the first time. Then:
-    - Completion offers what it offered before, the names from the last run and the words of your text. It says the list is incomplete, so the next key asks again.
-    - A hover shows the last answer for that command.
-    - A code action first gives the fixes already known and adds package loads if they are ready in time.
-    - Rename says that the document is still being analyzed. The other requests give no answer.
-- A missing command is marked right away. To find the package that provides it, SaTeX tries loading candidates on the side while it is idle, then updates the findings with the suggested `\usepackage`. A code action on the file asks for this at once.
-- A hover over a finding also explains its rule: number, severity, category, summary, explanation and sources.
-- `\input` reads the unsaved text of other open files.
+A file is analyzed together with the main document that reads it. If no document reads it, you get `unreachable-file`. If a document names it but never gets there, for example because of an unclosed brace, you get `unread-document`.
 
-**Main files.** A large document has several files, and SaTeX has to know which one they belong to. A file is analyzed as part of the main document that reads it (a file without `\documentclass` is one that another file reads). A file that no document reads gets the information finding `unreachable-file` and is analyzed on its own, after the preamble of a main document. A file that a document names but never reaches, for example because a brace left open swallowed the rest, gets `unread-document`, which is also shown on the main file.
-
-**Changes on disk.** What the server says depends on your open files, the files the analysis read or looked for, your TeX installation, the folder's contents and the `satex.yaml` of the main file's folder. A change to any of them starts the analysis again. The server asks the editor to report changed files and also checks itself every `lsp.files_check_ms`. A package you install is found without restarting the server.
-
-**Style prompt.** SaTeX can offer to turn off a style rule that you break on purpose. If your own files break one style rule at least `lints.style-prompt.min_findings` times, the server asks once per session whether to turn the rule off (through `window/showMessageRequest`, so any editor can show it):
-
-- *Yes, turn it off* adds the rule to `lint_off+` in your project's `satex.yaml` (created if needed) and removes its findings.
-- *Show first* jumps to the first place and asks again.
-- *No* asks again in the next session.
-- *Never ask* adds it to `lints.style-prompt.keep`.
-
-`lints.style-prompt.enabled: false` turns the question off. `lints.style-prompt.categories` names the categories it may ask about. `satex lint --style` lists the same rules ([lint rules](lints.md#suppressing-findings)).
+If you break one style rule on purpose and often, SaTeX asks once whether to turn it off. *Yes* adds it to `lint_off+` in your `satex.yaml` ([suppressing findings](lints.md#suppressing-findings)).
 
 ## Capabilities
 
-This table lists what your editor can do once it is connected to SaTeX. Your editor decides which of these it shows.
+Which of these you see depends on your editor.
 
-| Feature | Request | What you get |
-| --- | --- | --- |
-| Diagnostics | `textDocument/publishDiagnostics` | the findings of [`satex lint`](lints.md) |
-| Quick fixes | `textDocument/codeAction` | the [fixes](lints.md#quick-fixes) of a finding |
-| Hover | `textDocument/hover` | what a command does, where it is defined and its arguments ([`query explain`](queries.md#explain)). On a citation key, its `.bib` entry |
-| Signature help | `textDocument/signatureHelp` | the usage line of the command whose argument you are typing |
-| Definition | `textDocument/definition` | where a name is defined, else found by searching the files |
-| References | `textDocument/references` | where a name is used |
-| Highlight | `textDocument/documentHighlight` | the other places of the name under the cursor in this file |
-| Completion | `textDocument/completion` | commands, labels, citation keys, environments, files and option keys |
-| Document symbols | `textDocument/documentSymbol` | sections, labels and names your document defines |
-| Workspace symbols | `workspace/symbol` | macros, sections, labels and environments of your documents by name |
-| Links | `textDocument/documentLink` | click `\usepackage{…}` or `\input{…}` to open the file that was read |
-| Code lenses | `textDocument/codeLens` | a button above things such as tables, figures and TikZ pictures that opens their dialog |
-| Rename | `textDocument/prepareRename`, `rename` | renames a command, environment, label or key everywhere |
-| Linked editing | `textDocument/linkedEditingRange` | changing a `\begin` name changes its `\end` |
-| Any query | `workspace/executeCommand` (`satex/query`) | the answer to a [query request](queries.md#json-requests). Without `file` it uses the open document |
-| New document | `satex/templates`, then `satex/newDocument` (a request, or `workspace/executeCommand`) | project templates. `satex/newDocument` takes `{template, options}`, `{from}` (a GitHub URL, a zip URL, a local zip or folder) or `{files}` and returns the files, the main file, its header line and where the files came from. With `dir` it writes them there |
-| Colors | `textDocument/documentColor`, `colorPresentation` | color boxes and a color picker ([color plugin](type-plugins.md#color)) |
-| Dialogs | `satex/view` (`{textDocument, position}`) | dialogs from the [editor plugins](type-plugins.md), such as a color picker or a length converter |
-| Hyphenation | `satex/hyphenate` (`{textDocument, words}`) | per word the characters before which TeX may hyphenate ([typesetting plugins](configuration.md#plugins)) |
-| Math symbols | `satex/mathwidths` (`{textDocument, symbols, size}`) | per symbol `[width, height, depth, italic]` in em of its font (`size` 0 text, 1 script, 2 scriptscript), `null` where unknown |
-| Font at a place | `satex/fontAt` (`{textDocument, path?, position, char?}`) | the font of the character before `position` (`char` if given): `{style, family, series, shape}`, where `style` lists what differs from the defaults (`bf it`). `null` if no character is set there |
-| Line breaking | `satex/break` (`{textDocument, path, line, words, indent}`) | how the words break into lines: per line the word and character it ends before, whether at a hyphen, its glue ratio and order. `indent` is a box width in sp, or `true` for `\parindent` |
+| What you do | What you get |
+| --- | --- |
+| type | the findings of [`satex lint`](lints.md), with [quick fixes](lints.md#quick-fixes) |
+| hover | what a command does, where it is defined and its arguments ([`query explain`](queries.md#explain)). On a citation key, its `.bib` entry |
+| type `{` after a command | the usage line of the command |
+| go to definition | the definition. If the analysis never got there, SaTeX searches the files your document loads |
+| find references on a name | every place that uses it |
+| rename | the command, environment, label or key is renamed everywhere. `\newcounter{step}` also renames `\thestep` and every `{step}` |
+| change a `\begin` name | the `\end` changes with it |
+| open the outline or search symbols | sections, labels and your macros |
+| click `\input{…}` or `\usepackage{…}` | the file that was read |
+| look at a color | a swatch and a color picker ([color](type-plugins.md#color)) |
+| click a line above a table, figure or picture | a dialog ([editor plugins](type-plugins.md)) |
 
-**Go to definition** still works if the analysis stopped before reaching the definition. The server then searches the files your document loads (`\input`, `\include`, `\usepackage` and so on, at most 200 files) for `\def`, `\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn` and similar. A hover marks such a place as not reached by the analysis.
+## Completion
 
-**Rename** renames every name that one declaration creates. Renaming the counter from `\newcounter{step}` also renames `\c@step`, `\thestep`, `\p@step`, `\cl@step`, `\theHstep` and every `{step}`. Renaming an environment from `\newenvironment{note}` also changes `\begin{note}` and `\end{note}`. It refuses, and names the place, if the new name is taken, a file must not be changed, or a command builds the name in a way whose spelling SaTeX cannot find.
+| Where you type | What is offered |
+| --- | --- |
+| after `\` | the commands defined at that point. With 3 letters also commands of packages you have not loaded, which adds the `\usepackage` |
+| a math command such as `\sum` in text | the command put into math: `\(\sum\)` (turn off: `completion.wrap_math`) |
+| `\begin{` | environments |
+| `\ref{`, `\cite{` | labels, citation keys |
+| a file argument | files of the right kind |
+| `\tikzset{` and other key lists | the keys, with their values |
+| `\usepackage[` | the package's options |
+
+This works for your own commands: after `\newcommand\secref[1]{\ref{sec:#1}}`, typing `\secref{` offers `intro` for the label `sec:intro`.
+
+## Where the description in a hover comes from
+
+A comment above your definition becomes its description:
+
+```tex
+% Draws a frame around its argument.
+% #1: the text to box
+\newcommand{\mybox}[1]{\fbox{#1}}
+```
+
+Hover `\mybox` to read the first line, with "the text to box" for its argument. For package and LaTeX commands the hover quotes their manuals, if they are installed. If nothing describes a command, the hover says `No documentation found` and where it looked.
+
+## Running the server
+
+```sh
+satex lsp                    # stdio, what editors use
+satex lsp --port 9257        # TCP, reachable from this machine only
+SATEX_LSP_TOKEN=secret satex lsp --port 9257 --host 0.0.0.0
+```
+
+A TCP client can read and write files as you, so it has to send a secret as `initializationOptions.token`. You set the secret in `SATEX_LSP_TOKEN`. Without it, on `127.0.0.1` SaTeX makes one up and prints it on stderr.
 
 ## Custom messages
 
-This section is for people who write an editor client. The server has a few messages of its own, all starting with `satex/`. Standard editors ignore them. The [VS Code extension](vscode.md) and the playground use them. Requests are answered from the last finished analysis unless said otherwise.
+Only for authors of editor clients. Standard editors ignore these. Requests are answered from the last finished analysis.
 
 | Request | Params | Answer |
 | --- | --- | --- |
@@ -100,73 +93,9 @@ The three `workspace/executeCommand` commands are `satex/query`, `satex/style` a
 | `satex/analyze` | client to server | `{first?, typeset?, files?}`. `first`: analyze this document before the others. `typeset`: send its rows early. `files: true`: files outside the documents changed, so analyze again only the documents that read or looked for one of them. A document that was analyzed before runs again only when asked here, and earlier requests are answered from the last run. Used by the playground |
 | `satex/more` | server to client | other documents, or background work (the arguments of the commands offered first), still wait for a `satex/analyze`. Playground only |
 
-## Completion
-
-Completion offers what fits at the cursor: commands, labels, files or keys.
-
-| Where you type | What is offered |
-| --- | --- |
-| after `\` | the commands defined at that point, with their arguments next to the name (`[⟨options⟩]{⟨label⟩}`). Accepting one gives a tab stop for each required argument, signature help and the command's description |
-| after `\` or `\begin{` with 3 letters | also, below those, commands of packages you have not loaded. Accepting one adds the `\usepackage` (`completion.unloaded`) |
-| after `\` in math | math commands first (`$…$`, `\(…\)`, `\[…\]`, `completion.math_environments`). A command counts as math if it raises an error in a paragraph but not in a formula |
-| after `\` in text | a math command is put into math, with the cursor inside: `\(\sum\)`, or `$\sum$` without a LaTeX kernel or in a file that uses `$` (`conventions.math.inline`). Turn this off with `completion.wrap_math: false` |
-| `\begin{` | environment names |
-| the argument of a reference or citation | the document's labels or citation keys. `\ref{` never offers citations |
-| the argument for a file | matching files of the right kind, from your project and the installation |
-| a length or number (`\setlength{\`) | names that hold such a value first |
-| a key list (`\pgfkeys{`, `\tikzset{`, `\keys_set:nn`) | the keys that exist there, `key=` followed by its choices or `true`/`false` |
-| package options | the package's options. Those that need another engine come last |
-
-What is offered depends on what the argument at the cursor is for. SaTeX learns that from how your document's commands were used, from the body of your own commands, and from a built-in list for kernel and common package commands that you do not redefine. So after `\newcommand\secref[1]{\ref{sec:#1}}`, typing `\secref{` offers `intro` for the label `sec:intro`, even before `\secref` is used. A command your document never calls is tried once on test input, apart from your document, so `\usetikzlibrary{` offers libraries before you load any. Nothing is offered in comments, in verbatim text or where you define a new name (`\label{`).
-
-For client authors: each command item has `data` with `args` (letters such as `m` or `som`), `math` and a one-line `doc`, and `data.wrap` holds the math delimiters.
-
-Hovers, signature help and the completion list also show the [type](domains.md#argument-types) of each argument, as in `\setlength{⟨skip register⟩}{⟨glue⟩}`. A hover adds a short explanation of the command (for example `\\` as a line break, `\hfill`, `\vspace` or `\rule`) and of the kinds of value it reads (glue, dimen, number, box).
-
-### Where the description in a hover comes from
-
-When you hover over a command, SaTeX shows what it is for. You can make it say something about your own commands too.
-
-The description comes from documentation, or SaTeX says that it found none. The editor and the website look in the same places. The first one that has an answer wins:
-
-1. SaTeX's own description of primitives and kernel commands. For engine primitives, the engine's manual comes first if it is installed.
-2. The manual of each package that defines the command, starting with the first: a `\DescribeMacro` paragraph, a `\begin{macro}` section, an l3doc `function` block or a pgf `command` block. Only running text counts, not a change note or a bare usage line.
-3. For a copy made with `\let\a\b`, the description of `\b`. The hover says `as \b`.
-4. The manual of any loaded package that describes the name, unless LaTeX itself defines it.
-5. The kernel's manual for a name that LaTeX defines.
-6. The comment right above the definition, or at the end of its line. A line such as `% #1: the text to box` describes an argument.
-
-For a command that your own files define, no package manual is used. If nothing answers, the hover says `No documentation found`, lists where it looked and gives `Defined at file:line`. The usage line names each argument as the manual writes it, else by its type, else by its position (`⟨arg2⟩`). A default value is shown as a hint (`[⟨number⟩ = 0]`). The hover names the package a command comes from and says if another one redefines it. A command that a package only copies with `\let` (tikz-timing's `\draw`) counts for the loaded package whose manual describes it and whose code defines it (TikZ).
-
-A comment above your definition becomes its description:
-
-```tex
-% Draws a frame around its argument.
-% #1: the text to box
-\newcommand{\mybox}[1]{\fbox{#1}}
-```
-
-Hovering over `\mybox` then shows this sentence, and describes its argument as "the text to box".
-
-A hover also shows the definition that applies at the cursor first and the others under `More definitions`. On `\bibliographystyle` and biblatex's `style=` it shows the style file and what it does.
-
-## Configuration
-
-These settings change how the server is reached and how long it waits after you type.
-
-```yaml
-lsp:
-  # port: 2087       # unset: stdio. A number switches to TCP.
-  host: 127.0.0.1    # interface `port` binds to
-  debounce_ms: 100   # quiet time after an edit before analyzing again
-  pause_ms: 10       # how long a run goes on before requests answer from the last one
-```
-
-`--port` and `--host` override these for one start. Settings named `completion.*` control completion. The [configuration page](configuration.md) describes the whole file.
-
 ## Editor setup
 
-Connect your editor here if there is no ready-made extension for it. All it has to do is start `satex lsp`.
+An editor without a ready-made extension only has to start `satex lsp`.
 
 ### VS Code (generic client)
 
@@ -219,7 +148,7 @@ vim.lsp.enable("satex")
 
 ### TeXstudio
 
-You can also see the findings in TeXstudio, although it cannot talk to a language server. It shows problems from the LaTeX log. `satex lint --format texlog` writes findings in the style of that log: errors as `! Package satex Error: …` with `l.⟨line⟩`, the rest as `Package satex Warning: … on input line ⟨line⟩.` Append them to the log after compiling and let TeXstudio show the log. Under *Options → Configure TeXstudio → Build*, set *Build & View* to
+TeXstudio cannot talk to a language server, but it shows the problems in the LaTeX log. `satex lint --format texlog` writes findings in the style of that log: errors as `! Package satex Error: …` with `l.⟨line⟩`, the rest as `Package satex Warning: … on input line ⟨line⟩.` Append them to the log after compiling and let TeXstudio show the log. Under *Options → Configure TeXstudio → Build*, set *Build & View* to
 
 ```text
 txs:///compile | sh -c "satex lint -f '?m.tex' --format texlog >> '?m.log'; true" | txs:///view-log | txs:///view
@@ -228,4 +157,5 @@ txs:///compile | sh -c "satex lint -f '?m.tex' --format texlog >> '?m.log'; true
 TeXstudio runs commands without a shell and cannot redirect into a file, so the `sh -c` is needed. `?m` is the document's name without the added quotes of `%`, and `true` keeps TeXstudio from reporting a failed command when there are findings. On Windows use `cmd /c "satex lint -f ?m.tex --format texlog >> ?m.log"` (a name without spaces).
 
 The findings then appear in the log panel and as error and warning marks in the editor.
+
 

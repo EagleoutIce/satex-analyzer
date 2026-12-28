@@ -2,19 +2,17 @@
 
 # ChkTeX coverage
 
-If you use ChkTeX today, this page shows which of its warnings SaTeX gives you too. [ChkTeX](https://www.nongnu.org/chktex/) reports numbered warnings about typography and style. It reads the source line by line. SaTeX runs the document, so it sees the characters that reach the page, the mode each one was set in, and whether TeX joined them into a ligature.
+If you use [ChkTeX](https://www.nongnu.org/chktex/), this page shows which of its numbered warnings SaTeX gives you too. ChkTeX reads the source line by line. SaTeX runs the document, so it also sees what a macro puts on the page, whether it is set as text or math, and whether TeX joined characters into a ligature.
 
-Every SaTeX rule names the warning it follows, and each row below links to the rule's own explanation on [Lints](Lints). See [Primitive-coverage](Primitive-coverage) for how SaTeX models the primitives a rule reads from, and [Domains](Domains) for the values it reads.
+Each row links to the rule's explanation on [Lints](Lints).
 
 Source: ChkTeX 1.7.9 manual, § 8.
 
-"chktex enables it" is the default ChkTeX ships, from that manual: whether the warning is reported without `-w`. "SaTeX enables it" asks something else. It follows `lint_off` in `satex.yaml`. The two columns can disagree. A rule ChkTeX leaves off may fire in SaTeX. A rule ChkTeX reports may be off in some [profile](Configuration#profiles). See [Configuration](Configuration#profiles) for what the profiles are and what each one is for.
+"chktex enables it" says whether ChkTeX reports the warning by default, without `-w`. "SaTeX enables it" says whether the rule is on unless `lint_off` in `satex.yaml` names it. The two can differ, and a [profile](Configuration#profiles) may turn a rule off for some kinds of files.
 
 {{chktex}}
 
 ## Not covered
-
-This section explains why some ChkTeX warnings have no SaTeX rule.
 
 * Warning 14 (`Could not find argument for command`) is off by default in ChkTeX and has no SaTeX rule. SaTeX reads arguments as TeX does and has no separate check for them.
 * ConTeXt warnings 47 and 48 are out of scope. SaTeX interprets LaTeX and plain TeX.

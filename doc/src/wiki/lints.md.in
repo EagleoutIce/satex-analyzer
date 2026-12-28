@@ -2,150 +2,106 @@
 
 # Lint rules
 
-`satex lint` checks your document and reports likely mistakes, each with a rule name. It does not only search the source text. It first runs the document: it executes the TeX code from the first line to the last, as LaTeX does, without making a PDF. Where it does not know a value, such as a random number, this one run covers every value that a compile can have. The rules then check what happened in that run, such as which commands were defined and used and which characters were put on the page ([how SaTeX works](how-satex-works.md#11-lints-queries-and-editor-features)).
+`satex lint -f main.tex` reports likely mistakes in your document. It does not only search the source text: it first executes the TeX code, without making a PDF, so it also checks what your macros produce.
 
-By default the findings are about your own files. `--all` adds those in the packages and classes they load. Two rules are off unless you remove them from the setting `lint_off`, since there is mostly nothing to fix in what they report. `analysis-imprecision` lists the places where SaTeX had to approximate or stop early. `assertion-proved` lists the [assertions](#assertions) that always hold. SaTeX also chooses settings by the kind of file (its profile). For packages, classes and plain TeX files it turns further rules off, such as `unused-label` ([profiles](configuration.md#profiles)).
+## Reading a finding
 
-- `satex lint --rules` lists all rules.
-- `satex lint --explain CODE` explains one rule and how to fix what it reports.
-- `lint_off` and `lints.⟨name⟩` in [`satex.yaml`](configuration.md) turn rules off and tune them.
-- The [language server](lsp.md) shows the same findings in your editor.
-- `satex query diagnostics` ([queries](queries.md#diagnostics)) lists TeX's errors and the places that SaTeX could not follow, apart from the rules.
+For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such label, one finding reads:
 
-The [ChkTeX table](../chktex-coverage.md) shows which rule covers which ChkTeX warning. [Primitive coverage](primitive-coverage.md) and [Domains](domains.md) describe how SaTeX gets the facts that the rules check.
+```text
+  ▲ C037 undefined-reference (1)
+    main.tex:3:5  the run defines no label `fig:a`
+      3 │ See \ref{fig:a} and  the end .
+        │     ^^^^
+        = hint: add `\label{fig:a}` where it belongs
+```
 
-Every rule has a number that never changes: a letter for its category and a count, such as `C012`. The letters are `C` correctness, `X` security, `S` style, `P` performance and `A` precision. A precision finding is about SaTeX itself: it could not work something out. The number appears before the rule's name in the text and GitHub output, as the rule id in SARIF and as the diagnostic code in the editor. `--explain`, `lint_off` and the suppression comments accept the number in place of the name.
+`▲` is the severity: ◆ error, ▲ warning, ● info. `C037 undefined-reference` is the rule, by number and name, and either works wherever a rule is named. The letter is the category: `C` correctness, `X` security, `S` style, `P` performance, `A` precision. A precision finding is about SaTeX itself: it could not work something out.
 
-## Rules
+`satex lint --explain C037` says what the rule checks and how to fix it, as do the [explanations](#explanations) below.
 
-Use this table to find a rule that a finding names, and to see how serious it is and whether SaTeX can fix it.
+SaTeX reports an error only if every compile of the document has it. It is a warning if it happens in one arm of a test SaTeX could not decide, or only under an assumption. It is an info note if it comes after a place SaTeX could not handle, which the note names ([when a finding is certain](domains.md#when-a-finding-is-certain)). If SaTeX stopped at a [limit](configuration.md) or did not read a file, a finding that something is missing, such as an unused label, becomes a precision finding without a fix.
 
-The table links each rule to its explanation below. The shape before a name shows the severity: ◆ error, ▲ warning, ● info. The colored label shows the category. The engine column is filled when a rule applies only to some TeX programs (engines), such as pdfTeX or LuaTeX. The origin column names the [ChkTeX](../chktex-coverage.md) warnings that a rule covers. The quick fix column shows `S` for a safe fix and `U` for an unsafe one ([quick-fixes](#quick-fixes)).
+By default only findings in your own files are shown, `--all` adds those in packages and classes.
 
-{{rules}}
+## Quick-fixes
 
-SaTeX reports an error only when every compile of the document has it. Compiles can differ. For example, `\ifodd\pdfuniformdeviate2` takes one arm or the other by chance. If SaTeX is not sure, the finding is weaker and says why:
+A finding marked `fix:` or `unsafe fix:` can be repaired for you:
 
-- a warning when the error is in only one arm of a test that SaTeX could not decide,
-- a warning when the error holds only under an assumption, something SaTeX had to take for granted,
-- an info note when the error comes after a place that SaTeX could not handle, such as a command it does not support or a limit it reached. The note names that place, so you can check it first.
+```sh
+satex lint --fix -f main.tex                 # safe fixes
+satex lint --fix --unsafe-fixes -f main.tex  # also those to check yourself
+satex lint --diff -f main.tex                # show the changes, write nothing
+```
 
-[When a finding is certain](domains.md#when-a-finding-is-certain) has the details.
+A **safe** fix does not change the words on the page, such as removing a second `\usepackage`. An **unsafe** one may, such as removing a space before a comma or a package with side effects. A fix for a finding that only some runs have is always unsafe.
 
-## What a rule reads
+Only your project's files are changed. SaTeX applies the fixes in rounds and analyzes the document again after each. It undoes a fix that does not remove its finding or brings new errors, and lists what it did not apply. Where a finding has several fixes, `--fix` takes the first and an editor offers all.
 
-This explains why a rule can see more than a text search does, and when it stays silent.
+Errors that stop LaTeX get fixes too: a misspelled package name, `\ref` or `\cite` key is corrected, a missing package for `\toprule` or `\SI` is loaded, and a load after `\begin{document}` moves into the preamble.
 
-Rules do not parse your source again. They read what the run produced:
-
-- **The typeset text.** These are the characters put on the page, each with its source position, its font and whether it was set as text, math or code. So a dash that a macro produces is checked like one you typed, and a `-` in math is known to be a minus sign.
-- **Lists of names**, such as labels, loaded packages, definitions in order and which files are yours.
-- **The details of the run**: definitions, calls, loaded files, errors and, for each use of a command, which definition it got ([definitions and uses](how-satex-works.md#10-definitions-and-uses)).
-- **The source files**, only to find the exact text that a fix replaces.
-
-Before a finding is shown, SaTeX does the following:
-
-- It lowers an error to a warning or note when it is not certain. Its fix then becomes unsafe.
-- It offers edits only if all of them are in files that SaTeX may change.
-- It keeps one finding per rule and source position, even if SaTeX ran that line several times, for example in a loop.
-- It hides a `raised-error` (TeX's own error message) where another rule explains the same problem.
-- It drops findings in files that the compilation writes itself, and findings after a fatal error, where TeX itself would stop.
-- It applies your [suppression comments](#suppressing-findings).
-
-Some findings say that something is missing from the whole document, such as an unused label. These are only certain if SaTeX read everything. If SaTeX stopped early at one of its [limits](configuration.md), or did not read a file, package or class, such a finding becomes a precision finding (letter `A`) without a fix, and it names what was not read.
-
-For contributors: rules report through `Report::add` and its variants, and call `Report::absent` before findings about something missing.
-
-## Early findings
-
-You do not have to wait for the whole run to see the first findings.
-
-Most rules need the whole run. A few can already report before it, from a quick look at your source files. That quick look finds which files `\input`, `\include` and `\subfile` read, which environments such as `verbatim` hold plain text, and what `\label`, `\ref`, `\cite`, `\usepackage` and `\includegraphics` name. It takes for granted that these commands have their standard meaning. `lints.early` in [`satex.yaml`](configuration.md) lists the commands and environments it knows.
-
-The table shows which rules run early and what they need. `text` means that the rule needs only the characters of your files and of the settings files of build tools in the same folder, such as `latexmkrc`. `names` also needs to know which files are read and which environments hold plain text. `keys` also needs the labels, citations, packages and graphics. Findings of `keys` rules can still change, because a macro can create a label or load a package, which only the run sees.
-
-{{early}}
-
-An early finding is preliminary. `satex lint` prints it on stderr right away, marked `early` (not with options such as `--all`, `--filter` or `--fix`). The editor shows it before the analysis ends. When the run is done, its findings replace the early ones. An early finding that the run also makes is confirmed. One it does not make is withdrawn: `satex lint` names it on stderr, and the editor removes it. For example, `\iffalse \input{notes} \fi` never reads `notes.tex`, but the quick look follows every `\input`. A `% TODO` comment in `notes.tex` is therefore reported early and then withdrawn. `lints.early.enabled: false` turns early findings off. In the language server they arrive as `satex/settled` with `data.provisional`, and a newly opened file also gets them as diagnostics.
-
-In a long run, the editor and the playground (SaTeX in your browser, on the project's website) also show findings for the lines read so far. A finding that depends on the rest of the document, such as a name that is never used, waits for the end. Performance findings wait until the last run of the compilation. The previous findings stay, marked as preliminary, on the lines not read yet. On the command line, only the early rules report before the end unless you set `stream.command_line: true`. `stream.enabled: false` turns this off everywhere.
-
-After an edit, the editor and the playground run again only the rules that looked at something the edit changed. The other findings stay. With `-vv` (very verbose output), for example `satex lint --watch -vv`, SaTeX also lists the rules that ran again and what had changed for each.
-
-## Errors caused in package code
-
-Some of the hardest LaTeX errors point into a package that you did not write. SaTeX points you back to your own line.
-
-TeX can raise an error inside a package although your own command caused it. `satex lint` then reports it at your command, as `caused-library-error`. The message also names the line in the package, for example `error in expl3-code.tex:24703: Argument has an extra }, caused here`. The place is the last line of your own files that TeX was working on when the error occurred. Your own files are the main file, the files it reads and other files in its folder. Repeated errors at one line are one finding with a count. `query diagnostics` gives this place as `origin`.
-
-SaTeX sometimes has to approximate, for example when a value is unknown. An error that comes up then may not happen in real TeX, so it is only a precision finding. The text output does not list such findings. One line says how many there are, and `--filter category=precision` shows them. Editors do not show them, because they are about SaTeX and not about your document. An error after such a finding may be its consequence, so it is a warning that names the earlier one.
-
-If your document never closes an argument, TeX runs to the end of the file looking for it. This is reported as `raised-error` at the command, for example `File ended while scanning use of \pgfkeys@@set: the argument of \pgfkeys opened here never closes, the file ends inside it`.
+<a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/quickfix-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-light.png" alt="Fix an error: the hover card's fix closes an unclosed \textbf and the PDF builds" width="640"></picture></a>
 
 ## Suppressing findings
 
-When a finding is wrong for your document, or you do something on purpose, a comment hides it.
+A comment hides a finding that is wrong or intended. Name the rules, by name or number, or name none to hide all:
 
-A comment in your document hides findings. Without rule names it hides all rules, with names or numbers (separated by commas or spaces) only those:
+* `% satex-disable-next-line CODE,…` for the next line,
+* `% satex-disable-line CODE,…` at the end of the line itself,
+* `% satex-disable CODE,…` … `% satex-enable CODE,…` for a region,
+* `% satex-disable-file CODE,…` for the whole file.
 
-* `% satex-disable-next-line CODE,…` hides findings on the next line.
-* `% satex-disable-line CODE,…` at the end of a line hides them on that line.
-* `% satex-disable CODE,…` … `% satex-enable CODE,…` hides them in a region.
-* `% satex-disable-file CODE,…` hides them in the whole file.
+A comment affects only its own file, and only comments in your files count. `--fix` leaves hidden findings alone.
 
-`lint_off` in `satex.yaml` turns a rule off everywhere. Suppressed findings are not listed and `--fix` does not fix them (a switched-off [security finding](#documents-from-other-people) is still mentioned at the top of the output). A comment affects only findings in its own file, and only comments in your own files count. Text inside `verbatim` or `\verb` is not a comment. A name that is not a rule is reported as `unknown-suppress-code`.
+## Choosing rules
 
-`satex lint --style` lists the style rules (letter `S`) that your own files break often, at least `lints.style-prompt.min_findings` times (10 by default). You may be doing this on purpose and want such a rule off. An editor asks you about them ([style prompt](lsp.md), `lints.style-prompt` in `satex.yaml`).
+`satex lint --rules` lists all rules. In [`satex.yaml`](configuration.md), `lint_off: [NAME, …]` turns rules off and `lints.⟨name⟩` tunes one.
 
-## Documents from other people
+Two rules are off by default, as there is mostly nothing to fix: `analysis-imprecision` (where SaTeX approximated) and `assertion-proved`. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
 
-Read this before you compile a document that someone else wrote, because compiling it can run programs on your machine.
+`satex lint --style` lists the style rules your files break at least `lints.style-prompt.min_findings` times. You may be doing that on purpose and want the rule off. An editor asks you about them ([style prompt](lsp.md)).
 
-A LaTeX document can run programs, read your files and write outside its folder. A file next to it can run code as soon as you compile, for example a `latexmkrc`, the configuration file of the build tool latexmk. The security rules (letter `X`) report this, and they are all on by default. `satex lint` itself runs none of what it reports. If a document wants to run a program, reads or writes outside its project or brings a file with code for the compilation, the text output starts with a line such as `this document asks to run 2 programs and reads 1 file outside the project`.
+## Errors caused in package code
 
-| Rule | What it reports |
-|---|---|
-| `shell-escape` | The document asks to start a program: with `\write18`, with a file name that begins with `\|` (as in `\input{\|ls}`), or from Lua code. It is an error if your compile settings refuse the program, a warning if they let any program run, and a note if TeX Live lets every document run this one. |
-| `foreign-read` | A file outside the project and the TeX installation. The message says when its text is on the page, as anyone who gets the PDF then has it. |
-| `runnable-write` | A file is written, moved or removed where that can do harm: outside the project folder, over one of your source files, as a hidden file, or under a name that a tool runs as code, such as `latexmkrc` or `Makefile`. |
-| `build-runs-code` | A settings file of a build tool that runs code: a `latexmkrc` that does more than set values, a configuration of the tool arara that brings its own rules, or a `Tectonic.toml` (for the engine Tectonic) that allows every program. |
-| `unread-lua` | Lua code that SaTeX does not run: a function that LuaTeX would call later, while typesetting (a callback). Also a call of Lua's `socket` library, which talks to other computers. |
-| `pdf-action` | A PDF object that starts a program, runs JavaScript, sends form fields or opens a local path. |
-| `misleading-link` | A link whose text is the address of another host. |
-| `hidden-characters` | Invisible characters that make an editor show a line in another order than TeX reads it, or make two different names look the same. |
+TeX can raise an error inside a package although your command caused it. The finding `caused-library-error` points at your line and names the package line, for example `error in expl3-code.tex:24703: Argument has an extra }, caused here`.
 
-Do not turn on `-shell-escape` for a document you did not read, because it allows every program. The rule `build-shell-escape-missing` names only the programs your document needs.
-
-These rules see what TeX does. They do not see what an external program does once it runs.
-
-A document cannot silently hide a security finding from you. It can try with a [comment](#suppressing-findings), or with `lint_off` or `project.frozen` (files for which only errors that stop the compile are reported) in its own `satex.yaml`. The finding is then not listed, but the lines at the top of the output still say that it exists: `2 security findings are switched off by the document itself`. JSON keeps it with `suppressed` set to `document` or `project`, and SARIF keeps it as a suppressed result. It does not count for the [exit status](#exit-status). What you switch off in your own config, with `--config` or with `--set` is gone without a note.
-
-The project's `satex.yaml` can also keep parts of the document away from SaTeX: with `load` (which files SaTeX reads), `stubs` (descriptions that replace macros) or a low value in `limits` (when SaTeX stops early). If it did, the lines at the top say so: ``the project sets `load.inputs`, so satex left a part of the document out``. In JSON and SARIF this is an `unread-document` note with `suppressed` set to `settings`.
-
-You can trust a folder, to say that its files may run what they ask for. In a trusted folder, `satex compile` runs the files there that tell it how to compile, and its comments and `satex.yaml` can switch security findings off without a word at the top. You trust one folder with `satex compile --trust` or by compiling it in `satex gui` (the playground on your own machine), and every folder with `compile.trust` in your own config.
-
-A `Makefile`, a `build.lua` (the script of the build tool l3build) or a style file of the index program xindy gets no finding, because nothing runs it unless you ask. `satex compile` leaves out such files, and those that `build-runs-code` reports, unless you trust the folder or name the tool. It says which files it left out.
+An error that SaTeX met after it had to approximate may not happen in real TeX. It is a precision finding, which the text output only counts (`--filter category=precision` shows them).
 
 ## Exit status
 
-The exit status tells a script or a CI job whether your document passed.
-
-`satex lint` prints its findings and then exits with 1 if they reach the level set by `--fail-on LEVEL` (or `lints.fail-on`), and with 0 otherwise. This is the same for every `--format`.
+`satex lint` exits with 1 if a finding reaches the level of `--fail-on` (or `lints.fail-on`):
 
 | level | exits with 1 on |
 |---|---|
-| `error` (default) | an error. Warnings and an incomplete run still give 0. |
+| `error` (default) | an error |
 | `warning` | an error or a warning |
-| `incomplete` | an error, or a run that did not check everything: TeX stopped for good, a file or package was not read, a limit cut the run short, or SaTeX gave up on a construct. Parts left out by `\includeonly` do not count. |
+| `incomplete` | an error, or a run that did not check everything: TeX stopped, a file or package was not read, or a limit cut the run |
 | `never` | nothing |
 
-A run that did not check everything cannot show that a document is clean, so use `incomplete` if that matters. Suppressed findings never count. When you check documents from other people, also read the first lines of the output or the `suppressed` field. `--watch` does not use these levels: it exits with 1 only if it could not read the document.
+Use `incomplete` if a passing run has to mean a clean document. Hidden findings never count. `--watch` exits with 1 only if it could not read the document.
+
+## Documents from other people
+
+Compiling a document that someone else wrote can run programs on your machine, read your files and write outside its folder. `satex lint` runs nothing of it. The security rules (letter `X`, all on) report it, and the output starts with a line such as `this document asks to run 2 programs and reads 1 file outside the project`. They see what TeX does, not what an external program then does.
+
+| Rule | What it reports |
+|---|---|
+| `shell-escape` | starting a program, with `\write18`, `\input{\|ls}` or from Lua |
+| `foreign-read` | reading a file outside the project and the TeX installation |
+| `runnable-write` | writing where it can do harm, such as over a source file or as `latexmkrc` |
+| `build-runs-code` | a `latexmkrc`, arara configuration or `Tectonic.toml` that runs code |
+| `unread-lua` | Lua code SaTeX does not run, or that opens network connections |
+| `pdf-action` | a PDF object that starts a program, runs JavaScript or sends a form |
+| `misleading-link` | a link whose text is the address of another host |
+| `hidden-characters` | invisible characters that make code read differently from what it is |
+
+The document cannot silently hide these. If a comment or its `satex.yaml` (`lint_off`, `project.frozen`) switches one off, the output still says `2 security findings are switched off by the document itself`. It also says when the project's `satex.yaml` kept SaTeX from reading a part, with `load`, `stubs` or low `limits`.
+
+`satex compile` leaves out the files that tell it to run code unless you trust the folder (`satex compile --trust`, or `compile.trust` for every folder). In a trusted folder they run, and comments there can switch security findings off silently.
 
 ## Assertions
 
-You can have SaTeX check your own expectations about a document, such as a page limit.
-
-A comment can state something that should be true, and SaTeX checks it. TeX ignores the comment. SaTeX reads it at that point of the document. Where the document can take more than one arm of a test to get there, SaTeX checks all of them.
+A comment can state something that should be true, such as a page limit, and SaTeX checks it:
 
 ```latex
 %\satex@assert{\thepage < 5}
@@ -155,70 +111,43 @@ A comment can state something that should be true, and SaTeX checks it. TeX igno
 
 {{satex-directives}}
 
-The result of an assertion is one of three findings:
+An assertion gives [`assertion-proved`](#assertion-proved) (off by default), [`assertion-refuted`](#assertion-refuted) with the values that break it, or [`assertion-unknown`](#assertion-unknown) with the reason. SaTeX checks every path that reaches the comment. `\thepage` is compared as a number, also with roman page numbers.
 
-* [`assertion-proved`](#assertion-proved) when the condition is true wherever the run reads it. This rule is off by default. To see it, remove `assertion-proved` from `lint_off`.
-* [`assertion-refuted`](#assertion-refuted), an error, when it is false on a way through the document where SaTeX approximated nothing. The message gives the values.
-* [`assertion-unknown`](#assertion-unknown) otherwise, with the reason: a value is unknown, SaTeX had to approximate, or the run never reaches the comment.
+`\satex@assume` tells SaTeX that a condition holds. It drops paths where it is false, and narrows unknown counters and lengths in comparisons joined with `and`. A wrong assumption can give wrong findings.
 
-`\satex@assume` tells SaTeX that the condition holds. Where SaTeX knows that it is false, it stops following that path. Where it does not know, and the condition is a comparison or several joined with `and`, it limits the compared counters and lengths to the values that fit, as inside an `\ifnum`. Other conditions change nothing. If your assumption is wrong, the findings can be wrong. Each use is listed as [`assumption-made`](#assumption-made).
+`\satex@configure` changes settings until the current TeX group ends. It can raise a limit only in a trusted folder. Comments in packages or in skipped text are not read, and one that cannot be read is reported as [`invalid-directive`](#invalid-directive).
 
-`\satex@configure` changes settings until the current TeX group ends, such as at the next `}` or `\end{…}`. Write keys with dots or with `/`. Settings that are read only at the start of the run stay as they were. A comment can lower a limit but raise it only if you trust the folder (`satex compile --trust`).
+## Early findings
 
-`\thepage < 5` compares the page number, also when `\pagenumbering` prints it as roman numerals. Only comments in your own files are read. Comments in packages and in text that a conditional skips are not. A comment that cannot be read is reported as [`invalid-directive`](#invalid-directive).
+Some findings appear before the run ends: `satex lint` prints them on stderr, marked `early` (not with options such as `--filter` or `--fix`), and the editor shows them. They come from a quick look at the source files that takes commands such as `\input`, `\label` and `\usepackage` to have their standard meaning (`lints.early` lists them).
 
-## Quick-fixes
+{{early}}
 
-SaTeX can repair many findings for you, and it says how risky each repair is.
+`text` rules need only your files, `names` rules also which files are read, `keys` rules also the labels, citations, packages and graphics. The finished run replaces the early findings and names those it withdraws: `\iffalse \input{notes} \fi` never reads `notes.tex`, but the quick look does. `lints.early.enabled: false` turns them off.
 
-Many findings suggest a fix. Where the change is mechanical, SaTeX can make it, for example remove a `\usepackage` line, one name from `\usepackage{a,b,c}` or a `\label{…}`, or turn `\newcommand` into `\renewcommand`. The output marks these `fix:` or `unsafe fix:`.
-
-* A **safe** fix does not change the words on the page or how they are separated. Only a doubled space may get narrower. Examples are removing a second `\usepackage`, a definition that is replaced before it is used, or changing `\renewcommand` of an undefined command.
-* An **unsafe** fix may change the page or what the document means, so check it. Examples are removing a package that may have side effects, removing an unused label or a space before a comma, or turning `\newcommand` into `\renewcommand`.
-
-A safe fix of an error, such as [`missing-end`](#missing-end), writes what TeX itself would insert to go on, or lets a document that stops before its first page compile to the end. A fix for a finding that only some runs have is always unsafe.
-
-`--fix` applies the safe fixes, `--unsafe-fixes` adds the unsafe ones and `--diff` prints the changes instead of writing them. Only your project's files are changed, and none if one of them is read-only. SaTeX applies fixes in rounds, at most eight. In each round it applies fixes that do not overlap and then analyzes the document again. It keeps a round only if every fix removed its finding, there are no more errors than before, nothing new appeared in place of a fixed finding, and a document that reached its end still does. With safe fixes only, the words on the page must also stay the same. Otherwise SaTeX undoes the round and leaves out the fix that caused it, or applies fewer fixes at once, the most severe first, and lists what it did not apply. One error can hide another. At a `\sum` in text, TeX reports an error and switches to math mode to go on, so a `\frac` after it raises no error. It does once the `\sum` is fixed. A fix that uncovers such errors is kept only if later rounds fix them.
-
-The editor and the listing offer fixes without trying them first. A finding that follows from another error offers none. SaTeX also does not suggest loading a package whose command would fail there, or one that defines a command your document defines itself (`\unit` for siunitx).
-
-Some errors that stop LaTeX also get fixes:
-
-- A misspelled package name is corrected (`graphix` to `graphicx`). A name that is not close to any installed package is removed.
-- A command that only a package defines (`\toprule`, `\SI`, `\mathbb`) loads that package, and a TikZ arrow tip or shape loads its library.
-- A second `\usepackage` with new options moves them to the first one. A load after `\begin{document}` moves into the preamble, and `\DocumentMetadata` moves above `\documentclass`.
-- A `\ref` or `\cite` key with a typo is corrected. A duplicate label is renamed, and the references to it stay as they are.
-- Citations without a bibliography get `\bibliography` (or biblatex's `\addbibresource`) for the `.bib` files next to the document.
-
-<a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/quickfix-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-light.png" alt="Fix an error: the hover card's fix closes an unclosed \textbf and the PDF builds" width="640"></picture></a>
-
-Some findings have more than one possible fix, for example closing an open argument at the end of its line or of its paragraph. `--fix` applies the first. An editor offers the others as separate actions, never as part of "fix all". "Fix all" applies what one round of `--fix` would, and its title gives the count.
-
-`--format json` gives each fix as `applicability` and `edits` (`path`, `start` and `end` counted from 1, `replacement`). `--format sarif` (a JSON format that code review tools read) gives them as `fixes`. `--format lsp` (the messages of the [language server](lsp.md)) gives diagnostics with `quickfix` code actions, the entries of an editor's quick-fix menu. All formats list findings in source order and count columns in characters from 1, also for pdfTeX, which counts bytes. Only the `lsp` format counts columns from 0 in UTF-16 units, as that protocol requires. In these units a few characters, such as emoji, count twice. Files in the document's folder are named relative to it (`sub/part.tex`).
+In a long run the editor and the playground also show findings for the lines read so far (`stream.enabled`, and `stream.command_line` for the command line).
 
 ## Watch mode
 
-Keep the linter running while you write, so the findings follow your edits.
-
-`satex lint --watch` lints and then waits until a file it read changes (the document, its inputs, bibliography, local packages or `satex.yaml`), and lints again until Ctrl+C. An edit late in a long document only runs again what comes after it. An edit during a round stops that round and starts the next.
-
-In a terminal, text output replaces the last findings and lists what is new and what is gone, with a status line that names the number of watched files and the round. Other formats write one complete document per round: JSON, SARIF and LSP on one line each, the others ended by a line that holds only the control character form feed (U+000C), so that a program reading the output knows where a document ends. `--output FORMAT=FILE` writes more formats to files, also without `--watch`. Each file is replaced at once and only when its content changed, as in `satex lint --watch --output sarif=lint.sarif --output json=lint.json`. `watch.poll_ms` (100) sets how often, in milliseconds, the files are checked for changes. `watch.settle_ms` (120) sets how long they must stay unchanged before a round starts.
+`satex lint --watch` lints again whenever a file it read changes, until Ctrl+C. An edit late in a long document only runs what comes after it. In a terminal it lists what is new and what is gone. With another `--format` it writes one document per round, JSON, SARIF and LSP as one line each and the others ended by a form feed. `--output FORMAT=FILE` writes further formats to files. `watch.poll_ms` and `watch.settle_ms` set how fast it reacts.
 
 ## Adding a rule
 
-This section is for people who want SaTeX to report a mistake that no rule covers yet. A rule lives in the module for its topic under `crates/rules/src/linter/`.
+To report a mistake that no rule covers, add a rule to the module for its topic under `crates/rules/src/linter/`. Rules do not parse the source. They read what the run produced: the typeset text with positions, fonts and modes, the lists of labels, packages and definitions, and the run's calls and errors.
 
-1. Add a `Rule` to that module's `RULES`. A new module also goes into `RULES` in `crates/rules/src/linter/mod.rs`.
-2. Add its code to the list in `crates/tex/src/code.rs`, in kebab case. If the rule needs less than the whole run, say so there with `needs`, and it also runs early.
-3. Fill in the fields. `code` names that entry, `since` the release, `category` and `severity` place it, and `summary` is one line. `explanation` is what `--explain` and the site print: first the idea, then what the rule checks, then how to fix it. `references` names the sources it follows, such as a ChkTeX warning or a tex.web section, and fills the [ChkTeX table](../chktex-coverage.md). `fixes` lists the kinds of fix the rule can produce. `engines` names the engines it applies to, empty for all.
-4. Append a line with the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines, so that no number is used twice.
-5. Write `run`. Use the typeset text for prose rules and the name lists and run details for definitions and uses. Report with `add`, or with `add_fix` and an `Edits` helper if the repair is mechanical. A debug build fails on a fix kind that `fixes` does not list.
-6. Add a test, and a case in which the rule must stay silent. `satex-doc` generates the rule table, the explanation and the ChkTeX table from the rules, so no page lists a rule by hand.
+1. Add a `Rule` to the module's `RULES` (a new module also goes into `RULES` in `mod.rs`).
+2. Add its kebab-case code to `crates/tex/src/code.rs`, with `needs` if it needs less than the whole run, so that it runs early.
+3. Fill in the fields. `explanation` is what `--explain` and the site print: the idea, what the rule checks and how to fix it. `references` names sources such as a ChkTeX warning, `fixes` the kinds of fix, `engines` the engines (empty for all).
+4. Append the next number of the category to `crates/reports/src/data/lint-numbers.txt`. Never remove or reorder lines.
+5. Write `run`. Report with `add`, or `add_fix` with an `Edits` helper. Call `Report::absent` before a finding about something missing. Helpers are in `crates/reports/src/linter/shared.rs`, `text.rs` and `fix.rs`.
+6. Test a case where it fires and one where it must stay silent.
 
-Look for a helper before you write your own search. `crates/reports/src/linter/shared.rs` has helpers for the run's details, `text.rs` the typeset text and `Rewrite`, and `fix.rs` the edit builders such as `delete_load`, `replace_key` and `rename_command`.
+## Rules
+
+Each rule links to its explanation. The columns show the engines a rule is limited to, the [ChkTeX](../chktex-coverage.md) warnings it covers and whether it has a safe (`S`) or unsafe (`U`) fix.
+
+{{rules}}
 
 ## Explanations
-
-Each rule is explained here: what it reports, why that matters and how to fix it. The rules are grouped by category. On the site each group shows its first rules, and a button shows the rest.
 
 {{explanations}}

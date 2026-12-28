@@ -8,6 +8,21 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. `satex compile` runs a project's own build files only in folders you trust, safe fixes no longer change the page, and what only one branch or a skipped part may set is no longer taken as sure.
 
 ### Changed behavior
+- `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.
+- `fix` **Unset registers.** A counter or length that only one arm of an undecided test sets counts as zero in the other arm, as in TeX. It was unknown before.
+- `fix` **Shared ends.** An undecided choice between three texts keeps an end that two of them share with those two only.
+- `feat` **Package lists.** `satex query package-list -f texlive.tlpdb` lists the packages of a TeX distribution with their files.
+- `fix` **Page loops.** A loop that waits for the page builder, as in `multicols`, is no longer reported as endless.
+- `fix` **Outline.** Chapters and parts keep their number and title in every class, and notes a class writes into the `.toc` file are no headings.
+- `fix` **Missing packages.** `query dependencies` also lists a package or file that was not found, and names the package behind a load that waits for `\begin{document}`.
+- `fix` **Options that work together.** `query feature-model` no longer says that two options exclude each other when one of them only acts while the package loads.
+- `fix` **Real options only.** `query feature-model` tries the options of a package, and a key that only a command such as `\setlist` takes is listed as a key.
+- `fix` **cleveref.** The advice to use `\cref` no longer claims which word it prints.
+- `fix` **Quotation marks.** A double quote after a closing brace is counted too.
+- `feat` **Aliases.** `query definitions` has the column `means`: what an alias stands for.
+- `fix` **Resumed builds.** `satex compile` waits for its own signal at each pause of the engine and no longer keeps files of a later moment.
+- `fix` **Formula caret.** In a formula typed on the page, the caret stands at its superscript or subscript, and large operators have the width of the document's font.
+- `docs` **Shorter texts.** The documentation, help texts and hover notes say the same in fewer and clearer sentences.
 - `fix` **Load order.** `package-load-order` names the other order of two packages only where a run of it keeps the command and brings no new error or warning.
 - `fix` **Shared commands.** The page of a package says of a command that another package also defines `one loads the other` where one does, no longer `wraps it`, which no run showed.
 - `fix` **Lone files.** A `.tex` file without `\documentclass` is read through another document only if a path in that document leads to it. Folders below it are searched only inside a project.

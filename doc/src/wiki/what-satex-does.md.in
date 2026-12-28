@@ -1,12 +1,8 @@
 # What SaTeX does on your machine
 
-Read this page if you want to know what SaTeX does on your computer before you run it, for example on a document from someone else. It lists the programs SaTeX starts, the files it writes and when it uses the network.
-
-SaTeX has no telemetry. It sends nothing about you or your documents unless you ask for something that needs the network.
+You can run `satex lint` on a document from someone else, but think before you run `satex compile` on it: only the latter [runs TeX](#programs-it-starts). SaTeX has no telemetry and sends nothing about you or your documents unless you ask for something that needs the network.
 
 ## Programs it starts
-
-SaTeX is one program, but for some jobs it calls other programs on your machine, mostly those of your TeX installation. The table says when, and how to stop it.
 
 | Program | When | How to turn it off |
 |---|---|---|
@@ -22,13 +18,11 @@ SaTeX is one program, but for some jobs it calls other programs on your machine,
 | `ps`, `kill`, `tasklist`, `taskkill`, `nice`, `date` | to manage the programs above | no setting |
 | `xdg-open`, `open` or `cmd /C start` | `satex gui` opens its page | `satex gui --no-open` |
 
-`satex lint`, `satex query` and the language server do not run programs that your document asks for with shell escape (`\write18`). They only note what it asks for.
-`satex compile` runs TeX, so your document can do there what TeX lets it do. A project file that can start programs, such as a `latexmkrc`, is used only in a folder you trust (`satex compile --trust`), or when you choose `make`, `l3build` or `arara` yourself.
-Lua code in `\directlua` runs in a sandbox inside SaTeX during the analysis. `lua.run: false` turns it off.
+- `satex lint`, `satex query` and the language server only note what your document asks for with shell escape (`\write18`) and run none of it.
+- `satex compile` runs TeX, so there your document can do what TeX lets it do. A `latexmkrc` is used only in a folder you trust (`--trust`), or when you choose `make`, `l3build` or `arara`.
+- Lua code in `\directlua` runs in a sandbox inside SaTeX. `lua.run: false` turns it off.
 
 ## Files it writes
-
-SaTeX keeps what it has worked out, so that the next run is faster. This list says where it writes, so you know what you can delete and what changes your project.
 
 - **Cache folder** (`~/.cache/satex`, or `SATEX_CACHE`): the analyzed LaTeX kernels and packages, downloads, previews, the list of trusted folders, and `gaps.ndjson`, a log of what SaTeX could not follow. `cache.enabled: false` keeps no kernels, and `gaps.log: false` keeps no log.
 - **Your config** (`~/.config/satex/satex.yaml`): your answer to the question about preparing caches in the background.
@@ -38,9 +32,7 @@ SaTeX keeps what it has worked out, so that the next run is faster. This list sa
 
 ## When it uses the network
 
-By default, your documents stay on your machine. These are the cases in which SaTeX reaches another one, and the setting that controls each.
-
-The `satex` program reaches other machines only through `curl`.
+The `satex` program itself downloads only through `curl`:
 
 | What | When | Setting |
 |---|---|---|
@@ -49,12 +41,10 @@ The `satex` program reaches other machines only through `curl`.
 | package releases from CTAN | `satex query updates` | off by default (`updates.fetch`) |
 | the links in your project | the link rules | off by default (`lints.links.network`) |
 
-Three other things can use the network without `curl`. `satex install` runs your package manager, which downloads packages. During `satex compile`, TeX can start a program that does. And the bibliography manager asks services such as dblp and Crossref, or Zotero on your machine, when you press its search or check buttons. In `satex gui` your browser sends these requests, and in the VS Code extension the extension sends them.
+Three other things can use the network: your package manager during `satex install`, programs that TeX starts during `satex compile`, and the search and check buttons of the bibliography list, which ask dblp, Crossref or your Zotero.
 
 `satex gui` listens on `127.0.0.1` only and asks for the secret in its address. `satex lsp` opens a port only with `--port`, and then asks for a secret too.
 
 ## How this page is kept complete
 
-A list like this is only useful if nothing is missing from it, so a test checks it.
-
-A test (`tests/it/trust.rs`) lists the source files that start a program, open a network connection or run `curl`. When a new one appears, the test fails until it and this page name it.
+A test (`tests/it/trust.rs`) fails when new code starts a program or opens a connection, until the test and this page name it.

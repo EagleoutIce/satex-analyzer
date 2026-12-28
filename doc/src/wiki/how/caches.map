@@ -8,11 +8,11 @@ arrow 270 64 270 112
 arrow 450 64 450 112
 arrow 850 64 850 112
 zone 8 98 884 236 on disk, one cache each
-box c1 data 20 124 166 196 - Kernel format | the state after | latex.ltx | key: installation, | engine | stale: the installation | tree changed
+box c1 data 20 124 166 196 - Kernel format | state after | latex.ltx | key: installation, | engine | stale: the installation | tree changed
 box c2 data 194 124 166 196 - Exports index | what a package | defines and loads, | read off its text | stale: its file changed | only a proposal: | a run confirms it
-box c3 data 368 124 166 196 - Package segments | the effect of a | stretch of a package | key: file stamps and | the values it read | stale: a read value | differs, a branch is | stored beside it
-box c4 data 542 124 166 196 - Saved states | the state at a line | of the document | key: the text before | the line, the settings, | the setup, files read | stale: an edit above it
-box c5 data 716 124 166 196 - Document run | the whole analysis | key: text, settings, | trees, each file read | or looked for | stale: any of them
+box c3 data 368 124 166 196 - Package segments | effect of a | stretch of a package | key: file stamps and | the values it read | stale: a read value | differs, a branch is | stored beside it
+box c4 data 542 124 166 196 - Saved states | state at a line | of the document | key: the text before | the line, the settings, | the setup, files read | stale: an edit above it
+box c5 data 716 124 166 196 - Document run | whole analysis | key: text, settings, | trees, each file read | or looked for | stale: any of them
 zone 8 346 884 80 what a run does with them
 box o1 work 30 372 512 40 - replayed | the effect is installed, no line of it is read again
 box o2 work 556 372 150 40 - resumed | runs from the state

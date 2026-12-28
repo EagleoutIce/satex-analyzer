@@ -12,16 +12,16 @@
 <g><rect class="mp-back" width="900" height="432" rx="8"/>
 
 
-<g class="mp-box mp-work"><rect x="200" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="330" y="31">satex-analyzer</text><text class="mp-u" x="330" y="46">the program and the library</text></g>
-<g class="mp-box mp-work"><rect x="610" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="740" y="31">satex-docs</text><text class="mp-u" x="740" y="46">writes the README and the wiki</text></g>
-<g class="mp-box mp-data"><rect x="30" y="92" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="111">satex-cli</text><text class="mp-u" x="160" y="126">the commands and satex gui</text></g>
-<g class="mp-box mp-data"><rect x="30" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="191">satex-editor</text><text class="mp-u" x="160" y="206">the language server</text></g>
-<g class="mp-box mp-data"><rect x="320" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="450" y="191">satex-rules</text><text class="mp-u" x="450" y="206">the lint rules</text></g>
-<g class="mp-box mp-data"><rect x="610" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="740" y="191">satex-oracle</text><text class="mp-u" x="740" y="206">compares with real TeX</text></g>
-<g class="mp-box mp-data"><rect x="30" y="252" width="840" height="44" rx="4"/><text class="mp-t" x="450" y="271">satex-reports</text><text class="mp-u" x="450" y="286">queries, and what a rule and its fix are</text></g>
-<g class="mp-box mp-data"><rect x="170" y="316" width="560" height="44" rx="4"/><text class="mp-t" x="450" y="335">satex-core</text><text class="mp-u" x="450" y="350">the interpreter: runs a document, joins its paths</text></g>
-<g class="mp-box mp-data"><rect x="260" y="376" width="220" height="44" rx="4"/><text class="mp-t" x="370" y="395">satex-tex</text><text class="mp-u" x="370" y="410">tokens, values, fonts, settings</text></g>
-<g class="mp-box mp-data"><rect x="520" y="376" width="210" height="44" rx="4"/><text class="mp-t" x="625" y="395">satex-base</text><text class="mp-u" x="625" y="410">helpers without TeX</text></g>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/src"><g class="mp-box mp-work" data-tip="Static analyzer for TeX/LaTeX: lints, explains, slices and caches documents by interpreting the real kernel"><rect x="200" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="330" y="31">satex-analyzer</text><text class="mp-u" x="330" y="46">program and library</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/docs"><g class="mp-box mp-work" data-tip="Writes the README and the wiki pages from their templates (for developers, not published)"><rect x="610" y="12" width="260" height="44" rx="22"/><text class="mp-t" x="740" y="31">satex-docs</text><text class="mp-u" x="740" y="46">writes the README and the wiki</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/cli"><g class="mp-box mp-data" data-tip="Commands of `satex`, their output and the server of `satex gui`"><rect x="30" y="92" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="111">satex-cli</text><text class="mp-u" x="160" y="126">commands and satex gui</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/editor"><g class="mp-box mp-data" data-tip="Language server: diagnostics, hovers, completion, renames and fixes in an editor"><rect x="30" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="160" y="191">satex-editor</text><text class="mp-u" x="160" y="206">language server</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/rules"><g class="mp-box mp-data" data-tip="Lint rules, one function each over an analysis"><rect x="320" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="450" y="191">satex-rules</text><text class="mp-u" x="450" y="206">lint rules</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/oracle"><g class="mp-box mp-data" data-tip="Compares SaTeX with real TeX runs (for developers, not published)"><rect x="610" y="172" width="260" height="44" rx="4"/><text class="mp-t" x="740" y="191">satex-oracle</text><text class="mp-u" x="740" y="206">compares with real TeX</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/reports"><g class="mp-box mp-data" data-tip="Reads an analysis: queries, and what a lint rule and its fix are"><rect x="30" y="252" width="840" height="44" rx="4"/><text class="mp-t" x="450" y="271">satex-reports</text><text class="mp-u" x="450" y="286">queries, and what a rule and its fix are</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/core"><g class="mp-box mp-data" data-tip="Runs a document on known and unknown values, joins its paths and keeps the result: definitions, uses, facts"><rect x="170" y="316" width="560" height="44" rx="4"/><text class="mp-t" x="450" y="335">satex-core</text><text class="mp-u" x="450" y="350">runs a document and joins its paths</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/tex"><g class="mp-box mp-data" data-tip="What TeX works with: tokens, values, the environment, fonts, the record of a run, configuration and installed files"><rect x="260" y="376" width="220" height="44" rx="4"/><text class="mp-t" x="370" y="395">satex-tex</text><text class="mp-u" x="370" y="410">tokens, values, fonts, settings</text></g></a>
+<a href="https://github.com/EagleoutIce/satex-analyzer/tree/main/crates/base"><g class="mp-box mp-data" data-tip="Helpers and shared collections that know nothing of TeX"><rect x="520" y="376" width="210" height="44" rx="4"/><text class="mp-t" x="625" y="395">satex-base</text><text class="mp-u" x="625" y="410">helpers without TeX</text></g></a>
 <path class="mp-arrow" d="M610 34L470 34"/><path class="mp-tip" d="M462 34 470 30 470 38z"/>
 <path class="mp-arrow" d="M245 56C245 73,160 73,160 82"/><path class="mp-tip" d="M160 90 164 82 156 82z"/>
 <path class="mp-arrow" d="M420 56C420 113,450 113,450 162"/><path class="mp-tip" d="M450 170 454 162 446 162z"/>
@@ -33,5 +33,15 @@
 <path class="mp-arrow" d="M450 296L450 306"/><path class="mp-tip" d="M450 314 454 306 446 306z"/>
 <path class="mp-arrow" d="M370 360L370 366"/><path class="mp-tip" d="M370 374 374 366 366 366z"/>
 <path class="mp-arrow" d="M480 398L510 398"/><path class="mp-tip" d="M518 398 510 402 510 394z"/>
+
+
+
+
+
+
+
+
+
+
 </g>
 </svg>

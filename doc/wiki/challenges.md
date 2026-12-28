@@ -2,7 +2,7 @@
 
 # Why TeX is hard to analyze
 
-A tool can read most programming languages without running them. It cannot do that for TeX: what a line means depends on everything that ran before it. This page shows the reasons, one example each, and what SaTeX does about them. Read [How SaTeX works](how-satex-works.md) first. [What TeX does](../../SEMANTICS.md) is the next chapter.
+A tool can read most programming languages without running them. It cannot do that for TeX: what a line means depends on everything that ran before it. This page shows the problems, each with a document that you can try. [How SaTeX works](how-satex-works.md) explains how SaTeX answers them.
 
 Each example is a complete document that is run through both `pdflatex` and SaTeX. The box under it says whether SaTeX found the same text. If SaTeX found more than one possible text, a table compares both paragraph by paragraph, and a list names the tests that SaTeX could not decide. The collapsed block has the commands to try it yourself.
 
@@ -22,19 +22,6 @@ In SaTeX's answers, these marks are **bold** in the tables, so that a `{`, `|` o
 | ✗ | SaTeX misses a text that `pdflatex` typesets. This is a bug |
 | `▢ name` | a picture, here a TikZ picture, in place of its drawing |
 
-## How SaTeX models a TeX run
-
-Before the single problems, this section says in short how SaTeX deals with all of them. TeX has no functions that return values. A macro only replaces itself in the input by other text, and TeX reads on. So SaTeX does not look at your file as a finished program. It runs TeX step by step and keeps track of this:
-
-| In TeX | What it is |
-|---|---|
-| the input still to be read | what will happen next |
-| definitions and registers | what TeX remembers |
-| groups | changes that are undone at the end of the group |
-| `\def` and `\let` while the document runs | the program changes itself |
-
-To make sure that this ends, SaTeX keeps only a limited number of different inputs and values. After `limits.widen_after` (default 3) passes of a loop, it combines the values that still change, for example into a range of numbers.
-
 ## Related research
 
 Other fields have met parts of this problem, and this list names them for readers who want to go further.
@@ -49,15 +36,12 @@ Other fields have met parts of this problem, and this list names them for reader
 
 ## The problems
 
-Each problem below is one thing that TeX allows and that a tool which only reads the source cannot work out. Each comes with an example that you can try.
+Each problem below is one thing that TeX allows and that a tool which only reads the source cannot work out.
 
 ### 1. A document can change its own syntax
 
-Even the meaning of single characters is not fixed in TeX.
-
 `\catcode` changes what a character means, such as which character starts a command, while the document runs.
-So nobody can split the file into commands before running it.
-SaTeX therefore reads one character at a time, with the meanings the characters have at that moment, just as TeX does.
+So nobody can split the file into commands before running it ([how SaTeX reads characters](how-satex-works.md#1-characters)).
 
 <div class="ran-both agree-equal">
 
@@ -95,8 +79,6 @@ assumption  clock-assumed
 </div>
 
 ### 2. Macros build and change other macros
-
-A document can write its own commands while it runs.
 
 A macro can add to another macro (`\g@addto@macro`), redefine itself, build a command name out of text with `\csname`, or read its own definition (`\meaning`).
 
@@ -142,7 +124,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** A definition made while the document runs changes what SaTeX remembers, and the run goes on with the new definition. Related research on analyzing code that changes itself: [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html).
+SaTeX [runs these definitions](how-satex-works.md#3-macro-expansion). Related research on analyzing code that changes itself: [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html).
 
 <div class="ran-both agree-equal">
 
@@ -184,8 +166,6 @@ assumption  clock-assumed
 </div>
 
 ### 3. How many arguments a command takes is decided while it runs
-
-From the source alone you often cannot tell where a command ends.
 
 A command can look at the next character (`\@ifnextchar`), use the argument forms of `xparse`, or take everything up to a marker such as a dot.
 
@@ -233,7 +213,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It reads the arguments as TeX does. If it does not know the text, it still remembers which kinds of characters the text can hold, such as digits, letters or braces. So some tests and searches for a marker can still be decided. It also makes an assumption for a `\catcode` change to an unknown character. If there are too many possible characters to list, characters such as `\`, `{`, `}` or `%` are taken to keep their category (`analysis.assume_unknown_char_catcode`). Without this, SaTeX could not reliably read anything after such a change. The assumption is wrong for a document that really changes one of them in this way. The second example has an unknown text `\x`, which is either `ab` or empty. Related work describes unknown strings in other languages as formal languages ([Christensen, Møller and Schwartzbach](https://www.brics.dk/JSA/), [Unevalizer](https://www.cs.au.dk/~amoeller/papers/unevalizer/)).
+SaTeX [reads the arguments as TeX does](how-satex-works.md#3-macro-expansion). In the next example `\x` is unknown text, either `ab` or empty. Related work describes unknown strings in other languages as formal languages ([Christensen, Møller and Schwartzbach](https://www.brics.dk/JSA/), [Unevalizer](https://www.cs.au.dk/~amoeller/papers/unevalizer/)).
 
 <div class="ran-both agree-equal">
 
@@ -279,8 +259,6 @@ assumption  clock-assumed
 </div>
 
 ### 4. Tests can depend on the typeset result
-
-A document can decide what to do by how large its own text turns out.
 
 A test can ask how wide a box is or how full the page is.
 The width of a box depends on the font, its kerning and ligatures, and much else.
@@ -331,18 +309,9 @@ assumption  clock-assumed
 
 </div>
 
-In this example the italic `f` of the font `cmti10` is 3.07pt wide, so the first test takes `wide`. The second test asks whether the page is still empty, and SaTeX cannot decide that.
+In this example `\setbox0` puts an italic `f` into box 0. With the italic correction that `\textit` adds, the box is 5.1861pt wide, which is more than 3pt, so the first test takes `wide`. The second test asks whether the page is still empty: `\pagegoal` is `\maxdimen`, TeX's largest length, until something is put on the page. SaTeX cannot decide that here and answers with both.
 
-**What SaTeX does.** It computes typesetting only as far as a test needs it. A size it cannot compute exactly is a range, so a test may go both ways.
-
-**How far it goes.** SaTeX does not typeset everything the way TeX does, and these are the differences.
-
-- SaTeX breaks lines like TeX ([tex.web §§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) if it knows all the text, the font and the line settings. Otherwise it only knows a range for the number of lines.
-- TeX breaks a paragraph as a whole, so later lines can change where earlier lines break, even across a forced break such as `\\` ([§ 836](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L16474), `\adjdemerits`). So SaTeX breaks the part before `\\` on its own only where the later text cannot change the result. Otherwise it keeps a range.
-- By default, SaTeX assumes that pages break only where the document forces a break. This is the assumption `analysis.assume_forced_page_breaks`. SaTeX reports it as `forced-page-breaks` where a page may be full. Page numbers after that place may then be larger in the PDF.
-- Under this assumption, material longer than `\vsize` collects on one page, which then stands for several pages. So when the output routine (the code that builds each page) splits off a part with `\vsplit`, SaTeX gives it the whole box. Otherwise a long column, such as a list of notes, would never fit, and SaTeX would make pages forever.
-- With the assumption switched off, a page that may be full forks the run: in one path the output routine runs, in the other the text goes on.
-- SaTeX does not choose the best place to break a page ([tex.web §§ 1005](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19552)–[1010](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19654)). So in SaTeX's run, floats that TeX would put on the next pages stay waiting until `\clearpage`, and their page numbers can differ.
+SaTeX [computes the sizes](how-satex-works.md#8-typesetting) that such a test needs. It does not choose the best place to break a page ([tex.web §§ 1005](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19552)–[1010](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L19654)), so page numbers of floats can differ from the PDF.
 
 **An example where the line breaks must be exact.** A TikZ node with `text width` is as high as its lines, and its rounded corners are drawn from that height. To get the same corners, SaTeX has to break the lines where `pdflatex` does.
 
@@ -386,9 +355,7 @@ assumption  clock-assumed
 
 ### 5. Packages run programs written in TeX
 
-Much of what you see on a page is computed by packages during the compile.
-
-pgf calculates with loops of macros, tcolorbox splits boxes, and hyperref and biblatex run extra code on every page. SaTeX runs all of this from the installed packages. Here `veclen(3,4)` gives `4.99994` and not 5, in `pdflatex` and in SaTeX, because pgf's arithmetic is only approximate and SaTeX runs the same code.
+pgf calculates with loops of macros, tcolorbox splits boxes, and hyperref and biblatex run extra code on every page. SaTeX [runs all of this](how-satex-works.md#3-macro-expansion) from the installed packages. Here `veclen(3,4)` gives `4.99994` and not 5, in `pdflatex` and in SaTeX, because pgf's arithmetic is only approximate and SaTeX runs the same code.
 
 <div class="ran-both agree-equal">
 
@@ -430,8 +397,6 @@ assumption  clock-assumed
 </div>
 
 ### 6. Some values change from run to run
-
-Two compiles of the same files can differ.
 
 The `.aux` file, where LaTeX notes labels and page numbers, does not exist on the first run. The time, `\pdfelapsedtime` and random numbers differ from run to run.
 If SaTeX does not know what a macro contains, it cannot know how the text after it is read.
@@ -506,43 +471,10 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** For an undecided test it runs both arms and joins them again at `\fi`. A value that both arms left the same stays exact. Otherwise SaTeX keeps both possibilities. Once the tests at one place in a source line have split the run `limits.site_forks` times (default 64), SaTeX no longer follows both arms there. It records everything either arm could change. It reports this as `site-forks-widened`. Similar ideas are used in tools that analyze configurable C code ([TypeChef](https://doi.org/10.1145/2048066.2048128), [SuperC](https://doi.org/10.1145/2254064.2254103)).
-
-<div class="ran-both agree-equal">
-
-```tex
-\documentclass{article}
-\begin{document}
-\ifdefined\unknownmacro 1\else 12\fi X
-\end{document}
-```
-
-<p>✓ Both print <code>12X</code></p>
-<figure class="page"><img class="ink" src="img/page-r3-choice.svg" width="46" alt="The page pdflatex makes"><figcaption>pdflatex, page 1</figcaption></figure>
-
-<details><summary>Step through the run</summary>
-
-<img src="img/steps-r3-choice.svg" alt="The run step by step">
-
-</details>
-
-<details><summary>Commands and output</summary>
-
-```sh
-$ satex trace --format compact -f r3-choice.tex --set limits.seconds=60
-l.3 \ifdefined\unknownmacro ⇒ false
-$ satex query typeset -f r3-choice.tex --set limits.seconds=60
-3:33  paragraph  12X
-4:15  page  page 1
-assumption  clock-assumed
-```
-
-</details>
-
-</div>
+SaTeX [follows both arms](how-satex-works.md#5-undecided-conditionals) of an undecided test and [keeps what an unknown value can be](how-satex-works.md#6-unknown-values). Similar ideas are used in tools that analyze configurable C code ([TypeChef](https://doi.org/10.1145/2048066.2048128), [SuperC](https://doi.org/10.1145/2254064.2254103)).
 
 **Unknown values keep their relations.** A random number is unknown, but it is one and the same number each time it is used.
-So SaTeX knows that a number minus itself is 0, as long as TeX's arithmetic is exact. The test below is therefore decided.
+So SaTeX knows that a number minus itself is 0, as long as TeX's arithmetic is exact. The test below stores a random length in `\dimen0` and its negative in `\dimen2`, adds the two, and is therefore decided.
 
 <div class="ran-both agree-equal">
 
@@ -579,10 +511,6 @@ assumption  clock-assumed
 </details>
 
 </div>
-
-**Unknown values must stay cheap.** LaTeX code often reads text one character at a time, for example when pgfmath reads a number or when LaTeX's output routine reads the marks on a page.
-If each unknown character split the run, such a loop would run into `limits.site_forks` and lose its detail there.
-So SaTeX keeps an unknown value compact: an unknown number as digits with a range, or a value as one of a few known texts. A loop that forks in every pass is a bug in SaTeX.
 
 **An example: a missing label inside a TikZ picture.** Three TikZ nodes are placed relative to each other, and each contains a `\ref` in math. The label of the third one does not exist.
 
@@ -643,8 +571,6 @@ assumption  clock-assumed
 
 ### 7. It is not clear when a loop ends
 
-A tool that runs a document has to make sure that it comes to an end.
-
 TeX has no loop commands of its own. A loop is a macro that calls itself, often after `\expandafter`. How often it runs can depend on an unknown value.
 
 <div class="ran-both agree-covers">
@@ -693,7 +619,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It follows a loop exactly while it knows the values. A loop that depends on an unknown value is followed for `limits.widen_after` passes. Then SaTeX combines the values of all further passes, so that the result covers any number of passes. A macro that calls itself under an undecided `\if` is followed `limits.recursion_depth` (default 100) levels deep, and deeper levels are approximated. Related: [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) on analyses that always end, [PDCFA](https://arxiv.org/abs/1007.4268) on matching each return with its call, and [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) on when to join the states of two paths.
+SaTeX [ends such a loop by widening](how-satex-works.md#7-loops-and-recursion). A macro that calls itself under an undecided `\if` is followed `limits.recursion_depth` (default 100) levels deep, and deeper levels are approximated. In the next example `\nest` calls itself between parentheses, once three deep and once a random number deep. Related: [Van Horn and Might](https://doi.org/10.1145/1863543.1863553) on analyses that always end, [PDCFA](https://arxiv.org/abs/1007.4268) on matching each return with its call, and [Kuznetsov et al.](https://doi.org/10.1145/2254064.2254088) on when to join the states of two paths.
 
 <div class="ran-both agree-covers">
 
@@ -739,7 +665,7 @@ assumption  clock-assumed
 
 </div>
 
-The next document has two macros that count the same number down. `\costly` also builds a box in every pass.
+The next document has two macros that count the same random number down, and `\costly` also builds a box in every pass. `\cheap` runs first and only stops at 0. So SaTeX knows that `\n` is 0 afterwards, decides the test in `\costly` as false and never builds the box.
 
 <div class="ran-both agree-equal">
 
@@ -783,9 +709,7 @@ assumption  clock-assumed
 
 ### 8. Commands change settings for the whole document
 
-A command can have effects far away from where you wrote it.
-
-Registers and `\aftergroup` work on the whole document, and one macro may open a group that another one closes.
+`\gdef` defines a command that outlives the group, `\aftergroup` runs a command after the group has closed, and one macro may open a group that another one closes.
 
 <div class="ran-both agree-equal">
 
@@ -828,8 +752,6 @@ assumption  clock-assumed
 
 ### 9. Loops that define their own next step
 
-Some loops do not even look like loops.
-
 Macros can call each other and define the macros that continue the loop, with names built from a counter. Each step can then be a macro with a new name, so looking for a macro that calls itself would not find the loop.
 
 <div class="ran-both agree-equal">
@@ -867,7 +789,7 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It follows the loop as long as it knows the counter. With an unknown counter, it combines the later passes as in problem 7. Related research is supercompilation, which runs a program on unknown input and stops where a state looks like a grown copy of an earlier one ([Sørensen and Glück](https://arxiv.org/abs/1005.5278), [Leuschel](https://doi.org/10.1007/3-540-36377-7_17)).
+SaTeX treats this [like any loop](how-satex-works.md#7-loops-and-recursion). Related research is supercompilation, which runs a program on unknown input and stops where a state looks like a grown copy of an earlier one ([Sørensen and Glück](https://arxiv.org/abs/1005.5278), [Leuschel](https://doi.org/10.1007/3-540-36377-7_17)). In the next example every call gets a longer argument, `\numexpr0+1` and so on, since nothing computes it in between.
 
 <div class="ran-both agree-equal">
 
@@ -904,8 +826,6 @@ assumption  clock-assumed
 </div>
 
 ### 10. pdfTeX, XeTeX and LuaTeX behave differently
-
-The same file can give different results with different TeX programs.
 
 They differ in fonts, line breaking and the Lua code that LuaTeX can run. A document can test which one is running.
 
@@ -945,13 +865,9 @@ assumption  clock-assumed
 
 ### 11. A document needs several runs
 
-One compile is often not enough for a LaTeX document.
-
 To get a finished PDF you run `pdflatex`, then perhaps `bibtex` or `biber` and `makeindex`, then `pdflatex` again, until the helper files stop changing. `latexmk` does this for you. Each run reads what the run before wrote: labels and page numbers from the `.aux`, the table of contents, the bibliography, column widths of `longtable` and the positions of TikZ's `remember picture`.
 
-The runs may never agree. If a `\ref` changes from `??` to `12`, a line gets wider, a page break moves and a `\pageref` changes. A `\pageref` can even move its own target: its new number is a little wider, which pushes the label to the next page, and the next run moves it back. Then the two page numbers alternate, and no number of runs settles them.
-
-In this example the label was on page 1 in the kept `.aux` file. So this run starts a new page and writes page 2. The next run reads 2, does not start a new page and writes 1 again.
+The runs may never agree. This example starts a new page only if the label `x` was on page 1. The `.aux` file kept beside it says 1, so `pdflatex` starts a new page, and the label lands on page 2. The next run reads 2, starts no new page and writes 1 again.
 
 <div class="ran-both agree-covers">
 
@@ -1008,16 +924,9 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** SaTeX runs all these steps itself and needs no files from an earlier `pdflatex` run. One run of the document is a **round**, and the rounds together are the **build**. The files a round writes are kept in memory, and the first round starts without any. SaTeX ignores the `.aux` and other files that `pdflatex` left on your disk, unless you set `load.build_files: true` in `satex.yaml`.
-
-- Another round starts only if a changed line is one the round used, such as a label, a citation or a macro that the line defines. A line that nobody refers to, or that only changes the table of contents, does not start a new round.
-- The new round starts where the document first reads a changed file. The part before that is not run again.
-- A line that two rounds in a row change, such as a page number, is followed exactly for `limits.build_widen_after` (default 2) rounds. After that the next round reads the line as "the old value or the new one". The result then covers both, so a further change needs no further round.
-- SaTeX does at most `limits.build_runs` rounds (default 4). If the files still change then, it reports this. The report shows the last round.
+SaTeX [runs these steps itself](how-satex-works.md#9-files-and-rounds) and needs no files from an earlier `pdflatex` run.
 
 ### 12. When a name is looked up decides what it means
-
-A command inside a definition can be read now or later, and the two differ.
 
 `\def` stores a name in the macro body. `\edef` replaces the name by what it means at that moment. `\expandafter` and `\noexpand` move that moment.
 So two macros with the same text can behave differently.
@@ -1062,11 +971,9 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It expands a name when TeX would, with the definition that is valid then. In the [dependency graph](how-satex-works.md#10-definitions-and-uses), each use points to the definition it read.
+In SaTeX's [dependency graph](how-satex-works.md#10-definitions-and-uses), each use points to the definition it read.
 
 ### 13. Code runs later than where it is written
-
-The order in which code runs is not the order in which you read it.
 
 `\aftergroup` and `\afterassignment` set a command aside to run later. `\everypar` and LaTeX's hooks insert code at places that your document never names.
 The place where the code is written and the place where it runs can be in different groups and files.
@@ -1113,11 +1020,9 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It remembers the commands that were set aside and runs them at the end of the group or after the assignment. A warning or error reported in such a command can still name the command that set it aside.
+A warning or error that SaTeX reports in such a command can still name the command that set it aside ([execution](how-satex-works.md#4-execution)).
 
 ### 14. An error does not end the run
-
-A tool has to know what TeX does after a mistake, or everything that follows is wrong.
 
 When TeX finds an error, it repairs it and goes on: it inserts a missing number, drops a token or closes a group. The text after the error depends on that repair.
 
@@ -1157,6 +1062,6 @@ assumption  clock-assumed
 
 </div>
 
-**What SaTeX does.** It repairs the error the same way, goes on and reports the error with its line. Here the number is missing, so `pdflatex` and SaTeX both read 0 and print `0.0pt`.
+SaTeX [repairs the error the same way](how-satex-works.md#4-execution). In this example the number before `pt` is missing, so `pdflatex` and SaTeX both read 0 and print `0.0pt`.
 
 

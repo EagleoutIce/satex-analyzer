@@ -2,33 +2,26 @@
 
 # VS Code extension
 
-The extension shows SaTeX's findings while you write and lets you jump around your `.tex`, `.sty`, `.cls`, `.dtx`, `.ins` and `.bib` files. It starts `satex lsp`, SaTeX's [language server](lsp.md). Its code is in `editors/vscode/`. Other editors: [IntelliJ](intellij.md), and any editor with a language server client ([editor setup](lsp.md#editor-setup)).
+Install [SaTeX from the Marketplace](https://marketplace.visualstudio.com/items?itemName=eagleoutice.satex) or [Open VSX](https://open-vsx.org/extension/eagleoutice/satex) and open a `.tex` file. Mistakes are underlined while you write and listed in the Problems view. `.sty`, `.cls`, `.dtx`, `.ins` and `.bib` files work too. The extension runs `satex lsp`, SaTeX's [language server](lsp.md). Other editors: [IntelliJ](intellij.md), and any editor with a language server client ([editor setup](lsp.md#editor-setup)).
 
-## Features
+## What you can do
 
-The extension brings what SaTeX knows about your document into the editor, so you do not need a terminal for it.
+- Read mistakes in the editor and the Problems view, and apply fixes with the light bulb (`Ctrl+.`).
+- Click "Edit table…" or a similar line above a table, figure, drawing or tree to edit it in a dialog. Or run `satex: Open Widget…` ([all of them](type-plugins.md)).
+- `satex: Compile` builds the PDF and shows the build's problems as findings. It only works in a trusted workspace, because your `latexmkrc` can run any program.
+- `satex: Trace Expansion Here` shows what the command at the cursor expands to. `Alt+]` and `Alt+[` step through it.
+- `satex: Library` searches all commands of your document and packages and inserts one.
+- `satex: Project Settings` edits `satex.yaml`, with a description of each setting.
 
-- **Findings and hovers.** Findings appear in the editor and the Problems view. Hovering works also while your last edit is still being analyzed.
-- **Status bar.** It shows what SaTeX is working on, then the number of errors and warnings. For example, `caching pdftex kernel` means that SaTeX is reading LaTeX itself (its *kernel*) for pdfTeX and storing the result. A click opens the Problems view, or the cache report while SaTeX is working. The first analysis takes longer, because SaTeX reads the LaTeX kernel once and stores it.
-- **SaTeX view.** An icon in the activity bar leads to widgets, the Library, project settings, findings, caches, compile, trace and restart.
-- **Widgets.** Small editors that write the LaTeX for you: for tables, images, where a figure or table is placed, TikZ drawings, trees of the `forest` package, colors and lengths. Open one with the clickable line above the environment (`Edit table…`), the light bulb (`Ctrl+.`), a link in the hover or `satex: Open Widget…`. Managers for the glossary, bibliography, index, theorems and accessibility cover the whole document (`satex: Manage …`). You can turn single widgets off under `type_plugins` in `satex.yaml` ([editor plugins](type-plugins.md)). These are not the [plugins](configuration.md#plugins) that detect how your document is built.
-- **`satex: Library`** lists the commands and other names that are defined once your whole document has been read, and those that the manuals of your packages describe. You can search them and insert one with a click.
-- **`satex: Project Settings`** shows every key of `satex.yaml` with its description and default, and writes your changes into the file.
-- **`satex: Trace Expansion Here`** shows step by step what the selection, or the command at the cursor, expands to at that place. `Alt+]` and `Alt+[` move between steps.
-- **`satex: Compile`** builds the PDF with your installed LaTeX and shows the problems of the build as findings. In a workspace you have not trusted, it does not build, because building runs your project's `latexmkrc`, the configuration file of latexmk, which can start any program.
-- **LaTeX Workshop.** This other LaTeX extension can check your files with the tool ChkTeX. If it is installed, SaTeX offers once to switch these checks off, so that you do not get every problem twice.
+The status bar shows the number of errors and warnings. The first analysis takes longer and shows `caching pdftex kernel` while SaTeX reads LaTeX itself, which happens once. If LaTeX Workshop is installed, SaTeX offers once to turn its ChkTeX checks off, so that you do not get problems twice.
 
 ## Requirements
 
-Check this before you install, because SaTeX reads LaTeX and your packages from your own machine.
-
-SaTeX uses **your installed TeX distribution** (`pdflatex`, `kpsewhich`, which finds TeX's files, …): TeX Live, MiKTeX or MacTeX. It is not part of the extension. The extension warns you if `kpsewhich` or `pdflatex` is not on the `PATH`.
+SaTeX reads LaTeX and your packages from **your installed TeX distribution**: TeX Live, MiKTeX or MacTeX. It is not part of the extension. The extension warns you if `kpsewhich` or `pdflatex` is not on the `PATH`.
 
 The extension packages for a specific platform include the `satex` program. The universal package does not, so install it yourself (`cargo install satex-analyzer`).
 
 ## Settings
-
-You only need settings if the program is not found, or to limit what it uses or shows.
 
 | Setting | Description |
 | --- | --- |
@@ -46,7 +39,7 @@ If the server does not start, a message offers ways to fix it, and the "satex" o
 
 ## Install from the source code
 
-Build the extension yourself if you want the newest, unreleased version or if you change SaTeX.
+For the newest, unreleased version:
 
 `cargo vscode` in the repository builds SaTeX and installs the extension with it. You need Rust, Node and VS Code's `code` command. Then reload the VS Code window.
 
