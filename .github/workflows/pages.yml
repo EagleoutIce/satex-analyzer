@@ -234,7 +234,7 @@ jobs:
           key: site-memo-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}
           restore-keys: site-memo-
       - name: Build satex and the playground's server
-        run: cargo build --locked --profile ci --features tools --bin satex --bin satex-playground
+        run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc --bin satex-playground
       - *database
       - name: Build the page
         timeout-minutes: 40
