@@ -76,17 +76,19 @@ gated() {
     local logs=${CI_LOG_DIR:-target} name=$1; shift
     local log=$logs/ci-test-$name.log
     mkdir -p "$logs"
-    : >"$log.times"
+    # macOS runs this with a bash that has no $EPOCHREALTIME, and only a shard's times are kept
+    local shown=(cat)
+    if [[ $name == shard-* ]]; then : >"$log.times"; shown=(stamped "$log.times"); fi
     set +e
-    (set -x; "$@") 2>&1 | stamped "$log.times" | tee "$log"
+    (set -x; "$@") 2>&1 | "${shown[@]}" | tee "$log"
     set -e
     local failed known new
     failed=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$log" | LC_ALL=C sort -u)
     known=$(cat tests/known-red.txt ${tl:+$(ls tests/known-red-tl"$tl".txt 2>/dev/null)} | grep -v '^#' | LC_ALL=C sort -u)
-    new=$(comm -23 <(printf '%s\n' "$failed" | sed '/^$/d') <(printf '%s\n' "$known"))
-    comm -12 <(sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$log" | LC_ALL=C sort -u) <(printf '%s\n' "$known") |
+    new=$(LC_ALL=C comm -23 <(printf '%s\n' "$failed" | sed '/^$/d') <(printf '%s\n' "$known"))
+    LC_ALL=C comm -12 <(sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$log" | LC_ALL=C sort -u) <(printf '%s\n' "$known") |
         sed 's/^/known red passes now, drop it from tests\/known-red.txt: /'
-    [[ -z "$failed" ]] || echo "known red: $(comm -12 <(printf '%s\n' "$failed") <(printf '%s\n' "$known") | tr '\n' ' ')"
+    [[ -z "$failed" ]] || echo "known red: $(LC_ALL=C comm -12 <(printf '%s\n' "$failed") <(printf '%s\n' "$known") | tr '\n' ' ')"
     # A crash is never a known red: the crash tests are not listed, and a binary that died
     # (stack overflow, abort, out of memory) fails the job whatever it was running.
     if grep -q '^crash::' <<<"$known"; then echo "$0: tests/known-red.txt lists a crash:: test: fix the crash" >&2; return 1; fi
