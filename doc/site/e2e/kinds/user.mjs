@@ -118,6 +118,8 @@ export async function user(p, sc) {
       else if (a.findingsWithin) {
         const ok = await d.until({ findingsCurrent: true }, 120000), ms = Date.now() - t0;
         res.info.findingsMs = ms;
+        // a check that read no LaTeX is over at once
+        if (!(await p.eval(`satexAskNow(['\\\\documentclass'])`)).rows) fail(`step ${i + 1}: the check did not read LaTeX, its time says nothing`);
         if (!ok || ms > a.findingsWithin) {
           const h = await d.health();
           fail(`step ${i + 1}: the findings of the edit came after ${ok ? ms : '>120000'} ms, want <= ${a.findingsWithin} (${J({ list: h.list, version: h.version, listStale: h.listStale, running: h.running, due: h.due, status: h.status })})`);

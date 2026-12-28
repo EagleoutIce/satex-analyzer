@@ -61,13 +61,6 @@
     "since": "2026-11-21",
     "match": "caret jumped"
   },
-  "u-edit-latency-slides": {
-    "kind": "speed",
-    "owner": "paramcache (incremental runs)",
-    "since": "2026-11-21",
-    "match": "findings of the edit came after",
-    "why": "slides.tex: one typed letter reruns the whole document (run 2, ~4 s) instead of resuming: the findings come after 4 s, want 2 s. (The stale-forever list, a run installed but never published after a widget question moved the cancel counter, is fixed by caretcomp 2026-11-21: publish_installed.)"
-  },
   "demo-sum": {
     "kind": "ux",
     "owner": "preview (caret at a formula's end, typecaret open item)",
