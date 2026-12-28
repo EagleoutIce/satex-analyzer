@@ -54,6 +54,16 @@ fn a_colour_defined_and_used_raises_nothing() {
 }
 
 #[test]
+fn a_package_that_sets_its_colour_for_each_shape_has_no_conflict() {
+    if !installed() {
+        return;
+    }
+    let body = "\\tikz\\fill[red!30](0,0)circle(1);\\tikz\\fill[blue!30](0,0)circle(1);";
+    let f = findings("fills", "conflicting-color-definition", "\\usepackage{tikz}", body);
+    assert!(f.is_empty(), "{f:?}");
+}
+
+#[test]
 fn a_colour_mix_is_no_undefined_colour() {
     if !installed() {
         return;

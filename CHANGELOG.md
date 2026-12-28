@@ -9,6 +9,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 
 ### Changed behavior
 - `fix` **Index entries.** A color or font named inside an index entry is no longer taken for a citation.
+- `fix` **Fill colors.** Two TikZ shapes with different fills are no conflicting color definition.
 - `fix` **Own registers.** `unused-label` no longer takes what a package notes in the `.aux` file under its own command for a label.
 - `fix` **Wrong library.** A TikZ layer missing from the list no longer names a library that has a key of that name.
 - `feat` **Rule numbers.** `--filter code=C013` selects a rule by its number.

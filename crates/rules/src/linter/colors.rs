@@ -246,6 +246,7 @@ fn conflicting_color_definition(report: &mut Report) {
                 || a == b
                 || a.rgb().is_some() && a.rgb() == b.rgb()
                 || first.package.is_some()
+                || first.span == second.span // one place that sets its color again and again
                 || internal(&second.shown)
             {
                 continue;
