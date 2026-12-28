@@ -2978,14 +2978,16 @@
    * defaults of its package filled in: drawn in each page break of the Typeset view, the foot of the page that ends
    * and the head of the next. Asked once per run of the root file. */
   let tsHf = { key: null, fields: null };
-  /** The page widget's section of the open file's run (its lengths, header, numbering): asked once per run. */
-  let pageAsk = { key: null, got: null };
+  /** The page widget's section of the open file's run (its lengths, header, numbering): asked once per run. While one
+   * goes on, the last run's: asking would stop it and start it again (`ask_`). */
+  let pageAsk = { key: null, of: null, got: null };
   /** The runs of the open file published so far: a run again of the same version (a bundle landed) is another run. */
   var runsOf = 0; // var: a render may run before publish's line
   const runKey = () => `${uri()}@${version}@${runsOf}`;
   function pageSection() {
     const key = runKey();
-    if (pageAsk.key !== key) pageAsk = { key, got: lsp('satex/view', { textDocument: { uri: uri() }, position: { line: 0, character: 0 } }).catch(() => null)
+    if (running > 0 && pageAsk.of === uri()) return pageAsk.got;
+    if (pageAsk.key !== key) pageAsk = { key, of: uri(), got: lsp('satex/view', { textDocument: { uri: uri() }, position: { line: 0, character: 0 } }).catch(() => null)
       .then((views) => (views ?? []).find((v) => v.plugin === 'page')?.sections?.find((x) => x.kind === 'page') ?? null) };
     return pageAsk.got;
   }
