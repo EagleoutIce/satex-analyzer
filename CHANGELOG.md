@@ -8,6 +8,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. `satex compile` runs a project's own build files only in folders you trust, safe fixes no longer change the page, and what only one branch or a skipped part may set is no longer taken as sure.
 
 ### Changed behavior
+- `fix` **Index entries.** A color or font named inside an index entry is no longer taken for a citation.
 - `fix` **Wrong library.** A TikZ layer missing from the list no longer names a library that has a key of that name.
 - `feat` **Rule numbers.** `--filter code=C013` selects a rule by its number.
 - `fix` **Build scripts.** A `build.lua` that starts with a `#!` line is run, not only read.

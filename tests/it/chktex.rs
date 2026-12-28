@@ -1,6 +1,7 @@
 //! satex's coverage of chktex's warnings, mapped in doc/chktex-coverage.md.
 
 use satex::analysis::machine::{Analysis, Machine};
+use satex::engine::builtins::OccKind;
 use satex::project::config::{Config, Load, Texmf};
 
 fn analyze(source: &str) -> Analysis {
@@ -1978,6 +1979,19 @@ fn a_label_from_a_macro_body_is_reported_at_the_call() {
     let found = placed(&analysis, "unused-label");
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("4:1 ") && found[0].contains("via `\\greet`"), "{found:?}");
+}
+
+/// `\textcolor{shade}` in an index entry names a color. The index is no bibliography and declares nothing.
+#[test]
+fn an_argument_in_the_text_of_an_index_entry_is_no_key() {
+    let body = "\\documentclass{article}\n\\usepackage{xcolor,makeidx}\\makeindex\n\\definecolor{shade}{RGB}{1,2,3}\n\
+                \\def\\inshade{\\textcolor{shade}}\n\\newcommand\\entry[1]{\\index{#1@\\texttt{\\inshade{#1}}}}\n\
+                \\begin{document}\n\\entry{one}\\inshade{x}\n\\end{document}\n";
+    let Some(analysis) = latex(body) else { return };
+    let keys =
+        |o: &&satex::analysis::facts::Occurrence| matches!(o.kind, OccKind::Cite | OccKind::BibItem | OccKind::Label);
+    let found: Vec<_> = analysis.facts.occurrences.iter().filter(keys).map(|o| &o.key).collect();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 #[test]

@@ -1215,7 +1215,8 @@ fn own_text(call: Span, text: &str) -> Span {
 }
 
 /// What the write leaves after expansion, split at commas (`\citation{a,b}`). A run with a character of the user's
-/// files is kept whole, so that `\label{sec:\thechapter}` is one key. A run only a package wrote is none.
+/// files is kept whole, so that `\label{sec:\thechapter}` is one key. A run only a package wrote is none, nor is what
+/// a command in the text takes in braces (`\index{x@\textcolor{red}{x}}`).
 fn given(m: &mut Machine, group: &[Token], call: Span, here: Option<Span>) -> Vec<(String, Span)> {
     let Some(here) = here else { return Vec::new() };
     let mut keys = Vec::new();
@@ -1233,9 +1234,26 @@ fn given(m: &mut Machine, group: &[Token], call: Span, here: Option<Span>) -> Ve
         run.clear();
         *ours = false;
     };
+    let (mut open, mut taken, mut takes) = (Vec::new(), 0usize, false);
     for token in group {
         match token.tok {
+            Tok::Chr(_, Catcode::Begin) => {
+                open.push(takes);
+                taken += usize::from(takes);
+                takes = false;
+            }
+            Tok::Chr(_, Catcode::End) => {
+                takes = open.pop().unwrap_or(false);
+                taken -= usize::from(takes);
+            }
+            Tok::Chr(_, Catcode::Space) => {}
+            tok => takes = !matches!(tok, Tok::Chr(..)),
+        }
+        match token.tok {
             Tok::Chr(c, cat) if !matches!(cat, Catcode::Begin | Catcode::End) => {
+                if taken > 0 {
+                    continue;
+                }
                 run.push((c, token.span));
                 ours |= match token.span.file == call.file {
                     true => (token.span.line, token.span.col) <= (here.line, here.col),
