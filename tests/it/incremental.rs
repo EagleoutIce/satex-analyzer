@@ -3,7 +3,7 @@
 
 use crate::support::installed;
 use satex::analysis::facts::Code;
-use satex::analysis::machine::{Analysis, Checkpoints, Machine};
+use satex::analysis::machine::{Analysis, BetweenRuns, Checkpoints, Machine};
 use satex::engine::builtins::OccKind;
 use satex_oracle::mutant::{Class, Doc, Edit, Files, Kind, Mutant, Runner, apply, pick};
 use satex_oracle::mutate::Corpus;
@@ -835,7 +835,7 @@ fn a_project_changed_between_build_runs_still_reads_the_aux() {
     let cfg = crate::support::config();
     let mut checkpoints = Checkpoints::new(&cfg);
     let extra = dir.join("written-by-a-tool.tex");
-    checkpoints.between_runs = Some(Box::new(move |_| std::fs::write(&extra, "\\relax\n").unwrap()));
+    checkpoints.between_runs = Some(BetweenRuns::all(move |_| std::fs::write(&extra, "\\relax\n").unwrap()));
     let analysis = Machine::build(&mut checkpoints, text, &main, &cfg, false);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(analysis.build_runs, 2);
@@ -2402,7 +2402,7 @@ fn carried_build_with(tag: &str, text: &str, files: &[(&str, &str)], carry: u8) 
     let runs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut checkpoints = Checkpoints::new(&cfg);
     let heard = runs.clone();
-    checkpoints.between_runs = Some(Box::new(move |a: &Analysis| heard.borrow_mut().push(a.clone())));
+    checkpoints.between_runs = Some(BetweenRuns::all(move |a| heard.borrow_mut().push(a.clone())));
     let last = Machine::build(&mut checkpoints, text, &main, &cfg, false);
     let _ = std::fs::remove_dir_all(&dir);
     let mut runs = runs.take();

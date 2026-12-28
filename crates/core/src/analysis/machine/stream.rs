@@ -45,6 +45,10 @@ pub fn passing<T>(then: Passed, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+pub(super) fn hears_passed() -> bool {
+    PASSED.with_borrow(Option::is_some)
+}
+
 pub(super) fn passed(analysis: &Analysis) {
     if let Some(mut then) = PASSED.take() {
         then(analysis);

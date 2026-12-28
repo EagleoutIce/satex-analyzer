@@ -1186,8 +1186,13 @@ impl<'a> Machine<'a> {
                 analysis.build_pending = Some(Box::new(Machine::pending(run, &mut files.placed, &widened, &written)));
                 break analysis;
             }
-            if let Some(hear) = &checkpoints.between_runs {
-                hear(&analysis);
+            let keeps = cfg.limits.seconds > 0 && elapsed(checkpoints) + took * 2 >= budget;
+            let whole = checkpoints.between_runs.as_ref().is_some_and(|between| (between.whole)());
+            if whole || keeps || super::stream::hears_passed() {
+                checkpoints.number(&mut analysis);
+            }
+            if let Some(between) = &checkpoints.between_runs {
+                (between.hear)(&analysis, whole);
             }
             let reading = std::time::Instant::now();
             super::stream::passed(&analysis);
@@ -1197,7 +1202,7 @@ impl<'a> Machine<'a> {
             run += 1;
             // Keeping the run's tables beside the next run's would double memory.
             let clock = std::time::Instant::now();
-            complete = match cfg.limits.seconds > 0 && elapsed(checkpoints) + took * 2 >= budget {
+            complete = match keeps {
                 true => Report::keep(analysis, cfg.verbose >= 2),
                 false => Some(Report::Files(undo)),
             };
@@ -1205,6 +1210,7 @@ impl<'a> Machine<'a> {
             checkpoints.meet = false;
         };
         drop(in_build);
+        checkpoints.number(&mut analysis);
         checkpoints.meet = true;
         checkpoints.memo_carry = None;
         crate::util::progress::set_run(1, 1);

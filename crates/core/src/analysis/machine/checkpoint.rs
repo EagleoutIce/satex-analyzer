@@ -2099,7 +2099,18 @@ fn opens_document(mouth: &Mouth) -> bool {
     opens
 }
 
-pub type BetweenRuns = Box<dyn Fn(&Analysis)>;
+/// Hears of each build run another follows. `whole`: asked before, whether `hear` reads more of it than the rules
+/// that need only names, whose answers hold no vertex.
+pub struct BetweenRuns {
+    pub whole: Box<dyn Fn() -> bool>,
+    pub hear: Box<dyn Fn(&Analysis, bool)>,
+}
+
+impl BetweenRuns {
+    pub fn all(hear: impl Fn(&Analysis) + 'static) -> Self {
+        BetweenRuns { whole: Box::new(|| true), hear: Box::new(move |analysis, _| hear(analysis)) }
+    }
+}
 
 pub struct Checkpoints<'a> {
     cfg: &'a Config,
@@ -2669,15 +2680,23 @@ impl<'a> Checkpoints<'a> {
         analysis
     }
 
+    /// Numbers the vertices of `analysis` as a run from nothing would.
+    pub(super) fn number(&mut self, analysis: &mut Analysis) {
+        self.renumbered = disk::compacted(analysis, &mut self.numbered, self.checked);
+        if self.cfg.verbose >= 2 {
+            crate::util::progress::note!("satex: {} places and rows numbered anew", self.renumbered);
+        }
+    }
+
     fn concluded(&mut self, m: Machine<'a>, id: crate::engine::tex::FileId, source: &str) -> Analysis {
         let mut laps = crate::util::progress::Laps::new(self.cfg.verbose >= 2, "end of run");
         let mut analysis = m.conclude(id, source);
         laps.lap("conclude");
-        self.renumbered = disk::compacted(&mut analysis, &mut self.numbered, self.checked);
-        if self.cfg.verbose >= 2 {
-            crate::util::progress::note!("satex: {} places and rows numbered anew", self.renumbered);
+        // A build numbers only the runs that are read ([`Checkpoints::number`]).
+        if !super::IN_BUILD.get() {
+            self.number(&mut analysis);
+            laps.lap("numbers");
         }
-        laps.lap("numbers");
         drop(laps);
         if let Some(end) = self.end.as_mut().and_then(Rc::get_mut) {
             end.out.run = analysis.run;

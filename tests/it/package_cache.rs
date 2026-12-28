@@ -2442,7 +2442,7 @@ fn a_rerun_counts_the_caching_of_the_runs_before() {
     let first = std::rc::Rc::new(std::cell::RefCell::new(None));
     let mut checkpoints = satex::analysis::machine::Checkpoints::new(&cfg);
     let heard = first.clone();
-    checkpoints.between_runs = Some(Box::new(move |a: &Analysis| {
+    checkpoints.between_runs = Some(satex::analysis::machine::BetweenRuns::all(move |a| {
         heard.borrow_mut().get_or_insert(a.caching);
     }));
     let last = Machine::build(&mut checkpoints, text, &main, &cfg, false);

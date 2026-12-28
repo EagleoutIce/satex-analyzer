@@ -535,8 +535,6 @@ impl Machine<'_> {
         while !self.out.exhausted {
             if !ended && paths.top {
                 crate::util::progress::pause();
-            }
-            if !ended && paths.top {
                 self.env.touched.tick(self.out.steps);
                 self.env.kind_touched.tick(self.out.steps);
                 self.probe_convergence();

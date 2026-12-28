@@ -1247,6 +1247,8 @@ struct Engine {
     caret: Option<(Uri, u32)>,
     placed: Option<(Uri, u32, std::rc::Weak<Analysis>)>,
     settle: Option<Rc<Analysis>>,
+    /// The run before the one to settle: what stands of its names is taken over then.
+    before: Option<Rc<Analysis>>,
     searches: Vec<(PathBuf, Rc<Analysis>)>,
     lints: HashMap<PathBuf, (Rc<Analysis>, crate::linter::Kept)>,
     named: HashMap<PathBuf, u64>,
@@ -1339,6 +1341,7 @@ impl Engine {
             caret: None,
             placed: None,
             settle: None,
+            before: None,
             searches: Vec::new(),
             lints: HashMap::default(),
             named: HashMap::default(),
@@ -1460,9 +1463,7 @@ impl Engine {
                     .collect();
                 self.dirty.extend(unread);
             }
-            if let Some(prior) = &prior {
-                self.serving(|_| crate::queries::query::carry_scope(prior, &analysis));
-            }
+            self.before = prior.clone();
             if self.inbox.is_none() {
                 self.buried.extend(prior);
             }
@@ -1488,6 +1489,9 @@ impl Engine {
                 })
                 .collect();
             self.send_diagnostics(again);
+        }
+        if !fresh {
+            self.list_names(&analysis);
         }
         crate::util::progress::idle();
     }
@@ -1520,6 +1524,9 @@ impl Engine {
             self.refresh_hovers(uri);
             let _ = self.outbox.send(Notification::new(REFRESH.into(), Json::Null));
         }
+    }
+
+    fn list_names(&mut self, analysis: &Rc<Analysis>) {
         let ready = self.inbox.is_none() && crate::linter::shared::exports_ready(analysis);
         let same = |(run, had): &(std::rc::Weak<Analysis>, bool)| *had == ready && run.as_ptr() == Rc::as_ptr(analysis);
         if !self.listed.as_ref().is_some_and(same) {
@@ -1897,9 +1904,10 @@ impl Engine {
         let versions = self.versions();
         let (lsp, runs) = (&self.cfg.lsp, cfg.limits.build_runs);
         let (wanted, after) = (lsp.provisional, std::time::Duration::from_millis(lsp.provisional_after_ms));
-        let since = std::cell::Cell::new(std::time::Instant::now());
-        Box::new(move |analysis| {
-            let all = wanted && since.get().elapsed() >= after;
+        let since = Rc::new(std::cell::Cell::new(std::time::Instant::now()));
+        let heard = since.clone();
+        let whole = Box::new(move || wanted && since.get().elapsed() >= after);
+        let hear = Box::new(move |analysis: &Analysis, all: bool| {
             let records = if all {
                 let mut records = handlers::run_findings(analysis);
                 for r in records.iter_mut() {
@@ -1932,8 +1940,9 @@ impl Engine {
                 }
                 notify_to(&outbox, Notification::new(SETTLED_NOTIFICATION.into(), params));
             }
-            since.set(std::time::Instant::now());
-        })
+            heard.set(std::time::Instant::now());
+        });
+        crate::analysis::machine::BetweenRuns { whole, hear }
     }
 
     fn send_early(&mut self, path: &Path, text: &str) {
@@ -2399,6 +2408,10 @@ impl Engine {
         if !self.docs.values().any(|d| d.analysis.as_ref().is_some_and(|a| Rc::ptr_eq(a, &analysis))) {
             return;
         }
+        if let Some(before) = self.before.take() {
+            self.serving(|_| crate::queries::query::carry_scope(&before, &analysis));
+        }
+        self.list_names(&analysis);
         let waits = self.interrupts();
         let done = crate::analysis::probe::abandonable(waits, || {
             self.serving(|engine| {

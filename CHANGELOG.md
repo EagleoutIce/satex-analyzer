@@ -32,6 +32,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **LuaLaTeX packages.** A package opened where it is installed uses the same prepared kernel as every other project, and a package loaded in one folder is not run again in another. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `perf` **Trial calls.** With `cache.answers`, what a trial call of a command found also serves other TeX Live releases, unless the call asked the installation. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Environment braces.** Completing `\begin{align}` writes no braces. An environment gets one pair for each argument its `\begin` reads, your own environments included. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
+- `perf` **Page count.** An edit that changes the number of pages shows its findings about 13 % faster in the playground.
 - `perf` **First check.** Learning what each installed file defines now uses up to 8 threads, 5 times faster on a machine that has them. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Nesting.** Deeply nested code in `\everyjob` no longer crashes SaTeX. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Interrupted trials.** Folders left by a stopped SaTeX are removed by the next trial call of the engine. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
