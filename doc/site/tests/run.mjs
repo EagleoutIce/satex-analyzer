@@ -1,7 +1,3 @@
-// The runner of the site's unit tests: imports each tests/*.test.mjs (or the files named on the command line), runs
-// every registered test in order, prints a line per file and a total, and fails when one does.
-//   node doc/site/views.test.mjs              all
-//   node doc/site/tests/run.mjs forest        the files whose name holds `forest`
 import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { tests, from, run } from './harness.mjs';
@@ -9,12 +5,14 @@ import { loadSite } from './site-page.mjs';
 
 const dir = new URL('./', import.meta.url);
 
-/** Runs the test files whose names hold one of `only` (all when empty); resolves to the number of failures. */
-export async function main(only = []) {
-  const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs') && (!only.length || only.some((o) => f.includes(o)))).sort();
+/** Runs the test files whose name holds one of `args`, or all. `--except NAME` leaves those named so out. */
+export async function main(args = []) {
+  const at = args.indexOf('--except'), except = at < 0 ? [] : args.slice(at + 1), only = at < 0 ? args : args.slice(0, at);
+  if (except.length) console.log(`left out: ${except.join(', ')}`);
+  const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs') && (!only.length || only.some((o) => f.includes(o))) && !except.some((o) => f.includes(o))).sort();
   for (const f of files) { from(f); await import(new URL(f, dir).href); }
   run.started = true;
-  loadSite(); // the rules every script shares (`satexVerb`)
+  loadSite();
   const t0 = performance.now(), per = new Map();
   let failed = 0;
   for (const [file, name, fn] of tests) {

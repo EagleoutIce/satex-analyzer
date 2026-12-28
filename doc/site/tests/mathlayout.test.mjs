@@ -1,23 +1,15 @@
-// Math laid out from its source (mathlayout.ts `layout`): the PDF's live preview of typed math draws these boxes,
-// the Typeset view takes the same parameters (`css`). Relations, not pixels: what is above, beside, smaller, apart.
 import assert from 'node:assert/strict';
 import { test, rng } from './harness.mjs';
 
 const M = self.satexMath, P = M.PARAMS;
-/** Half an em a character, as a width only: heights and depths are the layout's own guesses. */
 const w = (s) => [...s].length * 0.5;
-/** A metric with ink: capitals and digits 0.7 high, small letters 0.43, descenders 0.2 deep, delimiters 0.75 / 0.25. */
 const ink = (t) => [[...t].length * 0.5, /[()[\]{}|∑∫√]/.test(t) ? 0.75 : /[A-Z0-9dfhkl]/.test(t) ? 0.7 : 0.43, /[()[\]{}|∑∫]/.test(t) ? 0.25 : /[gjpqy]/.test(t) ? 0.2 : 0];
 const lay = (s, d = false, m = w) => M.layout(s, m, d);
 const at = (b, t, k = 0) => b.g.filter((g) => g[0] === t)[k];
-/** A glyph's size: its height's scale (a script's is set wider, its height not). */
 const sz = (g) => +(g[3] * (g[5] ?? 1)).toFixed(9);
-/** A glyph's ink box `[left, right, bottom, top]` under `ink`, its stretch applied. */
 const inkBox = (g) => { const [gw, h, d] = ink(g[0]), sy = g[5] ?? 1; return [g[1], g[1] + gw * g[3], g[2] - d * g[3] * sy, g[2] + h * g[3] * sy]; };
 const apart = (p, q) => p[1] <= q[0] + 1e-9 || q[1] <= p[0] + 1e-9 || p[3] <= q[2] + 1e-9 || q[3] <= p[2] + 1e-9;
 
-// Intuition: letters are math italic, digits upright, a script one size down (0.7, then 0.5). Pins "(x1)" in roman
-// for `\(x_1\)` (user 2026-11-18).
 test('faces and script sizes', () => {
   const b = lay('x_1^{a_2}');
   assert.deepEqual([at(b, 'x')[4], at(b, '1')[4], sz(at(b, '1')), sz(at(b, 'a')), sz(at(b, '2'))], ['it', 'rm', 0.7, 0.7, 0.5]);
@@ -55,8 +47,6 @@ test('spacing classes', () => {
   assert.equal(M.spaceMu('rel', 'rel', false), 0, 'two relations: none');
 });
 
-// Intuition: a fraction's numerator stands above the axis, its denominator below, its rule on the axis; inline its
-// parts are one size down, in display full size; \dfrac and \tfrac force the style, \binom has parentheses, no rule.
 test('fractions', () => {
   const fr = lay('\\frac{a}{b}');
   assert.ok(at(fr, 'a')[2] > P.axis && at(fr, 'b')[2] < 0 && fr.r.length === 1 && sz(at(fr, 'a')) === 0.7, 'stacked over its rule, one size down');
@@ -90,8 +80,6 @@ test('limits', () => {
   assert.ok(at(lay('\\operatorname*{arg\\,max}_x', true), 'x')[2] < 0 && at(lay('\\operatorname{Var}'), 'Var')[4] === 'rm', 'operator names');
 });
 
-// Intuition: a radical's rule runs over its body a clearance above it, the sign stretched as tall; an index is set
-// small, before the sign; \left…\right delimiters grow to cover what they enclose.
 test('radicals and delimiters', () => {
   const r = lay('\\sqrt{\\frac{a}{b}}', false, ink), rule = r.r.at(-1), A = inkBox(at(r, 'a'));
   assert.ok(rule[1] > A[3] && at(r, '√')[5] > 1, 'the rule above the body, the sign stretched');
@@ -105,8 +93,6 @@ test('radicals and delimiters', () => {
   assert.doesNotThrow(() => lay('\\left( x'), 'a \\right not typed yet');
 });
 
-// Intuition: accents stand over their nucleus, \overline's rule above it, \underline's below; the alphabets map to
-// their Unicode letters in the math font (`ms`), \text and \mathrm upright, \mathbf bold.
 test('accents and alphabets', () => {
   const h = lay('\\hat{x}', false, ink), x = at(h, 'x'), hat = at(h, 'ˆ');
   assert.ok(hat && hat[1] >= x[1] && hat[1] < x[1] + 0.5, 'the hat over the x');
@@ -121,9 +107,6 @@ test('accents and alphabets', () => {
   assert.equal(at(lay("f'(x)"), '′')[2] > 0.3, true, 'a prime is a superscript');
 });
 
-// Intuition: matrices and cases are grids: cells of a row on one baseline, rows a baseline skip apart, columns as wide
-// as their widest cell, the grid centered on the axis inside delimiters that cover it; a display's `&` and `\\`
-// (an `align` body) align its rows at the `&`.
 test('grids', () => {
   const m = lay('\\begin{pmatrix} a & b+c \\\\ e & d \\end{pmatrix}', false, ink);
   const [a, b, c, d] = ['a', 'b', 'e', 'd'].map((t) => at(m, t));
@@ -138,17 +121,13 @@ test('grids', () => {
   assert.ok(at(lay('a \\\\ b+c', true), 'a')[1] > at(lay('a \\\\ b+c', true), 'b')[1], 'gathered: rows centered');
 });
 
-// Intuition: the two formulas the user types (2026-11-19) set with no glyph over another, inline and in display.
 test('no glyph overlaps another', () => {
   for (const [src, d] of [['\\sum_{i=1}^n x_i^2', false], ['\\sum_{i=1}^n x_i^2', true], ['\\int_0^1 f(x)\\,dx = \\lim_{n\\to\\infty} \\frac{a}{b}', true], ['\\int_0^1 f(x)\\,dx = \\lim_{n\\to\\infty} \\frac{a}{b}', false]]) {
     const gs = lay(src, d, ink).g.map((g) => [g[0], inkBox(g)]);
-    // a slanted integral's lower limit tucks under its box (its italic correction), never under its ink's middle
     for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length; j++) if (!(gs[i][0] === '∫' && gs[j][1][3] < (gs[i][1][2] + gs[i][1][3]) / 2 && gs[j][1][0] > (gs[i][1][0] + gs[i][1][1]) / 2)) assert.ok(apart(gs[i][1], gs[j][1]), `${src}${d ? ' (display)' : ''}: ${gs[i][0]} over ${gs[j][0]}: ${JSON.stringify([gs[i], gs[j]])}`);
   }
 });
 
-// Intuition: typing goes through every prefix of a formula, and people type anything: every prefix of random math
-// lays out with finite numbers and no fault, never loops (each call returns).
 test('any prefix of random math lays out', () => {
   const r = rng(41), parts = ['x', '^', '_', '{', '}', '\\frac', '\\sqrt', '[', ']', '\\left(', '\\right)', '\\middle|', '\\sum', '\\int', '\\limits', '&', '\\\\', '\\begin{pmatrix}', '\\end{pmatrix}', '\\hat', '\\text{a b}', '\\mathbb', "'", '\\over', '+', '=', '\\alpha', '\\foo', '2', '\\,', '\\left.', '\\right.', '\\not', '\\big('];
   for (let n = 0; n < 300; n++) {
@@ -160,16 +139,21 @@ test('any prefix of random math lays out', () => {
   }
 });
 
-// Intuition: the Typeset view's scripts and spacing come from the same parameters: a superscript raised by TeX's text
-// sup shift in em of its own size, the binary operator's medium space.
 test('the Typeset view takes the same parameters', () => {
   const c = M.css();
   assert.ok(Math.abs(parseFloat(c['--m-sup']) * parseFloat(c['--m-script']) - P.sup2) < 1e-3, 'sup2 in em of the script');
   assert.equal(c['--m-bin'], `${+(4 / 18).toFixed(3)}em`);
 });
 
-// Intuition: a math completion item shows its symbol: `\sum` draws ∑, `\alpha` α, `\frac` a and b with a rule between,
-// all in currentColor so the theme picks the color; a text command draws nothing. Pins the list without symbols.
+// Intuition: the drawn ∑ of a fallback font is scaled to the height of TeX's, the width the run's font gives it is not:
+// scaled along, a formula typed at a row's end was too wide for the row and stood on the next one until the build.
+test("a large operator is as wide as the run's font sets it", () => {
+  const run = (t) => [...(t === '∑' ? [1.0556, 0.7, 0.18] : ink(t)), 0], width = (s, d = false) => lay(s, d, run).w;
+  assert.ok(Math.abs(width('\\sum') - 1.0556) < 1e-9, 'in text: its own width');
+  assert.ok(Math.abs(width('\\sum', true) - 1.0556 * P.opDisplay / P.opText) < 1e-9, 'in display: the larger sign');
+  assert.equal(at(lay('\\sum_i', false, run), 'i')[1], width('\\sum'), 'its index right after it');
+});
+
 test('preview: a math command drawn small as SVG', () => {
   const sum = M.preview('sum'), frac = M.preview('frac');
   assert.match(sum, /^<svg[^>]*fill="currentColor"/);
@@ -187,13 +171,11 @@ test('preview: a math command drawn small as SVG', () => {
 test('inline math: break points after relations and binary operators', () => {
   const b = lay('a+b=c'), br = b.br ?? [], pens = (x) => (x.br ?? []).filter((g) => g.pen != null).map((g) => g.pen);
   assert.deepEqual(pens(b), [P.binPenalty, P.relPenalty]);
-  // its glue: medium about `+`, thick about `=`, each a part of its own, the break after the operator
   assert.deepEqual(br.map((g) => g.mu), [4, 4, 5, 5]);
   assert.ok(br.every((x) => x.next > x.at), 'the space after the operator is dropped at a break');
   assert.equal(lay('a+b=c', true).br, undefined, 'a display breaks nowhere');
   assert.deepEqual(pens(lay('{a+b}^{c=d}')), [], 'a group and scripts are inner lists');
   assert.equal(pens(lay('a\\le=b')).length, 1, 'no break between two relations');
-  // the parts put together are the formula: widths and spaces add up, every glyph kept once
   const ps = M.parts(b), sum = ps.reduce((n, p) => n + p.box.w + (p.space ?? 0), 0);
   assert.ok(Math.abs(sum - b.w) < 1e-9);
   assert.equal(ps.reduce((n, p) => n + p.box.g.length, 0), b.g.length);

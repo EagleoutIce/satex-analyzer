@@ -107,7 +107,7 @@ export const SYMBOLS = [
 ];
 
 /** The seeded random source of tests/harness.mjs (mulberry32). */
-function rng(seed) {
+export function rng(seed) {
   let s = seed >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) >>> 0;

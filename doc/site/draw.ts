@@ -6,9 +6,9 @@
 // Without a `document` (the page alone) nothing is "not loaded".
 export {};
 type Canvas = HTMLCanvasElement;
-/** The outline features of a drawing or glyph: outline points, their distance map, log aspect, dots, centre-line cells, their distances,
- * their spread, the outline hash and the holes (count, centre x, y, solidity). */
-type Feat = [Uint16Array, Uint8Array, number, number, Uint16Array, Uint8Array, Float32Array, number, number[]];
+/** The features of a drawing or glyph: outline points, their distance map, the direction field of its centre lines,
+ * the outline hash, the number of holes and how solid it is filled. */
+type Feat = [Uint16Array, Uint8Array, Float32Array, number, number, number];
 /** A symbol of the table (build.py `symbols`): its character, name, class, package and bitmap when no font sets it. */
 interface Sym {
   ch: string; code: number; name: string; cls: string; about?: string; pkg: string; i: number; cat?: string; bm: number; bitmap?: Bitmap; font: number; text: string;
@@ -23,13 +23,13 @@ interface Current {
   id: number; table: SymTable; wanted: Sym[]; ranked: Map<Sym, number>; source: Map<string, string>; force: Set<string>; words: string[]; f: Feat | null;
   byCh?: Map<string, Sym[]>; shown?: boolean;
   /** What the matcher adds to a symbol's distance, and the distance from the drawing to each letter written by hand. */
-  cost?: (s: Sym) => [number, number]; hands?: Map<string, number>;
+  cost?: (s: Sym) => number; hands?: Map<string, number>;
 }
 interface Answer { id: number; idx: Int32Array; score: Float32Array; head: Int32Array; pending: boolean }
 /** A listed row for grouping look-alikes. */
 interface LookRow { i: number; key: string; stem: string; plain: boolean; l: Feat | null | undefined; order: number }
 /** A match request, its share of the rows as typed arrays. */
-interface Req { id: number; want: Int32Array; mul: Float32Array; add: Float32Array; f: Feat; flips?: Feat[]; fresh?: boolean }
+interface Req { id: number; want: Int32Array; add: Float32Array; f: Feat; turned?: Feat[]; fresh?: boolean }
 /** What the page gives the matcher. */
 interface DrawOptions {
   root: HTMLElement; base: string; symbols: string; inForce?: () => Promise<string[][]>; pick?: (name: string, pkg: string | null, use?: string) => void;
@@ -116,10 +116,10 @@ self.satexDraw = Object.assign((
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : /(s|x|ch|sh)$/.test(w) ? 'es' : 's'}`;
   // The candidates (build.py `symbols`) are unicode-math's table and the icon packages' commands, each
   // drawn in the font that sets it. The drawing and each glyph are cut to their ink, scaled into one
-  // square with their aspect kept, and reduced to their outline: a filled icon and a drawn outline
-  // compare alike. Two outlines are as far apart as the mean distance of each one's points to the
-  // other (chamfer distance), plus how much their aspects and their numbers of dots differ. Strokes
-  // drawn apart are no dots: a `⇒` drawn in three strokes is one shape, `÷` has two dots.
+  // square with their aspect kept. Two shapes are as far apart as their direction fields (which way the centre
+  // lines run, where), plus a little for the gaps between their outlines and the numbers of their holes. The
+  // drawing is also tried turned a little either way, for a hand tilts what it writes. The weights are fitted
+  // on the tune set of draw-bench.mjs.
   const FLASH_MS = 1200; // how long "copied" or a check mark stays
   const PAD_SIDE = 256; // the pad's canvas in draw.html
   const DRAW = {
@@ -127,17 +127,22 @@ self.satexDraw = Object.assign((
     glyph: 96,
     pen: 9,
     bitmap: 0.6,
-    outline: 1,
-    stroke: 1.5,
-    // an outline or a centre line, whichever fits better: a loop drawn as one stroke or filled alike (bench: sum of ranks 394 -> 321)
-    either: 1,
-    // cells a point of one outline may lie from the other before it counts on its own (bench: draw-everyday top 1 up)
-    slack: 1,
+    // the direction field: cells a side, directions, and the cells around a point that give its direction (fitted)
     grid: 8,
-    bins: 4,
-    orient: 30,
-    // no cap on candidates or time: more packages may only add matches, never crowd one out
-    shortlist: 1e9,
+    bins: 8,
+    reach: 2,
+    orient: 45,
+    // the outlines' mean gap, and the gap that all but `trim` of the points are within: a part one shape lacks (an
+    // arrow's head on a bar), without one stray tail deciding (fitted)
+    outline: 1,
+    far: 1.5,
+    trim: 0.05,
+    holes: 3,
+    // the drawing is also tried turned by these degrees, shrunk to stay on the canvas, at this much more (fitted)
+    turn: 15,
+    shrink: 0.75,
+    turned: 2,
+    // no cap on time: more packages may only add matches, never crowd one out
     refine: 1e9,
     off: ['emoji', 'twemojis'],
     trusted: 0.2,
@@ -146,32 +151,22 @@ self.satexDraw = Object.assign((
     zoom: 1.2,
     least: 12,
     on: ['worldflags'],
-    pixel: 1.5,
-    typed: 0.35,
-    alias: 0.03,
-    known: 0.2,
-    // a command of LaTeX itself (`\\alpha`, `\\sum`) is what one draws most: its score's factor
-    everyday: 0.7,
-    plain: 0.1,
-    call: 0.2,
+    // what a symbol's distance gains: a character typed as itself or a command of LaTeX is what one draws most;
+    // the many symbols of packages not loaded are held back, pictures more; each further name of a glyph (up
+    // to five) says it is used more (fitted)
+    everyday: 3,
+    package: 5,
+    picture: 8,
+    alias: 0.2,
     shown: 14,
-    foreign: 1.12,
-    variant: 0.4,
-    icon: 0.1,
-    aspect: 0.6,
-    dots: 0.4,
-    dot: 4,
-    speck: 12, kinds: 3, within: 90, solid: 0.6,
-    flip: 20,
+    speck: 12, kinds: 3, within: 60, solid: 0.6,
     hole: 3,
     big: 24,
     close: [0, 3],
-    holes: 12,
-    where: 15,
     fonts: 4,
     few: 6,
-    same: 12,
-    akin: 50,
+    same: 8,
+    akin: 40,
     batch: 300,
     again: 120,
     more: 30,
@@ -291,8 +286,8 @@ self.satexDraw = Object.assign((
    * Messages in: `init` (the fonts, rows and bitmaps), `match` (a drawing's features and the rows to rank),
    * `tune` (new settings). Messages out: `ranked`, best first, again after each batch of glyphs measured. */
   const engine = (DRAW: Tune, mk: (w: number, h: number) => Canvas, post: (m: Rec, transfer?: Transferable[]) => void, fontSet: FontFaceSet, pause: () => Promise<void>, now: () => number) => {
-    const scratch: { small?: Canvas; whole?: Canvas; glyph?: Canvas } = {};
-    /** The ink of `canvas` as [outline points, distance map, aspect, dots], or null without ink. */
+    const scratch: { small?: Canvas; glyph?: Canvas } = {};
+    /** The features of the ink of `canvas`, or null without ink. */
     function features(canvas: Canvas): Feat | null {
       const { width: w, height: h } = canvas,
         data = canvas.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h).data;
@@ -325,12 +320,6 @@ self.satexDraw = Object.assign((
           }
         }
       }
-      // dots by their size on the whole canvas, not after the cut: a glyph of two dots (`¨`) keeps them
-      const whole = (scratch.whole ??= mk(n, n)), wc = whole.getContext('2d', { willReadFrequently: true })!;
-      wc.clearRect(0, 0, n, n);
-      wc.drawImage(canvas, 0, 0, w, h, 0, 0, n, n);
-      const wp = wc.getImageData(0, 0, n, n).data, wink = new Uint8Array(n * n);
-      for (let i = 0; i < n * n; i++) wink[i] = wp[i * 4 + 3] > 40 ? 1 : 0;
       if (!points.length) return null;
       const thinned = thin(ink, n), bones = thinned.length ? thinned : Uint16Array.from(points);
       // the outline's hash: shapes of the same picture share it
@@ -339,13 +328,10 @@ self.satexDraw = Object.assign((
       return [
         Uint16Array.from(points),
         distances(points, n),
-        Math.log(bw / bh),
-        dots(wink, n),
-        bones,
-        distances(bones, n),
         spread(bones, n),
         hash >>> 0,
-        [...DRAW.close.map((r) => holes(px, n, r)).reduce((a, b) => (b[0]! > a[0]! ? b : a)), solidity(ink, bw * k * bh * k)],
+        Math.max(...DRAW.close.map((r) => holes(px, n, r))),
+        solidity(ink, bw * k * bh * k),
       ];
     }
     /** How much of its box the ink fills, 0 to 1: a drawn outline little, a filled shape most. */
@@ -355,9 +341,9 @@ self.satexDraw = Object.assign((
       return on / Math.max(1, area);
     }
     /** The background the outside does not reach (a loop's inside, `o`, the bowl of `p`): its pieces of at least DRAW.hole cells
-     * as [count, centre x, centre y], a piece under DRAW.big cells counting as its share of one (an eye of a skull less than a bowl), the centre in shares of the square. Faint ink counts, so a thin drawn loop stays closed,
+     * counted, a piece under DRAW.big cells as its share of one (an eye of a skull less than a bowl). Faint ink counts, so a thin drawn loop stays closed,
      * and the ink grows by `r` cells first, so a loop drawn with a gap closes too (of DRAW.close's growths, the one with the most holes counts). */
-    function holes(px: Uint8ClampedArray, n: number, r: number): number[] {
+    function holes(px: Uint8ClampedArray, n: number, r: number): number {
       const at = new Uint8Array(n * n), stack: number[] = [];
       for (let i = 0; i < n * n; i++) {
         if (px[i * 4 + 3] > 16) {
@@ -368,14 +354,12 @@ self.satexDraw = Object.assign((
         }
       }
       const fill = (s: number) => {
-        let c = 0, sx = 0, sy = 0;
+        let c = 0;
         stack.push(s);
         at[s] = 1;
         while (stack.length) {
           const i = stack.pop()!, x = i % n, y = (i - x) / n;
           c++;
-          sx += x;
-          sy += y;
           for (
             const j of [
               x > 0 ? i - 1 : -1,
@@ -390,24 +374,19 @@ self.satexDraw = Object.assign((
             }
           }
         }
-        return [c, sx, sy];
+        return c;
       };
       for (let i = 0; i < n; i++) {
         for (const s of [i, (n - 1) * n + i, i * n, i * n + n - 1]) if (!at[s]) fill(s);
       }
-      let count = 0, area = 0, sx = 0, sy = 0;
+      let count = 0;
       for (let i = 0; i < n * n; i++) {
         if (!at[i]) {
-          const [c, x, y] = fill(i);
-          if (c >= DRAW.hole) {
-            count += Math.min(1, c / DRAW.big);
-            area += c;
-            sx += x;
-            sy += y;
-          }
+          const c = fill(i);
+          if (c >= DRAW.hole) count += Math.min(1, c / DRAW.big);
         }
       }
-      return area ? [count, sx / area / n, sy / area / n] : [0, 0.5, 0.5];
+      return count;
     }
     /** The centre lines of `ink` (Zhang-Suen thinning) as cell indices: a thick stroke and a thin one have the same. */
     function thin(ink: Uint8Array, n: number) {
@@ -446,7 +425,7 @@ self.satexDraw = Object.assign((
       return Uint16Array.from(out);
     }
     /** Where the centre lines lie and which way they run, coarsely: their cells spread bilinearly over a DRAW.grid square grid,
-     * each into the DRAW.bins directions of a line (from its neighbours), as shares of the whole. */
+     * each into the DRAW.bins directions of a line (from the cells within DRAW.reach), as shares of the whole. */
     function spread(bones: Uint16Array, n: number) {
       const g = DRAW.grid,
         t = DRAW.bins,
@@ -457,8 +436,8 @@ self.satexDraw = Object.assign((
       for (const p of bones) {
         const px = p % n, py = (p - px) / n;
         let xx = 0, xy = 0, yy = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -DRAW.reach; dy <= DRAW.reach; dy++) {
+          for (let dx = -DRAW.reach; dx <= DRAW.reach; dx++) {
             if ((dx || dy) && px + dx >= 0 && px + dx < n && has[(py + dy) * n + px + dx]) {
               xx += dx * dx;
               xy += dx * dy;
@@ -528,67 +507,34 @@ self.satexDraw = Object.assign((
       }
       return d;
     }
-    /** The ink's pieces no wider or taller than `DRAW.dot` cells of the whole canvas: an `x` with two dots has two. */
-    function dots(ink: Uint8Array, n: number) {
-      const seen = new Uint8Array(n * n);
-      let count = 0;
-      for (let s = 0; s < n * n; s++) {
-        if (!ink[s] || seen[s]) continue;
-        const stack = [s], box = [n, n, 0, 0] as [number, number, number, number];
-        seen[s] = 1;
-        while (stack.length) {
-          const i = stack.pop()!, x = i % n, y = (i - x) / n;
-          box[0] = Math.min(box[0], x);
-          box[1] = Math.min(box[1], y);
-          box[2] = Math.max(box[2], x);
-          box[3] = Math.max(box[3], y);
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              const u = x + dx, v = y + dy, j = v * n + u;
-              if (u >= 0 && v >= 0 && u < n && v < n && ink[j] && !seen[j]) {
-                seen[j] = 1;
-                stack.push(j);
-              }
-            }
-          }
-        }
-        if (box[2] - box[0] < DRAW.dot && box[3] - box[1] < DRAW.dot) count++;
-      }
-      return count;
-    }
-    /** How far apart two centre-line spreads are: half the sum of their differences, 0 to 1. */
+    /** How far apart two direction fields are: half the sum of their differences, 0 to 1. */
     function shape(a: Float32Array, b: Float32Array) {
       let share = 0;
       for (let i = 0; i < a.length; i++) share += Math.abs(a[i]! - b[i]!);
       return share / 2;
     }
-    /** A cheap bound on `apart`, to pick the shapes worth measuring in full: how far the spreads and the aspects are. */
-    function roughly(a: Feat, b: Feat) {
-      return shape(a[6], b[6]) + DRAW.aspect * Math.abs(a[2] - b[2]) + loops(a[8], b[8]) / DRAW.orient;
-    }
-    /** How far `points` lie from the shape whose distance field is `field`: their mean, and the farthest one. */
-    function gaps(points: ArrayLike<number> & Iterable<number>, field: ArrayLike<number>) {
+    const counts = new Uint16Array(256);
+    /** How far `points` lie from the shape whose distance field is `field`: their mean, and the gap all but DRAW.trim of them are within. */
+    function gaps(points: Uint16Array, field: Uint8Array) {
       let sum = 0, far = 0;
       for (const p of points) {
-        sum += field[p]!;
-        far = Math.max(far, field[p]!);
+        const d = field[p]!;
+        sum += d;
+        counts[d]!++;
+        if (d > far) far = d;
       }
-      return [sum / points.length, far] as const;
+      let spare = Math.floor(points.length * DRAW.trim), within = far;
+      while (within > 0 && (spare -= counts[within]!) >= 0) within--;
+      counts.fill(0, 0, far + 1);
+      return [sum / points.length, within] as const;
     }
-    /** How far apart two shapes' features are: 0 for the same outline. */
-    function apart([pa, da, aa, ka, sa, ea, ha, , oa]: Feat, [pb, db, ab, kb, sb, eb, hb, , ob]: Feat) {
+    /** How far apart two shapes' features are: 0 for the same shape. Gaps are in thirds of a cell. */
+    function apart([pa, da, fa, , ha, sa]: Feat, [pb, db, fb, , hb, sb]: Feat) {
       const [there, thereFar] = gaps(pa, db), [back, backFar] = gaps(pb, da);
-      const edge = DRAW.outline * (there + back) / 3, bone = DRAW.stroke * (gaps(sa, eb)[0] + gaps(sb, ea)[0]) / 3;
-      // the farthest point is a part one shape lacks (an arrow's head on a bar), which a mean hardly shows
-      return (DRAW.either ? Math.min(edge, bone) : edge + bone) + Math.max(0, thereFar - DRAW.slack, backFar - DRAW.slack) / 3 + DRAW.aspect * Math.abs(aa - ab) +
-        DRAW.dots * Math.min(3, Math.abs(ka - kb)) + DRAW.orient * shape(ha, hb) + loops(oa, ob);
-    }
-    /** How far apart two shapes' holes are: their numbers (relatively: 0 or 1 hole differ more than 3 or 4) and where they sit when both have some. */
-    function loops(a: number[], b: number[]) {
       // a filled shape (a flag, a black square) shows no hole its drawn outline would: its holes say nothing
-      if (a[3] > DRAW.solid || b[3] > DRAW.solid) return 0;
-      return DRAW.holes * Math.abs(a[0] - b[0]) / Math.max(1, a[0], b[0]) +
-        (a[0] && b[0] ? DRAW.where * Math.hypot(a[1] - b[1], a[2] - b[2]) : 0);
+      const loops = sa > DRAW.solid || sb > DRAW.solid ? 0 : Math.abs(ha - hb) / Math.max(1, ha, hb);
+      return DRAW.orient * shape(fa, fb) + DRAW.outline * (there + back) / 6 + DRAW.far * Math.max(thereFar, backFar) / 3 +
+        DRAW.holes * loops;
     }
     /** A bitmap symbol as a canvas: its pixels in the alpha channel, at its own size. */
     function bitmapCanvas({ w, h, bits }: Bitmap) {
@@ -634,21 +580,16 @@ self.satexDraw = Object.assign((
     function measure(i: number, list: number[]) {
       for (const j of list) feats[j] = sample(fonts[i]!.family, rows[j]![1], bitmaps[rows[j]![2]]);
     }
-    /** The wanted rows measured so far, ranked: `score` is the distance times the row's `mul` plus its `add`; a picture seen twice points at its first. */
+    /** The wanted rows measured so far, ranked: `score` is the distance plus the row's `add`; a picture seen twice points at its first. */
     function rank(done: boolean) {
       const t = (sent = now());
-      const { id, want, mul, add } = req!;
-      let pool: number[] = [];
-      for (let k = 0; k < want.length; k++) if (feats[want[k]]) pool.push(k);
-      if (pool.length > DRAW.shortlist) {
-        const bounds = pool.map((k): [number, number] => [k, closest(feats[want[k]!]!, roughly, DRAW.flip / DRAW.orient)]);
-        pool = bounds.sort((a, b) => a[1] - b[1]).slice(0, DRAW.shortlist).map((a) => a[0]);
-      }
-      const best = pool.map((k): [number, number] => [want[k]!, closest(feats[want[k]!]!, apart, DRAW.flip) * mul[k]! + add[k]!]);
+      const { id, want, add } = req!;
+      const best: [number, number][] = [];
+      for (let k = 0; k < want.length; k++) if (feats[want[k]!]) best.push([want[k]!, closest(feats[want[k]!]!) + add[k]!]);
       best.sort((a, b) => a[1] - b[1]);
       const first = new Map(), head = new Int32Array(best.length);
       best.forEach(([i], k) => {
-        head[k] = first.get(feats[i]![7]) ?? first.set(feats[i]![7], i).get(feats[i]![7])!;
+        head[k] = first.get(feats[i]![3]) ?? first.set(feats[i]![3], i).get(feats[i]![3])!;
       });
       const idx = Int32Array.from(best, (b) => b[0]), score = Float32Array.from(best, (b) => b[1]);
       post({
@@ -661,11 +602,10 @@ self.satexDraw = Object.assign((
       }, [idx.buffer, score.buffer, head.buffer]);
       spent = now() - t;
     }
-    /** How far glyph `g` is from the drawing by `measure`: as drawn, or mirrored at `penalty` more
-     * (an orientation misremembered: `\` for `/`, `⊃` for `⊂`). */
-    function closest(g: Feat, measure: (a: Feat, b: Feat) => number, penalty: number) {
-      let best = measure(req!.f, g);
-      for (const f of req!.flips ?? []) best = Math.min(best, measure(f, g) + penalty);
+    /** How far glyph `g` is from the drawing: as drawn, or turned a little at DRAW.turned more. */
+    function closest(g: Feat) {
+      let best = apart(req!.f, g);
+      for (const f of req!.turned ?? []) best = Math.min(best, apart(f, g) + DRAW.turned);
       return best;
     }
     /** Measures what the request wants, a batch at a time, until all is or DRAW.refine has passed; every DRAW.again ms (or four times what a ranking took) it ranks again. */
@@ -706,7 +646,6 @@ self.satexDraw = Object.assign((
         req = {
           ...(m as Req),
           want: Int32Array.from(mine, (k) => m.want[k]),
-          mul: Float32Array.from(mine, (k) => m.mul[k]),
           add: Float32Array.from(mine, (k) => m.add[k]),
         };
         for (const i of new Set<number>(m.want.filter((j: number) => feats[j] === undefined).map((j: number) => rows[j]![0]))) {
@@ -861,24 +800,10 @@ self.satexDraw = Object.assign((
       esc(s.name)
     }"></span>`;
   };
-  /** Plain symbols over the styled copies of alphabets (math alphanumerics) and over icons. */
-  // a math alphabet's variant (`\mbfsansalpha`) ranks after the letter itself (`\alpha`, set from the same block)
   // a math alphabet's letters (`\mbfsansf`, `\Bbbf`), named apart from the letter they restyle
   const ALPHABET = /^\\(?:m(?:up|it|bf|sans|tt|scr|frak|bb)+|Bbb)(?=[A-Za-z])/;
-  // a letter or digit one can type ranks after the symbols: no one draws an `L` to find it
-  const prior = (
-    s: Sym,
-  ) => (/^[A-Za-z0-9]$/.test(s.ch)
-    ? DRAW.typed
-    : ALPHABET.test(s.name)
-    ? DRAW.variant
-    : s.cls === 'icon'
-    ? DRAW.icon
-    : s.bitmap
-    ? DRAW.plain + (s.name.includes('{') ? DRAW.call : 0)
-    : 0);
-  /** Whether `s` is LaTeX's own: a command of it (`\\alpha`, `\\{`) or a character typed as itself (`+`, `<`), not a letter or digit. */
-  const everyday = (s: Sym) => s.pkg === 'kernel' && /^(\\[a-z]+|\\[^a-z]|[^a-z0-9\\])$/i.test(s.name);
+  /** Whether `s` is LaTeX's own: a command of it (`\\alpha`, `\\{`) or a character typed as itself (`+`, `x`). */
+  const everyday = (s: Sym) => s.pkg === 'kernel' && /^(\\[a-z]+|\\[^a-z]|[^\\])$/i.test(s.name);
   /** Whether `s` needs nothing more loaded: a name in force, or a character typed as itself. */
   const ready = (s: Sym, force: Set<string>) => force.has(s.name) || !s.name.startsWith('\\');
   const drawKind = (s: Sym) => (s.cls === 'alpha' ? 'letter' : 'symbol');
@@ -1000,7 +925,7 @@ self.satexDraw = Object.assign((
   async function drawMatch(fresh = true) {
     // in a formula, the list is for the symbol chosen in it
     const from = formulaSign?.() ?? pad, mine = fresh ? ++matching : matching, list = $('draw-list'), f = features(from);
-    const flips = f ? [mirrored(from, -1, 1), mirrored(from, 1, -1)] : [];
+    const tilted = f ? [turned(from, -DRAW.turn), turned(from, DRAW.turn)] : [];
     // the list shown is another drawing's until its match renders (the first one waits for the symbols to load)
     if (f && fresh) list.classList.add('refining');
     const { words, tests } = searchParse($<HTMLInputElement>('draw-search').value);
@@ -1035,7 +960,8 @@ self.satexDraw = Object.assign((
       if (!tests.every((t) => t(s))) return false;
       // within a rank the more relied-on package first; browsing puts plain characters and pictures last
       const known = table.weight?.[s.pkg] ?? 0,
-        plain = (s.code > 32 && s.code < 128 ? 1 : 0) + (s.bitmap ? 0.6 : 0);
+        // the largest step comes from the keys of a keyboard: nobody looks up how to type an `a`
+        plain = (/^[!-~]$/.test(s.ch) ? 1 : 0) + (s.bitmap ? 0.6 : 0);
       const hit = words.length ? nameRank(s, words) ?? (packageNamed(s.pkg, words) ? 3 : null) : null;
       const r = words.length ? (hit == null ? null : hit - known / 2) : f ? 0 : 1 - known + plain;
       if (r == null) return false;
@@ -1051,21 +977,15 @@ self.satexDraw = Object.assign((
       render();
       return;
     }
-    // the more a package is relied on (build.py `established`), the lower its symbols score
-    // the more packages and names set a glyph, the more it is used: a little lower for each, up to five
     const setters =
       (table.setters ??= table.rows.reduce((m, x) => m.set(x.ch, (m.get(x.ch) ?? 0) + 1), new Map<string, number>()));
-    const trust = (s: Sym) =>
-      (1 - DRAW.known * (table.weight?.[s.pkg] ?? 0)) *
-      (everyday(s) ? DRAW.everyday : 1) *
-      (1 - DRAW.alias * Math.min(5, (setters.get(s.ch) ?? 1) - 1));
-    // a picture scores half again worse: a font's glyph of the shape wins
-    const cost = (s: Sym): [number, number] => [
-      (ready(s, force) ? 1 : DRAW.foreign) * (s.bitmap ? DRAW.pixel : 1) * trust(s),
-      (ranked.get(s)! * 0.05 + prior(s)) * trust(s),
-    ];
+    const cost = (s: Sym) =>
+      ranked.get(s)! * 0.05 - (everyday(s) ? DRAW.everyday : 0) +
+      (s.pkg === 'kernel' || force.has(s.name) ? 0 : DRAW.package) + (s.bitmap ? DRAW.picture : 0) -
+      DRAW.alias * Math.min(5, (setters.get(s.ch) ?? 1) - 1);
     current.cost = cost;
-    current.hands = new Map(handsMeasured().map(([ch, hands]) => [ch, Math.min(...hands.map((h) => apart(f, h)))]));
+    const nearest = (h: Feat) => Math.min(apart(f, h), ...tilted.map((t) => apart(t!, h) + DRAW.turned));
+    current.hands = new Map(handsMeasured().map(([ch, hands]) => [ch, Math.min(...hands.map(nearest))]));
     // the established packages' symbols are measured first, so they show at once
     const first = wanted.map((s, k): [Sym, number, number] => [s, -(table.weight?.[s.pkg] ?? 0), k]).sort((a, b) =>
       a[1] - b[1] || a[2] - b[2]
@@ -1075,17 +995,18 @@ self.satexDraw = Object.assign((
       id: mine,
       fresh,
       f,
-      flips,
+      turned: tilted as Feat[],
       want: Int32Array.from(first, (s) => s.i),
-      mul: Float32Array.from(first, (s) => cost(s)[0]),
-      add: Float32Array.from(first, (s) => cost(s)[1]),
+      add: Float32Array.from(first, cost),
     });
   }
-  /** The features of `canvas` mirrored: `sx` -1 left to right, `sy` -1 top to bottom. */
-  function mirrored(canvas: Canvas, sx: number, sy: number) {
+  /** The features of `canvas` turned by `degrees` about its centre. */
+  function turned(canvas: Canvas, degrees: number) {
     const m = mkDoc(canvas.width, canvas.height), g = m.getContext('2d', { willReadFrequently: true })!;
-    g.setTransform(sx, 0, 0, sy, sx < 0 ? canvas.width : 0, sy < 0 ? canvas.height : 0);
-    g.drawImage(canvas, 0, 0);
+    g.translate(canvas.width / 2, canvas.height / 2);
+    g.scale(DRAW.shrink, DRAW.shrink);
+    g.rotate(degrees * Math.PI / 180);
+    g.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
     return features(m);
   }
   /** HANDS drawn and measured, once. */
@@ -1112,8 +1033,7 @@ self.satexDraw = Object.assign((
     const { table, hands, cost } = current!, s = table.rows[i]!;
     const d = everyday(s) ? hands?.get(s.ch) ?? hands?.get(s.ch.normalize('NFKC')) : undefined;
     if (d === undefined) return score;
-    const [mul, add] = cost!(s);
-    return Math.min(score, d * mul + add);
+    return Math.min(score, d + cost!(s));
   };
   /** The matcher's answer for the latest request: shown unless it is older. */
   const shares = new Map<string | number, any>();
@@ -1409,6 +1329,8 @@ self.satexDraw = Object.assign((
     }
     // the glyphs shown appear once their fonts are in, measured or not
     for (const i of shownFonts) faceReady(table, i).catch(() => {});
+    // the rows of another drawing or search are read from the top; only a later answer for the same one keeps the place
+    if (list.dataset.strokes !== String(mine)) list.scrollTop = 0;
     list.dataset.strokes = String(mine);
     list.dataset.count = String(best.length);
     list.innerHTML = rows.join('') ||
@@ -1747,7 +1669,6 @@ self.satexDraw = Object.assign((
         stamp = { ch: s.ch, bitmap: s.bitmap, family: table.fonts[s.font].family };
         paint();
         drawn = true;
-        $('draw-list').scrollTop = 0;
         pad.scrollIntoView?.({ block: 'nearest' });
         drawMatch();
         return;
@@ -1990,6 +1911,8 @@ self.satexDraw = Object.assign((
         return t;
       }),
     match: drawMatch,
+    /** The hand-written letters, measured: what draw-bench/terms.mjs splits into terms. */
+    hands: handsMeasured,
     filter: drawFilter,
     tune,
   };

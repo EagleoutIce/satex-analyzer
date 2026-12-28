@@ -1,45 +1,41 @@
-// The playground's engine: the `satex` binary, built for Emscripten, run over
-// an in-memory file system holding the TeX bundle. A Web Worker in the
-// browser, started from the page's copy of this file; doc/site/test.mjs runs
-// the same code in node.
-
-/** A bundle of the manifest: its file, label, size, the files it holds (path, size) and its kernel id. */
 interface Entry { bundle: string; label: string; size: number; id: string; files: [string, number][] }
-/** The cache directory outside the page's memory (the worker's is IndexedDB). */
 interface Store {
   load(space: string): Promise<[string, Uint8Array][]>; put(space: string, entries: [string, Uint8Array][]): Promise<unknown>; remove(space: string, paths: string[]): Promise<unknown>;
   bundle?(name: string): Promise<Uint8Array | null>; keepBundle?(name: string, data: Uint8Array): Promise<unknown>; unbundle?(name: string): Promise<unknown>;
   pruneBundles?(keep: Set<string>): Promise<unknown>;
 }
-/** An Emscripten instance of the satex binary, as far as used here. */
 interface Mod {
   FS: Rec; ENV: Rec; callMain(args: string[]): number; booted: Map<string, string>; stringToNewUTF8(s: string): number; UTF8ToString(p: number): string;
   _satex_lsp(p: number): number; _free(p: number): void;
   memory: WebAssembly.Memory;
 }
-/** What a run answers. */
 interface RunResult { lines: [string, string][]; status: number | string; ms: number }
-/** The engine's calls (SatexEngine's and LocalEngine's alike). */
 interface Engine {
   init(base?: string, manifest?: Rec, given?: Rec): Promise<Rec>; run(args: string[], edits?: Record<string, any>, cwd?: string): Promise<RunResult>;
   lsp(message: Rec, cancelled?: () => boolean, waits?: () => boolean): Promise<Rec[]>; reset(args?: string[], cwd?: string): unknown;
   bundle(base: string, entry: Entry, given?: Uint8Array | null, fetching?: Promise<Uint8Array>): Promise<unknown>;
   bundles(base: string, entries: Entry[], given?: (Uint8Array | undefined)[]): Promise<unknown>;
-  /** Under `satex gui`: the files changed on disk meanwhile, not overwritten, with their text. */
-  /** `refused` is filled with the files that could not be written, each with why. */
   heap(): number;
   project(dir: string, given: Record<string, any>, replace?: boolean, removed?: string[], refused?: Record<string, string>): unknown;
   read(path: string): Promise<{ path: string; data: Uint8Array | null }> | { path: string; data: Uint8Array | null };
   caches(): { path: string; size: number }[]; uncache(paths: string[]): Promise<unknown>;
 }
-/** Debug pages only (playground.js `satexChaos`): the next `lsp` message aborts as a panic or an out-of-memory does. */
 /** The page's mailbox (a SharedArrayBuffer: sent and taken counts, a length, then the bytes): a cheap request
  * written while a run keeps this thread, read at the run's pauses (crates/editor/src/lsp/wasm.rs `mail`). */
 let mailBuf: SharedArrayBuffer | null = null;
-/** Where a mailed request's answer goes: to the page as a `mail` message. */
+/** Appends `line` to the page's answer box (a SharedArrayBuffer: the bytes ever written and ever read, then a ring of
+ * lines, site.ts `satexAnswers`). False when it lacks the room. */
+function answerInto(box: SharedArrayBuffer, line: string): boolean {
+  const counts = new Int32Array(box, 0, 2), ring = new Uint8Array(box, 8), bytes = new TextEncoder().encode(`${line}\n`);
+  const from = Atomics.load(counts, 0), waiting = (from - Atomics.load(counts, 1)) | 0;
+  if (bytes.length > ring.length - waiting) return false;
+  bytes.forEach((byte, i) => { ring[((from + i) >>> 0) % ring.length] = byte; });
+  Atomics.add(counts, 0, bytes.length);
+  return true;
+}
+/** Where a mailed request's answer goes: into the page's answer box, else to the page as a `mail` message. */
 let mailReply: (json: string) => void = () => {};
 const mailWaits = () => { const h = mailBuf && new Int32Array(mailBuf, 0, 4); return !!h && Atomics.load(h, 0) !== Atomics.load(h, 1); };
-/** The request the mailbox holds, taken out of it; null when it holds none. */
 function mailTake(): string | null {
   if (!mailWaits()) return null;
   const h = new Int32Array(mailBuf!, 0, 4), n = Atomics.load(h, 2), bytes = new Uint8Array(n);
@@ -54,7 +50,6 @@ function chaosAbort(lines: [string, string][]) {
   lines.push(['err', oom ? 'memory allocation of 2147483648 bytes failed' : "panicked at crates/core/src/analysis/budget.rs: attempt to add with overflow"]);
   return new WebAssembly.RuntimeError(oom ? 'Aborted(OOM)' : 'unreachable');
 }
-/** The crashes the chaos tests ask for: `panic`, `oom` (at the next `lsp`), `uncaught` (outside a handler), `exit`, `hang`. */
 function chaos(how: string) {
   if (how === 'exit') self.close();
   else if (how === 'hang') for (;;);
@@ -64,16 +59,12 @@ function chaos(how: string) {
 function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: string, loaded: number, total: number) => void = () => {}, store: Store | null = null, status: (s: any) => void = () => {}, note: (m: any) => void = () => {}): Engine {
   const STALL_MS = 30000, RETRIES = 4, BACKOFF_MS = 1000, PARALLEL = 4;
   const files = new Map<string, Uint8Array>();
-  /** Each file's mtime, kept from boot to boot: a fresh instance's stamps (an index's, a
-   * document cache's, the content hashes') must not see an unchanged file as new. */
+  // Kept across boots, so that a new instance's stamps do not see an unchanged file as new.
   const times = new Map<string, number>();
-  /** A time no file had: two versions of one path never share a stamp. */
+  // Strictly increasing, so two versions of one path never share a stamp.
   let clock = 0;
   const now = () => (clock = Math.max(clock + 1, Date.now()));
   let wasm: WebAssembly.Module | null = null;
-  /** The cache directory outlives the page in `store` (the worker's is IndexedDB), under the
-   * binary's name: what one satex build cached, another does not read. `kept` is what the
-   * store holds of `files`, or a bundle in it. */
   let space = '';
   const kept = new Map<string, Uint8Array>();
   let saving: Promise<unknown> = Promise.resolve();
@@ -86,17 +77,12 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     if (fresh.length) saving = saving.then(() => store!.put(space, fresh)).catch(() => {});
   }
 
-  /** `url`'s response, its body counted into `progress(label, loaded, total)` as it
-   * arrives: `total` from the manifest, since a compressed transfer's length is not
-   * the length the body has once the browser decoded it. The answer is the browser's own (a clone is counted): only of
-   * such a one does it keep compiled wasm for the next visit. */
+  // `total` comes from the manifest: with compression the transfer length is not the body's.
   async function fetched(url: string, label: string, total: number) {
-    // a download that stalls (no byte for STALL_MS) fails, saying so, instead of waiting for good
     const stop = new AbortController();
     let stall: ReturnType<typeof setTimeout> | 0 = 0;
     const watch = () => { clearTimeout(stall || undefined); stall = setTimeout(() => stop.abort(new Error(`${label}: no data for ${STALL_MS / 1000} s`)), STALL_MS); };
     watch();
-    // the server gone: what the service worker (or an earlier visit) kept
     const response = await fetch(url, { signal: stop.signal }).catch((e: unknown) => globalThis.caches?.match(url).then((kept) => kept ?? Promise.reject(e)))
       .catch((e) => { clearTimeout(stall || undefined); throw e; });
     if (!response.ok) { clearTimeout(stall || undefined); throw new Error(`${url}: ${response.status}`); }
@@ -107,7 +93,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     const count = async (body: ReadableStreamDefaultReader<Uint8Array>) => {
       for (let part; !(part = await body.read()).done;) { watch(); loaded += part.value.byteLength; progress(label, loaded, size); }
     };
-    // a download that breaks off fails where the answer is read
     count(response.clone().body!.getReader()).catch(() => {}).finally(() => clearTimeout(stall || undefined));
     return response;
   }
@@ -117,8 +102,7 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return new Uint8Array(await (await fetched(url, label, total)).arrayBuffer());
   }
 
-  /** A bundle's files as one blob: the store's copy if sound, else downloaded, retried with backoff
-   * and checked, then kept whole (one put, after the check: never a half-written bundle). */
+  // Stored only after the check, so a half-written bundle is never kept.
   async function obtain(base: string, entry: Entry, given?: Uint8Array | null): Promise<Uint8Array> {
     if (given) return checked(entry, given);
     const kept = await store?.bundle?.(entry.bundle).catch(() => null);
@@ -133,13 +117,11 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
         store?.keepBundle?.(entry.bundle, data).catch(() => {});
         return blob;
       } catch (e) {
-        // a 404 is a newer site, not a bad connection: no retry helps
         if (attempt >= RETRIES || /: 404$/.test((e as Error).message)) throw e;
         await new Promise((r) => setTimeout(r, BACKOFF_MS * 2 ** (attempt - 1)));
       }
     }
   }
-  /** At most PARALLEL downloads at once: bundles land one after another, so a reload mid-download finds the landed ones kept. */
   let open_ = 0;
   const queue: (() => void)[] = [];
   async function slot<T>(f: () => Promise<T>): Promise<T> {
@@ -147,7 +129,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     open_++;
     try { return await f(); } finally { open_--; queue.shift()?.(); }
   }
-  /** The blob of `data`, a bundle as fetched; an error unless it is whole and the one its name's digest says. */
   async function checked(entry: Entry, data: Uint8Array): Promise<Uint8Array> {
     const digest = entry.bundle.match(/-([0-9a-f]{12})\.[\w.]+$/)?.[1];
     if (digest && data[0] === 0x1f && data[1] === 0x8b && globalThis.crypto?.subtle) {
@@ -160,37 +141,34 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
   }
 
   async function gunzip(data: Uint8Array): Promise<Uint8Array> {
-    if (data[0] !== 0x1f || data[1] !== 0x8b) return data; // the server already decoded it
+    if (data[0] !== 0x1f || data[1] !== 0x8b) return data;
     const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   }
 
-  /** The binary, compiled while it downloads. */
   async function compile(url: string | Uint8Array, total: number): Promise<WebAssembly.Module> {
     if (url instanceof Uint8Array) return WebAssembly.compile(url as BufferSource);
     try {
       return await WebAssembly.compileStreaming(fetched(url as string, 'satex', total));
     } catch {
-      return WebAssembly.compile((await bytes(url, 'satex', total)) as BufferSource); // served without application/wasm
+      return WebAssembly.compile((await bytes(url, 'satex', total)) as BufferSource);
     }
   }
 
-  /** An instance's file system shares the bytes of `files`: a copy per instance of a tree of hundreds of MiB is most
-   * of a tab's memory. A write into a shared file copies it first (`own`: the node's bytes while they are shared). */
+  // Instances share the bytes to save memory, so a write must copy them first.
   const sharing = new WeakMap<Rec, Rec>();
   function share(FS: Rec, node: Rec) {
     if (!sharing.has(FS)) {
       const ops = node.stream_ops;
       sharing.set(FS, { ...ops, write(stream: Rec, ...a: unknown[]) {
         const n = stream.node;
-        if (n.contents === n.own && !a[4]) n.contents = n.own.slice(); // a[4]: the new bytes replace the node's
+        if (n.contents === n.own && !a[4]) n.contents = n.own.slice();
         return ops.write(stream, ...a);
       } });
     }
     node.own = node.contents;
     node.stream_ops = sharing.get(FS);
   }
-  /** `data` at `path` of an instance, not copied, its time `t`. */
   function place(FS: Rec, path: string, data: any, t?: number) {
     FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
     FS.writeFile(path, data, { canOwn: true });
@@ -199,7 +177,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     // ctime too: satex's stamps read it (crates/core/src/caches/format.rs `stamp`)
     if (t) FS.doSetAttr(null, node, { atime: t, mtime: t, ctime: t });
   }
-  /** The bytes an instance wrote at `path`, not copied either. */
   function taken(FS: Rec, path: string): Uint8Array {
     const node = FS.lookupPath(path).node;
     if (node.contents.length !== node.usedBytes) node.contents = node.contents.slice(0, node.usedBytes);
@@ -207,7 +184,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return node.contents;
   }
 
-  /** The files an instance wrote to `dir` since it booted (`booted`: their stamps then). */
   function walk(FS: Rec, dir: string, into: Map<string, Uint8Array>, booted = new Map<string, string>()) {
     for (const name of FS.readdir(dir)) {
       if (name === '.' || name === '..') continue;
@@ -218,7 +194,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
   }
   const stamp = (st: Rec) => `${+st.mtime}|${st.size}`;
 
-  /** A fresh instance over the bundle, `edits` laid over it, in `cwd`. */
   async function boot(lines: [string, string][], edits: Record<string, any> = {}, cwd = '/work', onStatus?: (json: string) => void, onNote?: (json: string) => void): Promise<Mod> {
     let memory: WebAssembly.Memory;
     const module = await createSatex({
@@ -250,7 +225,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return module;
   }
 
-  /** One satex invocation in a fresh instance: the binary exits like a process. */
   async function run(args: string[], edits: Record<string, any> = {}, cwd = '/work'): Promise<RunResult> {
     const lines: [string, string][] = [];
     const started = performance.now();
@@ -267,24 +241,18 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return { lines, status, ms: Math.round(performance.now() - started) };
   }
 
-  /** `satex lsp` in an instance that stays alive: each JSON-RPC message in, the replies out.
-   * `reset` drops it: the next message starts one with these flags, in this directory. */
   let server: Mod | null = null, serverArgs: string[] = [], serverCwd = '/work', serverLines: [string, string][] = [], logged = 0;
-  /** Whether the page no longer wants the run under way: crates/editor/src/lsp/wasm.rs asks while it runs. */
   let stale = () => false;
-  /** Whether a message waits for this one's end: idle work stops for it. */
   let waited = () => false;
   function reset(args: string[] = [], cwd = '/work') { server = null; serverArgs = args; serverCwd = cwd; }
   async function lsp(message: Rec, cancelled: () => boolean = () => false, waits: () => boolean = () => false): Promise<Rec[]> {
     if (!server) {
-      // What the engine is doing while a message runs (crates/editor/src/lsp/wasm.rs).
       const onStatus = (json: string) => status(JSON.parse(json));
       serverLines = []; logged = 0;
-      // a notification sent while the message still runs (crates/editor/src/lsp/wasm.rs `notify`)
       const onNote = (json: string) => note(JSON.parse(json));
       const fresh = await boot(serverLines, {}, serverCwd, onStatus, onNote);
       fresh.callMain([...serverArgs, 'lsp']); // returns with the runtime alive, see crates/editor/src/lsp/wasm.rs
-      server = fresh; // an instance that aborted while it started is never asked again
+      server = fresh;
     }
     const running = server, text = running.stringToNewUTF8(JSON.stringify(message));
     let out: Rec[];
@@ -293,19 +261,16 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
       if (chaosArmed) throw chaosAbort(serverLines);
       out = JSON.parse(running.UTF8ToString(running._satex_lsp(text)));
     } catch (e) {
-      // an abort: what the server said last, its panic among it
       (e as Error).message += serverLines.filter((l) => l[0] === 'err').slice(-12).map((l) => `\n${l[1]}`).join('');
       server = null;
       throw e;
     } finally {
       stale = waited = () => false;
-      try { running._free(text); } catch {} // an aborted module takes no more calls
+      try { running._free(text); } catch {}
     }
-    // what the server said on stderr goes to the page (`satex/log`, its console with ?debug); the last ones stay for a panic's message
     if (serverLines.length > logged) note({ jsonrpc: '2.0', method: 'satex/log', params: serverLines.slice(logged).map(([, t]) => t) });
     if (serverLines.length > 64) serverLines.splice(0, serverLines.length - 8);
     logged = serverLines.length;
-    // an analysis may have cached a class or package, and `satex/keep` its states
     if (message.method === 'satex/keep' || out.some((m) => m.method === 'textDocument/publishDiagnostics')) {
       walk(server!.FS, '/cache', files, server!.booted);
       await keep();
@@ -313,42 +278,32 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     return out;
   }
 
-  /** A bundle's files join the tree, those under `/cache` as the engine of this site's build left them. */
   function unpack(entry: Entry, blob: Uint8Array) {
     progress('unpacking', 0, 0);
     let offset = 0;
-    // a bundle's name holds its digest: its files' time, the same on every visit
     let t = 0;
     for (const c of entry.bundle) t = (t * 31 + c.charCodeAt(0)) % 1e9;
     for (const [path, size] of entry.files) {
-      // what the engine stored here is newer than what the site's build stored under that name
       if (!(cached(path) && files.has(path))) {
         const data = blob.slice(offset, offset + size); // a view would keep the whole bundle for good
         files.set(path, data);
-        times.set(path, 1e11 + t); // before any `now()`
-        // the store holds the bundle: its files are not kept twice
+        // A stamp older than any `now()` gives.
+        times.set(path, 1e11 + t);
         if (cached(path)) kept.set(path, data);
       }
       offset += size;
     }
     live(entry.files.map(([path]) => path));
   }
-  /** One bundle, `fetching` its download when already under way. */
   const bundle = async (base: string, entry: Entry, given?: Uint8Array | null, fetching = obtain(base, entry, given)) => unpack(entry, await fetching);
 
-  /** Several bundles: all downloads start at once, and their files join the tree together once the last is in. A message
-   * handled between two would analyze a package without what it loads (forest without tikz: minutes, then the stack or
-   * the memory ran out). */
+  // Join the tree only when all are in: a message handled in between would analyze a package without its dependencies and can run out of stack or memory.
   async function bundles(base: string, entries: Entry[], given: (Uint8Array | undefined)[] = []) {
-    // one failing fails the call; from here on nothing waits for a message's turn
     const [, ...blobs] = await Promise.all([up, ...entries.map((entry, i) => obtain(base, entry, given[i]))]);
-    // (its files are copies: each bundle's bytes go before the next is unpacked)
     for (const entry of entries) unpack(entry, blobs.shift() as Uint8Array);
   }
 
-  /** Files a load added, written into a running language server too: it finds them without a restart
-   * (the index lists every bundle's files, a lookup asks whether one is there), and a checkpoint
-   * that probed one for absent is no longer reused. */
+  // A running server sees the new files too, so a checkpoint that found one absent is not reused.
   function live(paths: string[]) {
     if (!server) return;
     for (const path of paths) {
@@ -360,8 +315,6 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     }
   }
 
-  /** Files under `dir`: a new project's replace the last one's, added ones join them,
-   * `removed` ones leave. A running language server sees the change at once. */
   function project(dir: string, given: Record<string, any>, replace = false, removed: string[] = []) {
     const live = (f: (fs: Rec) => void) => { if (server) try { f(server.FS); } catch {} };
     if (replace) for (const path of [...files.keys()]) if (path.startsWith(dir + '/')) files.delete(path);
@@ -374,16 +327,13 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     }
   }
 
-  /** A file of the tree by its path, or the first whose name is `path`'s last part. */
   function read(path: string) {
     const name = path.split('/').pop();
     const found = files.has(path) ? path : [...files.keys()].find((p) => p.endsWith(`/${name}`));
     return { path: found ?? path, data: found ? files.get(found)!.slice() : null };
   }
 
-  /** The cache entries, by path and size. */
   const caches = () => [...files].filter(([path]) => cached(path)).map(([path, data]) => ({ path, size: data.length }));
-  /** Drops cache entries, everywhere they are kept; a bundle's come back with it on the next load. */
   async function uncache(paths: string[]) {
     for (const path of paths) {
       files.delete(path);
@@ -393,34 +343,27 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
     saving = saving.then(() => store?.remove(space, paths)).catch(() => {});
   }
 
-  /** The start, under way or done: a bundle asked for meanwhile downloads beside it and joins the tree after it. */
   let up: Promise<unknown> = Promise.resolve();
   const init = (base: string, manifest: Rec, given: Rec = {}) => (up = begin(base, manifest, given)) as Promise<Rec>;
-  /** Fetches the binary and the default kernel, unless `given` has them. */
   async function begin(base: string, manifest: Rec, given: Rec) {
     space = manifest.wasm;
-    // the kept caches are a head start, never a wait
     const loading = store?.load(space).catch(() => null);
     const kept_ = await Promise.race([loading, new Promise<'late'>((r) => setTimeout(() => r('late'), 3000))]);
     if (kept_ === 'late') status({ text: 'the browser cache is busy (another tab?): starting without it' });
     for (const [path, data] of (kept_ === 'late' ? null : kept_) ?? []) { files.set(path, data); kept.set(path, data); times.set(path, now()); }
-    // Both downloads at once: the binary compiles while the TeX files arrive.
     const entry = manifest.kernels[0];
     const fetching = obtain(base, entry, given.bundle);
     fetching.catch(() => {});
-    // the bundles this site no longer ships leave the store
     store?.pruneBundles?.(new Set([...manifest.kernels, ...manifest.packages ?? []].map((e: Entry) => e.bundle))).catch(() => {});
     wasm = await compile(given.wasm ?? base + manifest.wasm, manifest.wasmSize);
     await bundle(base, entry, null, fetching);
     return {};
   }
 
-  /** The bytes of the language server's memory, which grows and never shrinks. */
   const heap = () => server?.memory.buffer.byteLength ?? 0;
   return { init, run, lsp, reset, bundle, bundles, project, read, caches, uncache, heap };
 }
 
-/* exported LocalEngine */
 /**
  * The engine under `satex gui` (crates/cli/src/cli/gui/mod.rs): SatexEngine's calls, answered by the local server
  * on this machine's files, TeX installation and native language server. Nothing is downloaded.
@@ -439,7 +382,6 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
   }
   const post = (path: string, body: unknown, query: Record<string, string> = {}) => call(path, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }, query);
   let dir = '', held: unknown = null;
-  /** The message before the next one, done: the server answers one at a time. */
   let turn: Promise<unknown> = Promise.resolve();
   return {
     async init() {
@@ -451,11 +393,8 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
       for (const [path, text] of Object.entries(edits)) await call('file', { method: 'PUT', body: text }, { path }).catch(() => {});
       return (await post('run', { args, cwd })).json();
     },
-    /** One message: the server streams its status lines, then the replies. A newer text stops the run, as in the wasm.
-     * A message waits here for the one before it: waiting at the server, each held one of the browser's six
-     * connections, and a finished build's files waited for the analysis. */
+    // A message waits here, not at the server, where each would hold one of the browser's six connections.
     async lsp(message: Rec, cancelled: () => boolean = () => false) {
-      // the server ends the session, and its language server, once this connection closes
       held ??= hold(url('session', { s: session }));
       const watch = setInterval(() => { if (cancelled()) { clearInterval(watch); post('lsp/cancel', '', { s: session }).catch(() => {}); } }, 50);
       const before = turn;
@@ -483,11 +422,10 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
     reset: (args: string[] = [], cwd = dir) => post('lsp/reset', { args, cwd }, { s: session }),
     bundle: async () => {},
     bundles: async () => {},
-    /** Edits are saved to the project's files; nothing leaves it in bulk, only what `removed` names. A whole project
-     * (`replace`) is the folder as the page read it: written back, it cost a request per file before the first run. */
+    /** Saves edits to the project's files. A whole project (`replace`) is the folder as the page read it, so it is not
+        written back. */
     async project(at: string, given: Record<string, any>, replace = false, removed: string[] = [], refused: Record<string, string> = {}) {
       for (const name of removed) await call('file', { method: 'DELETE' }, { path: `${at}/${name}` }).catch(() => {});
-      // a file changed on disk since it was read is not overwritten: the server answers its text (409)
       const changed: Record<string, string> = {};
       if (!replace) for (const [name, data] of Object.entries(given)) {
         const r = await fetch(url('file', { path: `${at}/${name}` }), { method: 'PUT', body: data }).catch(() => null);
@@ -496,7 +434,7 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
       }
       return changed;
     },
-    heap: () => 0, // the server of `satex gui` is a process of its own
+    heap: () => 0,
     async read(path: string) {
       const r = await call('file', {}, { path }).catch(() => null);
       return { path, data: r ? new Uint8Array(await r.arrayBuffer()) : null };
@@ -506,28 +444,24 @@ function LocalEngine(base: string, status: (s: any) => void = () => {}, hold: (u
   };
 }
 
-/** A question that only reads the last analysis (a completion asked ahead, the typeset text, the lenses): one still
- * waiting when a newer text comes, or another file is shown, is of a text or file the page no longer shows, and is answered null unasked (`dropped`), so
- * the newer text's analysis never waits behind it. */
+// A read-only question that a newer text overtakes is answered null, so that it never delays that text's analysis.
 const readOnly = (m: Rec) => m.id !== undefined && (/^textDocument\/(completion|hover|codeLens|documentColor|inlayHint|codeAction|documentSymbol|documentHighlight|documentLink|foldingRange|signatureHelp)$|^satex\/(typeset|written|caches)$/.test(m.method)
   || (m.method === 'workspace/executeCommand' && m.params?.command === 'satex/query'));
 
-// under node (the tests) the caller leaves a `module` on the global object; esbuild would wrap a bare `module` as CommonJS
+// Not a bare `module`: esbuild would then wrap the file as CommonJS.
 const cjs: { exports: any } | undefined = (globalThis as Rec).module;
 if (typeof cjs === 'object' && cjs.exports) {
   cjs.exports = SatexEngine;
   cjs.exports.LocalEngine = LocalEngine;
   cjs.exports.readOnly = readOnly;
+  cjs.exports.answerInto = answerInto;
 } else if (typeof importScripts === 'function') {
   let engine: Engine | null = null;
-  /** The cache directory in IndexedDB: one record per file, keyed [binary, path]; a load drops
-   * what other binaries left. Without IndexedDB (a private window) nothing is kept. */
-  const CAP = 150 * 2 ** 20; // bytes kept between visits
+  const CAP = 150 * 2 ** 20;
   const idb = (): Store => {
     const opened = new Promise<IDBDatabase>((resolve, reject) => {
       const r = indexedDB.open('satex-playground', 3);
       r.onupgradeneeded = () => { for (const n of ['cache', 'used', 'bundles']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
-      // an older tab yields to a newer version; a blocked open means no cache
       r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); resolve(r.result); };
       r.onblocked = () => reject(new Error('the cache store is held by another tab'));
       r.onerror = () => reject(r.error);
@@ -536,14 +470,12 @@ if (typeof cjs === 'object' && cjs.exports) {
       const t = (await opened).transaction(names, mode), out = f(...names.map((n) => t.objectStore(n)));
       return new Promise<T>((resolve, reject) => { t.oncomplete = () => resolve(out); t.onerror = t.onabort = () => reject(t.error); });
     };
-    /** Bundles by file name (it holds their digest), apart from the cache directory and its cap. */
     const bundles = <T,>(mode: IDBTransactionMode, f: (b: IDBObjectStore) => T) => tx(mode, f as (...s: IDBObjectStore[]) => T, ['bundles']);
     return {
       async load(space: string) {
         const range = IDBKeyRange.bound([space], [space, []]);
         const [keys, values, used] = (await tx('readonly', (st, u) => [st!.getAllKeys(range), st!.getAll(range), u!.getAll(range)])) as [IDBRequest<IDBValidKey[]>, IDBRequest<any[]>, IDBRequest<any[]>];
         const found = keys.result.map((k, i): [string, Uint8Array, number] => [(k as IDBValidKey[])[1] as string, values.result[i], used.result[i] ?? 0]);
-        // background: drop other binaries' records, then evict past CAP
         let total = found.reduce((n, [, d]) => n + (d?.byteLength ?? 0), 0);
         const evict = [...found].sort((a, b) => a[2] - b[2]).filter(([, d]) => total > CAP && (total -= d?.byteLength ?? 0) >= 0).map(([p]) => p);
         tx('readwrite', (st, u) => {
@@ -566,17 +498,11 @@ if (typeof cjs === 'object' && cjs.exports) {
       },
     };
   };
-  /** Messages are handled in the order they came,
-   * one at a time, except downloads, which the page sends one at a time itself. Two `lsp` messages after a
-   * `reset` would otherwise each start a server of their own. */
+  // One message at a time, else two `lsp` messages after a `reset` would each start a server.
   let serial = Promise.resolve(), begun = Promise.resolve();
-  /** The page's count of texts sent (an Int32Array on a SharedArrayBuffer), when the page is cross-origin isolated. */
   let cancelFlag: Int32Array | null = null;
-  /** Whether the engine is `satex gui`'s, not the page's own. */
   let local = false;
-  /** Texts the page sent, and files it showed: each message knows how many came before it. */
   let texts = 0, shown: unknown = null;
-  /** Of the messages the page counted as it sent them, those begun, a download once it is in: more sent is one that waits. */
   let took = 0;
   const waits = () => !!cancelFlag && Atomics.load(cancelFlag, 1) > took;
   self.onmessage = ({ data }: { data: Rec }) => {
@@ -584,20 +510,15 @@ if (typeof cjs === 'object' && cjs.exports) {
     if (/^textDocument\/did(Open|Change)$/.test(m.method) || (m.method === 'satex/analyze' && m.params?.first !== shown)) texts++;
     if (m.method === 'satex/analyze') shown = m.params?.first ?? shown;
     data.texts = texts;
-    // the start is the first message's turn: what the page asks meanwhile waits for it
     if (data.type === 'init') serial = begun = handle(data);
-    else if (data.type === 'bundles') handle(data); // downloads beside the start
+    else if (data.type === 'bundles') handle(data);
     else if (data.type === 'bundle' || data.type === 'mail') begun.then(() => handle(data));
     else serial = serial.then(turn).then(() => handle(data));
   };
-  /** One turn of the event loop: the messages that came meanwhile are counted before the next is handled,
-   * so a question of an older text is dropped, not answered behind the newer text's run. */
   const turn = () => new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
-  /** Whether a newer text came after this message. Only texts count: the page's shared counter also
-   * moves to cancel a run for a widget's request, and a widget's own question must still be answered. */
+  // Count texts only: the shared cancel counter also moves for a widget's request, which must still be answered.
   const outdated = (data: Rec) => data.texts !== texts;
   const handle = async (data: Rec): Promise<void> => {
-    /** Ends the page's request `data`: its one answer carries its id (`satexCalls`, site.ts). */
     const answer = (m: Rec, transfer: Transferable[] = []) => self.postMessage({ ...m, req: data.req }, { transfer });
     const download = /^bundles?$/.test(data.type);
     if (!download && !/^(mail|chaos)$/.test(data.type)) took++;
@@ -606,7 +527,8 @@ if (typeof cjs === 'object' && cjs.exports) {
         const given = data.given ?? {};
         cancelFlag = data.cancel ?? null;
         mailBuf = data.mail ?? null;
-        mailReply = (json) => self.postMessage({ type: 'mail', out: [JSON.parse(json)] });
+        const answers: SharedArrayBuffer | null = data.answers ?? null;
+        mailReply = (json) => self.postMessage({ type: 'mail', out: answers && answerInto(answers, json) ? [] : [JSON.parse(json)] });
         local = !!data.manifest.local;
         if (local) {
           engine = LocalEngine(data.base, (s) => self.postMessage({ type: 'status', ...s }), undefined, (m) => self.postMessage({ type: 'note', out: [m] }));
@@ -614,7 +536,6 @@ if (typeof cjs === 'object' && cjs.exports) {
           return;
         }
         importScripts(given.js ? URL.createObjectURL(new Blob([given.js], { type: 'text/javascript' })) : data.base + data.manifest.js);
-        // At most every 100 ms, and every phase change.
         let last = 0, phase = '';
         engine = SatexEngine(self.createSatex, (label, loaded, total) => {
           const now = performance.now();
@@ -624,11 +545,9 @@ if (typeof cjs === 'object' && cjs.exports) {
         }, typeof indexedDB === 'object' ? idb() : null, (s) => self.postMessage({ type: 'status', ...s }), (m) => self.postMessage({ type: 'note', out: [m] }));
         answer({ type: 'ready', ...(await engine!.init(data.base, data.manifest, given)) });
       } else if (data.type === 'mail') {
-        // the page's nudge: a request no run's pause took is answered now, as a pause answers it (crates/editor/src/lsp/mod.rs `mail`).
-        // As a message of its own it ran an edited text whole, and no key stopped that run
+        // Sent as a message of its own this ran the edited text as a whole, which no key could stop.
         if (!engine || !mailWaits()) return;
         if (!local) return void await engine.lsp({ jsonrpc: '2.0', method: 'satex/mail' });
-        // the server of `satex gui` reads no mailbox: a newer text ends the question
         const sent = cancelFlag && Atomics.load(cancelFlag, 0);
         self.postMessage({ type: 'mail', out: await engine.lsp(JSON.parse(mailTake()!), () => sent !== null && Atomics.load(cancelFlag!, 0) > sent) });
       } else if (data.type === 'bundle') {
@@ -645,7 +564,6 @@ if (typeof cjs === 'object' && cjs.exports) {
         answer({ type: 'done' });
       } else if (data.type === 'read') {
         const file = await engine!.read(data.path);
-        // (`data` is a copy of the file of its own: handed over, not copied again)
         answer({ type: 'file', ...file }, file.data ? [file.data.buffer] : []);
       } else if (data.type === 'reset') {
         await engine!.reset(data.args, data.cwd);
@@ -664,14 +582,12 @@ if (typeof cjs === 'object' && cjs.exports) {
       } else if (data.type === 'lsp' && outdated(data) && readOnly(data.message)) {
         answer({ type: 'lsp', out: [{ jsonrpc: '2.0', id: data.message.id, result: null, dropped: true }] });
       } else if (data.type === 'lsp') {
-        // the page's shared counter of texts sent: a run of fewer stops once a newer one came
         const flag = cancelFlag, sent = data.sent;
         const newer = () => !!flag && sent != null && Atomics.load(flag, 0) > sent;
         const out = await engine!.lsp(data.message, newer, waits);
-        // a question cut short for a newer text is one the page asks again
         if (readOnly(data.message) && newer()) for (const m of out) if (m.id === data.message.id && m.result === null) m.dropped = true;
         answer({ type: 'lsp', out, heap: engine!.heap() });
-      } else throw new Error(`no message is called ${data.type}`); // unanswered, the page would wait for good
+      } else throw new Error(`no message is called ${data.type}`);
     } catch (e) {
       answer({ type: 'error', of: data.type, message: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) });
     } finally { if (download) took++; }

@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Builds the project site and its playground from the repository.
+"""Builds the project site and its playground. All content comes from the repository and the TeX installation, none is
+copied by hand.
 
-Nothing here is copied text: pages come from the Markdown in the tree, the
-navigation from the wiki's _Sidebar.md, the version from Cargo.toml, the logo
-from doc/logo/logo.tex, the playground's TeX files from what `satex query
-files` says the samples and the offered packages read, and its caches from `satex cache export`.
-
-    build.py --satex target/release/satex --wasm target/wasm32-unknown-emscripten/release --out site-out
+build.py --satex target/release/satex --wasm target/wasm32-unknown-emscripten/release --out site-out
 """
 
 import argparse, contextlib, functools, io, tarfile, math, unicodedata, base64, concurrent.futures, datetime, gzip, hashlib, html, inspect, json, lzma, os, pickle, re, shutil, signal, subprocess, sys, tempfile, threading, time, tomllib, urllib.parse, urllib.request, zlib
@@ -23,36 +19,31 @@ from pkgdb import letters, shards
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import Column, shard_of
-from pkgdb.tlpdb import FIRST_RELEASE, fetch_lists, manifests, read, releases_in
+from pkgdb.tlpdb import FIRST_RELEASE, fetch_lists, manifests, read, releases_in, releases_of
 
-# what stands at the Database page's old address
 MOVED = """<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Database \u00b7 SaTeX</title><link rel="canonical" href="../db/index.html">
 <script>location.replace('../db/index.html' + location.search + location.hash);</script>
 <noscript><meta http-equiv="refresh" content="0; url=../db/index.html"></noscript>
 <p><a href="../db/index.html">The Database is here.</a></p></html>
 """
-TEXLIVE = False  # whether this build has the TeX Live page: set by main()
-# the landing page's database window: its example commands, the packages listed per command
+TEXLIVE = False
 DB_COMMANDS = ("\\toprule", "\\enquote", "\\cref", "\\includegraphics")
 DB_HITS = 4
 
 
-# The site build runs satex as a tool: never the first-start question, and never the detached
-# background cache builder, which outlives this build and fills the user's cache for every satex built.
+# A build must not ask the first-start question or leave the detached cache builder running, which outlives it.
 os.environ.setdefault("SATEX_NO_SETUP", "1")
 
 
 def ours(cwd):
-    """The options that make the `satex.yaml` in `cwd`, which this build wrote, the user's own: a project's may not
-    name the TeX trees to read."""
+    """Marks the `satex.yaml` this build wrote in `cwd` as the user's own, so it may name TeX trees."""
     own = Path(cwd or "/nowhere") / "satex.yaml"
     return ["--config", str(own.resolve())] if own.is_file() else []
 
 
 def proc(cmd, **kw):
-    """`subprocess.run`, with a satex run holding one of the JOBS slots: every step's pool may be
-    as wide as it likes, never more than JOBS satex processes run at once. Its seconds go to RUNS."""
+    """`subprocess.run`, limiting satex processes to JOBS at once."""
     if not (SATEX and cmd and str(cmd[0]) == str(SATEX)):
         return subprocess.run(cmd, **kw)
     cmd = [cmd[0], *ours(kw.get("cwd")), *cmd[1:]]
@@ -80,13 +71,11 @@ def available_memory():
         return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") // 2 if hasattr(os, "sysconf") else 0
 
 
-# How many satex runs go at once: each takes a core and up to 2 GB of the memory free now;
-# SATEX_SITE_JOBS overrides.
 JOBS = int(os.environ.get("SATEX_SITE_JOBS") or max(1, min(os.cpu_count() or 2, available_memory() // 2**31)))
-SLOTS, RUNS = threading.BoundedSemaphore(JOBS), []  # see proc()
+SLOTS, RUNS = threading.BoundedSemaphore(JOBS), []
 
 
-BOARD = {"lines": {}, "drawn": 0, "lock": threading.Lock()}  # the steps running side by side, a bar each
+BOARD = {"lines": {}, "drawn": 0, "lock": threading.Lock()}
 
 
 def board(label, line, final=False):
@@ -125,8 +114,7 @@ def stage(label):
 
 
 def parallel(label, jobs, f, workers=None):
-    """`f` of each job, in order, JOBS at a time. A terminal gets a bar naming the running jobs;
-    a log gets a line per tenth."""
+    """`f` of each job, JOBS at a time, with a progress bar on a terminal."""
     jobs, out, done, running, lock = list(jobs), {}, 0, {}, threading.Lock()
     tty, start = sys.stderr.isatty(), time.monotonic()
     name = lambda job: " ".join(dict.fromkeys(getattr(x, "name", x) for x in job if isinstance(x, (str, Path)))) \
@@ -157,7 +145,7 @@ def parallel(label, jobs, f, workers=None):
 
     stop = threading.Event()
 
-    def tick():  # the clock moves while long jobs run
+    def tick():
         while not stop.wait(1):
             with lock:
                 if done < len(jobs):
@@ -174,12 +162,9 @@ def parallel(label, jobs, f, workers=None):
                 show()
     stop.set()
     return [out[i] for i in range(len(jobs))]
-# What `satex query files` listed, per run (flags, document, directory, config): the listing and
-# what it depends on (the document's text, the config, the installation's ls-R files, the analysis
-# unless --keep-listings). A --fast build takes a run's last listing when that changed; --fresh drops them.
 LISTINGS = {}
-STAMP = ""  # the installation and analysis the listings depend on: set by main()
-LISTINGS_FILE = None  # where they are kept between builds: written after each step, so a stopped build keeps what it listed
+STAMP = ""
+LISTINGS_FILE = None
 
 
 SAVING = threading.Lock()
@@ -194,20 +179,15 @@ def save_listings(after=0):
             tmp.replace(LISTINGS_FILE)
 
 
-# The satex binary's digest, its cache key (what the analysis is: reporting code
-# aside), that key with the reporting code but the language server's (what a query,
-# `scope` or `explain` prints), whether to ignore remembered results (--fresh)
-# and whether to leave the slow steps to the next build (--fast): set by main().
 BINARY, KEY, VIEW, FRESH, FAST, SATEX = "", "", "", False, False, None
-MEMO_USED = set()  # the memo files this build asked for
-SKIPPED = []  # the slow steps a --fast build left out
-LISTING_SECONDS = 240  # the slowest listing takes a few seconds, a busy machine many times that
-FAULTS = []  # runs of `files_read` that crashed or listed a name no file has
+MEMO_USED = set()
+SKIPPED = []
+LISTING_SECONDS = 240
+FAULTS = []
 
 
 def prune_memo():
-    """Drop the memo files this build superseded: those of a label it asked for under other parts.
-    A label it did not ask for (a step it reused whole) keeps its files. Packed bundles it did not use go too."""
+    """Removes memo files replaced by this build. Labels it did not ask for keep theirs."""
     for p in (SCRATCH / "gz").glob("*.gz") if GZ_USED else ():
         if p not in GZ_USED:
             p.unlink(missing_ok=True)
@@ -230,11 +210,8 @@ def alive(value):
 
 
 def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
-    """`make()`, remembered in WORK/memo under `label` while `parts` (its inputs) and `key` (the satex
-    code whose output it is: KEY, VIEW or BINARY) stay the same: a build that changes only the page's
-    code reuses every satex run. A --fast build skips a slow step (one with `later`): it takes the
-    step's last result under another key (with `reuse`), else `later`, and stores nothing holding it.
-    A `stale` step it makes only when it has no last result, and keeps what it made of skipped steps as one."""
+    """`make()`, cached in WORK/memo under `label` while `parts` (inputs) and `key` (satex code) are unchanged. With
+    --fast a slow step (`later`) reuses its last result or returns `later` without storing it."""
     slot = digest(json.dumps(parts, default=str).encode())
     path = work / "memo" / f"{label}-{slot}-{digest(json.dumps(key).encode())}.pkl"
     MEMO_USED.add(path)
@@ -250,7 +227,7 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
         return pickle.loads(last.read_bytes()) if last else later
     skipped = len(SKIPPED)
     value = make()
-    if value is not None and (len(SKIPPED) == skipped or stale):  # one made of skipped steps is only a last result
+    if value is not None and (len(SKIPPED) == skipped or stale):
         path = path if len(SKIPPED) == skipped else path.with_name(f"{label}-{slot}-stale.pkl")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(pickle.dumps(value))
@@ -258,7 +235,7 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
 
 
 def reporting(skip):
-    """The digest of the code that only reports (the core's REPORTING, all above the core) outside `skip`: what a run prints besides its analysis."""
+    """Digest of the reporting code, which changes what a run prints but not its analysis."""
     listed = re.search(r"const REPORTING: &\[&str\] = &\[(.*?)\];", (ROOT / "crates/core/build.rs").read_text(), re.S)[1]
     above = [*(f"crates/{c}/src" for c in ("reports", "rules", "editor", "cli")), *(f"src/{p.name}" for p in (ROOT / "src").iterdir())]
     paths = [ROOT / p for p in [*(f"crates/core/{p}" for p in re.findall(r'"([^"]+)"', listed)), *above] if p not in skip]
@@ -266,7 +243,7 @@ def reporting(skip):
     return digest(b"".join(str(f.relative_to(ROOT)).encode() + f.read_bytes() for f in files))
 
 
-GZ_USED = set()  # the WORK/gz files this build asked for
+GZ_USED = set()
 
 
 def gz(data):
@@ -283,8 +260,7 @@ def gz(data):
 
 
 def binary_digest(satex, about):
-    """The binary's digest without the build time and commit it names (`about`, `satex --version`):
-    relinking the same code keeps every run keyed on it."""
+    """Digest of the binary without build time and commit, so relinking the same code keeps the caches."""
     data = satex.read_bytes()
     for stamp in filter(None, (about.get("built"), about.get("commit"))):
         data = data.replace(stamp.encode(), b"")
@@ -302,17 +278,16 @@ def installation_stamp():
     return ";".join(f"{p}:{os.stat(p).st_mtime_ns}" for p in sorted(lsr))
 
 
-STUCK = set()  # documents whose listing did not end, with what they were: this build does not wait for them again
+STUCK = set()
 
 
 def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
-    """The paths `satex query files` lists for `doc` (read, or found by `\\openin`), reused while nothing
-    it depends on changed; with `absent`, the names it looked for and did not find instead."""
+    """The files `satex query files` lists for `doc`, cached. With `absent`, the names looked for and not found."""
     # the paths it lists are absolute: another checkout's listing names another checkout's files
     job = digest(json.dumps([flags, str(doc), str(cwd), digest(config)]).encode())
     inputs = digest(json.dumps([doc.read_bytes().decode(errors="replace"), STAMP]).encode())
     if job in LISTINGS and LISTINGS[job]["inputs"] != inputs and FAST:
-        SKIPPED.append("listings")  # the last listing, stale: the whole build lists again
+        SKIPPED.append("listings")
     elif LISTINGS.get(job, {}).get("inputs") != inputs:
         if (job, inputs) in STUCK:
             return []
@@ -320,18 +295,18 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
         try:
             done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
                         cwd=cwd, env=env, capture_output=True, text=True, timeout=LISTING_SECONDS)
-        except subprocess.TimeoutExpired:  # one document that does not end must not hold the build
+        # One document that never ends must not hold up the build.
+        except subprocess.TimeoutExpired:
             STUCK.add((job, inputs))
             FAULTS.append(f"{Path(doc).name} ({engine}) listed no files within {LISTING_SECONDS} s")
             print(f"playground: {FAULTS[-1]}", file=sys.stderr)
             return []
-        if not done.stdout.strip():  # stopped or crashed: nothing to remember
+        if not done.stdout.strip():
             FAULTS.append(f"{Path(doc).name} ({engine}) listed no files (exit {done.returncode})")
             print(f"playground: {FAULTS[-1]}", file=sys.stderr)
             return []
         names = [entry.get("path") or f"?{entry['file']}" for entry in json.loads(done.stdout) if "path" in entry or entry.get("kind") == "absent"]
         names = [n for n in names if "\0" not in n]  # a document can look for any text, no file has this one
-        # no file has such a name: satex let a mark of its own out
         FAULTS.extend(f"{Path(doc).name} ({engine}) lists {n!r}" for n in names if not n.isprintable())
         LISTINGS[job] = {"inputs": inputs, "paths": [n for n in names if n.isprintable()]}
         save_listings(30)
@@ -454,13 +429,11 @@ def emit_local(out, name, data):
     return path
 
 
-# What makes up the site's playground and analyzer. Tests beside the site's sources ship nothing.
 SHIPPED = ["src", "crates", "build.rs", "Cargo.lock", "samples", "doc/site", ":(exclude)doc/site/*test.mjs", ":(exclude)doc/site/chaos.mjs"]
 
 
 def version(cargo):
-    """The crate's version, starred when what the site ships differs from that release's tag.
-    Only `SHIPPED` counts: the release's changelog, docs and CI earn no star. No tag here: a star."""
+    """The crate's version, starred when what the site ships differs from the release tag or there is no tag."""
     git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True)
     tag = f"v{cargo['version']}"
     changed = git("diff", "--name-only", tag, "--", *SHIPPED)
@@ -499,9 +472,9 @@ def sidebar_text(table):
 
 
 def sidebar(table):
-    """The wiki's sidebar, its GitHub wiki names resolved to site pages."""
+    """The wiki's sidebar, its GitHub wiki names resolved to site pages, a group's title a link to its first page."""
     by_name = wiki(table)
-    text = sidebar_text(table)
+    text = re.sub(r"^\*\*([^\[\]*]+)\*\*\n(- \[[^\]]*\](\([^)]+\)))", r"**[\1]\3**\n\2", sidebar_text(table), flags=re.M)
     text = re.sub(r"<img[^>]*>\s*", "", text)
 
     def target(m):
@@ -537,7 +510,6 @@ def chapter_nav(dst, order):
             f'{link(i + 1, html.escape(order[i + 1][0].split(":")[0]) + " &rarr;" if i + 1 < len(order) else "")}</nav>')
 
 
-# Mermaid's one-file bundle, served by the site itself: fetched at build time and pinned by digest (`page` sets the address).
 MERMAID_PACKAGE = ("https://registry.npmjs.org/mermaid/-/mermaid-11.4.1.tgz", "ec7b61b391aaa24bf666fd20e48d0a626eeb4a95b95bc6b3016a122d7f0bc2af")
 MERMAID = ('<script src="#mermaid"></script><script>'
            'mermaid.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 18, rankSpacing: 46, padding: 8, subGraphTitleMargin: { top: 4, bottom: 10 }, curve: "basis", useMaxWidth: matchMedia("(max-width: 52rem)").matches } }); mermaid.run();</script>')
@@ -547,11 +519,9 @@ THEMED = re.compile(r"^ *classDef (?:src|open|out|ty-\w+) .*\n?", re.M)
 
 def markdown(text):
     """The page's HTML; a Mermaid block becomes a diagram drawn in the browser."""
-    # GitHub's math in the form older pandocs know too
     text = re.sub(r"(?ms)^```math\n(.*?)^```$", r"$$\1$$", re.sub(r"\$`([^`\n]+)`\$", r"$\1$", text))
     body = run("pandoc", "-f", "gfm+tex_math_dollars", "-t", "html5", "--mathml", "--syntax-highlighting=none", "--wrap=none", input=text)
     body, charts = re.subn(r'<pre class="mermaid"><code>(.*?)</code></pre>', lambda m: f'<pre class="mermaid">{THEMED.sub("", m[1])}</pre>', body, flags=re.S)
-    # a film moves in the page, where site.ts steps it, and both it and the architecture take the theme's colours
     def drawn(m):
         svg = ROOT / "doc/wiki/img" / m[1]
         text = svg.read_text() if svg.is_file() else ""
@@ -561,9 +531,8 @@ def markdown(text):
 
 
 def tex_blocks(body, satex, work):
-    """The page's TeX blocks coloured, each command with its card (`data-cs`), and under each what SaTeX computes of it:
-    the text it typesets and the errors TeX raises. A fragment runs as the body of an article, one that ends in `\\bye` in
-    plain TeX on pdfTeX, as the wiki's own examples do (`tex` lacks its primitives)."""
+    r"""Colors the page's TeX blocks and adds what SaTeX computes for each: the typeset text and errors. A fragment
+    ending in `\bye` runs as plain TeX."""
     def computed(source):
         whole, plain = "\\documentclass" in source, "\\bye" in source
         # a line of a package reads `@` as a letter
@@ -589,11 +558,16 @@ def tex_blocks(body, satex, work):
             return pre
         texts, errors = memo(work, "block", [source, inspect.getsource(tex_blocks)], lambda: computed(source), key=VIEW, later=([], []))
         said = [f'typesets {" ¶ ".join(f"<samp>{html.escape(t)}</samp>" for t in texts)}'] if texts else []
-        # a message's `\\name` in code, as the findings show it
         coded = lambda t: re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(t))
         said += [f'<span class="f-error">line {n}: {coded(t)}</span>' for n, t in errors]
         return f'<figure class="snip">{pre}<figcaption><b>SaTeX</b> {" · ".join(said)}</figcaption></figure>' if said else pre
     return re.sub(r'<pre class="(?:tex|latex)"><code>(.*?)</code></pre>', block, body, flags=re.S)
+
+
+def films_beside(body):
+    """A listing and the film right after it in one row, where both fit (style.css)."""
+    listing = r'<(pre|figure) class="(?:tex|snip)">(?:(?!</\2>).)*</\2>'
+    return re.sub(rf'({listing})\s*<p>(?:<!--(?:(?!-->).)*-->\s*)?(<svg class="film".*?</svg>)\s*</p>', r'<div class="with-film">\1\3</div>', body, flags=re.S)
 
 
 def code_blocks(body):
@@ -626,14 +600,13 @@ def search_sections(dst, title, body):
     for head, text in zip(parts[1::2], parts[2::2]):
         level, at = head[2], re.match(r'<h\d\b[^>]*\bid="([^"]*)"', head)
         if level == "1" or not at:
-            # no address of its own: part of the section before it
             sections[-1][3] = f"{sections[-1][3]} {plain(head) if level != '1' else ''} {plain(text)}".strip()
         else:
             sections.append([f"{dst}#{at[1]}", title, plain(head), plain(text)])
     return [s for s in sections if s[2] or s[3]]
 
 
-# A folder under someone's home: what a published page must not name. `web_user` is the browser's own, `runner` the build machine's.
+# A published page must not name a folder under someone's home. `web_user` and `runner` are the machines' own.
 HOME_FOLDER = re.compile(r"(?<![\w.-])(?:/home/|/Users/|[A-Za-z]:\\+Users\\+)(?!(?:web_user|runner)\b)[\w.-]+[/\\]")
 PUBLISHED_TEXT = {".html", ".js", ".css", ".json", ".svg", ".txt", ".xml", ".map", ".yaml"}
 
@@ -653,8 +626,8 @@ def bind_commit_links(body):
 
 
 def check_chrome(out, database):
-    """Every page has the same header with the version and the navigation, the same footer, and names the browser's
-    search. Draw stands alone to embed, `texlive/` only leads on, `play/texfiles/` is no page of the site."""
+    """Checks that every page has the same header, footer and search entry, except Draw, `texlive/` and
+    `play/texfiles/`."""
     bad, seen = [], {}
     for f in sorted(out.rglob("*.html")):
         name = f.relative_to(out).as_posix()
@@ -670,7 +643,6 @@ def check_chrome(out, database):
             if len(found) != 1:
                 bad.append(f"{name} has {len(found)} of the site's {part}s")
                 continue
-            # one page's from another's: the way to the root, and the mark of the page shown
             plain = re.sub(r"\s+", " ", re.sub(rf'((?:href|src)="?){re.escape(root)}(?![\x22#]|\.\./|https?:)', r"\1/", re.sub(r' aria-current="?page"?| data-season="[^"]*"', "", found[0])))
             first, was = seen.setdefault(part, (name, plain))
             if plain != was:
@@ -703,14 +675,14 @@ def rewrite(body, source, table, homepage, repo, out, root):
         anchor = "#" + anchor if anchor else ""
         if resolved in table:
             return f'{attr}="{root}{table[resolved]}{anchor}"'
-        if "." not in path and "/" not in path and path.lower() in wiki_names:  # a GitHub wiki link
+        if "." not in path and "/" not in path and path.lower() in wiki_names:
             return f'{attr}="{root}{wiki_names[path.lower()]}{anchor}"'
         if (ROOT / resolved).is_file() and not resolved.endswith(".md"):
             (out / resolved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / resolved, out / resolved)
             return f'{attr}="{root}{resolved}{anchor}"'
         kind = "tree" if (ROOT / resolved).is_dir() else "blob"
-        if resolved.startswith(".."):  # GitHub-relative, as `../../releases`
+        if resolved.startswith(".."):
             return f'{attr}="{repo}/{url.lstrip("./")}"'
         return f'{attr}="{repo}/{kind}/main/{resolved}{anchor}"'
     return re.sub(r'\b(href|src)="([^"]*)"', fix, body)
@@ -728,8 +700,8 @@ def title_of(text):
 
 
 def intro(text):
-    """The README's block between its first two rules (who makes SaTeX, and how), with its link
-    definitions. The opening above the first rule says what the landing page's hero already does."""
+    """The README's block between its first two rules (who makes SaTeX and how). The text above repeats the landing
+    page."""
     refs = "\n".join(re.findall(r"^\[[^\]]+\]: .*$", text, flags=re.M))
     return strip_banner(text).split("\n----", 2)[1] + "\n\n" + refs
 
@@ -746,18 +718,15 @@ def install(text):
 
 
 def logo(work):
-    """doc/logo/logo.tex, typeset and converted to SVG without its white page.
-    Pages: 3 the wordmark, 4 and 5 the tagline's lines (shown side by side, as page 2), 6 the plain name."""
+    """The logo from doc/logo/logo.tex as SVG. Pages 3: wordmark, 4 and 5: tagline lines, 6: plain name."""
     shutil.copy2(ROOT / "doc/logo/logo.tex", work / "logo.tex")
     run("pdflatex", "-interaction=nonstopmode", "-halt-on-error", "logo.tex", cwd=work)
     svgs = {}
     for page, name in (("3", "mark"), ("4", "line1"), ("5", "line2"), ("6", "name")):
         run("pdftocairo", "-svg", "-f", page, "-l", page, "logo.pdf", f"logo-{name}.svg", cwd=work)
         text = (work / f"logo-{name}.svg").read_text()
-        # the white page and the line's near-white backdrop go: the logo sits on the page's own background
         svgs[name] = re.sub(r'<path[^>]*fill="rgb\(9[5-9][.\d]*%, 9[5-9][.\d]*%, (?:9[5-9][.\d]*|100)%\)"[^>]*/>|<path[^>]*fill="rgb\(100%, 100%, 100%\)"[^>]*/>', "", text).encode()
     run("pdftocairo", "-png", "-f", "6", "-l", "6", "-singlefile", "-transp", "-scale-to", "64", "logo.pdf", "favicon", cwd=work)
-    # the favicon follows the browser's scheme: dark text on light, light on dark
     style = "<style>*{fill:#14213d}@media (prefers-color-scheme:dark){*{fill:#f2f4f8}}</style>"
     svgs["favicon"] = re.sub(rb"(<svg[^>]*>)", lambda m: m.group(1) + style.encode(), svgs["name"], count=1)
     svgs["favpng"] = (work / "favicon.png").read_bytes()
@@ -768,7 +737,6 @@ EXAMPLES = SITE / "examples"
 
 
 def roots(samples):
-    # a LaTeX document, or one whose magic comment names its engine (a plain TeX file)
     root = lambda t: "\\documentclass" in t or re.search(r"^%\s*!T[eE]X\s+(?:TS-)?program\s*=", t, re.M)
     # an example package is a document of its own: SaTeX reads it as one
     packages = samples.glob("*.sty") if samples == EXAMPLES else ()
@@ -800,34 +768,25 @@ def runs_on(kernel, doc):
 def sources():
     """The documents the playground offers: the site's examples, then the repository's samples."""
     out = [EXAMPLES / n for n in roots(EXAMPLES)] + [ROOT / "samples" / n for n in roots(ROOT / "samples")]
-    # the playground keys its documents by name
     twice = sorted({d.name for d in out if [e.name for e in out].count(d.name) > 1})
     if twice:
         sys.exit(f"build.py: an example and a sample share a name: {', '.join(twice)}")
     return out
 
 
-# The kernels the playground offers: a name, a label, the flags that select it.
-# pdfTeX comes with the page; each other one is a bundle of its own, fetched when chosen.
 KERNELS = [("pdftex", "pdfTeX", ["--set", "engine=pdftex"]), ("xetex", "XeTeX", ["--set", "engine=xetex"]),
            ("plain", "plain TeX", ["--set", "engine=tex", "--set", "kernel=plain"]),
            ("luatex", "LuaTeX", ["--set", "engine=luatex"])]
-# Each kernel's format family, as its cache files are named (`format-<family>-<key>-<hash>.postcard`): its archive
-# holds that format alone, whatever other kernels a run of its sample built (a lint rule's run under another engine).
 FORMAT_FAMILY = {"pdftex": "pdftex", "xetex": "xetex", "plain": "tex-plain", "luatex": "luahbtex"}
-# Engines offered on another kernel's bundle, never built or run on their own: (id, label, the kernel they use).
-# satex has no ConTeXt kernel to read, so ConTeXt runs on LuaTeX's.
 ALIASES = [("context", "ConTeXt", "luatex")]
-# Kernels that are offered but flagged, with the badge and the plain statement shown in the menu.
 EXPERIMENTAL = {"luatex": ("experimental", "Experimental. LaTeX documents run on the LuaTeX engine model. Lua code (\\directlua, luacode) is not executed, only modelled, "
                            "and fontspec and other LuaTeX-only packages may report spurious findings."),
                 "context": ("experimental", "Experimental. Runs on the LuaTeX bundle. satex does not interpret the ConTeXt kernel: it recognizes \\starttext documents "
                             "and models the LuaTeX primitives, so ConTeXt commands are unknown and findings may be spurious or missing.")}
-# Listed, not offered: why each one is missing.
 UNAVAILABLE = []
 
 
-SAMPLE = "thesis.tex"  # the document the playground opens with: the first download holds what it reads
+SAMPLE = "thesis.tex"
 
 
 def file_of(name):
@@ -850,17 +809,12 @@ def probe_doc(probes, name):
     return doc
 
 
-# The page's server keeps each call's arguments (completion reads them). A cache recorded without them serves no
-# such run: the browser then read every package of the sample again (~8 s).
+# A cache recorded without the call arguments serves no run of the page's server, which keeps them for completion.
 AS_SERVER = ["--set", "record_arguments=true"]
 
 
-# Kernels: the sample's files and the cache entries of running it. A kernel's
-# cache directory stays from the last build: satex rebuilds what this binary cannot use, and
-# `cache export` writes only the valid entries.
 def kernel_caches(satex, work, project, kernel, flags):
-    # The kernel's archive holds the format and what the sample loads, nothing else: the shared
-    # directory gathers every package any run met, which would ship with the first download.
+    # Not the shared directory: it gathers every package any run met, which would then ship with the first download.
     shared, alone = work / f"cache-{kernel}", work / f"cache-{kernel}-sample"
     archive = work / f"satex-cache-{kernel}.bin"
     stamp = archive.with_suffix(".key")
@@ -869,8 +823,7 @@ def kernel_caches(satex, work, project, kernel, flags):
     built = stamp.read_text() if stamp.is_file() else None
     if archive.is_file() and built == want:
         return archive
-    # A fast pass keeps another kernel's last archive (the page rebuilds what this binary cannot use),
-    # never pdfTeX's: its kernel is what the first visit analyzes with, minutes to build in the browser.
+    # A fast pass may keep another kernel's old archive, never pdfTeX's: the first visit would spend minutes building that kernel in the browser.
     if FAST and archive.is_file() and kernel != "pdftex":
         SKIPPED.append("kernel caches")
         return archive
@@ -888,7 +841,6 @@ def kernel_caches(satex, work, project, kernel, flags):
             f.unlink()
     run(str(satex), "cache", "export", str(archive), env=kenv)
     stamp.write_text(want)
-    # a format built here keeps the shared directory warm for the next build
     for f in alone.glob("format-*"):
         if not (shared / f.name).exists():
             shutil.copy2(f, shared / f.name)
@@ -896,10 +848,8 @@ def kernel_caches(satex, work, project, kernel, flags):
 
 
 def cache_files(data):
-    """The files of a `satex cache export` archive, by their path in the browser's cache directory: there they are in
-    place, no run of satex imports them. None of another build's archive, which the page would download for nothing.
-    crates/cli/src/cli/cache/archive.rs `Archive` in postcard: the magic, the key and a list of names with their bytes, each
-    behind its length as a varint."""
+    """The files of a `satex cache export` archive, keyed by their path in the browser's cache directory. An archive of
+    another build gives none. Format: `Archive` in crates/cli/src/cli/cache/archive.rs, postcard."""
     at = 0
     def number():
         nonlocal at
@@ -923,12 +873,8 @@ def in_place(files):
 
 
 def bundle(satex, work, listings_only=False):
-    """What the browser downloads, by the same steps for every kernel and package.
-    A kernel's bundle: the TeX files the default sample reads, laid out like texmf-dist,
-    and the cache entries (`satex cache export`) running it builds. A package's or class's
-    bundle, for each kernel: the files and cache entries a document loading it adds to those,
-    less what the bundles of the packages it loads itself hold (its `needs`).
-    Returns the kernels' file tables, the packages' entries, the sample names and the project."""
+    """Builds the download bundles. A kernel's holds the TeX files and cache entries of the default sample, a package's
+    or class's what loading it adds on top of the bundles it `needs`."""
     docs = sources()
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
     tree, project, probes = work / "texmf.bundle", work / "work", work / "probes"
@@ -951,20 +897,14 @@ def bundle(satex, work, listings_only=False):
     def listed(job):
         flags, doc, cwd = job
         read = {(cwd / e).resolve() for e in files_read(satex, flags, doc, cwd, env) if (cwd / e).resolve().is_relative_to(dist)}
-        # a file it looked for that TeX Live has goes with it too: without it the playground's run takes another path
         read |= {p for p in kpsewhich(files_read(satex, flags, doc, cwd, env, absent=True), work).values() if p.is_relative_to(dist)}
-        # What another option would read instead (`[11pt]`: size11.clo for size10.clo, `\Large\bfseries`:
-        # cmbx12.tfm for cmr10.tfm): the files of the same kind beside each one read. Classes, packages,
-        # documents, ConTeXt's macros, hyphenation patterns and pictures load by name.
         by_name = (".sty", ".cls", ".tex", ".ltx", ".mkii", ".pat", ".pdf", ".png", ".jpg")
         option = lambda p: (p.relative_to(dist).parts[0] == "tex" and p.suffix not in by_name) or p.suffix in (".tfm", ".vf")
-        # A package's own images (mwe's example-image): \includegraphics finds them on the tree's ls-R.
         images = {q for p in read if p.suffix == ".sty" for q in p.parent.iterdir() if q.suffix in (".pdf", ".png", ".jpg")}
         return read | images | {m for p in read for m in fonts_named(p)} | {q for p in read if option(p) for q in p.parent.glob(f"*{p.suffix}")}
 
     absent = {}
-    reads = {}  # (kernel, document or package) -> the distribution files it reads
-    # Names the installation has (test fixtures' names are not); plain TeX loads no LaTeX package.
+    reads = {}
     installed = lambda names: [n for n in names if file_of(n) in set(Path(p).name for p in subprocess.run(
         ["kpsewhich", *map(file_of, names)], capture_output=True, text=True).stdout.split())] if names else []
     probe = lambda names: [(kernel, flags, name) for kernel, _, flags in KERNELS if kernel != "plain" for name in names]
@@ -984,7 +924,6 @@ def bundle(satex, work, listings_only=False):
             else:
                 absent.setdefault(kernel, []).append(it)
 
-    # The listed packages go beside the examples; the packages an example reads besides go after.
     listed_names = installed(package_names())
     take([(kernel, flags, doc) for kernel, _, flags in KERNELS for doc in docs if runs_on(kernel, doc)] + probe(listed_names), "[4/4] files read by examples and packages")
     more = installed(list(dict.fromkeys(sorted(f"{p.stem}.cls" if p.suffix == ".cls" else p.stem
@@ -994,9 +933,7 @@ def bundle(satex, work, listings_only=False):
     take(probe(more), "[4/4] files read by their packages")
     if listings_only:
         return
-    # tikz's libraries are named in \usetikzlibrary, so every one is in its bundle, not only those a probe reads
     libraries = {q for p in dist.glob("tex/*/pgf") for q in p.rglob("*") if re.fullmatch(r"(?:tikz|pgf)library.*\.code\.tex", q.name)}
-    # and beamer's themes, named in \usetheme{…}: the analysis finds and offers only files the bundle holds
     themes = {q for p in dist.glob("tex/latex/beamer") for q in p.rglob("beamer*theme*.sty")}
     for key in reads:
         if key[1] == "tikz":
@@ -1008,14 +945,14 @@ def bundle(satex, work, listings_only=False):
         print(f"playground: {len(names)} packages not offered under {kernel} (they do not load there)", file=sys.stderr)
     # the code points the typeset text reads encodings through (`query.rs` `encoding_slots`)
     unicode = Path(run("kpsewhich", "tuenc.def").strip())
-    for path in set().union(*reads.values()) | ({unicode.resolve()} if unicode.is_file() else set()):  # the build tree: every file any of them reads
+    for path in set().union(*reads.values()) | ({unicode.resolve()} if unicode.is_file() else set()):
         target = tree / path.relative_to(dist)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
-    if (dist.parent / "release-texlive.txt").is_file():  # names the TeX Live year
+    if (dist.parent / "release-texlive.txt").is_file():
         shutil.copy2(dist.parent / "release-texlive.txt", tree / "release-texlive.txt")
     # Files no listing finds (an engine or Lua reads them): bundle-extra.txt names them by tree and glob.
-    extra = {}  # path in the bundle -> file
+    extra = {}
     for line in re.sub(r"#.*", "", (SITE / "bundle-extra.txt").read_text()).splitlines():
         if line.split():
             var, pattern = line.split(maxsplit=1)
@@ -1033,22 +970,17 @@ def bundle(satex, work, listings_only=False):
             shutil.copy2(doc.parent / companion, project / companion)
     (project / "satex.yaml").write_text(config)
     (probes / "satex.yaml").write_text(config)
-    # The check: each example, run over the bundle tree as the playground runs it, looks for no file TeX Live has
-    # and the tree lacks (the playground's Files view calls what it looks for "absent in TeX Live too").
     looked = parallel("[4/4] examples over the bundle", [d for d in docs if d.suffix == ".tex"],
                       lambda d: files_read(satex, KERNELS[0][2], project / d.name, project, env, config=config.encode(), absent=True))
-    # a gap is a warning, never a failed build: the playground then says the file is not in the playground
+    # A gap is a warning, never a failed build: the playground then says the file is missing.
     lacking = sorted({f"{d.name}: {n}" for d, names in zip([d for d in docs if d.suffix == ".tex"], looked) for n in kpsewhich(names, work)})
     if lacking:
         print(f"playground: warning: examples look for TeX Live files the bundle lacks: {', '.join(lacking)}", file=sys.stderr)
 
-    # Packages: the files a probe document reads. The cache entries are those the examples' runs, from a
-    # copy of the kernel's caches, made for a package, whichever document loaded it: a package's entry
-    # holds the state of everything loaded before it, so a probe's own would rarely match a document's.
+    # A package's cache entry holds the state of everything loaded before it, so the entries are taken from the examples' runs, not only from a probe.
     def fresh(kernel, flags):
         """One cache archive per package or class held by the entries running every example made,
         from a copy of the kernel's caches (`satex cache export --only`)."""
-        # the runs of every example: a --fast build ships no package caches (the page makes them)
         return memo(work, f"fresh-{kernel}", [kernel, flags, tree_digest(project), most_used(), AS_SERVER], lambda: fresh_run(kernel, flags),
                     key=KEY, later={}, reuse=False)
 
@@ -1057,21 +989,16 @@ def bundle(satex, work, listings_only=False):
         shutil.rmtree(cache, ignore_errors=True)
         cache.mkdir(parents=True)
         penv = dict(os.environ, SATEX_CACHE=str(cache))
-        # from what ships, not from the shared directory: a package keeps its last few variants, and those of the
-        # build's other runs (other configurations) there pushed out an example's, which the page then built itself
+        # Import what ships, not the shared directory: a package keeps only its last few variants, and other runs would push an example's out.
         run(str(satex), "cache", "import", str(work / f"satex-cache-{kernel}.bin"), env=penv)
-        # packages.txt's first section gets entries even when no example loads them: a probe document's.
-        # Not its classes: a KOMA class's entries are about 9 MiB gz each.
         first = [probe_doc(probes, n) for n in installed(most_used()) if kernel != "plain" and not n.endswith(".cls")]
-        # all kernels' runs share the JOBS slots (proc), so a kernel done early leaves no core idle
         def lint(cwd, doc):
             command = [str(satex), *flags, *AS_SERVER, "lint", "-f", doc.name]
             proc(command, cwd=cwd, env=penv, capture_output=True, check=False)
         examples = [d for d in docs if runs_on(kernel, d)]
         with concurrent.futures.ThreadPoolExecutor(JOBS) as inner:
             list(inner.map(lint, [project] * len(examples) + [probes] * len(first), examples + first))
-        # Runs writing one package's cache at once lose each other's variants: each example once more, one at a time,
-        # its document's own cache gone, which would answer for it.
+        # Parallel writers of one package's cache lose each other's variants, so each example runs once more, alone.
         for held_run in cache.glob("document-*"):
             held_run.unlink()
         for doc in examples:
@@ -1086,22 +1013,19 @@ def bundle(satex, work, listings_only=False):
         shutil.rmtree(cache, ignore_errors=True)
         return archives
 
-    # Per kernel, its caches and then the packages' from a copy of them: kernels need not wait for each other.
     both = parallel("[4/4] kernel and package caches", KERNELS, lambda k: (kernel_caches(satex, work, project, k[0], k[2]), fresh(k[0], k[2])))
     archives = [a for a, _ in both]
     ran = {k: r for (k, _, _), (_, r) in zip(KERNELS, both)}
     tables, have, names = [], set(), {d.name for d in docs}
     for (kernel, _, _), archive in zip(KERNELS, archives):
-        # the sample's files, and what any example reads that no package's bundle holds (a heading's font)
         packaged = set().union(*(paths for (k, n), paths in reads.items() if k == kernel and n not in names))
         shown = set(reads[(kernel, SAMPLE)]).union(*(reads.get((kernel, d.name), set()) for d in docs)) - (packaged - set(reads[(kernel, SAMPLE)]))
         files = {bundled(p): p.read_bytes() for p in sorted(shown) if bundled(p) not in have}
-        # the page starts with the first kernel and fetches the chosen one: each other bundle adds to the first alone
         have = have or set(files)
         tables.append({**files, f"/kernels/{kernel}/satex-cache.bin": archive.read_bytes()})
     kernels = [k for k, _, _ in KERNELS]
 
-    parts = {}  # (kernel, name) -> [files, cache archive, direct needs]
+    parts = {}
     for (kernel, name) in reads:
         if name in {d.name for d in docs}:
             continue
@@ -1111,9 +1035,7 @@ def bundle(satex, work, listings_only=False):
         parts[(kernel, name)] = [
             {bundled(p): p for p in reads[(kernel, name)] if bundled(p) not in held},
             ran[kernel].get(name),
-            # a package loads no class: the probe document's class is no need of it
             {x for x in every if x != name and (kernel, x) in reads and file_of(x) in seen and (name.endswith(".cls") or not x.endswith(".cls"))}]
-    # needs: the packages it loads, transitively. Their items are not repeated here, unless they need this one back.
     need = {}
     for (kernel, name), (_, _, direct) in parts.items():
         reach, stack = set(), list(direct)
@@ -1136,8 +1058,6 @@ def bundle(satex, work, listings_only=False):
     for path in sorted(project.iterdir()):
         if path.is_file() and path.name != "satex.yaml":
             tables[0][f"/work/{path.name}"] = path.read_bytes()
-    # The tree's file list (kpathsea's ls-R) names every file a bundle holds, fetched or not: completion
-    # offers each package, and loading one the page has not fetched is a missing file it then fetches.
     for rel, path in extra.items():
         tables[0][f"/texmf.bundle/{rel}"] = path.read_bytes()
     held = sorted({p for files in [*tables, *(f for _, _, f, _ in packages)] for p in files if p.startswith("/texmf.bundle/")})
@@ -1146,9 +1066,8 @@ def bundle(satex, work, listings_only=False):
         d, _, f = p.removeprefix("/texmf.bundle/").rpartition("/")
         listing.setdefault(d, []).append(f)
     tables[0]["/texmf.bundle/ls-R"] = "".join(f"./{d}:\n" + "".join(f"{f}\n" for f in fs) + "\n" for d, fs in sorted(listing.items())).encode()
-    # The catalogue's line for each bundled package (`shortdesc`): completion shows it and finds packages by it.
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
-    tables[0]["/texmf.bundle/tlpkg/texlive.tlpdb"] = catalogue(dist, {p.removeprefix("/texmf.bundle/") for p in held if p.endswith((".sty", ".cls"))})
+    tables[0]["/texmf.bundle/tlpkg/texlive.tlpdb"] = catalogue(satex, dist, {p.removeprefix("/texmf.bundle/") for p in held if p.endswith((".sty", ".cls"))})
     if (tree / "release-texlive.txt").is_file():
         tables[0]["/texmf.bundle/release-texlive.txt"] = (tree / "release-texlive.txt").read_bytes()
     tables[0]["/work/satex.yaml"] = config.replace(str(tree), "/texmf.bundle").encode()
@@ -1166,7 +1085,6 @@ def previews(satex, work, tree):
     return data
 
 
-# The pictures of arrow tips, patterns and node shapes (`kind:name` -> SVG), for the playground's completion and the wiki's hover cards.
 PREVIEWS = {}
 
 
@@ -1176,13 +1094,8 @@ def PREVIEW_NAMES():
 
 
 def exports(satex, work, dist, held):
-    """Every name the installed packages define, with the file to load for it (`satex query exports`), one
-    `file<TAB>name<TAB>name…` line per file: the bundle holds a few packages only, so the browser's fixes and
-    completion read the rest here (linter/shared.rs `exports`). Of the packages and classes `held` (those the site
-    has) all names and what they load: a document's text says its names before a run does."""
-    # the index is what this binary's code reads off the trees (caches/exports.rs), not cached analysis: its key
-    # a fast build takes the last index, and makes one where there is none: without it the page's
-    # package fixes and completion know no package outside the bundle
+    """Every name the installed packages define and the file to load for it (`satex query exports`), so that fixes and
+    completion know packages outside the bundle."""
     return memo(work, "exports", [str(dist), "loads", held, *signed()], lambda: exports_run(satex, work, set(held)), key=BINARY, stale=True)
 
 
@@ -1192,12 +1105,8 @@ def signed():
 
 
 def signatures(satex, work, names):
-    """`names` (file: its commands) to the letters of their arguments (`args` of `satex query explain`, what the page's
-    own list says once the document ran) where a call on trial shows them all, empty for none. Under a class also
-    the kernel's names (`~name`), which a call may need the class for: `\\caption` is an error without a float. Without
-    them a page whose document has not run writes `\\subsection` without braces."""
-    # the kernel's commands that answered under the first class: one a class defines anew is among its own, so the
-    # others mean the same under every class, and only those without an answer are asked again
+    r"""The argument letters of the commands in `names`, found by trial runs. Without them a page that has not run writes
+    `\subsection` without braces."""
     known = {}
     def asked(job):
         file, commands = job
@@ -1209,7 +1118,6 @@ def signatures(satex, work, names):
             kernel = sorted(held - set(commands) - known.keys())
         out = {(file, f"~{n}"): known[n] for n in held & known.keys() - set(commands)} if file.endswith(".cls") else {}
         for mark, some in (("", commands), ("~", kernel)):
-            # a few names a run: the command line has a longest length
             for at in range(0, len(some), 200):
                 for r in ask("explain", *(f"\\{n}" for n in some[at:at + 200])):
                     if r.get("args") is not None and r["name"].startswith("\\"):
@@ -1229,8 +1137,6 @@ def exports_run(satex, work, held):
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
-    # `file#n#whole#wider#always`: how many files load it, the package it is a part of, those that replace it, and what
-    # it loads itself; `=name`: a further file that defines it
     always = {r["file"]: (r["always"], str(r["loads"])) for r in rows if "always" in r and r["file"] in held}
     rows = [r for r in rows if r["name"] and (r["file"] in held or not re.match("=[A-Za-z]", r["name"]))]
     by, loads = {f: [] for f in always}, {f: n for f, (_, n) in always.items()}
@@ -1296,7 +1202,6 @@ def providers(satex, work, missing):
     return {r["package"] for r in rows}
 
 
-# Loaded first for the names of the hover cards: what the pages write about most beside the packages they load.
 COMMON = ["beamer.cls", "scrbook.cls", "geometry.sty", "tagpdf.sty"]
 
 
@@ -1312,7 +1217,6 @@ def scope_cards(satex, work, names):
     tmp.mkdir(exist_ok=True)
 
     def scope(kernel, flags, text, extra=(), name=None):
-        # own file per run: runs go in parallel
         doc = tmp / f"{name or kernel}.tex"
         doc.write_text(text)
         env = dict(os.environ, SATEX_CACHE=str(work / "cache-cards"))
@@ -1335,8 +1239,6 @@ def scope_cards(satex, work, names):
     def make():
         text = "\\documentclass{article}\n" + "".join(f"\\usepackage{{{n}}}\n" for n in wanted) + "\\begin{document}\n\\end{document}\n"
         records = {r["name"]: r for r in scope("pdftex", KERNELS[0][2], text)}
-        # a name no loaded package defines: the installed packages that define it, each loaded alone
-        # a class (beamer's \mode, \uncover) is the document's class, a package is loaded by article
         head = lambda n: f"\\documentclass{{{n[:-4]}}}\n" if n.endswith(".cls") else f"\\documentclass{{article}}\n\\usepackage{{{n.removesuffix('.sty')}}}\n"
         missing = [x for x in names if x not in records and re.fullmatch(r"\\[A-Za-z@]+", x)]
         # `providers` reads the written definers: a package with its own (alphalph) is tried by name, the common classes always
@@ -1347,7 +1249,6 @@ def scope_cards(satex, work, names):
             for r in more:
                 if r["name"] in names:
                     records.setdefault(r["name"], r)
-        # the usage lines by a probe of each card's name, its arguments named by role (`scope` reads parameter texts only)
         doc = tmp / "pdftex.tex"
         doc.write_text(text)
         asked = sorted(n for n in names if n in records and records[n].get("tag") != "primitive")
@@ -1357,8 +1258,6 @@ def scope_cards(satex, work, names):
         try:
             seen = set()
             for r in json.loads(done.stdout) if done else []:
-                # the first record is the meaning in force
-                # the manual's names (`scope`'s usage) win over the probe's places
                 if r.get("usage") and r["name"] in records and r["name"] not in seen and "⟨" not in records[r["name"]].get("usage", ""):
                     records[r["name"]]["usage"] = r["usage"]
                 seen.add(r["name"])
@@ -1371,14 +1270,12 @@ def scope_cards(satex, work, names):
     return memo(work, "cards-scope-keyed4", [wanted, sorted(names)], make, key=VIEW, later=({}, {}, []))
 
 
-# Declarations whose names are made from a key: the probe declares one key, a record naming it is a template for any key.
 KEYED = ["\\newcounter{KEY}", "\\newglossaryentry{KEY}{name={n},description={d}}", "\\newlabel{KEY}{{1}{1}}", "\\bibcite{KEY}{1}", "\\newif\\ifKEY"]
 
 
 def templates(scope, probe, names):
-    """[(regex, record, declaration)]: the names the run of each `KEYED` declaration defines, with the key a hole. `scope` lists the
-    named definitions. A name a `\\csname` makes (`\\r@key`) is no definition there, so each shape `\\x@key` among `names` is asserted
-    defined after the declaration in a probe, and kept where the assertion holds."""
+    r"""Templates for the names each KEYED declaration defines, the key left open. Names made with `\csname` are checked
+    by asserting they are defined."""
     key = "qzk"
     uses = KEYED
     text = "\\documentclass{article}\n\\usepackage{glossaries}\n\\begin{document}\n" + "".join(u.replace("KEY", key) + "\n" for u in uses) + "\\end{document}\n"
@@ -1406,10 +1303,8 @@ def folders(names):
 
 
 def mine(satex, work, names, covered=()):
-    """The manuals' records for the packages `names`, mined from the installation (a `satex query`'s `docs` each).
-    The records are those of the documentation directory of each file a probe reads, and a directory's files share
-    it: one probe per directory of `names` not `covered`, of the package or class named like the directory
-    (`beamer.cls` for tex/latex/beamer, a real document) or else the shortest package. A class alone is no probe."""
+    """Mines the manual records of the packages `names` from the installation, one probe document per documentation
+    directory not yet `covered`."""
     probes, flags = work / "manuals", KERNELS[0][2]
     probes.mkdir(exist_ok=True)
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"))
@@ -1431,21 +1326,16 @@ def mine(satex, work, names, covered=()):
             return json.loads(done.stdout)[0]["records"]
         except (json.JSONDecodeError, IndexError, KeyError):
             return []
-    # beside the bundle's own steps: half the workers each
     return memo(work, "manuals", [picks], lambda: [r for rs in parallel("[4/4] package manuals", picks, mined) for r in rs], key=VIEW, later=[])
 
 
 def manuals(satex, work, tables, packages, offered, records):
-    """What the bundled packages' manuals say about their commands (`satex query`'s `docs`), mined here
-    because the bundle has no documented sources: a `.satex-docs` file in each package's documentation
-    directory, in the bundle (a kernel's or a package's) that holds the file it was mined for. `records`
-    were mined for the `offered` packages, the rest are mined now. Returns the stems of the packages with a manual."""
+    """The bundle has no documented sources, so mine the manuals now into a `.satex-docs` file per package's
+    documentation directory. Returns the packages that have one."""
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
-    # the installation itself, not the bundle's tree: its packages' documented sources are beside them
-    # a directory an offered package's probe read is mined already; an offered class may stand in for the rest of its directory
     rest = sorted({name for _, name, _, _ in packages} - {n for n in offered if not n.endswith(".cls")})
     records = records + (mine(satex, work, rest, {Path(r["package_file"]).resolve().parent for r in records}) if rest else [])
-    real = functools.cache(lambda path: Path(path).resolve())  # many records name one file
+    real = functools.cache(lambda path: Path(path).resolve())
     by_file = {}
     for r in records:
         by_file.setdefault(str(real(r.pop("package_file"))), {}).setdefault(r.pop("dir"), {})[r["name"]] = r
@@ -1463,21 +1353,17 @@ def manuals(satex, work, tables, packages, offered, records):
                         copied.add((d, manual))
                         files[target] = manual
                     documented.add(real(native).parent)
-    # a directory's packages share its manual
     return {n.removesuffix(".cls") for n, d in folders(sorted({n for _, n, _, _ in packages} | set(offered))).items() if d in documented}
 
 
-def catalogue(dist, held):
-    """The blocks of the database of the TeX Live whose tree is `dist` that list a file of `held` (paths in that
-    tree), each cut to its description and those files, as the bundle's tree holds them: what `satex`'s completion
-    reads (crates/core/src/plugins/docs `Catalogue`)."""
-    tlpdb, tree = dist.parent / "tlpkg/texlive.tlpdb", dist.name + "/"
-    out = []
-    for block in (tlpdb.read_text(errors="replace").split("\n\n") if tlpdb.is_file() else []):
-        desc = next((l for l in block.splitlines() if l.startswith("shortdesc ")), None)
-        files = [f for l in block.splitlines() if l.startswith(" ") and (f := l.split()[0].removeprefix(tree)) in held]
-        if desc and files:
-            out.append("\n".join([desc, *(" " + f for f in files)]))
+def catalogue(satex, dist, held):
+    """A package list for the bundle's tree: of the TeX Live whose tree is `dist` the packages with a file of `held`
+    (paths in that tree), each with its description and those files. satex's completion reads it."""
+    tlpdb, out = dist.parent / "tlpkg/texlive.tlpdb", []
+    for name, p in (read(satex, tlpdb) if tlpdb.is_file() else {}).items():
+        files = [f for path in p["run"] if (f := path.removeprefix(f"{dist.name}/")) in held]
+        if p["short"] and files:
+            out.append("\n".join([f"name {name}", f"shortdesc {p['short']}", "runfiles", *(f" {f}" for f in files)]))
     return "\n\n".join(out).encode()
 
 
@@ -1539,7 +1425,6 @@ def tex_tokens(line):
     return [(a, b, c, line[a:b]) for a, b, c in out if a < b]
 
 
-# Findings about the typeset text itself: marked on their few characters, not only underlined.
 TYPOGRAPHIC = re.compile(r"dash|spac|quote|ellips|ligature|hyphen|tie|punct")
 
 
@@ -1553,7 +1438,7 @@ def tex_html(line, n, lints=()):
         if not sl <= n <= el:
             continue
         a, b = (sc if sl == n else 0), (ec if el == n else len(line))
-        if b <= a:  # an empty range marks one character
+        if b <= a:
             a, b = (a, a + 1) if a < len(line) else (max(a - 1, 0), a)
         if b > a:
             cover.append((a, b, k))
@@ -1618,7 +1503,6 @@ def work_of(env):
 def findings(satex, project, env, name, source):
     """The example's findings: ranges as the language server reports them, with the text
     each fix replaces."""
-    # the language server's ranges: keyed on the whole binary
     return memo(work_of(env), "findings", [name, source, tree_digest(project), inspect.getsource(findings_run)],
                 lambda: findings_run(satex, project, env, name, source), key=BINARY, later=[])
 
@@ -1631,10 +1515,8 @@ def findings_run(satex, project, env, name, source):
     lines = source.splitlines()
     text = lambda p: lines[p["line"] - 1] if p["line"] - 1 < len(lines) else ""
     out = []
-    # the shown file's alone: an \input chapter's findings have no line here
     for d in (d for f in lsp if urllib.parse.unquote(f["uri"]).endswith(f"/{name}") for d in f.get("diagnostics", [])):
         start, end = d["range"]["start"], d["range"]["end"]
-        # the language server's code is the rule's number, its name in `data.rule`
         code = (d.get("data") or {}).get("rule") or d["code"]
         row = next((r for r in rows if r["code"] == code and r["message"] == d["message"] and Path(r.get("path", name)).name == name), {})
         edits = [{"from": text(e["start"])[e["start"]["col"] - 1:e["end"]["col"] - 1] if e["start"]["line"] == e["end"]["line"] else "",
@@ -1660,17 +1542,14 @@ def typeset(satex, project, env, name, source):
         except json.JSONDecodeError:
             return []
         keep = ("line", "marked", "detail", "keys", "fonts", "align", "ligatures", "heading", "cut")
-        # the project's own files: an \\input chapter's text too, not a package's
         own = lambda path: not Path(path).is_absolute() or Path(path).resolve().is_relative_to(project.resolve())
         return [{k: r[k] for k in keep if k in r} for r in rows if r.get("kind") == "paragraph" and own(str(r.get("path", "")))]
     return memo(work_of(env), "typeset", [name, source, tree_digest(project), inspect.getsource(typeset)], make, key=VIEW, later=[])
 
 
 def examples(satex, work, project):
-    """Each example as a tab, analyzed at build time: its findings underlined in the source with
-    a marker at the line's end, what it typesets beside it, and what `satex query explain` says of every
-    command it uses, shown on hover. A last tab is the reader's own text, analyzed in the page.
-    Also the showcase's live windows as they stand before the page's engine starts: name -> (source HTML, data)."""
+    """Analyzes each example at build time for its tab: underlined findings, typeset text and `satex query explain` for
+    the hover cards."""
     env = dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
 
@@ -1682,9 +1561,6 @@ def examples(satex, work, project):
         called = {x for rs in cs.values() for r in rs for x in r.get("expands", []) + [r.get("by")] if x and x not in cs}
         cs |= explained(satex, project, env, name, called, dist)
         data = json.dumps({"name": name, "source": source, "cs": cs, "lints": lints, "ts": typeset(satex, project, env, name, source)}).replace("</", "<\\/")
-        # a finding's marker at the end of the line it starts on: its severity and rule
-        # a finding's marker at the end of its line: its rule's number, the name on hover; one rule met on
-        # lines in a row is one marker on the first, with how often
         marks = {}
         for k, d in enumerate(lints):
             n = d["start"][0]
@@ -1727,7 +1603,6 @@ def examples(satex, work, project):
              f'<a class="button ghost small" href="play/index.html">Open the playground →</a></figcaption>\n'
              f'<div class="src live-src"></div>\n<div class="ex-side typeset live-ts" aria-label="what SaTeX computes it typesets"></div></figure>')
     def live(s):
-        # its own directory: the text is the showcase's, no example's
         project = work / "showcase-live"
         project.mkdir(exist_ok=True)
         (project / s["file"]).write_text(s["text"])
@@ -1737,8 +1612,7 @@ def examples(satex, work, project):
     return f'<div class="tabs" role="tablist">{"".join(tabs)}{tab}</div>' + "\n".join([*panels, panel]), windows
 
 
-# The browser's TeX (tex-worker.js): BusyTeX's pdfTeX and pdf.js, pinned by digest and fetched at build time.
-# Upstream licences are collected in play/tex-NOTICE.txt beside them.
+# The browser's pdfTeX (BusyTeX) and pdf.js, pinned by digest. Licences go into play/tex-NOTICE.txt.
 TEX_BUILD = "46ebb6216a5c1fe63dd1dc885831d1a8cef2dc86"
 TEX_RELEASE = f"https://github.com/TeXlyre/texlyre-busytex-build/releases/download/build_wasm_{TEX_BUILD}_31802832436_1/"
 TEX_FILES = {
@@ -1749,24 +1623,17 @@ TEX_FILES = {
     "LICENSE": (f"https://raw.githubusercontent.com/TeXlyre/texlyre-busytex-build/{TEX_BUILD}/LICENSE", "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"),
     "pdfjs.tgz": ("https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz", "7461aefcd27c4ef0dd76f9ca5760f09466eb6b3f934432670c12132e7b3d6faa"),
 }
-# What the release's basic tree reads and does not hold itself. The installation the packages come from may be newer and
-# have it under another name.
 TEX_BASE = {
     "tex/latex/pdfmanagement-testphase/pdfmanagement-testphase.sty": (
         "https://texlive2026.texlyre.org/26/pdfmanagement-testphase.sty",
         "bee9d9958819f78e63bb46c46bb1932230f3825d86ff5d939c25dda21ecdef6e",
     ),
 }
-# The package sources Compile asks by default, in order (`SATEX_TEX_SOURCES`, one per line, overrides them at build time):
-# this site's own mirror of the packages it offers and of every file an example's build reads, then TeXlyre's
-# TeX Live 2026 server for the rest. An example's build asks no other host (`compile_reads`).
 TEX_SOURCES = ["play/texfiles/{name}", "https://texlive2026.texlyre.org/{format}/{name}"]
 TEX_TIMEOUT_MS = 8000
 TEX_TAGGING = ["tex/latex/pdfmanagement-testphase", "tex/latex/tagpdf", "tex/latex/latex-lab", "tex/generic/colorprofiles"]
 TEX_NOT_MIRRORED = re.compile(r"\.(bin|satex-docs|lua|otf|ttf|pdf|txt|md|json|html)$|/(README|LICENSE|CHANGES)[^/]*$")
 TEX_MAP = "texmf-var/fonts/map/pdftex/updmap/pdftex.map"
-# What the site does not ship of TeX Live's basic tree: other engines, sources, fonts past Computer Modern.
-# The package server has all of it.
 TEX_LEFT_OUT = re.compile(r"""^(
     fonts/(afm|opentype|source|sfd|misc|pk|truetype)/
     | fonts/type1/(?!public/amsfonts/(cm|cmextra|symbols|latxfont)/)
@@ -1799,10 +1666,8 @@ def tex_core(tar, added):
 
 
 def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
-    """`play/texfiles/NAME`: the pdfTeX files of the packages the playground offers, flat, the first of a name kept,
-    the Type 1 fonts, encodings and virtual fonts of their metrics, and every file an example's build reads
-    (`compiles`, name -> path). What the core has stays out. The first source of Compile, on the site's own host.
-    Returns the virtual fonts TeX Live lacks of those metrics: asked of nobody."""
+    """The package mirror `play/texfiles/`: what Compile needs for the offered packages and examples beyond the core.
+    Returns the virtual fonts TeX Live lacks."""
     have, size = {Path(p).name for p, _ in core}, 0
     keep = out / "play/texfiles"
     keep.mkdir(parents=True, exist_ok=True)
@@ -1834,10 +1699,8 @@ def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
             for path in proc(["kpsewhich", *names[at:at + 200]], capture_output=True, text=True).stdout.split():
                 write(Path(path).name, Path(path).read_bytes())
                 found.add(Path(path).name)
-    # an example's own reads, whatever their kind: its build then asks no other host
     for name, path in sorted({n: p for found, _ in compiles.values() for n, p in found.items()}.items()):
         write(name, Path(path).read_bytes())
-    # a tagged PDF (`\\DocumentMetadata`) reads other files with each of its settings: all of them
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip())
     for folder in TEX_TAGGING:
         for path in sorted(p for p in (dist / folder).rglob("*") if p.is_file()):
@@ -1847,13 +1710,12 @@ def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
 
 
 def seeds(satex, work, project, packages):
-    """Per example, the pdfTeX bundles holding a file its run reads that no named package's closure brings
-    (listings' `lstlang1.sty`): the page fetches them before the first run, else that run finds them absent
-    and runs again. From the listings of the bundle step's check (`files_read`), no run of its own."""
+    """Bundles each example needs that no package it names would bring, fetched before the first run to avoid a
+    second."""
     tree, kernel = work / "texmf.bundle", KERNELS[0]
     config = (SITE / "playground.yaml").read_text().replace("/texmf.bundle", str(tree)).encode()
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"))
-    holders, size = {}, {}  # path -> the bundles holding it; bundle -> its bytes
+    holders, size = {}, {}
     for k, name, files, _ in packages:
         if k == kernel[0]:
             size[f"{k}/{name}"] = sum(map(len, files.values()))
@@ -1863,7 +1725,6 @@ def seeds(satex, work, project, packages):
     for doc in [d for d in sources() if d.suffix == ".tex" and (project / d.name).is_file()]:
         read = files_read(satex, kernel[2], project / doc.name, project, env, config=config)
         each = [holders[key] for p in read if Path(p).is_relative_to(tree) and (key := f"/texmf.bundle/{Path(p).relative_to(tree).as_posix()}") in holders]
-        # a file several bundles hold: one already taken, else the smallest
         ids = {h[0] for h in each if len(h) == 1}
         for h in each:
             if not ids.intersection(h):
@@ -1873,7 +1734,6 @@ def seeds(satex, work, project, packages):
     return out
 
 
-# kpathsea's answer to one lookup (`-kpathsea-debug=32`): the names tried, then the paths found, none when absent
 KPSE_SEARCH = re.compile(r"^kdebug:returning from (?:generic )?search\(\[?([^\])]*)\]?\) =>(.*)$", re.M)
 
 
@@ -1889,11 +1749,8 @@ def context_runs(doc):
 
 
 def compile_reads(work, project):
-    """Per document the playground offers, what the installation's pdfLaTeX looks up building it (kpathsea's trace,
-    two passes with their PDF, so the fonts too; BibTeX's style from the .aux), as `(found, absent)`: the TeX Live files
-    it read (name -> path) with the preamble format's `mylatexformat.ltx`, and the names TeX Live lacks (`cmr10.vf`,
-    `lstlocal.cfg`). The browser's pdfTeX finds the first on the site and asks nobody for the second.
-    A file LaTeX says is not found is said loudly: the browser would ask a package server for it."""
+    """What pdfLaTeX looks up building each offered document (kpathsea trace): the files it read and the names TeX Live
+    lacks, so the browser does not ask a server for those."""
     trees = [Path(t).resolve() for v in ("TEXMFDIST", "TEXMFLOCAL", "TEXMFSYSVAR") if (t := run("kpsewhich", "-var-value", v).strip())]
     def one(doc):
         build = work / "compile-reads" / doc.stem
@@ -1918,7 +1775,7 @@ def compile_reads(work, project):
         own = {p.name for p in build.iterdir()}
         shutil.rmtree(build, ignore_errors=True)
         found = {p.name: str(p) for p in sorted(paths) if p.is_file() and any(p.is_relative_to(t) for t in trees) and (p.suffix not in (".fmt", ".map", ".cnf") or is_context(doc) and p.suffix == ".map" and p.name != "pdftex.map") and p.name != "ls-R"}
-        # the document's own files and what its runs write are the build's, never TeX Live's
+        # The document's own files and what its runs write are not TeX Live's.
         return missing, found, sorted(n for n in absent - set(found) if n not in own and Path(n).stem.split(".")[0] != doc.stem and "/" not in n and n != "aliases")
     docs = [d for d in sources() if d.suffix == ".tex"]
     done = parallel("[4/4] files each example's build reads", docs, one)
@@ -1939,8 +1796,7 @@ def lm_faces(out):
 
 
 def first_answer(satex, out, work, project):
-    """The build of the unedited start document the page shows before TeX runs in the browser (tex.ts `shipped`):
-    exactly the texts it was made from, and what satex's own build with this machine's TeX wrote of them."""
+    """The start document's build by this machine's TeX, shown until TeX runs in the browser (tex.ts `shipped`)."""
     files = {n: (project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]}
     def built():
         at = work / "first-answer"
@@ -1965,15 +1821,11 @@ def first_answer(satex, out, work, project):
 
 
 def visits(out, work, manifest):
-    """What a first visit of each example leaves for the second one (`visit.mjs`: the page's own engine opens it here):
-    the states and files of its run, a bundle the page fetches with the example's packages, so its first run is a second
-    one. Its `seeds` with the bundles that run found absent at first. Of the start document also the findings and typeset
-    rows, which the page shows until that run ends. The engine
-    finds the files under keys of its own (text, settings, satex build): one edited or made by another build has none."""
+    """Runs each example in the page's engine once and stores the result as a bundle, so a visitor's first run is as
+    fast as a second one. Valid only for the unchanged text, settings and build."""
     listing = work / "visit-manifest.json"
     listing.write_text(json.dumps({k: manifest[k] for k in ("js", "wasm", "wasmSize", "kernels", "packages", "seeds", "projects", "texts")}))
     first = manifest["kernels"][0]
-    # the page opens a document of another engine with that engine
     opened = [n for n in manifest["samples"] if re.search(r"\.tex$", n) and "\\documentclass" in manifest["texts"][n]
               and not re.search(r"^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(?!pdflatex|latex|pdftex)", manifest["texts"][n], re.M)]
     def opens(name):
@@ -2043,8 +1895,7 @@ def browser_tex(satex, out, work, tables, packages, project):
     except (OSError, ValueError, subprocess.CalledProcessError) as e:
         left_out(f"the browser's TeX, Compile on this site says so: {e}")
         return None
-    # the installation's font map lines the release's lacks (sansmathaccent's `mathkerncmssi10`): without one pdfTeX
-    # looks for a bitmap font of that name, at a package server
+    # Without the installation's font map lines pdfTeX looks for a bitmap font of that name at a package server.
     have = {l.split(" ", 1)[0] for l in map_.decode("latin-1").splitlines()}
     local = Path(run("kpsewhich", "pdftex.map").strip()).read_text("latin-1").splitlines()
     map_ += "".join(f"{l}\n" for l in local if l and l[0] not in "%#" and l.split(" ", 1)[0] not in have).encode("latin-1")
@@ -2063,11 +1914,8 @@ def browser_tex(satex, out, work, tables, packages, project):
             "core": emit(out, "play/tex-core.bin.gz", packed), "coreSize": len(packed), "files": files,
             "pdfjs": emit(out, "play/pdf.min.mjs", lib), "pdfWorker": emit(out, "play/pdf.worker.min.mjs", worker),
             "notice": emit(out, "play/tex-NOTICE.txt", b"\n\n".join((notice, licence, pdfjs_licence, terms))), "sources": os.environ.get("SATEX_TEX_SOURCES", "\n".join(TEX_SOURCES)).split(), "timeoutMs": TEX_TIMEOUT_MS,
-            # per example, what its build reads beyond the core: fetched side by side before its first pass;
-            # and what any example's build looks up that TeX Live lacks (a font's `.vf`): asked of nobody
             "reads": {doc: sorted(set(found) - {Path(p).name for p, _ in files}) for doc, (found, _) in compiles.items()},
             "shipped": first_answer(satex, out, work, project),
-            # what any ConTeXt document needs
             "context": sorted({n for d in sources() if is_context(d) for n in compiles[d.name][0]} - {Path(p).name for p, _ in files}),
             "absent": sorted({n for _, absent in compiles.values() for n in absent} | set(novf))}
 
@@ -2151,7 +1999,6 @@ def fill(text, values):
 def database_page(out, data, values):
     """The Database page of the manifest `data`, a path below `db/`, its entry for a browser's search box, and
     `now.json`, by which an open page finds the data that replaced its own and the scripts that read it."""
-    # a search box needs an absolute address, a preview has its own
     site = os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer").rstrip("/")
     search = fill((SITE / "opensearch.xml").read_text(), {"site": site, "icon": values["favicon"]})
     (out / "opensearch.xml").write_text(search)
@@ -2165,7 +2012,6 @@ def database_page(out, data, values):
     (out / "db/index.html").write_text(minify_html(fill((SITE / "texlive.html").read_text(), values)))
     now = {"data": data, "scripts": [values["modeljs"], values["optionsjs"], values["texlivejs"]]}
     (out / "db/now.json").write_text(json.dumps(now))
-    # the page's old address: the words and filters asked for come along
     (out / "texlive").mkdir()
     (out / "texlive/index.html").write_text(MOVED)
 
@@ -2190,10 +2036,9 @@ def texlive(satex, work, out, repo):
         left_out("which packages MiKTeX has: no MiKTeX list")
     known = database_facts(work)
     if not known:
-        # no `left_out`: such a build is whole, and the page says so itself
         print("texlive: no facts from satex, scripts/texdb.py collect makes them", file=sys.stderr)
     files = tlpdb_site.write(
-        lists, packed, kernels, json.loads(ctan[0].read_bytes()) if ctan else None, ctan[1] if ctan else "", known,
+        satex, lists, packed, kernels, json.loads(ctan[0].read_bytes()) if ctan else None, ctan[1] if ctan else "", known,
         manifests(miktex[0].read_text(errors="replace")) if miktex else None, miktex[1] if miktex else "",
         json.loads(topics[0].read_bytes()) if topics else None)
     data = f"data/{shards.written(files, out / 'db/data')}"
@@ -2204,16 +2049,13 @@ def texlive(satex, work, out, repo):
 
 
 def tlver_data(satex, work, tables, packages):
-    """The TeX Live version database `texlive-compat` and `satex query compat` read, cut to the files
-    this playground has: `(bytes, releases)`, or None without one (the page then says it does not check).
-    Its layers are those of the builder's satex cache (`SATEX_TLVER` names another), else the base pack
-    `satex cache tlver fetch` downloads."""
+    """The TeX Live version database for `texlive-compat`, cut to the files this playground has, as `(bytes, releases)`,
+    or None."""
     held = {p.rsplit("/", 1)[-1] for files in [*tables, *(f for _, _, f, _ in packages)] for p in files if p.startswith("/texmf.bundle/")}
     names, out = work / "tlver-files.txt", work / "tlver.tlv"
     names.write_text("".join(f"{n}\n" for n in sorted(held)))
     env, problem = tlver_cache(satex, work)
     if problem:
-        # the database is a release asset the maintainer uploads (tlver.yml): a warning, the site goes out without
         print(f"::warning::site: no TeX Live compatibility check, no version database: {' '.join(problem.split())}", file=sys.stderr)
         return None
     out.unlink(missing_ok=True)
@@ -2227,29 +2069,23 @@ def tlver_data(satex, work, tables, packages):
 
 def playground(satex, wasm, work, out):
     offered = package_names()
-    # mining the manuals needs no bundle: it runs beside the caches and the rest
     side = concurrent.futures.ThreadPoolExecutor(1)
     mining = side.submit(mine, satex, work, offered)
     sources_ = [(d.name, d.read_bytes()) for d in sources()] + [(c, (d.parent / c).read_bytes()) for d in sources() for c in projects()[d.name]]
     tables, packages, samples, project = memo(
         work, "bundle", [STAMP, offered, sources_, tree_digest(ROOT / "samples"), (SITE / "playground.yaml").read_text(),
                          inspect.getsource(bundle)],
-        lambda: bundle(satex, work), key=VIEW, stale=True)  # VIEW: it holds the previews query
-    # A --fast build takes the last bundle, made under another key when the interpreter changed: a kernel
-    # cache of another key does not load, and the first visit would build the kernel in the browser for minutes.
-    # Each kernel's archive is this key's (kernel_caches), a package's of another key is no download.
+        lambda: bundle(satex, work), key=VIEW, stale=True)
+    # A `--fast` build may hold a kernel cache of another key, which does not load. Replace each with this key's archive.
     for (kernel, _, flags), files in zip(KERNELS, tables):
         files[f"/kernels/{kernel}/satex-cache.bin"] = kernel_caches(satex, work, project, kernel, flags).read_bytes()
     tables, packages = [in_place(files) for files in tables], [(k, n, in_place(files), needs) for k, n, files, needs in packages]
-    # a run of a document's own reads these, the stored run of an example (`visits`) does not: a download of its own
     caches = [{p: files.pop(p) for p in [*files] if p.startswith("/cache/package-")} for files in tables]
-    # one a package's bundle holds comes with that package, when a document names it
     held = {p for _, _, files, _ in packages for p in files}
     caches = [{p: d for p, d in cached.items() if p not in held} for cached in caches]
     PREVIEWS.update(json.loads(tables[0].get("/cache/previews.json") or b"{}"))
     documented = manuals(satex, work, tables, packages, offered, mining.result())
     side.shutdown()
-    # `cargo playground` builds the wasm meanwhile and names it done here.
     ready = os.environ.get("SATEX_WASM_READY")
     while ready and not Path(ready).exists():
         time.sleep(1)
@@ -2260,16 +2096,12 @@ def playground(satex, wasm, work, out):
     compat = None
     if tlver:
         data, years = tlver
-        # a package is checked from the oldest release the data has, until the reader chooses another
         oldest = "".join(f"  {k}: {{texlive: {{min: {years[0]}}}}}\n" for k in ("package", "class"))
         tables[0]["/work/satex.yaml"] += f"profiles:\n{oldest}".encode()
-        # fetched only when a package is opened: no part of the first download
         packed = gz(data)
         compat = {"years": years, "bundle": emit(out, "play/tlver.tlv.gz", packed), "label": "TeX Live releases", "size": len(packed),
                   "id": "compat", "files": [["/cache/tlver/db.tlv", len(data)]]}
-    # zlib lets go of the GIL: the bundles a change touched are packed side by side
-    # The manuals' descriptions follow the first download as the caches do. What each package defines stays in it: the
-    # completions before the first run read that.
+    # The `.satex-docs` files move to the later archives. What each package defines stays in the first download, as completion needs it before the first run.
     for files, later in zip(tables, caches):
         later.update({p: files.pop(p) for p in [*files] if p.endswith(".satex-docs")})
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
@@ -2311,14 +2143,12 @@ def playground(satex, wasm, work, out):
                 return False
         rules = {r["code"]: {**r, **json.loads(run(str(satex), "lint", "--explain", r["code"], "--format", "json"))}
                  for r in json.loads(run(str(satex), "lint", "--rules", "--format", "json"))}
-        # each example's type plugins: where a plugin shows on it (`places`) makes it the plugin's demo
         plugged = {ex: json.loads(run(str(satex), "query", "type-plugins", "--format", "json", "-f", ex, cwd=project, env=env)) for ex in roots(EXAMPLES)}
         return queries, [q for q in queries if per_file(q)], rules, json.loads(run(str(satex), "completions", "json")), about, plugged
     queries, filtered, rules, completion, query_about, plugged = memo(work, "facts", [tree_digest(project), inspect.getsource(facts)], facts, key=BINARY, stale=True)
     table, files = memo(work, "symbols", [ICON_PACKAGES, inspect.getsource(icons), inspect.getsource(emoji), inspect.getsource(symbols), inspect.getsource(comprehensive), inspect.getsource(categories), GLYPH],
                         lambda: symbols(satex, project, dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))), key=VIEW, stale=True)
     table["weight"] = {**established(work, sorted({row[5] for row in table["rows"]})), "kernel": 1, "unicode-math": 1}
-    # every rule's card on any page (site.js), from the same records the playground's findings show
     (out / "rules.json").write_text(json.dumps(rules))
     tiles = plugin_tiles(plugged)
     (out / "type-plugins.json").write_text(json.dumps(tiles))
@@ -2335,10 +2165,7 @@ def playground(satex, wasm, work, out):
                                                                 "fonts": [emit(out, f"play/fonts/{f.name}", f.read_bytes()) for f in files]}).encode()),
         "xmas": emit(out, "play/penguin.svg", (SITE / "season/penguin-problems.svg").read_bytes()),
         "schema": emit(out, "play/satex.schema.json", (ROOT / "satex.schema.json").read_bytes()),
-        # the echo's Latin Modern text faces, for glyphs a page's font subset lacks (a bold title's letters)
         "lm": lm_faces(out),
-        # the playground's own settings' defaults (playground.js `play`), from the schema
-        # (a map's default is its listed keys' defaults: `shortcuts`)
         "playground": {k: p["default"] if "default" in p else {n: q.get("default") for n, q in p.get("properties", {}).items()} if p.get("type") == "object" else None
                        for k, p in json.loads((ROOT / "satex.schema.json").read_text())["properties"]["playground"]["properties"].items()},
     }
@@ -2352,14 +2179,11 @@ def playground(satex, wasm, work, out):
     return manifest, *examples(satex, work, project)
 
 
-# Icon packages whose own files map each command to a character of their own font.
 ICON_PACKAGES = ["fontawesome", "fontawesome5", "fontawesome6", "fontawesome7", "academicons"]
 
 
 def icons(dist, package):
-    r"""[command, codepoint, font file, icon name] of each icon `package` defines, read off its own files: fontawesome5's
-    and later's `\__fontawesome_def_icon:nnnnn`, else a `\def\faX{\faicon{name}}` with the name's `\symbol{"…}`.
-    The font is the package's own OpenType or TrueType file, the brands one for a brands icon."""
+    r"""[command, codepoint, font file, icon name] of each icon `package` defines, read from its files."""
     sty = run("kpsewhich", f"{package}.sty").strip()
     if not sty:
         return []
@@ -2369,7 +2193,6 @@ def icons(dist, package):
         return []
     def font(part):
         brands = part.startswith("brands")
-        # a brand's one face, else the solid one: the package's default style
         return next((f for f in fonts if ("Brands" in f.name) == brands and (brands or "Solid" in f.name)), fonts[0])
     out = [[cmd, int(code, 16), font(part), name] for cmd, name, part, code in
            re.findall(r'\\__fontawesome_def_icon:nnnnn\{(\\\w+)\}\{([\w-]+)\}\{(\w+)\}\{\d+\}\{"([0-9A-Fa-f]+)\}', texts)]
@@ -2461,12 +2284,8 @@ def symbol_piece(cols, gap):
 
 
 def comprehensive(dist):
-    r"""The Comprehensive LaTeX Symbol List's inventory, read off its typeset PDF, which shows every symbol
-    whatever font or package sets it: [command, package, kind, table title, glyph] of each row of its
-    tables, the glyph a bitmap, the bytes width and height then the pixels, 1 bit each (at most GLYPH wide) cut from the page's
-    cell left of the monospaced command. The tables' packages are those of the list of tables (`AMS` is
-    what the list's introduction says it is), none for the kernel's own. A package that is not installed
-    leaves its rows out; a command is kept with its arguments unless they are the examples `{A}`."""
+    r"""The symbols of the Comprehensive LaTeX Symbol List, read from its PDF since that shows them in any font:
+    [command, package, kind, table title, glyph bitmap] per table row."""
     pdf = dist / "doc/latex/comprehensive/symbols-a4.pdf"
     source = dist / "doc/latex/comprehensive/source/symbols.tex"
     if not pdf.is_file() or not shutil.which("pdftohtml") or not shutil.which("pdftoppm"):
@@ -2484,7 +2303,6 @@ def comprehensive(dist):
     size = re.search(r'<page number="1" position="absolute" top="0" left="0" height="(\d+)" width="(\d+)"', xml)
     height, width = int(size[1]), int(size[2])
     ams = re.search(r"means to use the \\AMS\{\} packages, viz\.\\ \\pkgname\{(\w+)\}", source.read_text(errors="replace")) if source.is_file() else None
-    # the list of tables: each table's packages and title
     toc = {}
     for _, its in pages:
         for it in its:
@@ -2534,7 +2352,6 @@ def comprehensive(dist):
                     ["pdftoppm", "-gray", "-f", str(number), "-l", str(number), "-scale-to-x", str(width * scale), "-scale-to-y", str(height * scale), str(pdf)],
                     capture_output=True).stdout)).convert("L"))
             cell = shot[int(max(y0, 0) * scale):int(y1 * scale), int(max(x0, 0) * scale):int((c["left"] - 3) * scale)]
-            # any colour off the page's white is ink: a flag's yellow stripe as much as its black
             ink = cell < 240
             cols = numpy.flatnonzero(ink.any(0))
             if not len(cols):
@@ -2574,7 +2391,6 @@ def categories(listing):
     """The symbol list's table titles as categories, without the packages they name (`lilyglyphs Named
     Noteheads`: Named Noteheads): the titles, and each name's category as an index into them, from the first table showing it."""
     pkgs = {pkg for _, pkg, *_ in listing}
-    # a package's name leads in lowercase (`lilyglyphs Clefs`) or stands between slashes
     clean = lambda t: re.sub(r"^(?:[a-z][\w-]*\s+)+", "", " ".join(w for w in t.split() if w not in pkgs and w != "/")).strip(" ,")
     titles, kinds = [], {}
     for name, _, _, title, _ in listing:
@@ -2595,8 +2411,8 @@ def database_facts(work):
 def established(work, styles):
     """How much each of `styles` is relied on, 0 to 1: the log of how many packages load it, as the database counts
     them ([`loads_of`]), against the most loaded one. 0 for all where no run is there."""
-    releases, known = releases_in(work / "tlpdb"), database_facts(work)
-    pages = results(known, {year: read(path) for year, path in releases.items()})["pages"] if known else {}
+    known = database_facts(work)
+    pages = results(known, releases_of(SATEX, work / "tlpdb"))["pages"] if known else {}
     found = loads_of(pages)
     loads = {name: len(found.get(f"{name}.sty", ())) for name in styles}
     top = math.log1p(max(loads.values(), default=0)) or 1
@@ -2604,12 +2420,9 @@ def established(work, styles):
 
 
 def symbols(satex, project, env):
-    """The symbols the playground's drawing pad matches against, each drawn in the font that sets it:
-    unicode-math's table of the installation in unicode-math's default font, and the icon packages'
-    commands in their own fonts, then what the symbol list shows beside them. Rows are
-    `[codepoint, name, class, description, font, package]`; a font is an index into `fonts`, a package the
-    one to load for the name (`satex` `providers`, else the table's own package). A symbol no font here
-    sets has font -1 and a seventh field, its index into `glyphs`: the bitmaps (see `comprehensive`) one after the other."""
+    """The symbols the drawing pad matches against: unicode-math's table in its default font, icon packages in theirs,
+    then the symbol list. A row is `[codepoint, name, class, description, font, package]`, plus an index into `glyphs`
+    (bitmaps) when no font sets it (font -1)."""
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
     fonts, rows = [], []
     def font(path):
@@ -2623,8 +2436,6 @@ def symbols(satex, project, env):
     if table and math_font:
         found = re.findall(r'\\UnicodeMathSymbol\{"([0-9A-Fa-f]+)\}\{(\\[A-Za-z]+)\s*\}\{\\math(\w+)\}\{([^}]*)\}', Path(table).read_text())
         math = [[int(c, 16), name, cls, about] for c, name, cls, about in found]
-        # the kernel's `\alpha` is math italic, as TeX sets a small Greek letter (`\mitalpha`), a capital
-        # `\Gamma` upright (`\mupGamma`)
         names = {n for _, n, *_ in math}
         italic = {n[4:]: c for c, n, cls, _ in math if n.startswith("\\mit") and cls == "alpha"}
         math += [[italic.get(n[4:], c) if "small" in about else c, "\\" + n[4:], cls, about] for c, n, cls, about in list(math)
@@ -2637,21 +2448,15 @@ def symbols(satex, project, env):
             provider = {}
         f = font(Path(math_font))
         rows += [[c, name, cls, about, f, provider.get(name, "unicode-math")] for c, name, cls, about in math]
-        # the plain text characters, which no list of commands shows: `?` is typed as it is, the special ones as TeX spells them
         spelled = {"#": r"\#", "$": r"\$", "%": r"\%", "&": r"\&", "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde", "^": r"\textasciicircum", "\\": r"\textbackslash"}
         rows += [[ord(c), spelled.get(c, c), "text", unicodedata.name(c).lower(), f, "kernel"] for c in map(chr, range(33, 127))]
     for package in ICON_PACKAGES:
-        # the icon's own name (`skull-crossbones`) is what a search finds it by
         rows += [[code, cmd, "icon", name.replace("-", " "), font(path), package] for cmd, code, path, name in icons(dist, package)]
-    # the emoji package's, a set of its own that the drawing pad leaves out unless asked (draw.js `DRAW.off`)
     noto = dist / "fonts/truetype/google/noto-emoji/NotoEmoji-Regular.ttf"
     rows += [[code, f"\\emoji{{{name}}}", "icon", about, font(noto), "emoji"] for code, name, about in emoji(dist)]
-    # the symbol list's rows: a command a font already sets only gains the packages the list gives it; the
-    # rest (text characters and commands, accents, other fonts' symbols) are drawn from the list's own page
     known, taken, glyphs = {}, {(r[1], r[5]) for r in rows}, {}
     for r in rows:
         known.setdefault(r[1], r)
-    # a cell of these tables shows a sample (an accent on letters, `\arg` as a word), not a symbol to draw
     sample = re.compile(r"(?<!Musical )Accents|Log-like|Alphabets")
     listing = comprehensive(dist)
     titles, kinds = categories(listing)
@@ -2670,9 +2475,7 @@ def release_anchors(changelog):
 
 
 def compile_stats(path):
-    """The landing page's line on compile speed: the benchmark page only, which has every number
-    and its spread (scripts/bench_compile.py). The page itself shows none: ratios this close to
-    latexmk's say little at a glance."""
+    """The landing page only links the benchmark page: compile speed ratios close to latexmk say little at a glance."""
     return '<p class="small"><a href="bench/index.html#compile">Compile benchmarks</a></p>'
 
 
@@ -2716,11 +2519,9 @@ def main():
                     help="reuse the files each package was listed to read across satex builds (a development loop: "
                          "a file a changed interpreter reads besides is missing from the bundle until --fresh)")
     args = ap.parse_args()
-    # The build makes the caches it ships itself: no satex run of it starts a background builder that
-    # outlives the build (`satex cache build --background`, cli/cache/background.rs).
+    # No satex run of the build may start a background cache builder, which would outlive the build.
     os.environ["SATEX_NO_SETUP"] = "1"
-    # Ctrl+C stops the build: the terminal signals the satex runs too, and worker threads must not
-    # start more of them, so the process ends at once instead of unwinding the main thread only.
+    # `os._exit` on Ctrl+C: unwinding only the main thread would let worker threads start more satex runs.
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, lambda number, _: os._exit(128 + number))
     global MINIFY, SCRATCH, BINARY, KEY, VIEW, FRESH, FAST, FROM_DISK, SATEX, SITE, EXAMPLES, LISTINGS_FILE, STAMP, DATABASE
@@ -2739,8 +2540,7 @@ def main():
     out.mkdir(parents=True)
     work.mkdir(parents=True, exist_ok=True)
     SCRATCH = work
-    # One state of the site's sources for the whole build: an edit made while it runs reaches the next one,
-    # never half of this one (a page from after the edit with a script from before it).
+    # Build from a copy of the sources, so an edit made meanwhile never mixes two states into one page.
     snapshot = work / "site-src"
     shutil.rmtree(snapshot, ignore_errors=True)
     shutil.copytree(SITE, snapshot, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -2792,7 +2592,6 @@ def main():
     stamp = os.environ.get("SOURCE_DATE_EPOCH")
     when = datetime.datetime.fromtimestamp(int(stamp), datetime.UTC) if stamp else datetime.datetime.now(datetime.UTC)
     built = when.date().isoformat()
-    # the version's hover says when this site was built, to the minute: a pre-release says which one it is
     release_title = f"{release_title}; built {when:%Y-%m-%d %H:%M} UTC"
 
     def shell(root):
@@ -2812,10 +2611,9 @@ def main():
     if args.database:
         if not TEXLIVE:
             sys.exit("no page: there are no package lists")
-        assets["docsearch"] = emit(out, "docs.json", b"[]")  # its search box finds no documentation: none is built
+        assets["docsearch"] = emit(out, "docs.json", b"[]")
         return database_page(out, lists_data, {**shell("../"), **chrome("../")})
     charts = mermaid(out, work)
-    # The Lean model: names and types from the environment, memoized while the sources stay the same.
     lean_src = ROOT / "semantics/lean"
     lean_files = sorted(lean_src.rglob("*.lean"), key=str) + [SITE / "export.lean"]
     lean_files = [p for p in lean_files if ".lake" not in p.parts]
@@ -2865,12 +2663,11 @@ def main():
             body = rewrite(markdown(text), src, table | lean_table, homepage, repo, out, "../" * dst.count("/"))
             if dst == "changelog.html":
                 body = re.sub(r"<li>(?:<p>)?<code>(feat|fix|perf|docs|build)</code>", lambda m: f'<li><span class="badge b-{m[1]}">{m[1]}</span>', body)
-                # the TeX Live versions an entry is for, as a second badge
                 body = re.sub(r'(<span class="badge b-\w+">\w+</span>)\s*<code>(TL [^<]+)</code>', r'\1<span class="badge b-tl">\2</span>', body)
                 body = bind_commit_links(commit_ranges(body))
             if dst == "wiki/formal-semantics.html":
                 body = formal(body)
-            body = code_blocks(tex_blocks(body, None if args.docs_only else args.satex.resolve(), work))
+            body = films_beside(code_blocks(tex_blocks(body, None if args.docs_only else args.satex.resolve(), work)))
             nav_html = chapter_nav(dst, order)
             body = body.replace("</h1>", "</h1>" + nav_html, 1) + nav_html if nav_html else body
             done.append((dst, names.get(dst) or title_of(text), body))
@@ -2901,7 +2698,6 @@ def main():
     check_described(args.satex.resolve(), work, [strip_banner((ROOT / src).read_text()) for src in table])
     md = lambda text: rewrite(markdown(text), "README.md", table, homepage, repo, out, "")
     parts = {"intro": md(intro(readme)), "install": md(install(readme))}
-    # The pages and the hover cards' satex runs beside the playground's, which they need none of.
     with concurrent.futures.ThreadPoolExecutor(2) as side:
         pages_done = side.submit(docs)
         scoped = side.submit(cards_scope, pages_done, dict(parts))
@@ -2910,7 +2706,6 @@ def main():
     save_listings()
     manifest["worker"] = minify_script(script("worker.js").decode())
     parts |= {"examples": shown, "manifest": json.dumps(manifest).replace("</", "<\\/"), "root": "../"}
-    # Hover cards: every code span naming a control sequence, on every page; the data of those names in one JSON.
     names, pending = set(), []
     for dst, title, body in written:
         body, found = marked(body, PREVIEW_NAMES())
@@ -2920,17 +2715,14 @@ def main():
         parts[key], found = marked(parts[key], PREVIEW_NAMES())
         names |= found
     card_data = sem.cards(names, formal.rows, lean, refs, *scoped.result(), {k.split(":", 1)[1]: v for k, v in PREVIEWS.items()}, sem.example_defs(pending))
-    # satex's own comment directives: no package defines them
     card_data.update((k, v) for k, v in sem.directive_cards(ROOT).items() if k in names)
     assets["cards"] = emit(out, "cs-cards.json", json.dumps(card_data, ensure_ascii=False, separators=(",", ":")).encode())
-    # the command line's help on every page's `satex …` lines (cli.js), from clap's command tree
     sections = [s for d in written for s in search_sections(*d)]
     if TEXLIVE:
         sections.append(["db/index.html#", "Database", "TeX Live and CTAN packages", "TeX Live releases, commands, signatures, effects, findings, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
     assets["docsearch"] = emit(out, "docs.json", json.dumps(sections, ensure_ascii=False, separators=(",", ":")).encode())
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
-    # a name without a card is plain code: a hover never says only that it knows nothing
     print(f"cards: names without a definition: {' '.join(sorted(set(names) - set(card_data)))}", file=sys.stderr)
     pending = [(dst, title, sem.unmark(body, card_data)) for dst, title, body in pending]
     parts = {k: sem.unmark(v, card_data) if isinstance(v, str) else v for k, v in parts.items()}
@@ -2954,10 +2746,8 @@ def main():
     page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts, "texlivecompat": compat}), side=False, kind="play")
     if TEXLIVE:
         database_page(out, lists_data, {**shell("../"), **chrome("../")})
-    # Draw alone, to embed: its own page without the site's chrome
     (out / "draw").mkdir(exist_ok=True)
     (out / "draw/index.html").write_text(minify_html(fill((SITE / "draw.html").read_text(), {**shell("../"), "symbols": manifest["symbols"]})))
-    # the library search alone, as Draw
     if not args.docs_only:
         (out / "search").mkdir(exist_ok=True)
         lib = emit(out, "library.json", library(args.satex.resolve(), work))
@@ -2986,13 +2776,11 @@ def main():
         prune_memo()
     with stage("offline bundle list"):
         offline(out)
-    # the showcase's captures follow the UI they show: stale ones are taken again from this build
     if not FAST and recapture(out):
         home()
     if args.precompress:
         with stage("gzip of the site"):
             precompress(out)
-    # a --fast build leaves out what the whole one after it makes
     if not FAST:
         (work / "left-out.txt").write_text("".join(f"{w}\n" for w in LEFT_OUT))
         if LEFT_OUT:
@@ -3041,16 +2829,12 @@ def database_window(data, db):
 
 
 def showcase(out, live, database=None, db=""):
-    """The landing page's showcase: per entry of showcase/shots.json its light and dark images
-    (showcase/capture.mjs takes them from a built playground), sized so the page never shifts, in a
-    window frame; a `before` image beside them, a looping video over them where the capture made one.
-    The small entries go into one card grid after the rest."""
+    """The landing page's showcase: each entry of showcase/shots.json with its light and dark captures, sized so the
+    page does not shift."""
     spec, src = json.loads((SITE / "showcase/shots.json").read_text()), SITE / "showcase/img"
     (out / "showcase").mkdir(exist_ok=True)
     size = lambda f: tuple(int.from_bytes(f.read_bytes()[o:o + 4], "big") for o in (16, 20))
 
-    # git holds only the sources (a PNG still, a WebM video); the smaller formats are derived here once per
-    # source, kept in the work directory, so a capture never commits five files
     derived_dir = SCRATCH / "showcase-derived"
     derived_dir.mkdir(parents=True, exist_ok=True)
     recipes = {
@@ -3090,24 +2874,18 @@ def showcase(out, live, database=None, db=""):
                     shutil.copy2(made, out / "showcase" / f"{vstem}.mp4")
             pics.append(f'<picture class="shot-{scheme}">{sources}'
                         f'<img src="showcase/{stem}-{scheme}.png" width="{width}" height="{height}" style="--w:{width};--h:{height}" alt="{alt if scheme == "light" else ""}" loading="lazy" decoding="async"></picture>')
-            # the video plays over its poster, the still: site.js loads it near the viewport, never under reduced motion
             if (src / f"{stem}-{scheme}.webm").exists():
-                # a demo loops over its first frame, the still: no gap and no jump when it starts over
                 again = f' loop poster="showcase/{still.name}?v={digest(still.read_bytes())[:8]}"' if loop else ""
                 pics.append(f'<video class="shot-video shot-{scheme}" width="{width}" height="{height}"{again} muted playsinline preload="none" aria-hidden="true" '
                             f'data-src="showcase/{vstem}"></video>')
         return "".join(pics)
 
-    # the capture as cut out, no title bar around it
     def window(stem, alt):
         return f'<div class="shot-win">{pictures(stem, alt)}</div>'
 
-    # TikZ is written with its italic k, as its manual does
     tikz = lambda text: text.replace("TikZ", "Ti<i class=\"tk\">k</i>Z")
-    # each entry's title links to it (`#shot-table`): site.js scrolls there and shows it
     title = lambda s: f'<h3><a class="shot-anchor" href="#shot-{s["name"]}">{tikz(html.escape(s["title"]))}</a></h3>'
     figures, cards = [], []
-    # a live window's demo (`"demo": name`): that capture plays in the window until a click makes it the editor
     has = lambda name: all((src / f"{name}-{scheme}.png").exists() for scheme in ("light", "dark"))
     demos = {s["demo"] for s in spec["shots"] if s.get("live") and s.get("demo") and has(s["demo"])}
     for s in spec["shots"]:
@@ -3116,13 +2894,9 @@ def showcase(out, live, database=None, db=""):
         if name in demos:
             continue
         if s.get("live"):
-            # a live editor in the same frame: until site.js starts the engine in view, the build's run of
-            # its text stands there, findings underlined and the typeset text beside
             lines, data = live[name]
             demo = f'<div class="live-demo">{pictures(s["demo"], "", loop=True)}</div>' if s.get("demo") in demos else ""
-            # the bar under the window: one slim row, the status and, while the demo plays, the button that ends it
             go = '<button type="button" class="live-demo-hint">Click to type yourself</button>' if demo else ""
-            # the window keeps the demo's aspect ratio while it plays: nothing below it moves
             ratio = ' style="--demo-ar: {} / {}"'.format(*size(src / f'{s["demo"]}-light.png')) if demo else ""
             figures.append(f'<figure class="shot shot-big shot-live" id="shot-{name}" data-name="{html.escape(s["file"])}"><div class="shot-stage"><div class="shot-win">'
                            f'<div class="live-grid"{ratio}><pre class="src live-src live-poster"><code>{lines}</code></pre><div class="ex-side typeset live-ts" aria-label="what SaTeX computes it typesets"></div>{demo}</div>'
@@ -3133,9 +2907,7 @@ def showcase(out, live, database=None, db=""):
             continue
         if not has(name):
             continue
-        # the link opens the example and, once its run is in, the widget the shot shows (playground.js `satexOpen`)
         w = s.get("open")
-        # an entry `on` an example shows its own text: the link carries it, as a permalink does (playground.js `restore`)
         hash = s["file"]
         if "on" in s:
             deflate = zlib.compressobj(9, wbits=-zlib.MAX_WBITS)
@@ -3144,7 +2916,6 @@ def showcase(out, live, database=None, db=""):
         hash += "".join(f"&{k}={urllib.parse.quote(str(v), safe='')}" for k, v in zip(("widget", "at", "k"), w or []))
         try_it = f"play/index.html#{hash}"
         tags = s.get("tags", ["Before", "After"])
-        # two captures of one dialog, the first behind the second and offset: its two pages at once
         if s.get("stack") and (src / f"{name}-back-light.png").exists():
             stage = f'<div class="shot-stack">{window(f"{name}-back", "")}{window(name, alt)}</div>'
         else:
@@ -3155,41 +2926,33 @@ def showcase(out, live, database=None, db=""):
             f'<figure class="shot{" shot-big" if s.get("big") or s.get("wide") else ""}{" shot-wide" if s.get("wide") else ""}" id="shot-{name}"><a class="shot-stage" href="{html.escape(try_it)}" tabindex="-1">{stage}</a>'
             f'<figcaption>{title(s)}{note}'
             f'<a class="shot-try" href="{html.escape(try_it)}">Try it in {"the playground" if "on" in s else html.escape(s["file"])} →</a></figcaption></figure>')
-    # the small entries: one grid of cards, side by side as far as the page is wide
     if database and (window_ := database_window(database, db)):
         after = next((i + 1 for i, f in enumerate(figures) if 'id="shot-tikz"' in f), len(figures))
         figures.insert(after, window_)
     return "\n".join(figures + [f'<div class="cards" role="region" aria-label="More of what SaTeX shows, {len(cards)} cards">{"".join(cards)}</div>'])
 
 
-# what a showcase capture shows: the playground's code and style, besides its example and its entry
 SHOT_SOURCES = ("escape.js", "tex.js", "playground.js", "lengths.js", "snapshot.js", "sketch.js", "strokes.js", "views.js", "bib.js", "dialogs.js", "layers.js", "pdfedit.js", "mathlayout.js", "actions.js", "refactor.js", "draw.js", "site.js", "style.css", "play.html", "quiet.mjs", "showcase/capture.mjs")
 
 
 def recapture(out):
-    """Takes again, from the built site in `out`, every showcase capture whose inputs changed since it was taken
-    (showcase/img/keys.json); the rest stay. Without Chromium or the encoders the last captures stay, with a warning.
-    SATEX_SHOTS=off skips it. Whether any capture is new."""
+    """Retakes the showcase captures whose inputs changed (showcase/img/keys.json) from the built site. Without Chromium
+    or the encoders the old ones stay. SATEX_SHOTS=off skips."""
     if os.environ.get("SATEX_SHOTS") == "off":
         return False
-    # the captures land in the repository, where the next build finds them, and in this build's snapshot
     spec, img = json.loads((SITE / "showcase/shots.json").read_text()), ROOT / "doc/site/showcase/img"
     keys_file = img / "keys.json"
     keys = json.loads(keys_file.read_text()) if keys_file.exists() else {}
     ui = b"".join(script(f) if f.endswith(".js") else (SITE / f).read_bytes() for f in SHOT_SOURCES)
     source = lambda s: next((d / s.get("on", s["file"]) for d in (EXAMPLES, ROOT / "samples") if (d / s.get("on", s["file"])).exists()), None)
     key = lambda s: digest(ui + json.dumps(s, sort_keys=True).encode() + source(s).read_bytes())
-    # an entry whose example is not there yet (a feature still to come) waits
     due = {s["name"]: key(s) for s in spec["shots"] if not s.get("live") and source(s)}
-    # entries that need the local compile server are taken against `satex-playground --dev` on this build, when it is
-    # built beside the satex binary (`cargo playground`); else they keep their last images
     play = SATEX.parent / "satex-playground" if SATEX else None
     served = {s["name"] for s in spec["shots"] if s.get("server")}
     needs_server = [] if play and play.is_file() else [n for n, k in due.items() if keys.get(n) != k and n in served]
     due = {n: k for n, k in due.items() if n not in needs_server}
-    # a capture that failed on these inputs waits for them to change: no retry on every build
     due = {n: k for n, k in due.items() if keys.get(n) not in (k, f"failed {k}") or keys[n] == k and not all((img / f"{n}-{c}.png").exists() for c in ("light", "dark"))}
-    # `cargo playground --dev` reuses an old build: an example changed since is not in it, so its shot would wait for what never comes
+    # `--dev` reuses an old build: a shot of an example changed since would wait for what never comes.
     built = (out / "play/index.html").read_text()
     by_name = {s["name"]: s for s in spec["shots"]}
     size = lambda n: len(source(by_name[n]).read_bytes())
@@ -3216,17 +2979,14 @@ def recapture(out):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(quiet, directory=str(out)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     began = time.monotonic()
-    # The recordings show how fast the playground is: taken on a busy machine they show a compile five times as slow
-    # as it is, and their browsers load it further. A busy machine (load over a quarter of the cores) keeps the last
-    # captures; SATEX_SHOTS=force takes them anyway.
+    # A busy machine records timings several times too slow, so the last captures are kept. `SATEX_SHOTS=force` overrides.
     cores = os.cpu_count() or 2
     if os.getloadavg()[0] > cores / 4 and os.environ.get("SATEX_SHOTS") != "force":
         server.shutdown()
         print(f"showcase: {len(due)} captures out of date, kept: the machine is busy (load {os.getloadavg()[0]:.1f} of {cores} cores); "
               "build again when it is idle, or SATEX_SHOTS=force", file=sys.stderr)
         return False
-    # browsers by what the machine has free now: about 3 GB each with the engine, two idle cores each, two at most;
-    # shots that compile one at a time, so no take waits for another's engine
+    # Each browser with the engine needs about 3 GB and two idle cores. Shots that compile run one at a time.
     idle = cores - os.getloadavg()[0]
     slots = max(1, min(2, available_memory() // (3 * 2**30), int(idle) // 2))
     if any(n in served for n in due):
@@ -3234,12 +2994,11 @@ def recapture(out):
     names, url = list(due), f"http://127.0.0.1:{server.server_address[1]}/"
     urls, playground = {}, None
     if any(n in served for n in names):
-        # a free port, then the playground server on it, the build's pages with this checkout's scripts
         import socket
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        playground = subprocess.Popen([str(play), "--dev", "--port", str(port), "--out", str(out.resolve())], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        playground = subprocess.Popen([str(play), "--dev", "--as-is", "--port", str(port), "--out", str(out.resolve())], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(600):
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/play/index.html", timeout=2).close()
@@ -3270,7 +3029,6 @@ def recapture(out):
     ok = re.findall(r"^ok +(\S+) (light|dark)", done.stdout, re.M)
     taken = [n for n in due if (n, "light") in ok and (n, "dark") in ok]
     keys.update((n, due[n] if n in taken else f"failed {due[n]}") for n in due)
-    # only the sources go into git, and a shot whose still barely changed keeps its files (no churn in the history)
     def alike(a, b):
         try:
             from PIL import Image, ImageChops, ImageStat
@@ -3283,7 +3041,6 @@ def recapture(out):
     for f in sorted(img.iterdir()):
         if f.name.split("-")[0] not in taken or f.suffix not in (".png", ".webm"):
             continue
-        # a video goes with its still: kept when the still is
         if same(f.with_suffix(".png")):
             continue
         shutil.copy2(f, repo / f.name)
@@ -3318,7 +3075,7 @@ def precompress(out):
     """`name.gz` beside each compressible file where it is smaller: what a server
     that compresses on the fly, as GitHub Pages does, would send."""
     for path in out.rglob("*"):
-        # a file another build removed meanwhile is skipped, never a failed build
+        # A file that another build removed meanwhile is skipped, never a failed build.
         try:
             if path.is_file() and path.suffix in COMPRESSIBLE and path.stat().st_size > 1024:
                 packed = gzip.compress(path.read_bytes(), compresslevel=9, mtime=0)
@@ -3331,7 +3088,6 @@ def precompress(out):
 if __name__ == "__main__":
     began = time.monotonic()
     main()
-    # where the time went: the satex runs' seconds against the build's, and the slowest runs
     took = sum(t for t, _ in RUNS)
     print(f"playground: {len(RUNS)} satex runs, {took:.0f} s of {JOBS} slots' time in {time.monotonic() - began:.0f} s; slowest: "
           + "; ".join(f"{t:.0f} s {c[:90]}" for t, c in sorted(RUNS, reverse=True)[:5]), file=sys.stderr)

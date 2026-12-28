@@ -83,14 +83,6 @@
     "match": "^(caret jumped|caret vanished|echo font|echo [\\d.]+px past)",
     "why": "the source is right; the formula's build replaces the preview drawn (the caret jumps), and the row's echo mixes the page's face with the formula's"
   },
-  "burst-3rows": {
-    "kind": "ux",
-    "owner": "playground echo layout (PDF typing preview)",
-    "since": "2026-11-23",
-    "accepted": "2026-12-27",
-    "match": "^caret jumped",
-    "why": "the source is right; the hyphenation points of the last words come after the last key and the row is set again only when the build lands: the caret jumps up to 43 px"
-  },
   "page-foot": {
     "kind": "ux",
     "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",

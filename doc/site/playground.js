@@ -288,6 +288,11 @@
    * it from the last finished run (crates/editor/src/lsp/mod.rs `serving`); what they cannot is asked again in the worker's order. */
   const MAIL_HEAD = 16; // bytes of the four Int32 slots before the message (worker.ts `mailTake`)
   const mailbox = self.crossOriginIsolated ? new SharedArrayBuffer(MAIL_HEAD + (1 << 22)) : null;
+  /** The answers to mailed questions (site.ts `satexAnswers`), read at the latest before the next key is handled. Its ring
+   * is a power of two: the byte counts wrap round. */
+  const answers = mailbox && new SharedArrayBuffer(8 + (1 << 16));
+  function mailRead() { if (answers) for (const m of self.satexAnswers(answers)) mailed(m); }
+  addEventListener('keydown', mailRead, true);
   function mailSend(message) {
     const h = new Int32Array(mailbox, 0, 4), bytes = new TextEncoder().encode(JSON.stringify(message));
     if (Atomics.load(h, 0) !== Atomics.load(h, 1) || bytes.length > mailbox.byteLength - MAIL_HEAD) return false;
@@ -775,7 +780,9 @@
     // so do an item's documentation and what is asked of a place: with the text it is asked of, which the run does not have (it began before the key)
     const placed = running > 0 && mailbox && /^textDocument\/(completion|hover|signatureHelp|definition)$/.test(method), offers = placed && params.textDocument.uri === uri();
     if (offers) message.params = { ...params, text: editor.text() };
-    if (!notify && running > 0 && mailbox && (read && soon || placed && read || offers || method === 'completionItem/resolve' || /^satex\/(hyphenate|break|holds)$/.test(method)) && mailFits(message)) {
+    // (the echo's questions are asked key by key: by mail also while nothing runs, the answer comes between two keys)
+    const echoed = /^satex\/(hyphenate|break|mathwidths|commandText|fontAt)$/.test(method);
+    if (!notify && mailbox && (echoed || running > 0 && (read && soon || placed && read || offers || method === 'completionItem/resolve' || method === 'satex/holds')) && mailFits(message)) {
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -13653,20 +13660,14 @@
     return { from, to, words, got: PE.glyphsAt(text, from, to, glyphs) };
   }
   /** Where the caret at `at` of `text`, in a formula of page `page` built from `text`, stands: the word and the boundary in
-   * it, after the last glyph read before it, else before the first read after it; null where the formula sets none. */
+   * it; null where the formula sets none. */
   function pdfMathCaret(text, at, page) {
-    const run = PE.mathRuns(text, Math.max(0, at - 4000), Math.min(text.length, at + 4000)).find((r) => r.kind && r.b <= at && at <= r.be);
+    const run = PE.formulaAt(text, at);
     if (!run) return null;
-    const { words, got } = pdfGlyphMap(text, page, state.file, pdfPos(text, at).line + 1, 0, at);
-    let best = /** @type {{ i: number, after: boolean, o: number } | null} */ (null);
-    for (const [i, g] of got.entries()) {
-      if (!g || g[0] < run.b || g[1] > run.be) continue;
-      const after = g[1] <= at;
-      if (!best || after && !best.after || after === best.after && (after ? g[1] >= best.o : g[0] < best.o)) best = { i, after, o: after ? g[1] : g[0] };
-    }
+    const { words, got } = pdfGlyphMap(text, page, state.file, pdfPos(text, at).line + 1, 0, at), best = PE.glyphBy(got, run, at);
     if (!best) return null;
-    const { i: n, after } = best, w = words.findLast(([, i]) => i <= n);
-    return [w[0], n - w[1] + (after ? 1 : 0)];
+    const w = words.findLast(([, i]) => i <= best.i);
+    return [w[0], best.i - w[1] + (best.after ? 1 : 0)];
   }
   /** The place in `text` of the boundary before character `k` of page word `w` (its end for the last), where `w` is of a
    * formula, a lone sign or a letter written with its accent (`\\"u`): the glyphs the page sets from the paragraph of SyncTeX's place `hit`, paired in order with
@@ -13883,21 +13884,23 @@
     return map;
   }
   /** A typed word's hyphenation points from the server's own hyphenation (`satex/hyphenate`: the last run's patterns,
-   * as it marks a set paragraph's words), asked once per word, null until the answer came: the next echo uses it. */
+   * as it marks a set paragraph's words), asked once per word, null until the answer came: the next echo uses it. The
+   * words of one draw go in one question, sent as it ends: a timer does not fire while the keys keep the page busy. */
   const pdfHyphAsked = new Map();
-  let pdfHyphWant = new Set(), pdfHyphTimer = 0;
+  const pdfHyphWant = new Set();
   function pdfHyphenate(word) {
     if (pdfHyphAsked.has(word)) return pdfHyphAsked.get(word);
+    if (!pdfHyphWant.size) queueMicrotask(pdfHyphSend);
     pdfHyphWant.add(word);
-    pdfHyphTimer ||= setTimeout(() => {
-      const words = [...pdfHyphWant];
-      pdfHyphWant = new Set(); pdfHyphTimer = 0;
-      for (const w of words) pdfHyphAsked.set(w, null);
-      lsp('satex/hyphenate', { textDocument: { uri: uri(state.root ?? state.file) }, words })
-        .then((r) => { if (Array.isArray(r)) words.forEach((w, i) => pdfHyphAsked.set(w, r[i])); else for (const w of words) pdfHyphAsked.delete(w); })
-        .catch(() => { for (const w of words) pdfHyphAsked.delete(w); });
-    }, 60);
     return null;
+  }
+  function pdfHyphSend() {
+    const words = [...pdfHyphWant];
+    pdfHyphWant.clear();
+    for (const w of words) pdfHyphAsked.set(w, null);
+    lsp('satex/hyphenate', { textDocument: { uri: uri(state.root ?? state.file) }, words })
+      .then((r) => { if (Array.isArray(r)) words.forEach((w, i) => pdfHyphAsked.set(w, r[i])); else for (const w of words) pdfHyphAsked.delete(w); })
+      .catch(() => { for (const w of words) pdfHyphAsked.delete(w); });
   }
   /** TeX's own lines for the echo (`satex/break`: the run's breaker over its TFM widths, ligatures, kerns, parameters
    * and patterns) as PE.reflow's `breaks` over the pieces `tagged` and the rows `later`: `words` the words from the
@@ -14364,7 +14367,7 @@
     // answer waits for the run's next pause, and one that came after a row overflowed set the row twice
     for (const t of [...para.map((t) => t.w[5]), ...g.text.slice(Math.max(0, P - 30), g.at).match(/\p{L}{4,}(?=[^\p{L}])/gu) ?? []]) { const word = t.normalize('NFKC'); if (word.length > 3 && !pdfHyphens().has(word)) pdfHyphenate(word); }
     const verb = !!PE.verbatimAt(g.text, g.at);
-    let w, cx, mathBox, set = null; // `set`: the display laid out again
+    let w, cx, mathBox, set = null, span = null; // `set`: the display laid out again; `span`: the caret's top and foot in a script
     // the build is the text: else the change is echoed (below), also one after the caret (an arrow key moved it back,
     // a key deleted at a word's end: the page still shows the deleted glyphs)
     // a change past the caret's paragraph (a table's column spec the widget wrote) is no text of its row: the paragraph
@@ -14515,6 +14518,7 @@
       let seen = A.e;
       for (const q of pieces) { const i = q.t ? g.text.indexOf(q.t, seen) : -1; if (i >= 0 && i < upto) { q.at = i; seen = i + q.t.length; } }
       const pre = g.at < A.e, before = typed(past ? upto : Math.max(A.e, g.at)), into = before.length - 1, tail = before.at(-1).n;
+      const script = past || pre ? null : PE.scriptCaret(g.text, g.at, pieces, into);
       // before or past the change the caret is in a word the page set: that word's character, where the page set it
       // (before) or wherever the flow laid it (past)
       const K = (past || pre) && para.find((t) => pre ? t.s <= g.at && g.at <= t.e && t.e <= A.e : t.s >= edit && t.s + dl <= g.at && g.at <= t.e + dl);
@@ -14630,7 +14634,7 @@
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
       // (rows of the paragraph the page ends short of the edge: set ragged, whatever the run made of it)
       // (a justified one reaches it on every row but the last and those a break in the source ends)
-      const short = [...Map.groupBy(onPage, (t) => Math.round(t.w[4])).values()].some((ts, i, rs) => rs[i + 1] && !forced(ts.at(-1).s, rs[i + 1][0].s) && right - Math.max(...pdfImgWords(img).filter((v) => pdfOnRow(v, ts[0].w) && v[1] < right).map((v) => v[3])) > 1);
+      const short = PE.textRows(onPage).some((ts, i, rs) => rs[i + 1] && !forced(ts.at(-1).s, rs[i + 1][0].s) && right - Math.max(...pdfImgWords(img).filter((v) => pdfOnRow(v, ts[0].w) && v[1] < right).map((v) => v[3])) > 1);
       if (skips && !one && !skips.right[1] && short) skips.right = [0, 1, 1, 0, 0];
       // the first line as TeX starts it: a centred row stands where its own width put it, a longer line from the margin
       const in0 = (ran?.indent ?? 0) * 72 / 72.27, first = para[0]?.w && pdfOnRow(para[0].w, w) ? in0 : 0;
@@ -14695,6 +14699,13 @@
         // the width of the parts before, measured with the word: the canvas's font is another one by now)
         const col = before.at(-1).t?.length ?? 0, q = fr.out.find((u) => u.ix === into && (u.cut == null || u.cut <= col && col <= u.cut + u.t.length));
         if (q && !past && !pre) { cx = q.x + tail - (q.lead ?? 0); if (r.n) w = r.n; }
+        // in a script as the build sets it: at its glyph, as low and as tall
+        const home = script && fr.out.find((u) => u.ix === script.ix);
+        if (home) {
+          const base = r.f.base, y = base - script.y * M.em;
+          cx = home.x + script.x * M.em - (home.lead ?? 0);
+          span = [y - (base - w[2]) * script.size, y + (w[4] - base) * script.size];
+        }
         const u = past && K && xK != null && fr.out.find((v) => v.w && v.w[0] === K.w[0] && Math.abs(v.w[4] - K.w[4]) < 1 && v.w[1] - 0.5 <= xK && xK <= v.w[3] + 0.5);
         if (u) { cx = u.x + xK - u.w[1]; w = r.n ?? r.w ?? w; }
         else if (pre && xK != null) { cx = xK; w = K.w; }
@@ -14767,7 +14778,8 @@
     c.page = w[0];
     // never the stand-in before a paragraph's first word: the word itself
     c.word = w[5] || !para[0]?.w ? w : set?.word ?? para[0].w;
-    img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${w[2] / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
+    const [top, foot] = span ?? [w[2], w[4]];
+    img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${top / ph * 100}%;height:${(foot - top) / ph * 100}%"></span>`);
     return true;
   }
   /** The start of the TikZ picture caret place `g` (pdfSeen) stands in, -1 outside one. */
@@ -15256,12 +15268,13 @@
   /** The run's metrics of math symbols (`satex/mathwidths`: their math codes, family fonts and TFM boxes, in em), by
    * face and glyph as mathlayout draws them, per run: each symbol a formula types asked once, the echo drawn again when
    * they come. Until then (and where the run knows none) the canvas measures the fallback font. A symbol asked again
-   * after a key keeps its last metrics until the answer: without them the gap after ∑ changed twice at every key. */
+   * after a run keeps its last metrics until the answer. */
   let pdfMathRun = { key: null, root: null, by: new Map(), asked: new Set() };
   function pdfMathWidths(src) {
     if (!texReady) return;
-    const key = runKey(), root = state.root ?? state.file;
-    if (pdfMathRun.key !== key) pdfMathRun = { key, root, by: pdfMathRun.root === root ? new Map(pdfMathRun.by) : new Map(), asked: new Set() };
+    // per run, not per text version (runKey): the keys typed while it is asked would drop each answer
+    const root = uri(state.root ?? state.file), key = `${root}@${runsOf}`;
+    if (pdfMathRun.key !== key) pdfMathRun = { key, root, by: pdfMathRun.root === root ? pdfMathRun.by : new Map(), asked: new Set() };
     const at = pdfMathRun, want = [];
     for (const tok of src.match(/\\[A-Za-z]+|[^\s{}^_\\$&#%~]/g) ?? []) {
       if (at.asked.has(tok)) continue;
@@ -15270,8 +15283,8 @@
       if (n?.t === 'char') want.push([tok, `${n.f} ${n.c}`]);
     }
     if (!want.length) return;
-    lsp('satex/mathwidths', { textDocument: { uri: uri(state.root ?? state.file) }, symbols: want.map(([t]) => t), size: 0 }).then((r) => {
-      if (at !== pdfMathRun || !Array.isArray(r)) return;
+    lsp('satex/mathwidths', { textDocument: { uri: root }, symbols: want.map(([t]) => t), size: 0 }).then((r) => {
+      if (!Array.isArray(r)) { for (const [t] of want) at.asked.delete(t); return; }
       const news = want.filter(([, k], i) => Array.isArray(r[i]) && String(at.by.get(k)) !== String(r[i]));
       want.forEach(([, k], i) => { if (Array.isArray(r[i])) at.by.set(k, r[i]); });
       if (news.length && pdfCaret) { pdfCaretDrawNow(); pdfCaretGhost(); }
@@ -17705,7 +17718,7 @@
     if (data.type === 'changed') diskChanged(data.files);
     if (data.type === 'unsaved') diskRefused(data.files);
     // a mailed question's answer: no run's turn in the worker's order
-    if (data.type === 'mail') for (const m of data.out) mailed(m);
+    if (data.type === 'mail') { mailRead(); for (const m of data.out) mailed(m); }
     if (data.type === 'lsp') {
       lspDone(data.req);
       // the run ended: a message here may start the next (`satex/refresh`), which must not hold back this one's findings
@@ -17908,7 +17921,7 @@
       given = { js, wasm, bundle };
     }
     // the editor and the project's text do not wait for the engine: what is asked of the worker meanwhile takes its turn after the start
-    engineUp = ask({ type: 'init', base, manifest, given, cancel: textsSent, mail: mailbox }, given ? Object.values(given).map((b) => b.buffer) : []).then((ready) => {
+    engineUp = ask({ type: 'init', base, manifest, given, cancel: textsSent, mail: mailbox, answers }, given ? Object.values(given).map((b) => b.buffer) : []).then((ready) => {
       booted = true;
       try { sessionStorage.removeItem('satex-recovered'); } catch {}
       timing('t-init', secs(performance.now() - started), 'time to fetch SaTeX and the pdfTeX kernel and set them up');

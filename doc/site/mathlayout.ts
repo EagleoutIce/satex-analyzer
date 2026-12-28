@@ -1,22 +1,13 @@
-// Math laid out from its TeX source for the live preview of typed math (playground.js draws it on the PDF), and the
-// script and spacing parameters the Typeset view's math takes (site.ts). Cosmetic only: the build sets the real formula.
-// TeX's rules (The TeXbook, Appendix G) over its noads, simplified where only a glyph's ink is known.
+// Lays out typed math for the live preview (playground.js) after The TeXbook, Appendix G, simplified, and gives the
+// Typeset view its script and spacing parameters (site.ts). The build sets the real formula.
 export {};
-/** A glyph `[text, x, y, scale, face, sy]` in em of the formula's size (`y` up from the baseline; face 'it' math italic,
- * 'rm' upright, 'bf' bold, 'sy' symbols, 'ex' large operators, 'ms' a math font's alphabets), `sy` its extra vertical stretch (delimiters);
- * a rule `[x, y, w, h]`; the box's width, height and depth about the baseline. */
 type Glyph = [string, number, number, number, string, number?];
-/** `br`: a formula in text's glue between the atoms of its outer list, from `at` to `next`, `mu` its TeX space (3 thin,
- * 4 medium: plus 2mu minus 4mu, 5 thick: plus 5mu; 0 in a script); with `pen` the line may break there at that penalty,
- * after a binary operator or relation (tex.web §767), the space then dropped. */
+/** `br`: the glue of the outer list where a line may break, with TeX's space `mu` (3, 4 or 5) and after bin or rel the
+    penalty `pen` (tex.web § 767). */
 type MBox = { g: Glyph[]; r: [number, number, number, number][]; w: number; h: number; d: number; br?: { at: number; next: number; mu: number; pen?: number }[] };
-/** Measures `t` in `face` at 1 em: its width, or `[width, height, depth, italic]` of its ink (`italic`, the glyph's
- * italic correction, where the run's font tells it). */
 type Metric = (t: string, face: string) => number | [number, number, number, number?];
-/** The font parameters TeX's math reads, in em: cmsy10's σ5..σ22, cmex10's ξ8..ξ13 (`\fontdimen`), and what the
- * preview adds: a math italic letter's italic correction, a script's space, how much wider the script fonts set
- * (cmr7 and cmmi7 over cmr10 and cmmi10 scaled down: `1` is 0.57 em against 0.5), and the width of cmex10's ∑ in text
- * and display and of its `=`, `+`, `≤` (cmr10, cmsy10; a fallback font's are narrower). */
+/** TeX's math font parameters in em (cmsy10 σ5..σ22, cmex10 ξ8..ξ13) plus widths the preview needs for its fallback
+    fonts. */
 const PARAMS = {
   xHeight: 0.430555, quad: 1, num1: 0.676508, num2: 0.393732, num3: 0.443731, denom1: 0.685951, denom2: 0.344841,
   sup1: 0.412892, sup2: 0.362892, sup3: 0.288889, sub1: 0.15, sub2: 0.247217, supDrop: 0.386108, subDrop: 0.05,
@@ -26,7 +17,6 @@ const PARAMS = {
   relPenalty: 500, binPenalty: 700,
 };
 type Params = typeof PARAMS;
-/** Styles: 0 display, 1 text, 2 script, 3 scriptscript; their sizes. */
 const SIZE = [1, 1, 0.7, 0.5];
 type Style = { s: number; c: boolean };
 const up = (st: Style): Style => ({ s: st.s < 2 ? 2 : 3, c: st.c });
@@ -42,7 +32,6 @@ const spaceMu = (a: string, b: string, script: boolean): number => {
   return c === '2' || c === '1' && !script ? 3 : c === '3' && !script ? 4 : c === '4' && !script ? 5 : 0;
 };
 
-/** A noad: its class, nucleus and scripts; `lim` true for `\limits`, false for `\nolimits`, unset for TeX's default. */
 type Noad = { k: string; n: Field; sup?: Field; sub?: Field; lim?: boolean };
 type Field =
   | { t: 'char'; c: string; f: string } | { t: 'text'; c: string; f: string } | { t: 'list'; l: Noad[] }
@@ -52,8 +41,6 @@ type Field =
   | { t: 'big'; c: string; size: number } | { t: 'grid'; rows: Noad[][][]; align: string; gap: number[]; st: number; l: string; r: string }
   | { t: 'space'; w: number; mu: boolean } | { t: 'style'; st: number } | { t: 'phantom'; a: Noad[]; h: boolean; v: boolean };
 
-/** The display-only fallback of the preview: a command's Unicode character, its face and its class. For drawing
- * only; what a command means is the build's. */
 let SYMS: Map<string, [string, string, string]> | null = null;
 function sym(name: string): [string, string, string] | undefined {
   SYMS ??= new Map(Object.entries({
@@ -68,12 +55,9 @@ function sym(name: string): [string, string, string] | undefined {
   }).flatMap(([fk, list]) => { const [f, k] = fk.split(' ') as [string, string], xs = list.split(' '); return xs.flatMap((x, j) => j % 2 ? [] : [[x, [xs[j + 1]!, f, k]] as [string, [string, string, string]]]); }));
   return SYMS.get(name);
 }
-/** Operator names set upright; those whose scripts are limits in display (`\lim`, `\max`), the others beside. */
 const OPNAME = /^(arc)?(sin|cos|tan|cot)h?$|^(sec|csc|log|ln|lg|exp|lim(inf|sup)?|max|min|sup|inf|det|dim|ker|deg|gcd|arg|Pr|hom|argmax|argmin)$/;
 const OPLIMITS = /^(lim(inf|sup)?|max|min|sup|inf|det|gcd|Pr|argmax|argmin)$/;
-/** Accents over a nucleus, as spacing characters; `wide` stretch over it. */
 const ACCENTS: Record<string, string> = { hat: 'ˆ', check: 'ˇ', tilde: '˜', acute: '´', grave: '`', dot: '˙', ddot: '¨', breve: '˘', bar: '¯', vec: '→', mathring: '˚', widehat: 'ˆ', widetilde: '˜', overrightarrow: '→', overleftarrow: '←' };
-/** Math alphabets: the first capital of each, the letters Unicode keeps elsewhere (ℬ, ℂ). */
 const ALPHA: Record<string, [number, number, string]> = {
   mathcal: [0x1d49c, 0x1d4b6, 'B ℬ E ℰ F ℱ H ℋ I ℐ L ℒ M ℳ R ℛ e ℯ g ℊ o ℴ'], mathscr: [0x1d49c, 0x1d4b6, 'B ℬ E ℰ F ℱ H ℋ I ℐ L ℒ M ℳ R ℛ e ℯ g ℊ o ℴ'],
   mathbb: [0x1d538, 0x1d552, 'C ℂ H ℍ N ℕ P ℙ Q ℚ R ℝ Z ℤ'], mathfrak: [0x1d504, 0x1d51e, 'C ℭ H ℌ I ℑ R ℜ Z ℨ'],
@@ -86,7 +70,6 @@ const alpha = (font: string, c: string): string => {
   if (font === 'mathbb' && /[0-9]/.test(c)) return String.fromCodePoint(0x1d7d8 + c.charCodeAt(0) - 48);
   return c;
 };
-/** Grids: per environment its delimiters, column alignment (repeated), column gap in em and cell style. */
 const GRIDS: Record<string, [string, string, string, number, number]> = {
   matrix: ['', '', 'c', 1, 1], pmatrix: ['(', ')', 'c', 1, 1], bmatrix: ['[', ']', 'c', 1, 1], Bmatrix: ['{', '}', 'c', 1, 1],
   vmatrix: ['|', '|', 'c', 1, 1], Vmatrix: ['‖', '‖', 'c', 1, 1], smallmatrix: ['', '', 'c', 0.5, 2], array: ['', '', 'c', 1, 1],
@@ -94,13 +77,10 @@ const GRIDS: Record<string, [string, string, string, number, number]> = {
   gathered: ['', '', 'c', 0, 0], split: ['', '', 'rl', 0, 0], subarray: ['', '', 'c', 0, 2],
 };
 
-/** `src`, math in TeX's notation, as noads. Never fails: a command half typed is its name, an open group runs to the end.
- * `rows`: a display's body (`align`, `gather`) whose `&` and `\\` make an aligned grid. */
 function parse(src: string, rows = false): Noad[] {
   let i = 0;
   const skip = () => { while (/\s/.test(src[i] ?? '')) i++; };
   const cmd = (): string => { const m = /^\\([A-Za-z@]+\*?|.?)/.exec(src.slice(i))!; i += m[0].length; return m[1]!; };
-  /** A group's text as written, or the next token's. */
   const raw = (): string => {
     skip();
     if (src[i] !== '{') { const m = /^\\(?:[A-Za-z@]+|.?)|^[^]?/.exec(src.slice(i))![0]; i += m.length; return m; }
@@ -111,14 +91,12 @@ function parse(src: string, rows = false): Noad[] {
     return t;
   };
   const opt = (): string | null => { skip(); if (src[i] !== '[') return null; const e = src.indexOf(']', i); const t = src.slice(i + 1, e < 0 ? src.length : e); i = e < 0 ? src.length : e + 1; return t; };
-  /** A delimiter after `\left`, `\big`: its character, '' for `.`. */
   const delim = (): string => {
     skip();
     if (src[i] === '\\') { const n = cmd(); return n === '{' || n === '}' ? n : n === '|' ? '‖' : sym(n)?.[0] ?? ''; }
     const c = src[i++] ?? '';
     return c === '.' ? '' : c;
   };
-  /** One argument: a group's noads, else the next atom's. */
   const arg = (face: string | null = null): Noad[] => {
     skip();
     if (i >= src.length || src[i] === '}') return [];
@@ -127,7 +105,6 @@ function parse(src: string, rows = false): Noad[] {
     return a ? [a] : [];
   };
   const ord = (n: Field, k = 'ord'): Noad => ({ k, n });
-  /** Noads up to `close` (or the end); in a grid also up to `&`, `\\` or `\end`, `stop` saying which ended it. */
   const list = (close: string | null, face: string | null, grid = false, fence = false): { l: Noad[]; stop: string } => {
     let l: Noad[] = [];
     let over: [Noad[], string] | null = null;
@@ -160,7 +137,6 @@ function parse(src: string, rows = false): Noad[] {
     return [ord({ t: 'frac', a, b: l, bar: n === 'over', l: lr[0], r: lr[1] }, 'inner')];
   };
   const chars = (f: Field): string => f.t === 'char' ? f.c : f.t === 'list' ? f.l.map((n) => chars(n.n)).join('') : '';
-  /** A grid environment's body, its cells split at `&` and its rows at `\\`. */
   const grid = (env: string): Field => {
     const [l, r, al, gap, st] = GRIDS[env] ?? GRIDS.matrix!;
     let align = al;
@@ -176,7 +152,6 @@ function parse(src: string, rows = false): Noad[] {
     if (rows.length > 1 && rows.at(-1)!.every((c) => !c.length)) rows.pop();
     return { t: 'grid', rows, align, gap: /rl/.test(al) ? [0, 2] : [gap], st, l, r };
   };
-  /** The next atom, or null for markup with no glyph; `one` reads a single character (`\frac12`). */
   const atom = (face: string | null, one: boolean): Noad | null => {
     skip();
     const c = src[i];
@@ -199,7 +174,6 @@ function parse(src: string, rows = false): Noad[] {
       if (n === 'overline' || n === 'underline') return ord({ t: 'line', over: n === 'overline', a: arg(face) });
       if (n === 'overbrace' || n === 'underbrace') return { k: 'op', n: { t: 'line', over: n === 'overbrace', a: arg(face) }, lim: true };
       if (n === 'left') {
-        // the body up to `\right` (or the end, still being typed), a `\middle` delimiter sized with the others
         const l = delim(), body: Noad[] = [];
         let r = '';
         for (;;) {
@@ -234,7 +208,6 @@ function parse(src: string, rows = false): Noad[] {
       if (s) return { k: s[2], n: { t: 'char', c: s[0], f: s[1] === 'it' && face === 'bf' ? 'bf' : s[1] }, ...(s[2] === 'op' && /^i*int$|^oint$/.test(n) ? { lim: false } : {}) };
       if (OPNAME.test(n)) return { k: 'op', n: { t: 'text', c: n, f: 'rm' }, ...(OPLIMITS.test(n) ? {} : { lim: false }) };
       if (/^[{}|#%&$_]$/.test(n)) return ord({ t: 'char', c: n === '|' ? '‖' : n, f: 'rm' }, n === '{' ? 'open' : n === '}' ? 'close' : 'ord');
-      // any other command (a user's macro, a name half typed): its name, upright
       return n ? ord({ t: 'text', c: n, f: 'rm' }) : null;
     }
     i++;
@@ -257,8 +230,6 @@ function parse(src: string, rows = false): Noad[] {
   return [ord(g)];
 }
 
-/** Math source `src` laid out: inline in text style, or `display`. `metric` measures a glyph; `params` override TeX's
- * font parameters (the run's own fonts, when the client has them). */
 function layout(src: string, metric: Metric, display = false, params: Partial<Params> = {}): MBox {
   const P = { ...PARAMS, ...params };
   const empty = (): MBox => ({ g: [], r: [], w: 0, h: 0, d: 0 });
@@ -267,7 +238,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     for (const [x, y, w, h] of b.r) into.r.push([x + dx, y + dy, w, h]);
     into.h = Math.max(into.h, b.h + dy); into.d = Math.max(into.d, b.d - dy);
   };
-  /** A glyph's width, height and depth at 1 em: measured, its height and depth guessed where only a width is. */
   const box = (t: string, f: string): [number, number, number, number?] => {
     const m = metric(t, f);
     if (Array.isArray(m)) return m;
@@ -275,12 +245,10 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     const h = /[()[\]{}|‖⟨⟩⌊⌋⌈⌉∑∏∐⋃⋂⨁⨂]/.test(t) ? 0.75 : /[∫∮∬]/.test(t) ? 0.8 : /[A-Z0-9bdfhklΓ-Ωβδζθλξ∂ℓ′]/.test(t) ? 0.694 : /^[+−=<>≤≥×±→←∈⋅∗]$/.test(t) ? 0.5 : PARAMS.xHeight;
     return [m, h, /[∫∮∬]/.test(t) ? 0.3 : d];
   };
-  /** A glyph at size `s`, stretched `sy`; a script's set wider, as its own font sets it, its height kept. */
   const glyph = (t: string, f: string, s: number, sy = 1): MBox => {
     const [w, h, d] = box(t, f), o = s === SIZE[3] ? P.scriptScript : s === SIZE[2] ? P.script : 1, y = sy / o;
     return { g: [y === 1 ? [t, 0, 0, s * o, f] : [t, 0, 0, s * o, f, y]], r: [], w: w * s * o, h: h * s * sy, d: d * s * sy };
   };
-  /** A delimiter at least `size` em tall (of size `s`), centered on the axis; nothing for ''. */
   const delimiter = (c: string, size: number, s: number): MBox => {
     if (!c) return { ...empty(), w: 0.12 * s };
     const [, h, d] = box(c, 'rm'), nat = (h + d) * s, k = Math.max(1, size / nat), wide = 1 + (k - 1) * 0.25;
@@ -290,7 +258,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     return out;
   };
   const hpack = (bs: MBox[]): MBox => { const out = empty(); for (const b of bs) { put(out, b, out.w, 0); out.w += b.w; } return out; };
-  /** Noads as a horizontal list in style `st0` (TeX's mlist to hlist). */
   const mlist = (noads: Noad[], st0: Style, top = false): MBox => {
     let st = st0;
     const atoms: { k: string; b: MBox; s: Style }[] = [];
@@ -323,7 +290,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
     if (br.length) out.br = br;
     return out;
   };
-  /** A nucleus in style `st`: its box and, for a single character, its italic correction. */
   const nucleus = (n: Field, st: Style, op: boolean): { b: MBox; char: boolean; ic: number } => {
     const s = SIZE[st.s]!;
     switch (n.t) {
@@ -331,14 +297,15 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
         if (op) {
           // a large operator: bigger in display, centered on the axis (rule 13)
           const integral = /[∫∮∬∭]/.test(n.c), [, h, d] = box(n.c, n.f), want = (st.s === 0 ? integral ? 2.22 : 1.4 : integral ? 1.11 : 1) * s, k = Math.max(0.9, want / (h + d) / s);
-          // a sum or product as wide as TeX's summation sign at least, the glyph centered in it
-          const g = glyph(n.c, n.f, s * k), out = empty(), w = /[∑∏∐]/.test(n.c) ? Math.max(g.w, (st.s === 0 ? P.opDisplay : P.opText) * s) : g.w;
+          // as wide as the run's font sets it (wider in display), else a sum or product as wide as TeX's summation sign
+          // at least, the glyph centered in it
+          const wide = st.s === 0 ? P.opDisplay / P.opText : 1, known = box(n.c, n.f)[3] != null;
+          const g = known ? glyph(n.c, n.f, s * wide, k / wide) : glyph(n.c, n.f, s * k), out = empty();
+          const w = !known && /[∑∏∐]/.test(n.c) ? Math.max(g.w, (st.s === 0 ? P.opDisplay : P.opText) * s) : g.w;
           put(out, g, (w - g.w) / 2, P.axis * s - (g.h - g.d) / 2);
           out.w = w;
-          // after it is centered it counts as a box, not a character (its scripts drop from its top and bottom)
           return { b: out, char: false, ic: integral ? 0.1 * (out.h + out.d) : 0 };
         }
-        // a relation or operator sign as wide as Computer Modern sets it at least (a fallback's `=` is narrower)
         const g = glyph(n.c, n.f, s), sign = /^[=+−<>×±∓≤≥≡∼≈]$/.test(n.c) ? P.sign * s : 0;
         if (sign > g.w) { const out = empty(); put(out, g, (sign - g.w) / 2, 0); out.w = sign; return { b: out, char: true, ic: 0 }; }
         return { b: g, char: true, ic: n.f === 'it' ? (box(n.c, n.f)[3] ?? P.italic) * s : 0 };
@@ -390,7 +357,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
       case 'acc': {
         // rule 12: the accent over the nucleus, as high as the nucleus passes the x-height
         const x = mlist(n.a, { s: st.s, c: true }), single = n.a.length === 1 && n.a[0]!.n.t === 'char' && !n.a[0]!.sup && !n.a[0]!.sub;
-        // an arrow (`\vec`) scaled down to the nucleus, a wide accent stretched over it
         const arrow = /[→←]/.test(n.c), [aw] = box(n.c, 'rm'), fit = x.w / (aw * s), k = arrow ? Math.max(0.5, Math.min(1, fit)) : 1, sx = n.wide ? Math.max(1, fit * (arrow ? 1 : 0.9)) : 1;
         const a = glyph(n.c, 'rm', s * k * sx, 1 / sx), out = empty(), skew = single && (n.a[0]!.n as { f: string }).f === 'it' ? 0.08 * s : 0;
         put(out, x, 0, 0);
@@ -414,8 +380,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
         return { b: hpack([delimiter(n.l, size, s), body, delimiter(n.r, size, s)]), char: false, ic: 0 };
       }
       case 'grid': {
-        // an array: cells in its style, columns as wide as their widest cell, rows a baseline skip apart at least,
-        // centered on the axis
         const cs: Style = { s: Math.max(st.s, n.st === 0 ? st.s : n.st), c: false }, S = SIZE[cs.s]!;
         const cells = n.rows.map((r) => r.map((c) => mlist(c, n.st === 0 ? { s: 0, c: false } : cs)));
         const cols = Math.max(1, ...cells.map((r) => r.length)), widths = Array.from({ length: cols }, (_, j) => Math.max(0, ...cells.map((r) => r[j]?.w ?? 0)));
@@ -430,7 +394,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
           y -= d;
         });
         out.w = widths.reduce((a, w, j) => a + w + (j < cols - 1 ? gap(j) : 0), 0);
-        // the whole grid shifted so its middle sits on the axis
         const mid = (out.h - out.d) / 2, shifted = empty();
         put(shifted, out, 0, P.axis * S - mid);
         shifted.w = out.w;
@@ -485,8 +448,6 @@ function layout(src: string, metric: Metric, display = false, params: Partial<Pa
   const fieldList = (f: Field): Noad[] => f.t === 'list' ? f.l : [{ k: 'ord', n: f }];
   return mlist(parse(src, display), { s: display ? 0 : 1, c: false }, !display);
 }
-/** Formula `b` cut at its glue (`br`): each part its glyphs and rules moved to start at 0, its width, and after every
- * part but the last the glue to the next (`space` em, `mu`) and, where the line may break there, its penalty. */
 function parts(b: MBox): { box: MBox; pen?: number; space?: number; mu?: number }[] {
   const cuts = b.br ?? [], out: { box: MBox; pen?: number; space?: number; mu?: number }[] = [];
   let from = 0;
@@ -500,42 +461,31 @@ function parts(b: MBox): { box: MBox; pen?: number; space?: number; mu?: number 
   return out;
 }
 
-/** The Typeset view's math as CSS custom properties from the same parameters: scripts at script size, raised by
- * TeX's text-style sup shift and lowered by its sub shift (in em of the script), the spaces about binary operators,
- * relations and punctuation, a display operator's size. */
 function css(params: Partial<Params> = {}): Record<string, string> {
   const P = { ...PARAMS, ...params }, sc = SIZE[2]!, em = (x: number) => `${+x.toFixed(3)}em`;
   return {
     '--m-script': String(sc), '--m-sup': em(P.sup2 / sc), '--m-sub': em(-P.sub1 / sc),
     '--m-bin': em(4 / 18), '--m-rel': em(5 / 18), '--m-punct': em(3 / 18), '--m-op': String(1.4),
-    // stacked scripts: the column raised by sup2, its rows sup2 + sub2 apart (in lines of the script's size)
     '--m-sup2': em(P.sup2), '--m-stack': String(+((P.sup2 + P.sub2) / sc).toFixed(3)),
   };
 }
-/** Commands set from an argument, with the sample a completion item draws them on (`\\frac` as a/b). */
 const SAMPLE: [RegExp, string][] = [
   [/^([dt]?frac|cfrac)$/, '{a}{b}'], [/^[dt]?binom$/, '{n}{k}'], [/^sqrt$/, '{x}'], [/^(overline|underline|overbrace|underbrace)$/, '{x}'],
   [/^(mathbf|boldsymbol|bm|mathit|mathrm|mathsf|mathtt)$/, '{x}'], [/^(mathcal|mathscr|mathbb|mathfrak)$/, '{A}'],
 ];
-/** The sample `\\name` is drawn on, null for a command the preview does not know as math. */
 const sampleOf = (name: string): string | null => {
   if (sym(name) || OPNAME.test(name)) return `\\${name}`;
   if (ACCENTS[name]) return `\\${name}{a}`;
   const s = SAMPLE.find(([re]) => re.test(name));
   return s ? `\\${name}${s[1]}` : null;
 };
-/** Whether the preview knows `name` as a math command: a symbol, an operator name, an accent, a fraction, a math alphabet. */
 const isMath = (name: string): boolean => sampleOf(name) != null;
-/** A rough metric: half an em a character (an operator's glyph wider), ascenders 0.7, descenders 0.2. */
 const roughMetric: Metric = (t, face) => [[...t].length * (face === 'ex' ? 0.9 : 0.55), face === 'ex' ? 0.75 : 0.7, face === 'ex' ? 0.25 : 0.2];
 const xml = self.satexEsc;
-/** Math command `name` drawn small as an SVG string, in `currentColor` so it follows the theme: `\\sum` as ∑, `\\frac`
- * as a/b. Null for a command the preview does not know as math. */
 const preview = (name: string, metric: Metric = roughMetric): string | null => {
   const src = sampleOf(name);
   return src ? svgOf(src, name, metric) : null;
 };
-/** Math `src` drawn as an SVG string in `currentColor`, labelled `label`. */
 function svgOf(src: string, label: string, metric: Metric = roughMetric, display = false): string {
   const b = layout(src, metric, display), pad = 0.08, w = b.w + 2 * pad, h = b.h + b.d + 2 * pad, f = (x: number) => +x.toFixed(3);
   const face = (k: string) => k === 'it' ? ' font-style="italic"' : k === 'bf' ? ' font-weight="bold"' : '';
@@ -544,16 +494,12 @@ function svgOf(src: string, label: string, metric: Metric = roughMetric, display
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${f(w)} ${f(h)}" width="${f(w)}em" height="${f(h)}em" fill="currentColor" font-family="'Latin Modern Math','STIX Two Math','Cambria Math',serif" role="img" aria-label="${xml(label)}">${glyphs.join('')}${rules.join('')}</svg>`;
 }
 
-// A formula built from templates (the Draw dialog's formula bar): its LaTeX `src` and a selection `at`..`to`. A slot
-// is an empty group `{}` or an empty matrix cell; a template puts the selection into its first slot (`#`).
 type Formula = { src: string; at: number; to: number };
 const TEMPLATES: Record<string, string> = {
   frac: '\\frac{#}{}', sup: '^{#}', sub: '_{#}', sqrt: '\\sqrt{#}', sum: '\\sum_{#}^{}', int: '\\int_{#}^{}', paren: '\\left(#\\right)',
   matrix: '\\begin{pmatrix}#&\\\\&\\end{pmatrix}',
 };
-/** The slots of `src` as caret offsets: inside `{}`, in an empty cell of a matrix. */
 const slots = (src: string) => [...src.matchAll(/\{\}|(?<=&|\\\\|\\begin\{pmatrix\})[ ]*(?=&|\\\\|\\end\{pmatrix\})/g)].map((m) => m.index! + (m[0] === '{}' ? 1 : 0));
-/** Tab: the next slot after the caret; without one, out of the group the caret is in (past its `}`), else the end. */
 const next = (f: Formula): Formula => {
   let at = slots(f.src).find((i) => i > f.at);
   for (let i = f.at, d = 0; at == null && i < f.src.length; i++) {
@@ -564,46 +510,33 @@ const next = (f: Formula): Formula => {
   at ??= f.src.length;
   return { src: f.src, at, to: at };
 };
-/** `text` with a blank between a command's name and a letter that would run into it (`\\alpha x`). */
 const join = (a: string, b: string) => a + (/\\[A-Za-z]+$/.test(a) && /^[A-Za-z]/.test(b) ? ' ' : '') + b;
-/** `text` put in place of the selection, the caret after it. */
 const put = (f: Formula, text: string): Formula => {
   const head = join(f.src.slice(0, f.at), text), src = join(head, f.src.slice(f.to));
   return { src, at: head.length, to: head.length };
 };
-/** Template `kind` around the selection; the caret in its first slot when nothing was selected, else in the next one.
- * A script goes after the selection, which stays its base. */
 const wrap = (f: Formula, kind: string): Formula => {
   const t = TEMPLATES[kind]!, sel = f.src.slice(f.at, f.to), script = kind === 'sup' || kind === 'sub';
   const [pre, post] = t.split('#') as [string, string], body = script ? `${sel}${pre}` : `${pre}${sel}`;
   const g = put(f, body + post), at = g.at - post.length, more = slots(g.src).find((i) => i > at);
-  // a selection put in: on to the template's next slot, or past the template without one
   const to = !sel || script ? at : more ?? g.at;
   return { src: g.src, at: to, to };
 };
-/** Clean LaTeX: Unicode symbols as commands, empty scripts dropped, a one-token script without braces (`x^2`,
- * `_\\alpha`), single blanks, trimmed. */
-/** The command the preview's table names first for character `c` (`α` → `alpha`), for non-ASCII characters. */
 let NAMES: Map<string, string> | null = null;
 const nameOf = (c: string) => {
   if (!NAMES) { sym('alpha'); NAMES = new Map(); for (const [n, [ch]] of SYMS!) if (/[^\x00-\x7f]/.test(ch) && !NAMES.has(ch)) NAMES.set(ch, n); }
   return NAMES.get(c);
 };
 const clean = (src: string): string => {
-  // a symbol typed as Unicode (`α`, `≤`) as its command: pdfTeX's math has no Unicode input
   src = src.replace(/([^\x00-\x7f])(?=([A-Za-z])?)/gu, (c, _, after) => { const n = nameOf(c); return n ? `\\${n}${after ? ' ' : ''}` : c; });
-  // an empty script goes, nested ones too (`^{_{}}`); a command's name before it keeps its blank to a letter after
   let s = src, was;
   do { was = s; s = s.replace(/[\^_]\{\s*\0*\s*\}/g, '\0'); } while (s !== was);
   s = s.replace(/(\\[A-Za-z]+)\0+(?=[A-Za-z])/g, '$1 ').replace(/\0/g, '');
   s = s.replace(/([\^_])\{\s*(\\[A-Za-z]+|[^{}\\\s])\s*\}([A-Za-z]?)/g, (_, op, tok, after) => op + tok + (after && /[A-Za-z]$/.test(tok) ? ' ' : '') + after);
-  // a matrix: one blank around its cells' `&` and `\\`, and inside its begin and end
   s = s.replace(/[ \t]+/g, ' ').replace(/ ?((?<!\\)&|\\\\) ?/g, ' $1 ').replace(/(\\begin\{\w*matrix\}) ?/g, '$1 ').replace(/ ?(\\end\{\w*matrix\})/g, ' $1');
   return s.replace(/ {2,}/g, ' ').trim();
 };
-/** The formula drawn: empty slots as boxes. */
 const formulaSvg = (src: string, metric: Metric = roughMetric) =>
   svgOf(src.replace(/\{\}/g, '{\\Box}').replace(/(&|\\\\|\\begin\{pmatrix\})[ ]*(?=&|\\\\|\\end\{pmatrix\})/g, '$1\\Box') || '\\Box', clean(src), metric);
 self.satexMath = { layout, parts, parse, css, PARAMS, spaceMu, isMath, preview, sym, formula: { TEMPLATES, slots, next, put, wrap, clean, svg: formulaSvg } };
-// the Typeset view's math reads them (style.css falls back to the same values where this script is not loaded)
 if (self.document) for (const [k, v] of Object.entries(css())) document.documentElement.style.setProperty(k, v);
