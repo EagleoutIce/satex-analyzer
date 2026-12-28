@@ -1,13 +1,12 @@
 name: CI
 
-# A pull request used to run twice, once for the push and once for itself.
+# Once per change: a pull request must not run for its push as well.
 on:
   push:
     branches: [main]
   pull_request:
-  # The full tier: several TeX Live versions and the exhaustive compliance
-  # cross product.  Too slow for every push, so it runs at release time, and
-  # workflow_dispatch lets it be run by hand without cutting a release.
+  # The full tier (several TeX Live versions, the exhaustive compliance cross product) is too slow for every push, so it
+  # runs at release time or by hand.
   release:
     types: [published]
   workflow_dispatch:
@@ -16,7 +15,6 @@ permissions:
   contents: read
   actions: read
 
-# A new push replaces the running run of the same ref.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
@@ -27,8 +25,7 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  # Which job groups the change concerns (scripts/ci-changes.sh), so a
-  # change to, say, the VS Code extension alone runs no Rust tests.
+  # a change to, say, the VS Code extension alone runs no Rust tests
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
@@ -61,7 +58,6 @@ jobs:
               [[ -z "$passed" ]] || for i in 1 2 3; do git fetch --depth=1 origin "$passed" && base=$passed && break; sleep 5; done ;;
           esac
           scripts/ci-changes.sh "$base" > changes
-          # A tree a same-repository pull request already passed is not tested again.
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           passed=0
@@ -76,8 +72,7 @@ jobs:
           fi
           tee -a "$GITHUB_OUTPUT" < changes
 
-  # Builds once what every Linux shard needs: the test binaries and the kernel caches. The shards
-  # restore both from GitHub's cache and only run tests, no compiler, no kernel interpreted again.
+  # Built once: the shards restore the test binaries and kernel caches and only run tests.
   build-linux:
     name: Build the tests and kernels
     needs: changes
@@ -89,7 +84,6 @@ jobs:
     outputs:
       binaries: tests-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      # Lua and LPeg are compiled from C; the TeX Live image has no compiler.
       - name: Install a C toolchain
         run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential poppler-utils jq
 
@@ -143,9 +137,7 @@ jobs:
             target/ci/times.txt
           key: tests-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # A kernel cache file carries the key of the source it was built by (build.rs's digest of the
-      # non-reporting src/, format::cache_key). The binary prints that key, so the CI cache has
-      # the very same one: an edit to lints, the CLI or the LSP reuses the kernels.
+      # The cache key is the one the binary prints (format::cache_key), so an edit to lints, the CLI or the LSP reuses the kernels.
       - name: The kernels' key
         id: guard
         run: |
@@ -176,16 +168,14 @@ jobs:
             target/scratch/test-kernel
           key: ${{ steps.kernels.outputs.cache-primary-key }}
 
-  # Quick tier: every push and pull request, current TeX Live only.
   quick-linux:
     name: Test ubuntu-latest (${{ matrix.shard }})
     needs: [changes, build-linux]
     if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    # A shard runs prebuilt tests on prebuilt kernels: minutes. The limit stops a hang.
+    # the limit stops a hang
     timeout-minutes: 60
-    # The TeX Live image already holds a full installation, which the
-    # engine-dependent tests need; installing one with apt takes minutes.
+    # installing TeX with apt would take minutes
     container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
     strategy:
       fail-fast: false
@@ -196,7 +186,6 @@ jobs:
       IT_BIN: ${{ github.workspace }}/target/ci/it-bin
       LIB_BINS: ${{ github.workspace }}/target/ci/lib-bins
     steps:
-      # The differential tests read pdflatex's output with pdftotext.
       - name: Install poppler
         run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends poppler-utils
 
@@ -228,7 +217,6 @@ jobs:
             target/scratch/test-kernel
           key: kernels-TL2025-${{ steps.guard.outputs.key }}-${{ hashFiles('Cargo.lock') }}
 
-      # Tests write beside the build: CARGO_TARGET_TMPDIR names this directory.
       - name: Prepare
         run: mkdir -p target/ci/tmp
 
@@ -269,7 +257,7 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci-test.sh reds
 
-      # A red may fail, never crash: a red that ended the test binary hid a stack overflow once.
+      # A known red may fail but not crash: a crash ends the test binary and hides the other results.
       - name: No crash in the known reds
         if: matrix.shard == 'compliance'
         run: |
@@ -278,11 +266,16 @@ jobs:
   # Where TeX Live is the release the answers in tests/compliance were stored for: elsewhere there is nothing to
   # compare them with. A new TeX Live is a new image here and `SATEX_COMPLIANCE=record`.
   answers:
-    name: The stored answers are the engines'
+    name: The stored answers are the engines' (${{ matrix.part }})
     needs: [changes, build-linux]
     if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # the parts of one job run past its limit on a runner's cores
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/2', '2/2']
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -303,7 +296,7 @@ jobs:
           SATEX_REQUIRE_TEX: '1'
           SATEX_COMPLIANCE: required
           IT_BIN: ${{ github.workspace }}/target/ci/it-bin
-        run: bash scripts/ci-test.sh compliance
+        run: bash scripts/ci-test.sh compliance ${{ matrix.part }}
 
   # What the shards measured, for the next run's deal. In the shards' image: it has no zstd, and a cache
   # saved by a job that has it is not found here.
@@ -401,8 +394,7 @@ jobs:
         if: steps.test.outcome == 'failure'
         run: echo "::warning title=Newest TeX Live::tests fail on texlive/texlive:latest, see the Test step's log"
 
-  # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only
-  # the release tier has them.
+  # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only the release tier has them.
   other:
     name: Test ${{ matrix.os }}
     needs: changes
@@ -451,8 +443,7 @@ jobs:
         shell: bash
         run: kpsewhich latex.ltx
 
-      # .gitattributes keeps text files LF; a CRLF checkout broke the Lua
-      # tests here once, so fail early and say why if it ever comes back.
+      # The Lua tests break on a CRLF checkout, so fail early if .gitattributes stops keeping text files LF.
       - name: The checkout has LF line ends
         shell: bash
         run: |
@@ -461,21 +452,15 @@ jobs:
             exit 1
           fi
 
-      # Most other modules assume a LaTeX kernel without saying so and fail
-      # rather than skip when scheme-basic is missing a package; these are
-      # the ones that either need no distribution or only what scheme-basic
-      # carries, plus the four the brief calls out by name.
-      # `distribution_guard::` reports what is left out of this list.
-      #
-      # All integration tests build into one `it` binary; libtest filters
-      # (`module::`) pick the modules, and `--lib` runs unfiltered so it
-      # needs its own invocation.
+      # Only the modules that need no distribution or only what scheme-basic has, as most others assume a LaTeX kernel and fail
+      # on a missing package. `distribution_guard::` reports what is left out. All integration tests are one `it` binary, so the
+      # module filters select from it and `--lib` needs its own run.
       - name: Test
         shell: bash
         env:
           SATEX_REQUIRE_TEX: '1'
         run: |
-          # the integration tests run after failed unit tests too: one round shows every failure
+          # Integration tests run even after unit tests fail, so one round shows every failure.
           failed=0
           cargo test --locked --profile ci --no-fail-fast --workspace --lib --bins --test library --test apart || failed=1
           bash scripts/ci-test.sh quick \
@@ -527,7 +512,6 @@ jobs:
           path: passed
           retention-days: 30
 
-  # Release tier: older TeX Live versions, whose engines answer the compliance cases.
   full-linux:
     name: Full ubuntu-latest ${{ matrix.tl }} (${{ matrix.shard }})
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
@@ -537,10 +521,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Prebuilt images: an install would cost minutes per cell, a pull
-        # costs seconds.  Historic images are maintained monthly, so these
-        # tags stay resolvable.  Three versions, spanning current down to
-        # an install base several years old.
+        # Historic images are maintained monthly, so these tags stay resolvable.
         tl: [current, TL2022, TL2019]
         include:
           - tl: current
@@ -610,8 +591,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      # Pinned: `-D warnings` on a floating toolchain fails the day clippy
-      # grows a lint, on a commit that changed nothing.
+      # Pinned, as `-D warnings` on a floating toolchain fails the day clippy grows a lint.
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.98.1
@@ -652,7 +632,6 @@ jobs:
           node-version: 22
       - run: npm audit --package-lock-only --audit-level=high
         working-directory: editors/vscode
-      # the vendored Lua and LPeg are the upstream releases plus SATEX.patch
       - run: scripts/check-vendor.sh
 
   site-check:
@@ -664,13 +643,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      # views.test.mjs bundles the TypeScript with esbuild, as the Pages build does
       - run: npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 && echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
       - run: ./scripts/typecheck-site.sh
       - run: node --check doc/site/playground.js
-      # a script that does not parse fails here, not after the site is built
+      # A script that does not parse should fail here, not after the site is built.
       - run: for f in doc/site/*.mjs doc/site/e2e/*.mjs; do node --check "$f" || exit 1; done
-      - run: node doc/site/views.test.mjs
+      # These need satex: texdb-test.yml and pages.yml run them.
+      - run: node doc/site/views.test.mjs --except texlive
 
   link-check:
     name: Check documentation links
@@ -732,12 +711,8 @@ jobs:
           path: .lycheecache
           key: lychee-${{ github.sha }}
 
-  # A `tex.web § N` / `etex.ch \`identifier\`` citation names a module number
-  # or an identifier, never a line, so this re-resolves every one against the
-  # *current* upstream commit (`satex-doc --check-citations`, in
-  # crates/docs/src/main.rs) and fails if a citation no longer resolves at all,
-  # or now resolves to a different line than what is checked in
-  # (doc/src/tex-web-sections.tsv, doc/src/tex-web-sha.txt, SEMANTICS.md).
+  # Citations name a module number or identifier, never a line, so each is re-resolved against the current upstream commit and
+  # fails if it no longer resolves, or to another line than checked in.
   citation-drift:
     name: Check citations against upstream
     needs: changes

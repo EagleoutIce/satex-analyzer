@@ -1,11 +1,7 @@
 name: Bench
 
-# CPU and wall time, memory, steps and forks of the benchmark documents (benches/docs.txt), each a whole build,
-# one entry per release in doc/site/bench/data.json, and `satex compile` against latexmk
-# (benches/compile.txt, doc/site/bench/compile.json), shown on the site's Benchmarks page. A
-# release's changelog section and notes get the figures against the release before
-# (scripts/bench_notes.py).
-# The release workflow dispatches it for the tag, from main: a tag's copy of this file never changes.
+# Per release figures of the benchmark documents and of `satex compile` against latexmk, for the site's Benchmarks page and
+# the changelog. Dispatched for the tag from main: a tag's copy of this file never changes.
 on:
   workflow_dispatch:
     inputs:
@@ -67,14 +63,12 @@ jobs:
           echo "version=${VERSION#v}" >> "$GITHUB_OUTPUT"
           python3 scripts/bench.py --satex target/release/satex --version "${VERSION#v}" --commit "$(git rev-parse --short HEAD)" --data bench-data.json
 
-      # A regression is a warning on the run, listed on the benchmark page
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ always() && hashFiles('bench-data.json') != '' }}
         with:
           name: bench
           path: bench-data.json
 
-  # `satex compile` against latexmk on the same runner (scripts/bench_compile.py): relative figures
   compile:
     runs-on: ubuntu-latest
     timeout-minutes: 300

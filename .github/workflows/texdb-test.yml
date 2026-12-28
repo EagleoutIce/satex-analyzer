@@ -8,9 +8,15 @@ on:
       - "scripts/pkgdb/**"
       - "scripts/*texdb*"
       - "scripts/tlpdb_site.py"
+      - "scripts/texmap.py"
+      - "scripts/texwords.py"
+      - "scripts/test_*.py"
+      - "crates/tex/src/plugins/provider/**"
+      - "crates/cli/src/cli/package_list.rs"
       - "tests/texdb/**"
       - "doc/site/build.py"
       - "doc/site/texlive*"
+      - "doc/site/tests/texlive.test.mjs"
       - "doc/site/texdb/**"
       - "doc/site/e2e/database.mjs"
       - ".github/workflows/texdb*.yml"
@@ -52,7 +58,8 @@ jobs:
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
       - run: cargo build --locked --release --bin satex
-      - run: cd scripts && python3 -m unittest test_texdb test_tlpdb_site test_superseded
+      - run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
+      - run: node doc/site/views.test.mjs texlive
       - run: python3 scripts/test_texdb_e2e.py
         env:
           CHROME: /usr/bin/chromium

@@ -1,10 +1,7 @@
 name: Package database
 
-# What satex finds out about every TeX package of TeX Live 2019 to today, of CTAN and of scripts/packages-extra.txt: the
-# pack the site's database pages and satex itself read (doc/site/texdb/README.md). Each night takes the next part of what
-# has no record or one of another satex, in four jobs of three hours (scripts/pkgdb/jobs.py), and hands in all there is so
-# far. CTAN and TeX Live are asked what is new, and that is run as well. Nobody has to start anything. Nothing is
-# published here: the last job hands in an artifact, which the Pages workflow takes.
+# The pack of every TeX package that the site's database pages and satex read (doc/site/texdb/README.md). Each night takes
+# the next part of what is missing or new. Nothing is published here: the Pages workflow takes the last job's artifact.
 on:
   schedule:
     - cron: "41 4 * * *"
@@ -40,8 +37,38 @@ defaults:
     shell: bash
 
 jobs:
+  # first: every other job asks it what is in a package list
+  binary:
+    name: Build satex
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # the version names the commit that built it, the runs go by the digest of its sources
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: built
+        with:
+          path: target/release/satex
+          key: texdb-satex-${{ hashFiles('Cargo.*', 'build.rs', 'satex.*', 'SEMANTICS.md', 'doc/src/tex-web*', 'crates/**', 'src/**') }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.built.outputs.cache-hit != 'true'
+      - run: cargo build --locked --release --bin satex
+        if: steps.built.outputs.cache-hit != 'true'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-satex
+          path: target/release/satex
+          retention-days: 3
+
   news:
     name: What is new
+    needs: binary
     runs-on: ubuntu-latest
     timeout-minutes: 240 # a minute, but the first one asks for the record of every package: texdb-ci.sh stops it
     permissions:
@@ -56,8 +83,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Test the scripts
-        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-satex
+          path: target/release
       - id: news
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -69,31 +98,9 @@ jobs:
           path: news
           retention-days: 3
 
-  binary:
-    name: Build satex
-    needs: news
-    if: needs.news.outputs.jobs != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --locked --release --bin satex
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: texdb-satex
-          path: target/release/satex
-          retention-days: 3
-
-  # once for all jobs: two updates may differ by a day
   newest:
     name: The newest release, up to date
-    needs: news
+    needs: [news, binary]
     if: needs.news.outputs.jobs != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -104,6 +111,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-satex
+          path: target/release
       - env:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/texdb-ci.sh newest
@@ -144,6 +155,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: texdb-satex
+          path: target/release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: texdb-news
@@ -172,7 +184,7 @@ jobs:
 
   pack:
     name: Pack and check
-    needs: [news, collect]
+    needs: [news, binary, collect]
     # a job that failed leaves its packages with their last good record, the others count
     if: ${{ !cancelled() && needs.news.outputs.changed == 'true' }}
     runs-on: ubuntu-latest
@@ -184,6 +196,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-satex
+          path: target/release
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: texdb-news

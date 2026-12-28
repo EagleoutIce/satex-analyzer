@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs one shard of the integration suite (`tests/it`, one binary).
 #   scripts/ci-test.sh K/N      shard K of N (1-based)
-#   scripts/ci-test.sh compliance
+#   scripts/ci-test.sh compliance [K/N]   part K of N of the engines' cases (default: all)
 #   scripts/ci-test.sh lib
 #   scripts/ci-test.sh reds     the known-red tests, at most ${REDS_SECONDS:-1200} s
 #   scripts/ci-test.sh quick <filters>   the given modules, without the doc feature
@@ -45,7 +45,6 @@ lib() {
     return "$failed"
 }
 
-# Every known red stands under its kind (the head of tests/known-red.txt explains them).
 awk '
     FNR == 1 { kind = "" }
     /^# == / { kind = $3; if (kind !~ /^(soundness|ux|precision|speed|flaky)$/) { print FILENAME ": no kind of red: " kind; bad = 1 } next }
@@ -65,7 +64,6 @@ took() {
     ' <(echo "$ends") <(LC_ALL=C sort -k2,2 <<<"$ends")
 }
 
-# Each line of stdin with the time it arrived, the lines themselves passed on.
 stamped() {
     local line LC_ALL=C
     while IFS= read -r line; do
@@ -74,7 +72,6 @@ stamped() {
     done
 }
 
-# Runs a test command; fails on a failing test tests/known-red.txt does not list.
 gated() {
     local logs=${CI_LOG_DIR:-target} name=$1; shift
     local log=$logs/ci-test-$name.log
@@ -85,7 +82,6 @@ gated() {
     set -e
     local failed known new
     failed=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$log" | LC_ALL=C sort -u)
-    # Plus the reds of this TeX Live only (tests/known-red-tl<year>.txt).
     known=$(cat tests/known-red.txt ${tl:+$(ls tests/known-red-tl"$tl".txt 2>/dev/null)} | grep -v '^#' | LC_ALL=C sort -u)
     new=$(comm -23 <(printf '%s\n' "$failed" | sed '/^$/d') <(printf '%s\n' "$known"))
     comm -12 <(sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' "$log" | LC_ALL=C sort -u) <(printf '%s\n' "$known") |
@@ -98,7 +94,6 @@ gated() {
         echo "$0: CRASH: the test binary died (see $log): the test it ran last is a crash, not a red" >&2
         return 2
     fi
-    # Every binary that began has its result.
     local begun done
     begun=$(grep -cE '^running [0-9]+ tests?$' "$log" || true) done=$(grep -c '^test result: ' "$log" || true)
     [[ $begun -gt 0 && $begun == "$done" ]] || { echo "$0: the test binary did not finish" >&2; return 1; }
@@ -109,14 +104,19 @@ gated() {
 
 if [[ "${1-}" == quick ]]; then
     shift
-    # Known reds run in `reds` only: an open one may hang.
+    # An open known red may hang, so it runs only in `reds`.
     skips=(); while read -r t; do skips+=(--skip "$t"); done < <({ grep -v '^#' tests/known-red.txt; echo "$skipped"; } | sed '/^$/d')
     gated quick it "$@" "${skips[@]}"
     exit
 fi
 if [[ "${1-}" == compliance ]]; then
     set -x
-    it compliance_matrix::the_stored_answers_are_the_engines
+    of=${2:-1/1}
+    mapfile -t parts < <(it compliance_matrix::the_stored_answers_are_the_engines --list |
+        sed -n 's/: test$//p' | awk -v k="${of%/*}" -v n="${of#*/}" '(NR - 1) % n == k - 1')
+    (( ${#parts[@]} )) || { echo "$0: no part $of of the compliance cases" >&2; exit 2; }
+    # a failure is printed as it happens: a job cancelled at its time limit keeps it
+    it --exact "${parts[@]}" --nocapture
     exit
 fi
 if [[ "${1-}" == reds ]]; then

@@ -50,7 +50,6 @@ jobs:
         run: |
           test -f "doc/release-notes/${TAG#v}.md" || { echo "no doc/release-notes/${TAG#v}.md: run scripts/release.sh"; exit 1; }
 
-  # The pages every build compiles in (build.rs), from the site of this commit.
   gui:
     name: Pages of satex gui
     needs: check
@@ -301,7 +300,6 @@ jobs:
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # the release's files, then the dispatch of the bench and site workflows
     permissions:
       contents: write
       actions: write
@@ -336,7 +334,6 @@ jobs:
           for tl in $(jq -r '.[]' <<< "$RELEASES"); do kernels "$tl" small; done
           kernels latest full
 
-      # the crates the binaries are built from, for who audits them
       - name: SBOM
         run: python3 scripts/sbom.py "dist/satex-${TAG#v}.cdx.json"
 
@@ -379,7 +376,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run bench.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$TAG" -f version="$TAG"
 
-      # The site names the released version; github-pages deploys from main only.
+      - name: Run the full tests on the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+
       - name: Refresh the site
         if: env.PUBLISH == 'true'
         env:
@@ -398,7 +400,6 @@ jobs:
       ref: ${{ inputs.tag || github.ref_name }}
       publish: ${{ github.event_name == 'push' || inputs.publish }}
 
-  # The container image (Dockerfile) on GHCR: `ghcr.io/<owner>/satex:<version>`, `latest` for a final release.
   docker:
     name: Publish the container image
     needs: [check, gui]
@@ -470,7 +471,6 @@ jobs:
           toolchain: stable
       # Ignored by git, and packaged all the same: `cargo install` gets `satex gui` with its pages.
       - run: scripts/pack-crates.sh
-      # as another machine gets it: every crate alone, from its package
       - run: scripts/check-install.sh
 
   crate:

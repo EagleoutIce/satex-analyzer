@@ -46,7 +46,7 @@ jobs:
       - run: npm test
       - run: npx vsce package --no-dependencies --out satex-universal.vsix
 
-  # The packaging step on Windows without the release builds: it broke there unseen (0.2.1, 0.2.2).
+  # The packaging step also on Windows, which the release builds do not cover.
   check-windows:
     name: Compile on Windows
     if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
@@ -67,7 +67,6 @@ jobs:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    # Most of it waits for release.yml's builds.
     timeout-minutes: 150
     # Trusted publishing: an OIDC token instead of stored ones, for both registries.
     permissions:

@@ -1,8 +1,6 @@
 name: Pages
 
-# The site (documentation and playground) follows `main`, like the wiki;
-# a change that touches neither satex nor the site leaves it as it is.
-# A release starts it on main (release.yml): github-pages deploys from main only.
+# A release starts it on main (release.yml), as github-pages deploys from main only.
 on:
   push:
     branches: [main]
@@ -28,7 +26,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Beside `generate`, which picks it up when the playground needs it.
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -63,14 +60,12 @@ jobs:
     outputs:
       docs: ${{ steps.docs.outcome }}
       lacks: ${{ steps.lacks.outputs.text }}
-    # scripts/ci-await-artifact.py reads this run's artifacts
     permissions:
       contents: read
       actions: read
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
-      # Lua and LPeg are compiled from C; pandoc renders the Markdown,
-      # pdftocairo turns the logo into SVG, the encoders make the showcase's AVIF, WebP and MP4.
+      # pdftocairo turns the logo into SVG, the encoders make the showcase's AVIF, WebP and MP4
       - name: Install the build tools
         run: |
           apt-get -o Acquire::Retries=5 update
@@ -83,7 +78,6 @@ jobs:
       # The checkout belongs to another user than the container's root: git refuses it otherwise.
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # The semantics pages export the Lean declarations; lake fetches the pinned toolchain.
       - name: Install Lean
         run: |
           scripts/ci-fetch.sh https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz "$RUNNER_TEMP/elan.tar.gz"
@@ -100,7 +94,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      # build.py transpiles the site's TypeScript with esbuild.
       - name: Install esbuild
         run: |
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 typescript@5.9.3
@@ -121,9 +114,8 @@ jobs:
             site-work/cache-tlver
           key: site-fetched-${{ github.run_id }}
           restore-keys: site-fetched-
-      # The satex runs build.py remembers. They hold for the analysis that made them, so one entry per state of the
-      # Rust sources, restored only for that state: a change to the site or the wiki alone takes them as they are.
-      # satex's own caches are not kept: gigabytes that pushed every other cache of the repository out.
+      # Remembered runs hold for one state of the Rust sources. satex's own caches are not kept: gigabytes that would push the
+      # repository's other caches out.
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: memo
         with:
@@ -176,8 +168,8 @@ jobs:
         timeout-minutes: 5
         run: node doc/site/e2e/smoke.mjs site
 
-      # The compile server of the browser scenarios. After the site: build.py takes its captures again
-      # where it finds this binary beside satex, which a runner is too slow for.
+      # Built after the site: `build.py` retakes its captures where it finds this binary beside satex, too slow on a
+      # runner.
       - name: Build the playground's server
         run: cargo build --locked --profile ci --features tools --bin satex-playground
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -189,7 +181,6 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      # A release of this commit compiles them in (release.yml `gui`).
       - name: Pack the pages of satex gui
         run: python3 scripts/pack-gui.py site
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -206,8 +197,7 @@ jobs:
         run: |
           { echo "text<<END-OF-LACKS"; cat site-work/left-out.txt; echo "END-OF-LACKS"; } >> "$GITHUB_OUTPUT"
 
-  # The quick browser scenarios (doc/site/e2e): what users reported once, done as a person does it, on the very site
-  # that deploys next. Nothing deploys while one is red.
+  # The quick browser scenarios (doc/site/e2e) on the very site that deploys next. Nothing deploys while one is red.
   e2e:
     name: Browser scenarios (${{ matrix.shard }})
     needs: generate
@@ -244,7 +234,7 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The playground's own tests and its stress test. Beside the scenarios: late or failing, the site still deploys.
+  # late or failing, these do not stop the deploy
   checks:
     name: Test and stress the playground
     needs: generate
@@ -271,6 +261,7 @@ jobs:
           CHROME: /usr/bin/chromium
           # every 8th package on demand: all of them take longer than this step has
           QUICK: '1'
+          TEXDB_SATEX: ${{ github.workspace }}/target/ci/satex
         run: |
           python3 -m http.server -d site 8000 > /dev/null 2>&1 &
           sleep 2

@@ -22,7 +22,6 @@ jobs:
   wiki:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # the push to the wiki's repository
     permissions:
       contents: write
     steps:

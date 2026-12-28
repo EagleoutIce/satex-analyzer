@@ -57,7 +57,6 @@ start() {
     port=
     while [ "$next" -le 8479 ]; do
         p=$next; next=$((next + 1))
-        # curl's 7: nothing listens there
         rc=0; curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$p/" || rc=$?
         if [ "$rc" = 7 ]; then port=$p; break; fi
     done
@@ -69,7 +68,7 @@ start() {
         cp -al "$site" "$copy" 2>/dev/null || { rm -rf "$copy"; cp -a "$site" "$copy"; }
         at=$copy
     fi
-    "$server" --dev --port "$port" --out "$at" >"target/e2e/server-$port.log" 2>&1 &
+    "$server" --dev --as-is --port "$port" --out "$at" >"target/e2e/server-$port.log" 2>&1 &
     pids="$pids $!"; ports="${ports:+$ports,}$port"
 }
 i=0; while [ "$i" -lt "$jobs" ]; do start; i=$((i + 1)); done
